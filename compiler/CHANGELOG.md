@@ -1,4 +1,4 @@
-# Unreleased
+# 1.8.0
 
 - **Behaviour changes across services** (roadmap 3.4 + D.5, part 2). Thunder Trace reads Thunder Core programs:
   each endpoint is a route and each `the answer from GET "https://…"` a request, so other services link to them and
