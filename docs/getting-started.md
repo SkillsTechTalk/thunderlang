@@ -133,7 +133,8 @@ To see what each pull request does in plain sentences, as one comment, add the T
 ## Edit with intelligence
 
 Install the [editor support](/docs/editor-support): the Language Server (`thunder lsp`) gives live
-diagnostics, completion, and hover in VS Code, Neovim, and any LSP editor, plus syntax highlighting
+diagnostics, go to definition, find references, rename, completion, and hover in VS Code, Neovim, and any
+LSP editor, plus syntax highlighting
 via the shipped grammar.
 
 ## Go further

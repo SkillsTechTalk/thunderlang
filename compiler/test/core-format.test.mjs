@@ -12,7 +12,7 @@ import { runInProcess, testInProcess } from '../src/core/engine-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..');
-const tree = (src) => JSON.stringify(parseCore(src).body, (k, v) => (k === 'line' || k === 'raw' ? undefined : v));
+const tree = (src) => JSON.stringify(parseCore(src).body, (k, v) => (k === 'line' || k === 'raw' || k === 'col' || k === 'altCol' || k === 'recordCol' ? undefined : v));
 const noLines = (s) => String(s).replace(/line \d+/g, 'line N').replace(/, then line N/g, '');
 
 const TRADE = `A Trade has:

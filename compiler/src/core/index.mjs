@@ -25,10 +25,15 @@ export const CORE_VERSION = '0.1.0';
  * values this file may use (test files see the project's src files); `srcModules` are the Python modules to
  * import them from.
  */
-export function compileCore(source, { file = 'main.thunder', imported = [], srcModules = [] } = {}) {
-  const seed = imported.length ? { known: imported.flatMap((r) => [...r.program.names.known].filter(([, kind]) => kind !== 'var')), fields: imported.flatMap((r) => [...r.program.names.fields]), records: imported.flatMap((r) => [...r.program.names.records]),
+/** The names other files give a file that uses them (a project's tests see its src/ files), for parseCore's seed. */
+export function seedFrom(imported = []) {
+  return imported.length ? { known: imported.flatMap((r) => [...r.program.names.known].filter(([, kind]) => kind !== 'var')), fields: imported.flatMap((r) => [...r.program.names.fields]), records: imported.flatMap((r) => [...r.program.names.records]),
     recordFields: imported.flatMap((r) => [...(r.program.names.recordFields ?? [])]), funcInputs: imported.flatMap((r) => [...(r.program.names.funcInputs ?? [])]),
     alts: imported.flatMap((r) => [...(r.program.names.alts ?? [])]), altsOf: imported.flatMap((r) => [...(r.program.names.altsOf ?? [])]) } : null;
+}
+
+export function compileCore(source, { file = 'main.thunder', imported = [], srcModules = [] } = {}) {
+  const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
   const { diagnostics, info } = checkCore(program, { imported: imported.map((r) => r.info) });
   const ok = diagnostics.length === 0;

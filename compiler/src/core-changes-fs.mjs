@@ -1,7 +1,7 @@
 // Reading Thunder Core files from disk for core-changes.mjs (which is browser-safe and reads nothing itself).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { isCoreProgram } from './core-changes.mjs';
+import { isCoreProgram } from './core/kind.mjs';
 
 const SKIP = new Set(['node_modules', '.git', 'generated', 'data', 'dist', 'build', '.thunder']);
 

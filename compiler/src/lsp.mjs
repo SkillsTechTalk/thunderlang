@@ -2,11 +2,61 @@
 // diagnostics + IntelliSense so ANY LSP-capable editor (VS Code, Neovim, Helix, ...) gets
 // live ThunderLang intelligence: diagnostics on open/change, keyword/type completions, and
 // hover docs for semantic types and note lenses. Deterministic; no AI. `thunder lsp` starts it.
+//
+// Go to definition, find references, and rename (src/symbols.mjs) work in Thunder Core programs and missions. For
+// a Core program in a project (a folder with thunder.toml), every .thunder file of the project is read, with the
+// editor's unsaved text in place of what is on disk, so a function's references include its tests. Core programs
+// get the Core compiler's diagnostics, at their own lines; missions keep the mission checks.
 
 import { parseIntent } from './parse.mjs';
 import { semanticDiagnostics } from './emit.mjs';
 import { getCompletions, getHover } from './intellisense.mjs';
 import { COMPILER_VERSION } from './emit.mjs';
+import { symbolIndex, symbolAt, renameAt } from './symbols.mjs';
+import { fileKind } from './core/kind.mjs';
+import { findProjectRoot } from './core/project-root.mjs';
+import { coreFilesIn } from './core-changes-fs.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { relative, join, basename, sep } from 'node:path';
+
+const isCoreText = (uri, text) => /\.thunder$/i.test(uri) && fileKind(text).kind === 'program';
+const pathOf = (uri) => { try { return fileURLToPath(uri); } catch { return null; } };
+
+/**
+ * The files a request about `uri` needs: for a Core program in a project, every .thunder file of the project
+ * (open documents in place of their saved text); otherwise the document alone. Paths are relative to `base`.
+ */
+function workspaceFor(uri, docs) {
+  const text = docs.get(uri) ?? '';
+  const file = pathOf(uri);
+  const root = file && isCoreText(uri, text) ? findProjectRoot(file) : null;
+  if (!root) {
+    const path = file ? basename(file) : uri;
+    return { files: [{ path, source: text }], path, uriOf: (p) => (p === path ? uri : null) };
+  }
+  const open = new Map([...docs].map(([u, t]) => [pathOf(u), t]).filter(([p]) => p));
+  let files = [];
+  try { files = coreFilesIn(root, root); } catch { files = []; }
+  files = files.map((f) => ({ ...f, source: open.get(join(root, f.path)) ?? f.source }));
+  const path = relative(root, file).split(sep).join('/');
+  if (!files.some((f) => f.path === path)) files.push({ path, source: text });
+  return { files, path, uriOf: (p) => pathToFileURL(join(root, p)).href };
+}
+
+const range = (o) => ({ start: { line: o.line - 1, character: o.col - 1 }, end: { line: o.line - 1, character: o.col - 1 + o.length } });
+
+function toCoreDiagnostic(d, lines) {
+  const line = Math.max(0, (d.line ?? 1) - 1);
+  const text = lines[line] ?? '';
+  const start = d.hole?.col ? d.hole.col - 1 : Math.max(0, text.length - text.trimStart().length);
+  return {
+    range: { start: { line, character: start }, end: { line, character: Math.max(start + 1, text.length) } },
+    severity: d.severity === 'warning' ? 2 : 1,
+    code: d.code,
+    source: 'thunder',
+    message: d.message + (d.hint ? `\n\n${d.hint}` : ''),
+  };
+}
 
 // LSP CompletionItemKind numbers for the kinds IntelliSense returns.
 const COMPLETION_KIND = { keyword: 14, semantic_type: 7, field: 5, snippet: 15, value: 12, block: 14 };
@@ -68,10 +118,22 @@ export function startLspServer({ readable = process.stdin, writable = process.st
     writable.write(payload);
   };
   const respond = (id, result) => send({ jsonrpc: '2.0', id, result });
+  // A request Thunder answers with a reason instead of a result (a rename it refuses): the editor shows the message.
+  const refuse = (id, message) => send({ jsonrpc: '2.0', id, error: { code: -32803, message } });
   const notify = (method, params) => send({ jsonrpc: '2.0', method, params });
 
   const publish = (uri) => {
     const lines = (docs.get(uri) || '').split('\n');
+    if (isCoreText(uri, docs.get(uri) || '')) {
+      let diags = [];
+      try {
+        const w = workspaceFor(uri, docs);
+        const r = symbolIndex(w.files).results.find((x) => x.path === w.path);
+        diags = (r?.diagnostics ?? []).map((d) => toCoreDiagnostic(d, lines));
+      } catch { diags = []; }
+      notify('textDocument/publishDiagnostics', { uri, diagnostics: diags });
+      return;
+    }
     let diags;
     try { diags = semanticDiagnostics(parseIntent(docs.get(uri) || '')); } catch { diags = []; }
     notify('textDocument/publishDiagnostics', { uri, diagnostics: diags.map((d) => toLspDiagnostic(d, lines)) });
@@ -85,6 +147,9 @@ export function startLspServer({ readable = process.stdin, writable = process.st
             textDocumentSync: 1, // full document sync
             completionProvider: { triggerCharacters: [' '] },
             hoverProvider: true,
+            definitionProvider: true,
+            referencesProvider: true,
+            renameProvider: { prepareProvider: true },
           },
           serverInfo: { name: 'thunderlang-lsp', version: COMPILER_VERSION },
         });
@@ -124,6 +189,51 @@ export function startLspServer({ readable = process.stdin, writable = process.st
         let hover = null;
         try { hover = toLspHover(getHover(text, { line: p.line + 1, column: p.character + 1 })); } catch { hover = null; }
         respond(msg.id, hover);
+        break;
+      }
+      case 'textDocument/definition':
+      case 'textDocument/references': {
+        const uri = msg.params.textDocument.uri;
+        const p = msg.params.position;
+        let out = [];
+        try {
+          const w = workspaceFor(uri, docs);
+          const s = symbolAt(w.files, w.path, { line: p.line + 1, col: p.character + 1 });
+          const list = !s ? [] : msg.method === 'textDocument/definition' ? s.definitions
+            : s.references.filter((o) => msg.params.context?.includeDeclaration !== false || !o.def);
+          out = list.map((o) => ({ uri: w.uriOf(o.path), range: range(o) })).filter((l) => l.uri);
+        } catch { out = []; }
+        respond(msg.id, out);
+        break;
+      }
+      case 'textDocument/prepareRename': {
+        const uri = msg.params.textDocument.uri;
+        const p = msg.params.position;
+        try {
+          const w = workspaceFor(uri, docs);
+          const s = symbolAt(w.files, w.path, { line: p.line + 1, col: p.character + 1 });
+          if (!s) { refuse(msg.id, 'There is no name here that Thunder can rename: put the cursor on a function, data type, alternative, value, or input (in a mission: a decision, rule, field, or other named block).'); break; }
+          const endpoint = s.references.find((o) => o.endpoint)?.endpoint;
+          if (endpoint) { refuse(msg.id, `${s.at.written} is what callers send to ${endpoint}, so renaming it here would change the API.`); break; }
+          respond(msg.id, { range: range(s.at), placeholder: s.at.written });
+        } catch { respond(msg.id, null); }
+        break;
+      }
+      case 'textDocument/rename': {
+        const uri = msg.params.textDocument.uri;
+        const p = msg.params.position;
+        try {
+          const w = workspaceFor(uri, docs);
+          const r = renameAt(w.files, w.path, { line: p.line + 1, col: p.character + 1 }, msg.params.newName);
+          if (!r.ok) { refuse(msg.id, r.problem); break; }
+          const changes = {};
+          for (const e of r.edits) {
+            const u = w.uriOf(e.path);
+            if (!u) continue;
+            (changes[u] ??= []).push({ range: range(e), newText: e.newText });
+          }
+          respond(msg.id, { changes });
+        } catch (e) { refuse(msg.id, `Thunder could not rename this: ${e.message}`); }
         break;
       }
       default:

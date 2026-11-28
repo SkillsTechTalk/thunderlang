@@ -764,6 +764,7 @@ export type { ChangedCase, ChangedCases, WriteChange, RulePart } from './write.m
 export { WRITE_STEPS_SCHEMA, WRITE_STEPS_LANGUAGES, EDIT_OPS, thunderWrite, proveChange, describeEdit, unifiedDiff } from './write-steps.mjs';
 export { examplesOf, EXAMPLES_SCHEMA } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA } from './template.mjs';
+export { symbolAt, definitionsAt, referencesAt, renameAt, applyRename } from './symbols.mjs';
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA } from './core-changes.mjs';
 export { withCoreBehaviour } from './core-changes.mjs';
 export { coreServiceFacts } from './core-services.mjs';
