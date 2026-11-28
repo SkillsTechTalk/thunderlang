@@ -42,6 +42,7 @@ export const NAV_GROUPS: NavGroup[] = [
         links: [
           { href: "/read", label: "Read your code in Thunder", says: "Paste code in any of 17 languages and see what it does, in words and pictures." },
           { href: "/live", label: "Translate as you type", says: "Type Python or JavaScript and watch it appear in Thunder." },
+          { href: "/explain", label: "Explain code in plain English", says: "Python, JavaScript, TypeScript, Java, C#, Go, or Rust, step by step." },
           { href: "/gallery", label: "Famous code, read in Thunder", says: "Real functions from Flask, Express, Go, Redis, and more." },
           { href: "/map", label: "Read a whole app", says: "Thunder Atlas: zoom from a whole product down to one rule.", status: "Prototype" },
           { href: "/zoom", label: "Read at five levels of detail", says: "Semantic Zoom: from the big picture down to the original code.", status: "Preview" },
@@ -51,6 +52,7 @@ export const NAV_GROUPS: NavGroup[] = [
         title: "Change and run",
         links: [
           { href: "/playground", label: "Write and run a program", says: "Write Thunder, run it, and see each step and the result." },
+          { href: "/convert", label: "Convert code to another language", says: "Python to Java, C#, TypeScript, Go, or Rust, through Thunder." },
           { href: "/try", label: "Change a rule safely", says: "Ask a refund rule questions, change it, and see what breaks." },
           { href: "/review", label: "Review an AI change", says: "See what a change kept, broke, or left unchecked." },
         ],
