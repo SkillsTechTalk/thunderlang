@@ -8,6 +8,9 @@
 //   3. Anything that could be either (an empty file, or "use csv" alone) stays a mission, as before 1.7.
 // Every mission written before this rule existed starts with a mission keyword, so none changes meaning.
 
+/** The Thunder language version this compiler speaks (docs/spec-2.md). Every 2.x compiler runs every 2.x program. */
+export const LANGUAGE_VERSION = '2';
+
 /** The keywords a mission file's top-level blocks start with (the mission parser's own list, src/parse.mjs). */
 export const MISSION_KEYWORDS = new Set([
   'mission', 'note', 'goal', 'why', 'requires', 'requires_skill', 'demonstrates', 'input', 'output', 'guarantees',

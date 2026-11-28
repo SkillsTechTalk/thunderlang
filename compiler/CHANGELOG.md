@@ -1,5 +1,14 @@
 # Unreleased
 
+- **The Thunder 2.0 language specification** (roadmap 4.1). `docs/spec-2.md`: the grammar of Thunder Core, its
+  meaning (docs/meaning.md), the diagnostic codes (frozen: never removed, renamed, or reused in 2.x), and the
+  compatibility promise (a valid 2.0 program stays valid and means the same in every 2.x release; a breaking change
+  waits for language 3, with warnings first and `thunder upgrade`). `test/spec-2.test.mjs` compiles every example in
+  it and checks its code table against the compiler's.
+- **Language version.** `thunder.toml` names it (`[project] language = "2"`; `thunder new` writes it). A project
+  without it is read as language 2; one that names a newer major version is refused with what to install, never read
+  as something else. `thunder --version` prints `language 2`.
+
 - **Thunder's meaning, written down** (roadmap 3.1). `docs/meaning.md` gives every rule for decimals, division,
   rounding, text, nothing, changing values, errors, large numbers, and effects, each tied to the cross-target tests
   that check it, and lists what no cross-target test covers yet. New `core-meaning.test.mjs` closes the gaps found:

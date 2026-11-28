@@ -3,6 +3,7 @@
 // Source ownership: in a Thunder project the .thunder files are the source. generated/ is a build artifact,
 // rewritten by every build; it is never read back.
 
+import { LANGUAGE_VERSION } from './kind.mjs';
 import { spawnServing } from './serving.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { join, dirname, relative, resolve, basename } from 'node:path';
@@ -45,8 +46,26 @@ export function parseToml(text) {
   return out;
 }
 
+export { LANGUAGE_VERSION };
+
+/**
+ * The language a project is written in, from thunder.toml ([project] language = "2"). A project without it is read as
+ * the current language. A newer major version is refused with what to do, never read as something else.
+ */
+export function projectLanguage(value, where = 'thunder.toml') {
+  if (value == null || value === '') return LANGUAGE_VERSION;
+  const text = String(value).trim();
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!m) throw new Error(`${where}: language = "${text}" is not a language version. Write language = "${LANGUAGE_VERSION}".`);
+  const major = Number(m[1]);
+  if (major > Number(LANGUAGE_VERSION)) throw new Error(`${where}: this project is written in Thunder language ${text}, and this compiler speaks language ${LANGUAGE_VERSION}. Install a newer ThunderLang: npm install -g @skillstech/thunderlang`);
+  if (major < Number(LANGUAGE_VERSION)) throw new Error(`${where}: language = "${text}" is older than any version Thunder keeps. Programs written before 2.0 are read as language ${LANGUAGE_VERSION}: write language = "${LANGUAGE_VERSION}".`);
+  return text;
+}
+
 export function loadProject(root) {
   const toml = parseToml(readFileSync(join(root, PROJECT_FILE), 'utf8'));
+  const language = projectLanguage(toml.project?.language);
   const build = toml.build ?? {};
   const target = String(build.target ?? 'python');
   if (!TARGETS.includes(target)) throw new Error(`thunder.toml: target "${target}" is not supported yet. Thunder Core builds ${TARGETS.map((t) => `${TARGET_NAMES[t] ?? t} (target = "${t}")`).join(', ')}.`);
@@ -54,6 +73,7 @@ export function loadProject(root) {
     root,
     name: toml.project?.name ?? basename(root),
     version: toml.project?.version ?? '0.1.0',
+    language,
     target,
     src: build.source ?? 'src',
     tests: build.tests ?? 'tests',
@@ -174,6 +194,7 @@ export function newProject(dir, { force = false } = {}) {
 [project]
 name = "${name}"
 version = "0.1.0"
+language = "${LANGUAGE_VERSION}"   # the Thunder language version (docs/spec-2.md)
 
 [build]
 target = "python"
