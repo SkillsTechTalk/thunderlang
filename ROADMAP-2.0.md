@@ -41,8 +41,8 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 | 3 | D.3 | Either/or data types | A data type with alternatives (`successful`, `declined`, `pending`); a function that misses a case is a diagnostic at its line; recursive data (lists, trees) | OpenThunder asked; real apps need it; changes the language | **done: #206** (showing an alternative in words is a follow-up) |
 | 4 | 2.3b | HTTP | Serve and call HTTP from Core on Python and TypeScript, with the same meaning on both | The reference app needs it | **done: #208**: endpoints and calls on Python, TypeScript, and the Thunder engine |
 | 5 | 2.5 | One complete reference application | A real app (data, sign-in, API, screens, tests) written in Thunder that someone can use, built only from shipped features | The strongest proof that Thunder works; building it finds the real gaps | **done: #210**: Refund Desk (`examples/apps/refund-desk`): data, API, tests, the same on Python, TypeScript, and the Thunder engine. Sign-in and screens wait on missing features (auth, HTTP in the React target) |
-| 6 | 3.4 + D.5 | Behaviour changes across services, and change impact | Thunder Review shows which *behaviours* changed across services ("$100 refunds now go to review"), with stable rule identities; `affectedBy(change)` lists the functions, examples, and guarantees to look at again | What sets Thunder apart; builds on Trace (#125) and `write --behaviour` (#194); feeds the evidence graph | **in review: #211 (part 1)**: `thunder review` compares Thunder Core programs rule by rule and runs both versions; `affectedBy` and `thunder affected`. **Part 2 (#212)**: across services through Trace (`impact --diff`, `review --services`) and the `behaviour.compared` evidence event |
-| 7 | Speed | Everyday commands under 80 ms | The targets in *Speed* below | Every person feels it on every command; a 2.0 gate anyway | planned |
+| 6 | 3.4 + D.5 | Behaviour changes across services, and change impact | Thunder Review shows which *behaviours* changed across services ("$100 refunds now go to review"), with stable rule identities; `affectedBy(change)` lists the functions, examples, and guarantees to look at again | What sets Thunder apart; builds on Trace (#125) and `write --behaviour` (#194); feeds the evidence graph | **done: #211 (part 1), #214 (part 2)**: `thunder review` compares Thunder Core programs rule by rule and runs both versions; `affectedBy` and `thunder affected`. **Part 2 (#214)**: across services through Trace (`impact --diff`, `review --services`) and the `behaviour.compared` evidence event |
+| 7 | Speed | Everyday commands under 80 ms | The targets in *Speed* below | Every person feels it on every command; a 2.0 gate anyway | **in review**: each command loads only what it uses; every target met on Node 22 (see *Speed*) |
 
 ### Then: cut to a first useful version
 
@@ -94,13 +94,17 @@ the syntax; D.6–D.8 follow in 2.x.
 
 Thunder has to feel instant. Baseline on 2026-11-27 (Node 22, CPU time; Node itself is 20 ms):
 
-| command | 1.6.1 | after #190 | target for 2.0 |
-|---|---|---|---|
-| `thunder check` (a mission) | 180 ms | 140 ms (merged) | under 80 ms |
-| `thunder run` / `test` (Thunder engine) | 180 ms | 140 ms | under 80 ms |
-| `thunder read` (a small file) | 200 ms | 170 ms | under 100 ms |
-| `thunder read` (4,300 lines of Go) | 600 ms | 570 ms | under 250 ms |
+| command | 1.6.1 | after #190 | now (item 7) | target for 2.0 |
+|---|---|---|---|---|
+| `thunder check` (a mission) | 180 ms | 140 ms (merged) | 40 ms | under 80 ms |
+| `thunder run` / `test` (Thunder engine) | 180 ms | 140 ms | 40 ms | under 80 ms |
+| `thunder read` (a small file) | 200 ms | 170 ms | 60 ms | under 100 ms |
+| `thunder read` (4,300 lines of Go) | 600 ms | 570 ms | 230 ms | under 250 ms |
 
-Done: the Unicode collation data no longer loads at start, and Node's compile cache is on (#190). Next: load only
-the modules a command needs (today every command loads all ~95), and the reader's hot spots (statement
-classification, comments stripped again for each nested block, garbage collection on large files).
+(The "now" column was measured on a faster machine than the first two; there, before item 7, the same commands took
+80, 90, 110, and 350 ms. `node compiler/scripts/speed.mjs` measures them.)
+
+Done: the Unicode collation data no longer loads at start, and Node's compile cache is on (#190). Each command loads
+only the modules it can reach, worked out from the code by `compiler/scripts/lazy-cli.mjs` (before, every command
+loaded all ~180 files), and only Core's own commands load Thunder Core (item 7). Left for later, not needed for the
+targets: the reader's statement classification, which is most of the time on large files.

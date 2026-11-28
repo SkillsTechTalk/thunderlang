@@ -30,7 +30,7 @@ import { fileKind } from './kind.mjs';
 /** The format of a Time Machine recording (thunder run --record, thunder replay). */
 export const TIME_MACHINE_SCHEMA = 'thunder-time-machine-v1';
 
-const CORE_COMMANDS = new Set(['new', 'run', 'build', 'test', 'check', 'format', 'fmt']);
+export const CORE_COMMANDS = new Set(['new', 'run', 'build', 'test', 'check', 'format', 'fmt']);
 
 function parse(argv) {
   const a = { _: [], core: false, json: false, write: false, check: false, force: false, mission: false, engine: null, target: null };
