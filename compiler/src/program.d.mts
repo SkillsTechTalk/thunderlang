@@ -31,6 +31,7 @@ export function hasScreens(info: unknown): boolean;
 export function pythonToCore(source: string): { core: string; functions: Array<{ name: string; exact: boolean }>; [k: string]: unknown };
 export { examplesOf, EXAMPLES_SCHEMA, type ThunderExample, type ThunderExamples } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA, type ThunderTemplate, type ThunderTemplateField, type ThunderTemplateMissing } from './template.mjs';
+export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';
 export { symbolAt, definitionsAt, referencesAt, renameAt, applyRename, type ThunderFile, type ThunderLocation, type ThunderSymbol, type ThunderRename } from './symbols.mjs';
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA, type CoreChanges, type CoreChange, type Affected } from './core-changes.mjs';
 export { withCoreBehaviour } from './core-changes.mjs';

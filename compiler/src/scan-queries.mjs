@@ -54,7 +54,8 @@ export function unverifiedView(scan) {
   };
 }
 
-/** Verification coverage: share of guarantees + never-rules that have a verification. */
+/** Verification coverage: share of guarantees + never-rules that NAME a verification. Nothing is run here, so
+ * `verified` counts claims with a check named (a declaration), not Tested ones (see docs/evidence-words.md). */
 export function coverageView(scan) {
   const claims = claimNodes(scan);
   const verified = verifiedIds(scan);

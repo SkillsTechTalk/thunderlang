@@ -38,7 +38,7 @@ export const CAPABILITY_ROWS: { what: string; detail: string; status: Capability
   },
   {
     what: "Change existing code from Thunder",
-    detail: `The compiler writes and proves the patch in ${list(WRITE_STEPS_LANGUAGES)}. Other languages are handed to an AI agent and labeled AI-written.`,
+    detail: `The compiler writes and checks the patch in ${list(WRITE_STEPS_LANGUAGES)}. Other languages are handed to an AI agent and labeled AI-written.`,
     status: capability("thunderedEdit").status,
     href: "/read",
     cta: "Change a rule in code",

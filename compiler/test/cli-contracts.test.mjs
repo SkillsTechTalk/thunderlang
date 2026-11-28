@@ -55,10 +55,11 @@ guarantee eligibility is correct
   assert.equal(out.verified, 1);
 });
 
-test('an unverified claim is UNVERIFIED, never silently PASS', () => {
+test('an unverified claim says Unverified, never silently Tested', () => {
   const res = run(write('b.thunder', SRC));
   assert.equal(res.status, 0, 'non-strict passes even with unverified');
-  assert.match(res.stdout, /UNVERIFIED prohibition .*expose payment token/);
+  assert.match(res.stdout, /Unverified +prohibition .*expose payment token.*nothing checks this yet/);
+  assert.doesNotMatch(res.stdout, /prov(en|es)/i);
 });
 
 test('--strict fails the run when any obligation is unverified', () => {

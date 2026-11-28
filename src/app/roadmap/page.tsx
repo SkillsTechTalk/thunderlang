@@ -116,7 +116,7 @@ export default function RoadmapPage() {
         <div className="panel p-6 sm:p-8">
           <p className="eyebrow">The compiler pipeline</p>
           <h2 className="mt-2 text-xl font-semibold text-white">
-            How intent becomes verified artifacts.
+            How intent becomes checked artifacts.
           </h2>
           <p className="mt-2 max-w-2xl text-sm text-haze-300">
             The ThunderLang compiler does not just turn syntax into code. It

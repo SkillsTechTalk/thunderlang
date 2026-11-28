@@ -14,6 +14,7 @@ export { toReact, hasScreens } from './core/target-react.mjs';
 export { pythonToCore } from './core/from-python.mjs';
 export { examplesOf, EXAMPLES_SCHEMA } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA } from './template.mjs';
+export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';
 export { symbolAt, definitionsAt, referencesAt, renameAt, applyRename } from './symbols.mjs';
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA } from './core-changes.mjs';
 export { withCoreBehaviour } from './core-changes.mjs';

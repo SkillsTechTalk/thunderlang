@@ -79,10 +79,10 @@ test('CLI: intent coverage exits non-zero below 100% and 0 when complete', () =>
   };
   const leaky = spawnSync(process.execPath, [CLI, 'coverage', mk(LEAKY)], { encoding: 'utf8' });
   assert.equal(leaky.status, 1);
-  assert.match(leaky.stdout, /0\/2 claims verified \(0%\)/);
+  assert.match(leaky.stdout, /0\/2 claims name a check \(0%\)\. Naming a check is not running it/);
   const clean = spawnSync(process.execPath, [CLI, 'coverage', mk(CLEAN)], { encoding: 'utf8' });
   assert.equal(clean.status, 0);
-  assert.match(clean.stdout, /2\/2 claims verified \(100%\)/);
+  assert.match(clean.stdout, /2\/2 claims name a check \(100%\)/);
 });
 
 test('CLI: intent unverified --json emits the view schema', () => {

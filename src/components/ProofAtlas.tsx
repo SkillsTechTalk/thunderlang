@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 
 /**
  * Proof-painted Intent Atlas: a defined ThunderLang product rendered as a tree,
- * every guarantee / prohibition / check colored by whether it is actually proven.
+ * every guarantee / prohibition / check colored by its evidence word (Tested, Partially checked, Unverified).
  * This is the layer OpenThunder supplies (verification status on the Intent Graph).
  */
 
@@ -34,14 +34,15 @@ const C = {
   ink: "#eef1f8", ink2: "#aeb8cc", ink3: "#6d7893", panel2: "#0e1322",
 };
 const stColor = (s: Status) => C[s];
-const ST_NAME: Record<Status, string> = { proven: "Proven", partial: "Partial", drift: "Drifting", planned: "Planned", info: "Declared" };
+// Labels are the evidence words (docs/evidence-words.md); a passing test is Tested, never Proven.
+const ST_NAME: Record<Status, string> = { proven: "Tested", partial: "Partially checked", drift: "Unverified", planned: "Planned", info: "Declared" };
 
 const G = (label: string, status: Status, intent: string, provenBy: string[] = [], provesRef?: string): PNode =>
   ({ id: label.replace(/\W+/g, "-").toLowerCase(), kind: "guarantee", label, status, intent, provenBy, provesRef });
 
 const MODEL: PNode = {
   id: "root", kind: "product", label: "Skyline Billing", status: "info",
-  intent: "A billing platform defined in ThunderLang. Every system states what it must do, what must never happen, and how it is proven.",
+  intent: "A billing platform defined in ThunderLang. Every system states what it must do, what must never happen, and how it is checked.",
   children: [
     {
       id: "createinvoice", kind: "system", label: "CreateInvoice", status: "partial",
@@ -220,7 +221,7 @@ export function ProofAtlas() {
         <div className="min-w-[200px]">
           <div className="mb-1.5 flex items-baseline justify-between font-mono text-[11px] text-haze-300">
             <span>Proof coverage</span>
-            <span className="tabular-nums text-haze-200">{cover.p}/{cover.total} proven</span>
+            <span className="tabular-nums text-haze-200">{cover.p}/{cover.total} tested</span>
           </div>
           <div className="flex h-[9px] overflow-hidden rounded-md border border-white/10 bg-ink-800">
             <i style={{ width: seg(cover.p), background: C.proven }} />
@@ -230,9 +231,9 @@ export function ProofAtlas() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-haze-300">
-          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.proven }} />Proven</span>
-          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.partial }} />Partial</span>
-          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.drift }} />Drifting</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.proven }} />Tested</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.partial }} />Partially checked</span>
+          <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.drift }} />Unverified</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.planned }} />Planned</span>
         </div>
         <div className="flex items-center gap-2">
@@ -348,7 +349,7 @@ export function ProofAtlas() {
                 })()}
                 {Array.isArray(sel.provenBy) && sel.provenBy.length > 0 && (
                   <div className="mb-5">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">{sel.status === "proven" ? "Proven by" : "Evidence"}</div>
+                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">{sel.status === "proven" ? "Tested by" : "Evidence"}</div>
                     {sel.provenBy.map((p, i) => {
                       const gap = /pending|missing/i.test(p);
                       return <div key={i} className="flex items-start gap-2 py-1 text-[13px] text-haze-200"><span className="font-mono font-bold" style={{ color: gap ? C.drift : C.proven }}>{gap ? "○" : "✓"}</span><span>{p}</span></div>;
@@ -358,7 +359,7 @@ export function ProofAtlas() {
                 {Array.isArray(sel.provenBy) && sel.provenBy.length === 0 && sel.status === "drift" && (
                   <div className="mb-5">
                     <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Gap</div>
-                    <div className="flex items-start gap-2 text-[13px]" style={{ color: C.drift }}><span className="font-mono font-bold">!</span><span>Nothing proves this claim. This is where intent and reality can silently disagree, and where drift lives.</span></div>
+                    <div className="flex items-start gap-2 text-[13px]" style={{ color: C.drift }}><span className="font-mono font-bold">!</span><span>Nothing checks this claim yet. This is where intent and reality can silently disagree, and where drift lives.</span></div>
                   </div>
                 )}
                 {(sel.provesRef || (RTRACE[sel.id] || []).length > 0) && (
@@ -371,7 +372,7 @@ export function ProofAtlas() {
                     )}
                     {(RTRACE[sel.id] || []).map((cid) => (
                       <button key={cid} onClick={() => jumpTo(cid)} className="mt-2 flex w-full items-center gap-2 rounded-md border border-white/10 bg-ink-800 px-3 py-2 text-left text-[13px] text-haze-200 transition hover:border-gold-300/60 hover:text-white">
-                        <span className="font-mono text-[11px] text-gold-300">proves →</span>{labelOf(cid)}
+                        <span className="font-mono text-[11px] text-gold-300">checks →</span>{labelOf(cid)}
                       </button>
                     ))}
                   </div>

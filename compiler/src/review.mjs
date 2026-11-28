@@ -412,7 +412,10 @@ function compareMember(o, n, items, { extracted = false } = {}) {
   if (o.m.rule && n.m.rule && !o.m.rule.partial && !n.m.rule.partial) {
     const r = comparePlainRules(o.m.rule, n.m.rule);
     if (r.same) {
-      formOnly(`same answer on all ${r.tried} edge cases, run on both versions.`);
+      // Not "only the form": the code changed and the answers matched where they were tried. That is Tested evidence
+      // (docs/evidence-words.md), so it says how many cases, and that other inputs were not tried.
+      items.push(item(renamedOrMoved.length ? moveKind : 'form', 'form', subject, whereOf(n),
+        `${renamedOrMoved.length ? `${cap(renamedOrMoved.join(' and '))}. ` : ''}The code changed, but the answers are the same: Tested on ${r.capped ? `the first ${r.tried} of ${r.total}` : `all ${r.tried}`} edge cases, run on both versions (not every input).`));
       return 'form';
     }
     noteMove();
@@ -744,7 +747,7 @@ function evidenceBlock(ev) {
 /** The review as Markdown for a pull request comment, starting with REVIEW_MARKER so a bot can find and update it. */
 export function renderReview(r, { title = 'Thunder review', maxChars = 60000, footer = '' } = {}) {
   const out = [REVIEW_MARKER, `### ${title}`, '', `**${r.says}**`, ''];
-  out.push('Read from the code by the Thunder compiler, with no AI. "Only the form changed" is said only when it is shown: the code is identical apart from spacing, comments, or names it declares itself, or a rule gives the same answer on every edge case.', '');
+  out.push('Read from the code by the Thunder compiler, with no AI. "Only the form changed" is said only when it is shown: the code is identical apart from spacing, comments, or names it declares itself. A rule whose code changed but whose answers match on every edge case tried is listed here too, marked Tested: other inputs were not tried.', '');
   const alsoIn = (x) => (x.also?.length ? [`  <details><summary>Also in ${x.also.length} more</summary>`, '', ...x.also.slice(0, 50).map((a) => `  - **${a.subject}** · \`${a.where.file}:${a.where.line}\``), ...(x.also.length > 50 ? [`  - and ${x.also.length - 50} more`] : []), '', '  </details>'] : []);
   const line = (x) => [`- **${x.subject}** · \`${x.where.file}:${x.where.line}\`: ${x.says}`, ...evidenceBlock(x.evidence).map((l) => (l ? `  ${l}` : '')), ...alsoIn(x)];
   const section = (sev, head) => {
@@ -757,7 +760,7 @@ export function renderReview(r, { title = 'Thunder review', maxChars = 60000, fo
   };
   section('risk', 'Needs a careful look');
   section('meaning', 'Changes in meaning');
-  section('form', 'Only the form changed');
+  section('form', 'Only the form changed, or the same answers where tested');
   if (r.notRead.length) out.push(`Also changed, not read by Thunder: ${r.notRead.slice(0, 20).map((f) => `\`${f.path}\``).join(', ')}${r.notRead.length > 20 ? `, and ${r.notRead.length - 20} more` : ''}.`, '');
   if (footer) out.push(footer, '');
   let text = out.join('\n');

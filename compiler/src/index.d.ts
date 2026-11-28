@@ -464,6 +464,11 @@ export function runTests(ast: IntentAst): TestReport;
 export interface ObligationResolution {
   kind: 'guarantee' | 'prohibition'; id?: string; text: string;
   status: 'verified' | 'failed' | 'declared' | 'unverified';
+  /** The evidence word's key (docs/evidence-words.md): passing named cases are 'tested', a failed one 'violated'. */
+  evidenceLevel: 'tested' | 'partial' | 'unverified' | 'violated';
+  /** "Tested", "Partially checked", "Unverified", or "Violated". */
+  evidenceWord: string;
+  /** The names of the tests that ran for it (passed or failed). A name kept for compatibility: a passing test is Tested evidence, not a proof. */
   verify: string[]; kinds: string[]; provenBy: string | null;
   evidence: Array<{ name: string; pass: boolean | null; cases: number }>;
   unresolved: string[];
@@ -471,7 +476,15 @@ export interface ObligationResolution {
 export function resolveObligations(ast: IntentAst): {
   obligations: ObligationResolution[]; tests: TestReport;
   verified: number; failed: number; declared: number; unverified: number;
+  evidence: { tested: number; partial: number; unverified: number; violated: number };
 };
+export const CLAIM_STATUS: { verified: 'verified'; failed: 'failed'; declared: 'planned'; unverified: 'needs_verification' };
+export function claimStatus(status: string): 'verified' | 'failed' | 'planned' | 'needs_verification';
+export const EVIDENCE_LEVELS: Array<'proven' | 'tested' | 'partial' | 'unverified' | 'violated'>;
+export const EVIDENCE_WORDS: Record<'proven' | 'tested' | 'partial' | 'unverified' | 'violated', { word: string; means: string }>;
+export function evidenceWord(level: string): string | null;
+export function evidenceMeaning(level: string): string | null;
+export function combineEvidence(levels: Iterable<string>): 'proven' | 'tested' | 'partial' | 'unverified' | 'violated';
 
 // Outcome contracts (executable commitments)
 export const OUTCOME_SCHEMA: string;

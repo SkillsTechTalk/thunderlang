@@ -204,9 +204,19 @@ declare module "*/compiler/src/hash.mjs" {
 
 declare module "*/compiler/src/obligations.mjs" {
   export function resolveObligations(ast: unknown): {
-    obligations: Array<{ status: 'verified' | 'failed' | 'declared' | 'unverified'; provenBy: string | null }>;
+    obligations: Array<{ kind: 'guarantee' | 'prohibition'; id?: string; status: 'verified' | 'failed' | 'declared' | 'unverified'; provenBy: string | null; evidenceLevel: 'tested' | 'partial' | 'unverified' | 'violated'; evidenceWord: string }>;
     tests: { passed: number; failed: number; total: number; ok: boolean; results: Array<{ target: string; case: string; pass: boolean; expected?: unknown; actual?: unknown; error?: string }> };
   };
+  export function foldObligations<P>(proof: P, resolved: ReturnType<typeof resolveObligations>): P;
+}
+
+declare module "*/compiler/src/evidence-words.mjs" {
+  export type EvidenceLevel = 'proven' | 'tested' | 'partial' | 'unverified' | 'violated';
+  export const EVIDENCE_LEVELS: EvidenceLevel[];
+  export const EVIDENCE_WORDS: Record<EvidenceLevel, { word: string; means: string }>;
+  export function evidenceWord(level: string): string | null;
+  export function evidenceMeaning(level: string): string | null;
+  export function combineEvidence(levels: Iterable<string>): EvidenceLevel;
 }
 
 declare module "*/compiler/src/runtime.mjs" {

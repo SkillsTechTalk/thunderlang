@@ -35,7 +35,7 @@ The summary comes first, then the items, most important first:
 | --- | --- |
 | **Needs a careful look** | A Stop was removed or now happens under different conditions; the address changed; it now reaches outside the program (another service, a payment, an email, stored data); or Thunder cannot read the changed code, an infrastructure file, or a pipeline. |
 | **Changes in meaning** | Anything else that changes what the code does: new Stops, a rule's limits and answers, inputs, what it gives back, what it relies on, new and removed functions, records, imports. |
-| **Only the form changed** | Shown, not guessed: the same code apart from spacing, comments, or names the function declares itself; a rule with the same answer on every edge case; a renamed or moved function with the same code. |
+| **Only the form changed, or the same answers where tested** | Shown, not guessed: the same code apart from spacing, comments, or names the function declares itself; a renamed or moved function with the same code. A rule whose code changed but which gives the same answer on every edge case tried is here too, marked **Tested** (see [evidence words](./evidence-words.md)): other inputs were not tried. |
 
 ## Thunder Core programs
 

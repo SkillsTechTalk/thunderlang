@@ -78,7 +78,7 @@ test('a rule with a new answer, and a rule whose answer changed for some facts',
   assert.match(a.says, /^Can borrow\?: when books out is 3 and not has late book, it now gives Yes \(was No\)\.$/);
 });
 
-test('a rule rewritten with the same answers is form only, because both were run on every edge case', () => {
+test('a rule rewritten with the same answers is listed with the form changes, marked Tested on the edge cases tried', () => {
   const rewritten = `def late_fee(days_late: int) -> str:
     """Small fines for late books."""
     if days_late > 7:
@@ -89,7 +89,7 @@ test('a rule rewritten with the same answers is form only, because both were run
 `;
   const r = review({ 'fees.py': FEE(7) }, { 'fees.py': rewritten });
   assert.deepEqual(kinds(r), ['form:form']);
-  assert.match(r.items[0].says, /^Only the form changed: same answer on all \d+ edge cases, run on both versions\.$/);
+  assert.match(r.items[0].says, /^The code changed, but the answers are the same: Tested on all \d+ edge cases, run on both versions \(not every input\)\.$/);
 });
 
 test('spacing and comments only: form, and the same code is said to be identical apart from them', () => {

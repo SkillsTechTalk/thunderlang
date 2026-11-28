@@ -81,13 +81,13 @@ The gate is the one to reach for first; the rest support and record the loop.
 | --- | --- |
 | `intent_verify_diff` | THE gate. Given the intent and a proposed code change, returns PASS or BLOCK. Blocks on regressions (a guarantee that held before and breaks after) and guardrail hits (a new line that leaks a protected secret). Call it on your own change before shipping. |
 | `intent_drift` | Standing guard: does the code, as it is today, still satisfy the intent? No diff needed. |
-| `intent_prove` | (Local only.) Emit the durable `intent-proof-v1` artifact: per-claim verdicts plus a freshness tuple. Call it after the gate passes to record what was proven. |
+| `intent_prove` | (Local only.) Emit the durable `intent-proof-v1` artifact: per-claim verdicts plus a freshness tuple. Each claim carries its evidence word (Tested, Partially checked, Unverified, Violated). Call it after the gate passes to record what was checked. |
 | `intent_conform` | Grade cross-target conformance: the same test cases against every target implementation. |
 | `intent_lift` | Bootstrap a humble intent draft from code you already have. |
 | `intent_draft` | Turn a structured brief into a rigorous intent draft plus a human review checklist. |
 | `intent_check` | Run semantic diagnostics on intent source. |
 | `intent_run` | Evaluate a decision against concrete inputs, with a first-hit trace. |
-| `intent_test` | Run the in-file test blocks; the spec proves itself. |
+| `intent_test` | Run the in-file test blocks: Tested evidence for their own inputs, not a proof of every input. |
 | `intent_graph` | Build the canonical Intent Graph (intent-graph-v1). |
 | `intent_explain` | Explain any diagnostic code. |
 | `intent_read` | Read code you don't know. Recovers the decision rules in TypeScript, JavaScript, Python, Go, Rust, C#, Java, Kotlin, PHP, or Ruby as ThunderLang and plain English, with search, kind filters, and an optional rewrite in a language you know. Anything it cannot read is listed, never guessed. |

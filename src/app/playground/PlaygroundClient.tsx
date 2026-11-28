@@ -1301,7 +1301,7 @@ export function PlaygroundClient() {
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-haze-300">
                   {gateResult.verdict === "PASS"
-                    ? "No guardrail violations, no regressions of the contract. The change may still need tests and review; the gate proves it broke nothing it declared."
+                    ? "No guardrail violations, no regressions of the contract. The change may still need tests and review; the gate checked, by matching patterns, that it broke nothing it declared (a check, not a proof)."
                     : "The gate blocks this change: it violates the contract in the editor. An agent (or CI) would refuse to merge it."}
                 </p>
                 {(gateResult.findings?.length ?? 0) > 0 && (

@@ -46,7 +46,8 @@ test('the projection is safe-derived: no statement text or source leaks', () => 
   const json = JSON.stringify(toEvidenceEvents(PROOF));
   assert.ok(!json.includes('SUPER SECRET STATEMENT TEXT'), 'claim statement text must not leak');
   const claim = toEvidenceEvents(PROOF)[0].payload.claims[0];
-  assert.deepEqual(Object.keys(claim).sort(), ['id', 'kind', 'provenBy', 'status'].sort());
+  assert.deepEqual(Object.keys(claim).sort(), ['evidence', 'id', 'kind', 'provenBy', 'status'].sort());
+  assert.ok(['tested', 'partial', 'unverified', 'violated'].includes(claim.evidence));
 });
 
 test('toEvidenceEvents returns [] for a non-proof input, and an empty-claims event for {}', () => {
