@@ -24,7 +24,7 @@ const MANIFEST = /^(go\.mod|package\.json|tsconfig\.json|jsconfig\.json)$/;
  */
 // manifestNames: which manifest files `manifests` brings (Thunder Trace also wants requirements.txt and *.csproj).
 // templates: also bring Angular component templates (*.component.html), which screens read with their component.
-export function collectReadableFiles(root, { maxFiles = 5000, maxFileBytes = 400000, manifests = false, manifestNames = MANIFEST, templates = false } = {}) {
+export function collectReadableFiles(root, { maxFiles = 5000, maxFileBytes = 400000, manifests = false, manifestNames = MANIFEST, templates = false, thunder = false } = {}) {
   const out = [];
   const walk = (dir) => {
     let names;
@@ -39,6 +39,7 @@ export function collectReadableFiles(root, { maxFiles = 5000, maxFileBytes = 400
       if (st.isDirectory()) walk(full);
       else if (manifests && manifestNames.test(name) && st.size <= maxFileBytes) out.push({ path, source: readFileSync(full, 'utf8'), manifest: true });
       else if (templates && /\.component\.html$/i.test(name) && st.size <= maxFileBytes) out.push({ path, source: readFileSync(full, 'utf8'), template: true });
+      else if (thunder && /\.thunder$/i.test(name) && st.size <= maxFileBytes) out.push({ path, source: readFileSync(full, 'utf8') }); // Thunder Core programs (Trace)
       else if (readableLanguage(path) || (!name.includes('.') && shebangShell(full, st.size))) {
         // Oversized files are not loaded; readRepo lists them as skipped from their size.
         out.push(st.size > maxFileBytes ? { path, source: '', size: st.size } : { path, source: readFileSync(full, 'utf8') });

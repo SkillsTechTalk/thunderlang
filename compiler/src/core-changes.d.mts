@@ -62,3 +62,6 @@ export function isCoreProgram(path: string, source: string): boolean;
 export function coreChanges(oldFiles: CoreFile[], newFiles: CoreFile[]): CoreChanges;
 export function affectedBy(files: CoreFile[], change: string | string[]): Affected;
 export function renderAffected(r: Affected): string;
+
+/** Thunder Trace impact with what changes in a changed Thunder Core endpoint's answers (`behaviour` on route findings). */
+export function withCoreBehaviour<T extends { findings: unknown[]; note: string }>(impact: T, byRepo: Map<string, CoreChanges>): T;

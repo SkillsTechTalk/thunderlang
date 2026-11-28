@@ -49,18 +49,29 @@ const pathMatch = (a, b) => segsMatch(lower(a), lower(b));
  * Read each repository and link them. repos: [{ name, files: [{ path, source }], sha?, dirty? }].
  * Gives back thunder-trace-v1: { repos, links, notLinked, rules, fingerprint }.
  */
-export function buildTrace(repos) {
+/**
+ * repos: [{ name, files, sha?, dirty?, coreFacts? }]. Thunder Core programs (.thunder) are read when their facts are
+ * given: each repository's `coreFacts`, or `core` (coreServiceFacts from core-services.mjs, which brings the Core
+ * compiler, so this module stays small without it). readRepoDir gives coreFacts.
+ */
+export function buildTrace(repos, { core = null } = {}) {
   const names = new Set();
   const read = repos.map((r) => {
     if (!r.name || names.has(r.name)) throw new Error(`Each repository needs its own name; "${r.name}" is used twice.`);
     names.add(r.name);
-    const model = thunderModel(r.files, { name: r.name });
-    const facts = serviceFacts(model, r.files);
+    // .thunder files are read by core-services.mjs below, not as code in another language.
+    const other = r.files.filter((f) => !/\.thunder$/i.test(f.path));
+    const model = thunderModel(other, { name: r.name });
+    const facts = serviceFacts(model, other);
+    // Thunder Core programs (.thunder): their endpoints and calls to other services, read by core-services.mjs.
+    const cf = r.coreFacts ?? (core ? core(r.files) : { routes: [], requests: [], unknown: [], files: 0 });
+    for (const k of ['routes', 'requests', 'unknown']) facts[k] = [...facts[k], ...cf[k]];
+    const coreFiles = cf.files;
     // Test code is not how services talk to each other: a test's fake route or request is never a link.
     const real = (x) => !isTestFile(x.file);
-    const data = dataFacts(r.files, model);
+    const data = dataFacts(other, model);
     const testItems = ['routes', 'listeners', 'requests', 'publishes'].reduce((n, k) => n + facts[k].filter((x) => !real(x)).length, 0) + data.testItems;
-    return { name: r.name, sha: r.sha ?? null, dirty: !!r.dirty, files: model.files.length, languages: [...new Set(model.files.map((f) => f.language))].sort(),
+    return { name: r.name, sha: r.sha ?? null, dirty: !!r.dirty, files: model.files.length + coreFiles, languages: [...new Set([...model.files.map((f) => f.language), ...(coreFiles ? ['thunder'] : [])])].sort(),
       routes: facts.routes.filter(real), listeners: facts.listeners.filter(real), requests: facts.requests.filter(real), publishes: facts.publishes.filter(real), unknown: facts.unknown.filter(real),
       packages: data.packages, settings: data.settings, tables: data.tables, testItems };
   });
@@ -229,13 +240,17 @@ export function traceImpact(trace, changes) {
     if (!repo) continue;
     const found = findings.length;
     const hit = (x) => x.file === c.file && (c.status === 'added' || overlaps(x.lines, c.ranges) || within(x.line, c.ranges));
-    const routes = repo.routes.filter(hit), listeners = repo.listeners.filter(hit);
+    // A Thunder Core route is also changed when something it reaches changed (a helper, a kept value): `through` names it.
+    const reachHit = (x) => (x.reach ?? []).filter((y) => y.file === c.file && (c.status === 'added' || overlaps(y.lines, c.ranges))).map((y) => y.subject);
+    const routes = repo.routes.filter((x) => hit(x) || reachHit(x).length).map((x) => (hit(x) ? x : { ...x, through: reachHit(x) }));
+    const listeners = repo.listeners.filter(hit);
     const requests = repo.requests.filter((x) => x.file === c.file && (c.status === 'added' || within(x.line, c.ranges) || overlaps(x.lines, c.ranges)));
     const publishes = repo.publishes.filter((x) => x.file === c.file && (c.status === 'added' || within(x.line, c.ranges) || overlaps(x.lines, c.ranges)));
 
     for (const r of routes) {
       const callers = trace.links.filter((l) => l.kind === 'http' && l.to.repo === repo.name && l.to.member === r.member);
-      findings.push({ risk: callers.length ? 'high' : 'low', kind: 'route-changed', says: callers.length ? `${r.method} ${r.path} changed, and ${count(callers.length, 'caller')} in other repositories ${callers.length === 1 ? 'depends' : 'depend'} on it` : `${r.method} ${r.path} changed; no traced repository calls it`, at: end(repo, r), dependents: callers.map((l) => ({ ...l.from, how: l.base === 'computed' ? 'matched by path; the base address is set when it runs' : l.base === 'this app' ? 'same path from another app' : `through ${l.base}` })) });
+      const how = r.through ? ` (through ${r.through.join(', ')}, which changed)` : '';
+      findings.push({ risk: callers.length ? 'high' : 'low', kind: 'route-changed', says: callers.length ? `${r.method} ${r.path} changed${how}, and ${count(callers.length, 'caller')} in other repositories ${callers.length === 1 ? 'depends' : 'depend'} on it` : `${r.method} ${r.path} changed${how}; no traced repository calls it`, at: end(repo, r), ...(r.through ? { through: r.through } : {}), dependents: callers.map((l) => ({ ...l.from, how: l.base === 'computed' ? 'matched by path; the base address is set when it runs' : l.base === 'this app' ? 'same path from another app' : `through ${l.base}` })) });
     }
     for (const p of publishes) {
       const ls = trace.links.filter((l) => l.kind === 'event' && l.from.repo === repo.name && l.from.member === p.member && l.event === p.event);
@@ -447,6 +462,7 @@ export function renderImpact(r) {
   if (r.matched) out.push(`Read "${r.term}" as: ${r.matched.join('; ')}`);
   for (const f of r.findings) {
     out.push('', `${f.risk.toUpperCase().padEnd(6)} ${f.at.repo}: ${f.says}`, `       ${f.at.cite}`);
+    for (const x of f.behaviour ?? []) out.push(`       what changes: ${x.says}`);
     for (const d of f.dependents) out.push(`         ← ${d.repo}: ${d.label} (${d.how})  ${d.cite}`);
   }
   return out.join('\n');

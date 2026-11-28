@@ -83,8 +83,10 @@ import { exportIntent, EXPORT_FORMATS } from './exporters.mjs';
 import { evaluateDecision, simulateLifecycle } from './runtime.mjs';
 import { runProperties } from './property.mjs';
 import { runMutations } from './mutate.mjs';
-import { thunderReview, renderReview } from './review.mjs';
-import { coreChanges, affectedBy, renderAffected } from './core-changes.mjs';
+import { thunderReview, renderReview, addServiceCallers } from './review.mjs';
+import { buildTrace, traceImpact } from './trace.mjs';
+import { readRepoDir, gitChanges } from './trace-fs.mjs';
+import { coreChanges, affectedBy, renderAffected, withCoreBehaviour } from './core-changes.mjs';
 import { coreFilesIn } from './core-changes-fs.mjs';
 import { buildConformance } from './conformance.mjs';
 import { semanticCoverage } from './coverage.mjs';
@@ -166,7 +168,7 @@ const caseLine = (c) => (c.status === 'error'
 import { importIntent, importReport, detectFormat, IMPORT_FORMATS } from './importers.mjs';
 import { runTests } from './testing.mjs';
 import { resolveObligations } from './obligations.mjs';
-import { toEvidenceEvents, verifyDiffToEvidence, conformToEvidence, driftToEvidence } from './evidence.mjs';
+import { toEvidenceEvents, verifyDiffToEvidence, conformToEvidence, driftToEvidence, behaviourToEvidence } from './evidence.mjs';
 import { evaluateOutcomes } from './outcome.mjs';
 import { analyzeStyle } from './style.mjs';
 import { intentProofJsonSchema, validateProof } from './proof-schema.mjs';
@@ -302,7 +304,29 @@ function reviewGit(base, head, paths = []) {
     for (const p of before.filter((x) => !changed.has(x)).slice(0, 300)) { const s = at(base, p); if (s != null) context.old.push({ path: p, source: s }); }
     for (const p of after.filter((x) => !changed.has(x)).slice(0, 300)) { const s = head ? at(head, p) : disk(p); if (s != null) context.new.push({ path: p, source: s }); }
   }
-  return { ...thunderReview(oldFiles, newFiles, { core: coreChanges, context }), base, head: head ?? 'working tree' };
+  const review = Object.assign(thunderReview(oldFiles, newFiles, { core: coreChanges, context }), { base, head: head ?? 'working tree' });
+  Object.defineProperty(review, 'root', { value: root, enumerable: false }); // for --services; not in the JSON
+  return review;
+}
+
+/**
+ * thunder review --services <folder,…>: the other services are read and linked with Thunder Trace, and each changed
+ * endpoint (or a Thunder Core endpoint whose rules changed) that one of them calls becomes an item naming the callers.
+ * Trace reads the folders as they are on disk, so the new side must be the working tree (or the commit checked out).
+ */
+function withServices(review, base, head, folders) {
+  if (head) {
+    const at = (ref) => execFileSync('git', ['rev-parse', `${ref}^{commit}`], { encoding: 'utf8' }).trim();
+    if (at(head) !== at('HEAD')) throw new Error(`--services reads the folders as they are on disk, so check out ${head} first (or leave out the head to review the working tree).`);
+  }
+  const self = readRepoDir(review.root);
+  const others = folders.map((d) => readRepoDir(d));
+  if (others.some((o) => o.root === self.root)) throw new Error('--services lists other services; this repository is already the one reviewed.');
+  const trace = buildTrace([self, ...others]);
+  const g = gitChanges(self, base);
+  const impact = withCoreBehaviour(traceImpact(trace, g.changes ?? []), new Map(review.core ? [[self.name, review.core]] : []));
+  addServiceCallers(review, impact);
+  review.services = { repos: [self, ...others].map((x) => x.name), links: trace.links.length, findings: impact.findings.length };
 }
 
 const gitCmd = (c) => { try { return execSync(`git ${c}`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] }).trim() || null; } catch { return null; } };
@@ -378,6 +402,7 @@ function parseArgs(argv) {
     else if (a === '--base') args.base = argv[++i];
     else if (a === '--head') args.head = argv[++i];
     else if (a === '--paths') args.paths = (argv[++i] || '').split(/[,\n]/).map((p) => p.trim()).filter(Boolean);
+    else if (a === '--services') args.services = (argv[++i] || '').split(/[,\n]/).map((p) => p.trim()).filter(Boolean);
     else if (a === '--inputs') args.inputs = argv[++i];
     else if (a === '--events') args.events = (argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--decision') args.decision = argv[++i];
@@ -523,10 +548,12 @@ Read and understand code
   try <file> [--focus "<rule>"] [--with "name=value, …"] [--json]   try a rule from your code with your own values: the answer and why (rules only; nothing changes)
   why <run.json> [--step n] [--json]   what an AI agent did and why it stopped, in plain words, from its OpenTelemetry record
   same <old> <new> [--json]   does the new code mean the same as the old? (files or folders, any languages; rules are run on every edge case)
-  review <base-ref> [head-ref] [--format markdown|json] [--paths <glob,...>] [--out <file>]
+  review <base-ref> [head-ref] [--format markdown|json] [--paths <glob,...>] [--services <folder,...>] [--out <file>]
                             review in Thunder: what changed in meaning between two git commits (head: the working tree
                             when omitted), as Markdown for a pull request comment; read from git, no network.
-                            Thunder Core programs are compared rule by rule, and run before and after
+                            Thunder Core programs are compared rule by rule, and run before and after.
+                            --services: other services' folders; a changed endpoint they call is named, with its callers.
+                            --evidence: the Thunder Core comparison as evidence-event-v1 (behaviour.compared)
   affected <rule…> [--in <folder|file>] [--json]
                             what to look at again when a Thunder Core rule changes ("decide refund", "review limit",
                             "POST /orders"): the functions and endpoints that use it, the tests and examples that reach
@@ -921,6 +948,12 @@ function main() {
       if (args.format && !['markdown', 'json'].includes(args.format)) throw new Error(`--format ${args.format} is not one of markdown, json.`);
       const json = args.json || args.format === 'json';
       const r = reviewGit(base, head ?? null, args.paths ?? []);
+      if (args.services) withServices(r, base, head, args.services);
+      if (args.evidence) {
+        // evidence-event-v1 for the shared proof spine: what the Thunder Core comparison found, safe-derived.
+        console.log(JSON.stringify(behaviourToEvidence(r.core ?? { changes: [] }, { compilerVersion: COMPILER_VERSION, occurredAt: new Date().toISOString(), base, head: head ?? 'working tree' }), null, 2));
+        return;
+      }
       const text = json ? JSON.stringify(r, null, 2) : renderReview(r, { footer: `<sub>\`thunder review ${base}${head ? ` ${head}` : ''}\` · Thunder compiler ${COMPILER_VERSION}</sub>` }).trimEnd();
       if (args.outExplicit) { mkdirSync(dirname(resolve(args.out)), { recursive: true }); writeFileSync(args.out, `${text}\n`); console.log(`thunder review: ${r.says} Wrote ${args.out}.`); }
       else console.log(text);
