@@ -52,7 +52,7 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 | 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | **done: #218**: in the language server, so every LSP editor gets it; fields of records later |
 | 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | **done: #219**: docs/evidence-words.md; CLI, JSON, MCP, evidence events, site, docs |
 | 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | **done: #220**: docs/meaning.md and core-meaning.test.mjs; fixes Never rules on list changes and Go/C# lowercase |
-| 12 | 4.1 | A stable language specification | The 2.0 spec: grammar, meaning, diagnostics, and compatibility promise, frozen for 2.x. Last, after every language change above | **in review**: docs/spec-2.md, language version in thunder.toml |
+| 12 | 4.1 | A stable language specification | The 2.0 spec: grammar, meaning, diagnostics, and compatibility promise, frozen for 2.x. Last, after every language change above | **done: #221**: docs/spec-2.md, language version in thunder.toml |
 | — | 1.3 | ThunderBench's own public repository | Almost no work; waits for founder approval | **done**: [SkillsTechTalk/thunderbench](https://github.com/SkillsTechTalk/thunderbench) |
 
 ## After 2.0 (planned for 2.x)
@@ -83,6 +83,16 @@ the syntax; D.6–D.8 follow in 2.x.
 
 ## The 2.0 gate
 
+**Met on 2026-11-28** (release 2.0.0):
+- Everything under *Before 2.0* is done (items 1 to 12; ThunderBench's own repository is public).
+- The full compiler suite passes on Node 22 and Node 24 (2,066 tests, 0 failures; 31 skipped where an optional
+  toolchain or network is absent here). Cross-target conformance passed locally on Python, the Thunder engine,
+  TypeScript, C#, Rust, and Go, and in CI with Java. `docs:check`, the site's `tsc` and lint pass.
+- Performance: the *Speed* targets below are met on Node 22 (2.0.0 column); reading the compiler's own source
+  (249 files, 79,247 lines) takes 4.0 s with `compiler/scripts/perf.mjs`.
+
+What the gate asked for:
+
 - Everything under *Before 2.0* done.
 - Full compiler suite, cross-target conformance, and docs checks green on every supported toolchain.
 - A performance pass: compile and run times measured on the benchmark programs, with regressions fixed and the
@@ -94,12 +104,12 @@ the syntax; D.6–D.8 follow in 2.x.
 
 Thunder has to feel instant. Baseline on 2026-11-27 (Node 22, CPU time; Node itself is 20 ms):
 
-| command | 1.6.1 | after #190 | now (item 7) | target for 2.0 |
-|---|---|---|---|---|
-| `thunder check` (a mission) | 180 ms | 140 ms (merged) | 40 ms | under 80 ms |
-| `thunder run` / `test` (Thunder engine) | 180 ms | 140 ms | 40 ms | under 80 ms |
-| `thunder read` (a small file) | 200 ms | 170 ms | 60 ms | under 100 ms |
-| `thunder read` (4,300 lines of Go) | 600 ms | 570 ms | 230 ms | under 250 ms |
+| command | 1.6.1 | after #190 | item 7 | 2.0.0 | target for 2.0 |
+|---|---|---|---|---|---|
+| `thunder check` (a mission) | 180 ms | 140 ms (merged) | 40 ms | 40 ms | under 80 ms |
+| `thunder run` / `test` (Thunder engine) | 180 ms | 140 ms | 40 ms | 40 ms | under 80 ms |
+| `thunder read` (a small file) | 200 ms | 170 ms | 60 ms | 60 ms | under 100 ms |
+| `thunder read` (4,300 lines of Go) | 600 ms | 570 ms | 230 ms | 230 ms | under 250 ms |
 
 (The "now" column was measured on a faster machine than the first two; there, before item 7, the same commands took
 80, 90, 110, and 350 ms. `node compiler/scripts/speed.mjs` measures them.)

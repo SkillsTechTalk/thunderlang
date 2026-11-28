@@ -1,14 +1,19 @@
 // The Thunder Software Passport (src/passport.mjs, src/passport-fs.mjs, docs/passport.md), on a small two-part
 // project written here: a shop (TypeScript) that calls a payments service (TypeScript, Express).
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildPassport, checkPassportOnDisk } from '../src/passport-fs.mjs';
 import { PASSPORT_SCHEMA, renderPassportMarkdown, renderPassportSummary, checkPassport } from '../src/passport.mjs';
+
+// Temporary folders made here are removed when the file's tests finish.
+const TEMPS = [];
+const tempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); TEMPS.push(d); return d; };
+after(() => { for (const d of TEMPS) rmSync(d, { recursive: true, force: true }); });
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
 const BUILT = '2026-11-26T12:00:00.000Z';
@@ -36,7 +41,7 @@ app.post("/api/pay", (req, res) => {
 `;
 
 function project() {
-  const root = mkdtempSync(join(tmpdir(), 'thunder-passport-'));
+  const root = tempDir('thunder-passport-');
   mkdirSync(join(root, 'shop')); mkdirSync(join(root, 'payments'));
   writeFileSync(join(root, 'shop', 'checkout.ts'), SHOP);
   writeFileSync(join(root, 'payments', 'server.ts'), PAY);

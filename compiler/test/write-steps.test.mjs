@@ -1,13 +1,18 @@
 // Writing in Thunder: every edit kind on TypeScript, Python, and Go, written as a minimal patch and proven.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, copyFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { thunderWrite, EDIT_OPS, describeEdit } from '../src/write-steps.mjs';
 import * as core from '../src/core.mjs';
+
+// Temporary folders made here are removed when the file's tests finish.
+const TEMPS = [];
+const tempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); TEMPS.push(d); return d; };
+after(() => { for (const d of TEMPS) rmSync(d, { recursive: true, force: true }); });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = (name) => ({ path: name, source: readFileSync(join(here, 'fixtures', 'write-steps', name), 'utf8') });
@@ -230,7 +235,7 @@ test('both are exported from /core (browser-safe), and the decision writer still
 });
 
 test('CLI: thunder write --edit is a dry run by default; --apply saves; --test runs a command', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'thunder-write-'));
+  const dir = tempDir('thunder-write-');
   const file = join(dir, 'refunds.py');
   copyFileSync(join(here, 'fixtures', 'write-steps', 'refunds.py'), file);
   const cli = join(here, '..', 'src', 'cli.mjs');

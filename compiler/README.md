@@ -8,6 +8,11 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
+**Thunder 2.0 is a stable language.** Thunder language 2 is [specified](https://thunderlang.dev/docs/spec-2) and frozen
+for every 2.x release: the grammar, [what every program means on every target](https://thunderlang.dev/docs/meaning)
+(each rule tied to the tests that run it on Python, the Thunder engine, TypeScript, C#, Rust, Go, and Java), the
+diagnostic codes, and a compatibility promise. `thunder --version` prints the language it speaks.
+
 **Learn ThunderLang:** the [10-minute tutorial](https://thunderlang.dev/learn), then the
 [full course on Skills Tech Talk](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
 The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`): 12 lessons on reading code, and

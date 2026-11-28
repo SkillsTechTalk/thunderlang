@@ -101,7 +101,9 @@ export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe' } = 
 export function buildGo(outDir, { tests = false } = {}) {
   const go = goToolchain();
   if (go.error) return { skipped: go.error };
-  const r = spawnSync(go.cmd, ['build', '-trimpath', '-o', join(tmpdir(), `thunder-go-check-${process.pid}`), ...(tests ? ['-tags', 'thundertests'] : []), '.'], { cwd: outDir, encoding: 'utf8', env: goEnv() });
+  const bin = join(tmpdir(), `thunder-go-check-${process.pid}`);
+  const r = spawnSync(go.cmd, ['build', '-trimpath', '-o', bin, ...(tests ? ['-tags', 'thundertests'] : []), '.'], { cwd: outDir, encoding: 'utf8', env: goEnv() });
+  rmSync(bin, { force: true }); // only the check matters; the binary is not kept
   return { ok: r.status === 0, output: `${r.stdout}${r.stderr}`.trim() };
 }
 

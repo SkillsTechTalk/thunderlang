@@ -1,4 +1,22 @@
-# Unreleased
+# 2.0.0
+
+**Thunder 2.0: a stable language.** Thunder language 2 is specified and frozen for every 2.x release
+([docs/spec-2.md](../docs/spec-2.md)): its grammar, its meaning on every target ([docs/meaning.md](../docs/meaning.md),
+each rule tied to the tests that run it on Python, the Thunder engine, TypeScript, C#, Rust, Go, and Java), its
+diagnostic codes, and a compatibility promise: a valid 2.0 program stays valid, and means the same, in every 2.x
+release. Programs written for 1.x are read as language 2 with no changes, apart from the Never-rule fix below, which
+makes a broken rule on a list stop the change as the rule always said.
+
+**Upgrading from 1.8:** nothing to rewrite. New projects get `language = "2"` in `thunder.toml`. If a program added to
+a list that a `Never allow` rule watches and relied on the rule being skipped, it now stops with TC504 at that line.
+
+Also in 2.0: templates from data definitions (`thunder template`), go to definition, find references, and rename in
+VS Code and every LSP editor, Core diagnostics in the editor, and one set of evidence words (Proven, Tested, Partially
+checked, Unverified, Violated) everywhere Thunder says how strongly something is checked. Everyday commands stay
+under the 2.0 speed targets (`thunder check`, `run`, and `test` 40 ms of CPU on Node 22).
+
+- **Test runs no longer leave temporary folders behind** (the Go build check, and the passport, write, read, and MCP
+  tests).
 
 - **The Thunder 2.0 language specification** (roadmap 4.1). `docs/spec-2.md`: the grammar of Thunder Core, its
   meaning (docs/meaning.md), the diagnostic codes (frozen: never removed, renamed, or reused in 2.x), and the

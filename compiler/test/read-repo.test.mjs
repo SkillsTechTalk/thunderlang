@@ -1,12 +1,17 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readRepo, searchRepo, groupByFile, readableLanguage } from '../src/read-repo.mjs';
 import { collectReadableFiles } from '../src/read-repo-fs.mjs';
 import { READ_SAMPLES } from '../../src/app/read/samples.mjs';
+
+// Temporary folders made here are removed when the file's tests finish.
+const TEMPS = [];
+const tempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); TEMPS.push(d); return d; };
+after(() => { for (const d of TEMPS) rmSync(d, { recursive: true, force: true }); });
 
 const SHOP = {
   'shipping/shipping.go': READ_SAMPLES[0].source,
@@ -54,7 +59,7 @@ test('dependency folders, declarations, and minified files are never read; too-l
 });
 
 test('thunder read <folder> reads a repository from disk', () => {
-  const root = mkdtempSync(join(tmpdir(), 'thunder-read-'));
+  const root = tempDir('thunder-read-');
   for (const [path, source] of Object.entries(SHOP)) {
     mkdirSync(join(root, path, '..'), { recursive: true });
     writeFileSync(join(root, path), source);
