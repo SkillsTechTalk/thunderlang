@@ -2,6 +2,7 @@
 // functions by name, and compares their Thunder. Rules are compared by RUNNING both on the same inputs (every edge
 // value either rule mentions), not by comparing text, so a rewritten condition that gives the same answers counts as
 // the same, and a changed limit is caught with a counterexample. Browser-safe: takes [{ path, source }].
+import { combineEvidence, evidenceWord } from './evidence-words.mjs';
 import { readCode } from './read.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
 import { plainFromReading, explainPlain } from './plain-contract.mjs';
@@ -86,12 +87,14 @@ export function comparePlainRules(a, b) {
   }
   const bAsA = { ...b, inputs: b.inputs.map((i) => ({ ...i, id: toA.get(key(i)) })), rules: b.rules.map((r) => ({ ...r, conditions: r.conditions.map((c) => ({ ...c, input: toA.get(key(b.inputs.find((i) => i.id === c.input))) })) })) };
   let tried = 0;
-  for (const values of product(caseValues([a, bAsA]))) {
+  const axes = caseValues([a, bAsA]);
+  const total = axes.reduce((n, [, vs]) => n * Math.max(1, vs.length), 1);
+  for (const values of product(axes)) {
     if (++tried > MAX_CASES) { tried--; break; }
     const x = explainPlain(a, values).outcome, y = explainPlain(bAsA, values).outcome;
     if (x !== y) return { same: false, tried, counterexample: { values: { ...values }, facts: a.inputs.map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : values[i.id]}`).join(', '), old: x, new: y } };
   }
-  return { same: true, tried };
+  return { same: true, tried, total, ...(total > tried ? { capped: true } : {}) };
 }
 
 // Each step flattened in reading order: `sig` is what is compared (kind and wording, case- and punctuation-blind),
@@ -123,7 +126,7 @@ function compareItems(o, n) {
   if (o.kind === 'decision') {
     const r = compareRules(o, n);
     if (!r) return { status: 'cannot-check', reason: 'One rule could not be drawn as a card, so its answers could not be compared.', ...where };
-    if (r.same) return { status: 'same', reason: `Same answer on all ${r.tried} edge cases.`, ...where };
+    if (r.same) return { status: 'same', reason: r.capped ? `Same answer on the first ${r.tried} of ${r.total} edge cases (the rest were not tried).` : `Same answer on all ${r.tried} edge cases.`, ...where };
     if (r.counterexample) {
       const facts = r.counterexample.facts;
       return { status: 'different', reason: `Different answer for ${facts}: ${r.counterexample.old} before, ${r.counterexample.new} after.`, counterexample: r.counterexample, ...where };
@@ -163,14 +166,21 @@ export function sameMeaning(oldFiles, newFiles) {
   }
   for (const [key, n] of B.items) if (!used.has(key)) items.push({ name: n.name, status: 'only-new', reason: 'New: not in the old code.', new: { file: n.file, line: n.line, language: n.language } });
   const counts = { same: 0, different: 0, 'only-old': 0, 'only-new': 0, 'cannot-check': 0 };
-  for (const it of items) counts[it.status]++;
+  for (const it of items) {
+    counts[it.status]++;
+    // The evidence word (docs/evidence-words.md): a rule compared by running both on edge cases is Tested; steps whose
+    // wording and code match were not run, so only part of the claim is checked; a difference is Violated.
+    it.evidence = it.status === 'same' ? (/edge cases/.test(it.reason) ? 'tested' : 'partial') : it.status === 'cannot-check' ? 'unverified' : 'violated';
+  }
   const verdict = counts.different || counts['only-old'] || counts['only-new'] ? 'different' : counts['cannot-check'] ? 'partly-checked' : 'same';
-  return { schema: SAME_SCHEMA, verdict, counts, items, unreadable: [...A.unreadable, ...B.unreadable] };
+  const evidence = combineEvidence(items.map((it) => it.evidence));
+  return { schema: SAME_SCHEMA, verdict, evidence, counts, items, unreadable: [...A.unreadable, ...B.unreadable] };
 }
 
 export function renderSame(r) {
   const head = r.verdict === 'same' ? 'Same meaning.' : r.verdict === 'partly-checked' ? 'No differences found, but some parts could not be checked.' : 'Different meaning.';
-  const lines = [`${head} ${r.counts.same} same, ${r.counts.different} different, ${r.counts['only-old']} only in the old code, ${r.counts['only-new']} only in the new code, ${r.counts['cannot-check']} not checked.`];
+  const how = r.evidence ? ` ${evidenceWord(r.evidence)}${r.evidence === 'tested' ? ' (answers compared on edge cases, not every input)' : r.evidence === 'partial' ? ' (some parts compared by running, others only by reading)' : ''}.` : '';
+  const lines = [`${head}${how} ${r.counts.same} same, ${r.counts.different} different, ${r.counts['only-old']} only in the old code, ${r.counts['only-new']} only in the new code, ${r.counts['cannot-check']} not checked.`];
   const order = ['different', 'only-old', 'only-new', 'cannot-check', 'same'];
   const label = { different: 'different', 'only-old': 'only old', 'only-new': 'only new', 'cannot-check': 'not checked', same: 'same' };
   for (const st of order) for (const it of r.items.filter((x) => x.status === st)) {

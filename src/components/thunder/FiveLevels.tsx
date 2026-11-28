@@ -13,7 +13,7 @@ export function FiveLevels({ id = "levels", eyebrow = "How you read Thunder", cl
       <SectionHeading
         eyebrow={eyebrow}
         title="One program. Five ways to read it."
-        intro="Every program in Thunder reads at the same five levels, from what it means down to the code that proves it. Start with the big picture and go only as deep as you need. The same five levels work in any language Thunder reads, on this site and in OpenThunder."
+        intro="Every program in Thunder reads at the same five levels, from what it means down to the code itself. Start with the big picture and go only as deep as you need. The same five levels work in any language Thunder reads, on this site and in OpenThunder."
       />
       <ol aria-label="The five reading levels" className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {LEVELS.map((l, i) => (

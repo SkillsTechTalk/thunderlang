@@ -77,7 +77,7 @@ test('thunder write --behaviour prints the changed answers and is a dry run', { 
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /behaviour {2}refund\.py#can_refund: \d+ of \d+ inputs give a different answer/);
     assert.match(r.stdout, /amount 100, days \d+, refunded False: before 'approve', after 'review'/);
-    assert.match(r.stdout, /tested on these inputs only; not a proof/);
+    assert.match(r.stdout, /Tested: on these inputs only, not every input/);
     assert.equal(readFileSync(join(dir, 'refund.py'), 'utf8'), REFUND);
     const j = spawnSync(process.execPath, [CLI, 'write', 'refund.py', '--edit', '{"op":"setValue","member":"can_refund","step":"line:4","from":"100","to":99}', '--behaviour', '--json'], { cwd: dir, encoding: 'utf8' });
     const out = JSON.parse(j.stdout);

@@ -475,7 +475,6 @@ export function semanticDiagnostics(ast) {
 // ── .intent-proof.json ───────────────────────────────────────────────────────
 export function buildProof(ast, { sourceFile, sourceHash, targetsRequested, targetsGenerated, diagnostics, generatedAt, origin = 'authored' }) {
   const passedSemantic = !diagnostics.some((x) => x.level === 'error');
-  const verifiedText = ast.verify.join(' ').toLowerCase();
   return {
     schemaVersion: PROOF_SCHEMA_VERSION,
     sourceProduct: SOURCE_PRODUCT,
@@ -492,7 +491,8 @@ export function buildProof(ast, { sourceFile, sourceHash, targetsRequested, targ
     targetsGenerated,
     guarantees: ast.guarantees.map((g) => ({
       id: g.id, text: g.statement,
-      status: g.verify.length > 0 || verifiedText ? 'planned' : 'needs_verification',
+      // planned only when this guarantee names its own check; a verify block elsewhere in the mission doesn't count.
+      status: g.verify.length > 0 ? 'planned' : 'needs_verification',
       evidence: g.verify,
       verifications: g.verifications || [],
     })),

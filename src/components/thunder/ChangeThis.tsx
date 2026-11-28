@@ -1,6 +1,6 @@
 "use client";
 // "Change this": write in Thunder on the sample. A person picks a change (a limit, or a new Stop), and the Thunder
-// compiler writes the code and proves it: the edited step reads exactly as asked, and every other function means the
+// compiler writes the code and checks it: the edited step reads exactly as asked, and every other function means the
 // same. Computed in the browser by the same compiler the CLI uses (thunderWrite); nothing is saved or sent anywhere.
 import { useMemo, useState } from "react";
 import { thunderWrite } from "../../../compiler/src/write-steps.mjs";
@@ -58,7 +58,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
   return (
     <section aria-labelledby="change-this" className="rounded-2xl border border-white/10 p-5">
       <h4 id="change-this" className="text-xs font-semibold uppercase tracking-wider text-haze-400">Change this</h4>
-      <p className="mt-2 text-sm text-haze-200">Make a change in Thunder. The compiler writes the code, then proves the changed step means exactly what you asked and nothing else changed. Nothing is saved.</p>
+      <p className="mt-2 text-sm text-haze-200">Make a change in Thunder. The compiler writes the code, then checks, by comparing the code's trees, that the changed step says exactly what you asked and nothing else changed. Nothing is saved.</p>
 
       <fieldset className="mt-4">
         <legend className="sr-only">What to change</legend>
@@ -105,7 +105,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
           <div className="mt-5 space-y-4">
             <p className="flex items-start gap-2 text-[15px]">
               <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] ${ok ? "border-[#86EFAC]/50 text-[#86EFAC]" : "border-[#FDBA74]/50 text-[#FDBA74]"}`}>{ok ? "✓" : "!"}</span>
-              <span className="text-white"><span className="font-semibold">{ok ? "Written and proven." : result.status === "needs-ai" ? "Needs an AI coding agent." : "Not changed."}</span> <span className="text-haze-200">{result.says}</span></span>
+              <span className="text-white"><span className="font-semibold">{ok ? "Written and checked." : result.status === "needs-ai" ? "Needs an AI coding agent." : "Not changed."}</span> <span className="text-haze-200">{result.says}</span></span>
             </p>
             {edit && <p className="text-sm text-haze-300"><span className="font-semibold text-haze-200">The Thunder edit:</span> <code className="break-all font-mono text-xs text-haze-200">{JSON.stringify(edit)}</code></p>}
             {ok && result.patch && (

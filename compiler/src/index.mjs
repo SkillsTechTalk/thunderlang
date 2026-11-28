@@ -189,7 +189,8 @@ export { startLspServer } from "./lsp.mjs";
 // Formatter , canonical .intent formatting (whitespace only)
 export { formatSource, isFormatted } from "./format.mjs";
 
-export { resolveObligations } from './obligations.mjs';
+export { resolveObligations, CLAIM_STATUS, claimStatus } from './obligations.mjs';
+export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';
 // Read code you don't know: one file, a whole repository, files from disk, and promotion of a recovered decision
 // into a contract with edge-case examples.
 export { readCode, searchReading, detectLanguage, READ_SCHEMA, READ_LANGUAGES } from "./read.mjs";

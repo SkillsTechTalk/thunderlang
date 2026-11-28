@@ -31,13 +31,13 @@ test('thunder prove emits a valid intent-proof-v1 artifact via --json', () => {
   assert.equal(out.neverRules.length, 1);
 });
 
-test('thunder prove reports UNVERIFIED claims honestly (never silently passes)', () => {
+test('thunder prove reports Unverified claims honestly (never silently passes)', () => {
   const file = write('Billing2.thunder', SRC);
   const res = prove(file);
   assert.equal(res.status, 0, res.stderr);
   // the never-rule has no verify -> must be surfaced as UNVERIFIED, not counted as proven
-  assert.match(res.stdout, /UNVERIFIED/);
-  assert.match(res.stdout, /prohibition .*expose payment token/);
+  assert.match(res.stdout, /Unverified +prohibition .*expose payment token/);
+  assert.match(res.stdout, /Tested = passed its named cases, only those/);
 });
 
 test('thunder prove writes a .thunder-proof.json next to the source', () => {

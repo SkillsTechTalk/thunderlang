@@ -1,4 +1,4 @@
-# Case study: a feature-flag gate, proven across four languages
+# Case study: a feature-flag gate, tested across four languages
 
 Every product has a feature-flag evaluator: a kill switch, an allowlist, a percentage rollout. It is small, it is copied between services, and when it drifts (a refactor that forgets the kill switch, an AI edit that logs the override token) the blast radius is everyone. This is a good first mission to adopt ThunderLang on, because the logic is real, the failure is expensive, and the whole loop fits on one page. The runnable files are in [`examples/adoption/`](https://github.com/SkillsTechTalk/thunderlang/tree/main/examples/adoption).
 

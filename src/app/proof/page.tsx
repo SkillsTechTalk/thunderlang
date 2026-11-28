@@ -6,7 +6,7 @@ import { buildSelfProofMatrix } from "@/lib/self-proof";
 export const metadata = pageMeta({
   title: "Proof matrix",
   description:
-    "ThunderLang verifies itself. Every number on this page is computed at build time by the shipped compiler running over this repo's own example missions: per-claim verdicts, test results, and diagnostics, with the honest gaps shown.",
+    "ThunderLang checks itself. Every number on this page is computed at build time by the shipped compiler running over this repo's own example missions: per-claim verdicts, test results, and diagnostics, with the honest gaps shown.",
   path: "/proof",
 });
 
@@ -33,8 +33,8 @@ export default function ProofPage() {
   return (
     <main>
       <PageHero
-        eyebrow="Proven on itself"
-        title="The proof matrix."
+        eyebrow="Checked on itself"
+        title="The evidence matrix."
         intro={`ThunderLang gates its own repository. Every number below is computed at build time by the shipped compiler (v${matrix.compilerVersion}) running over the ${matrix.exampleCount} example missions in this repo: per-claim verdicts, in-file test results, and diagnostics. Nothing on this page is hand-written, and the gaps are shown as plainly as the passes.`}
       >
         <div className="flex flex-wrap items-center gap-3">
@@ -62,15 +62,15 @@ export default function ProofPage() {
         <SectionHeading
           eyebrow="The same verdicts as thunder prove"
           title="Every claim, honestly counted."
-          intro="A guarantee or prohibition is only verified when a named in-file test proves it and passes. Declared means a verification is named (a scan, an external test) but is not runnable in-file, so it never counts as proven. Needs verification means the claim names nothing at all. Failed means its test exists and fails; a failed claim fails this site's build."
+          intro="The same evidence words everywhere (see /docs/evidence-words). A guarantee or prohibition is Tested when its named in-file test runs and passes, on that test's cases only. Declared means a check is named (a scan, an external test) but cannot run in-file, so it is not counted as Tested. Unverified means the claim names nothing at all. Violated means its test exists and fails; a violated claim fails this site's build."
         />
 
         <div className="mt-6">
           <DraftNote>
             Read the zeros honestly: {totals.claims.verified} of {totals.claims.total} claims are
-            currently <strong>verified by an in-file test</strong>, {totals.claims.declared} are
-            declared against external checks, and {totals.claims.needsVerification} still need a
-            verification. That is exactly what <code>thunder prove</code> reports, and exactly the
+            currently <strong>Tested by an in-file test</strong>, {totals.claims.declared} are
+            declared against external checks, and {totals.claims.needsVerification} are still
+            Unverified. That is exactly what <code>thunder prove</code> reports, and exactly the
             gap the language exists to make visible. The CI gate fails on any{" "}
             <em>failed</em> claim or compile error; today there are {totals.claims.failed} failed
             claims and {totals.errors} errors.
@@ -82,10 +82,10 @@ export default function ProofPage() {
             <thead>
               <tr className="border-b border-white/10 text-xs uppercase tracking-wide text-haze-400">
                 <th className="px-4 py-3 font-medium">Mission</th>
-                <th className="px-4 py-3 font-medium">Verified</th>
+                <th className="px-4 py-3 font-medium">Tested</th>
                 <th className="px-4 py-3 font-medium">Declared</th>
-                <th className="px-4 py-3 font-medium">Needs verification</th>
-                <th className="px-4 py-3 font-medium">Failed</th>
+                <th className="px-4 py-3 font-medium">Unverified</th>
+                <th className="px-4 py-3 font-medium">Violated</th>
                 <th className="px-4 py-3 font-medium">Tests</th>
                 <th className="px-4 py-3 font-medium">Diagnostics</th>
                 <th className="px-4 py-3 font-medium">Artifact</th>
@@ -210,7 +210,7 @@ export default function ProofPage() {
         <SectionHeading
           eyebrow="The gate"
           title="A failed claim fails the build."
-          intro={`CI runs the same compiler over every example on every push: npm run intent:prove executes thunder prove per mission and exits non-zero if any claim's test fails, any in-file test fails, or any mission has a semantic error. Declared and needs-verification claims pass the gate, they are honest states, not failures, but they are reported here so the gap never hides. Current status: ${clean && allTestsPass ? "green" : "failing"}.`}
+          intro={`CI runs the same compiler over every example on every push: npm run intent:prove executes thunder prove per mission and exits non-zero if any claim's test fails, any in-file test fails, or any mission has a semantic error. Declared and Unverified claims pass the gate, they are honest states, not failures, but they are reported here so the gap never hides. Current status: ${clean && allTestsPass ? "green" : "failing"}.`}
         />
         <div className="mt-6 flex flex-wrap gap-3">
           <Link href="/docs/proof-matrix" className="btn-ghost">

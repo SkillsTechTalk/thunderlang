@@ -39,6 +39,7 @@ const DOC_ORDER = [
   "adopting-thunderlang",
   "case-study-feature-flags",
   "verifying-ai-changes",
+  "evidence-words",
   "mcp",
   "reading-code",
   "access-flow",
@@ -126,6 +127,7 @@ const DOC_LABELS: Record<string, string> = {
   "screens": "Design note: Thunder screens",
   "core-read-write": "Reading and writing: how close the reader is to Core",
   "review-in-thunder": "Review in Thunder",
+  "evidence-words": "Evidence words: how strongly something is checked",
   "github-action": "Thunder review on every pull request",
   "runtime-enforcement": "Runtime enforcement",
   "intent-scanner": "Intent Scanner and Fable",
@@ -190,6 +192,7 @@ const DOC_BLURBS: Record<string, string> = {
   "reading-kit": "@skillstech/thunderlang/react: Thing and Data cards and the Big Picture, from one layout, styled with CSS variables.",
   "access-flow": "Does every path that sends back a record chosen by the request limit it to the caller? Three honest verdicts, each step linked to its line.",
   "reading-code": "See what code in TypeScript, Python, Go, Rust, C#, or Java decides, in plain English and in a language you know.",
+  "evidence-words": "Proven, Tested, Partially checked, Unverified, Violated: what each means, and where Thunder uses it.",
   "review-in-thunder": "See what a pull request changed in meaning, in plain sentences, and keep it as one pull request comment.",
   "github-action": "Add one step to a workflow and every pull request gets one comment that says what the change does. Runs in your CI, no AI.",
   "runtime-enforcement": "Compile intent into a guard that blocks forbidden actions and redacts secrets at runtime.",
@@ -286,7 +289,7 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Build and verify",
     blurb: "From source to proof, editor, and adapters.",
-    slugs: ["runtime-enforcement", "compiler-contract", "proof-matrix", "editor-support", "reading-kit", "structured-editing", "graph-to-source", "export-adapters", "import-adapters", "schema-migrations"],
+    slugs: ["evidence-words", "runtime-enforcement", "compiler-contract", "proof-matrix", "editor-support", "reading-kit", "structured-editing", "graph-to-source", "export-adapters", "import-adapters", "schema-migrations"],
   },
   {
     title: "Scale across a system",

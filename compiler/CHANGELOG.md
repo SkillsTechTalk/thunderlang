@@ -1,5 +1,21 @@
 # Unreleased
 
+- **Evidence words** (roadmap 4.5). Everywhere Thunder says how strongly something is checked, it now uses one of
+  five words with one meaning (docs/evidence-words.md): **Proven** (every possible input; today only structural facts,
+  like `thunder write`'s tree comparison), **Tested** (passed on the cases that ran, only those), **Partially
+  checked**, **Unverified**, **Violated**. `thunder prove` and `thunder test --contracts` print the words with the test
+  behind each claim; `thunder same` says Tested (with the count) or Partially checked; `thunder review` no longer calls
+  a rule whose code changed "only the form changed" when its answers matched on sampled edge cases (it says Tested);
+  `thunder write` labels each check. `thunder coverage` and `thunder report` say a claim *names* a check, not that it
+  is verified. Machine fields are unchanged; obligations, evidence records, `thunder same --json`, and evidence events
+  add `evidenceLevel`/`evidenceWord` (or `evidence`). Library: `EVIDENCE_WORDS`, `evidenceWord`, `combineEvidence`,
+  and one `foldObligations` / `claimStatus` used by the CLI, MCP, and the website (four copies of the status table
+  are gone).
+- **Fixes found on the way:** a mission with any `verify` block marked every guarantee "planned" in a fresh evidence
+  record, even ones naming no check (now `needs_verification`); `thunder same` said "same answer on all N edge cases"
+  when it stopped at its 4,096-case limit (now "the first N of M"); MCP tool descriptions and site pages no longer say
+  "proves" for pattern checks and declared test cases.
+
 - **Go to definition, find references, and rename in VS Code and any LSP editor** (roadmap 2.4). In Thunder Core
   programs: functions, data types, alternatives, kept and stored values, top-level values, and a function's inputs
   and values (scoped to that function), across a project's `src/` and `tests/`, using unsaved editor text. In

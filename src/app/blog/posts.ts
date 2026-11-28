@@ -24,11 +24,11 @@ export const posts: Post[] = [
   },
   {
     slug: "feature-flag-gate-case-study",
-    title: "A feature-flag gate, proven across four languages",
+    title: "A feature-flag gate, tested across four languages",
     date: "2026-07-21",
     tag: "Case study",
     excerpt:
-      "We lifted an ordinary feature-flag evaluator into intent, proved TypeScript, Python, C#, and Java all agree on it, and watched ThunderLang block an AI change that logged the override token.",
+      "We lifted an ordinary feature-flag evaluator into intent, tested that TypeScript, Python, C#, and Java all agree on its cases, and watched ThunderLang block an AI change that logged the override token.",
     body: [
       "Every product has a feature-flag evaluator: a kill switch, an allowlist, a percentage rollout. It is small, it gets copied between services, and when it drifts (a refactor that forgets the kill switch, an assistant that logs the override token) the blast radius is everyone. It is a perfect first mission to adopt ThunderLang on, because the logic is real, the failure is expensive, and the whole loop fits on one page.",
       "We started from an existing TypeScript evaluator and let `thunder lift` recover a humble draft, which said plainly what a human still had to decide: review the goal, mark the sensitive fields, add the never-log rules. A person then turned that draft into a contract: a disabled flag is off for everyone, an allowlisted user on an enabled flag is on, and the override token is never logged.",

@@ -14,6 +14,12 @@
 // schema (see the TL->STW proposal on the comms bus). Field names may adjust once STW confirms.
 
 import { sha256hex } from './hash.mjs';
+import { combineEvidence } from './evidence-words.mjs';
+
+// The evidence word for a claim (docs/evidence-words.md). evidenceType 'tool_verified' names the layer (a deterministic
+// tool made the event), not how strong the evidence is: that is `evidence`, one of proven / tested / partial /
+// unverified / violated. A claim whose named test passed is tested; a planned one (named, not run) is unverified.
+const CLAIM_EVIDENCE = { verified: 'tested', failed: 'violated', planned: 'unverified', needs_verification: 'unverified' };
 
 const COUNTED_STATUSES = ['verified', 'failed', 'planned', 'needs_verification'];
 const stripHash = (h) => String(h || '').replace(/^sha256:/, '');
@@ -36,7 +42,7 @@ function envelope(eventType, evidenceId, ctx = {}, payload = {}) {
   };
 }
 
-const safeClaim = (kind, c) => ({ id: c.id, kind, status: c.status, provenBy: c.provenBy || null });
+const safeClaim = (kind, c) => ({ id: c.id, kind, status: c.status, evidence: c.evidenceLevel || CLAIM_EVIDENCE[c.status] || 'unverified', provenBy: c.provenBy || null });
 function countByStatus(claims) {
   const counts = Object.fromEntries(COUNTED_STATUSES.map((s) => [s, 0]));
   for (const c of claims) if (c && Object.prototype.hasOwnProperty.call(counts, c.status)) counts[c.status]++;
@@ -62,6 +68,7 @@ export function toEvidenceEvents(proof) {
     proofStatus: proof.proofStatus || null,
     total: claims.length,
     counts: countByStatus(claims),
+    evidence: combineEvidence(claims.map((c) => c.evidence)),
     freshness: { implementation: fr.implementation || null, dependencies: fr.dependencies ? fr.dependencies.hash || null : null, environment: fr.environment || null },
     claims,
   })];

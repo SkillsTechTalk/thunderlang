@@ -1,7 +1,7 @@
 "use client";
 // Semantic Zoom: read any example (or your own code) at the five reading levels, Big Picture, Flow, Details, Text,
 // and Original. What each level shows is defined by the compiler (LEVELS, readLevel); ReadingLevels lays it out.
-// Details also offers "Change this": write a change in Thunder; the compiler writes the code and proves it.
+// Details also offers "Change this": write a change in Thunder; the compiler writes the code and checks it.
 import { useCallback, useState } from "react";
 import { ZOOM_SAMPLES } from "./samples";
 import { SAMPLE_RUN } from "./sample-run";

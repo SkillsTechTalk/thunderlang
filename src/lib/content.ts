@@ -322,7 +322,7 @@ export const principles: Principle[] = [
   },
   {
     title: "Verification-first",
-    body: "A mission is not complete because code exists. It is complete when its guarantees are verified.",
+    body: "A mission is not complete because code exists. It is complete when its guarantees are tested.",
   },
   {
     title: "Architecture-aware",

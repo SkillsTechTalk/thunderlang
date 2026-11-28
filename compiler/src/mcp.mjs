@@ -16,7 +16,7 @@ import { sha256 } from './hash.mjs';
 import { verifyDiff } from './verify-diff.mjs';
 import { liftSource, SUPPORTED_LANGUAGES } from './lift.mjs';
 import { runTests } from './testing.mjs';
-import { resolveObligations } from './obligations.mjs';
+import { resolveObligations, foldObligations } from './obligations.mjs';
 import { buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode } from './review-atlas.mjs';
 import { evaluateDecision } from './runtime.mjs';
 import { buildTrace, traceImpact, traceImpactOf, renderImpact } from './trace.mjs';
@@ -94,7 +94,7 @@ const TOOLS = [
   },
   {
     name: 'intent_verify_diff',
-    description: 'THE AI-LOOP GATE. Prove, deterministically, which of an intent\'s guarantees and never-rules a code change upholds or breaks. Returns verdict PASS or BLOCK. Blocks on regressions (a claim that held on `before` and broke on `after`) and guardrail hits (an added line pushing a protected secret into a log/response). Call this on your own proposed change before shipping it.',
+    description: 'THE AI-LOOP GATE. Check, deterministically, which of an intent\'s guarantees and never-rules a code change upholds or breaks, by matching patterns in the code (a check, not a proof; tests and people still own correctness). Returns verdict PASS or BLOCK. Blocks on regressions (a claim that held on `before` and broke on `after`) and guardrail hits (an added line pushing a protected secret into a log/response). Call this on your own proposed change before shipping it.',
     inputSchema: {
       type: 'object', required: ['intent', 'after'],
       properties: {
@@ -108,7 +108,7 @@ const TOOLS = [
   },
   {
     name: 'intent_prove',
-    description: 'Emit the durable intent-proof-v1 artifact for .intent source: per-claim verdicts (verified / failed / planned / needs_verification, each bound to the named test that proves it) plus the freshness tuple (intent hash, compiler version, commit, dependency lockfile) that lets `thunder verify` mark the proof STALE later. Mirrors `thunder prove`; an unverified claim never reads as passed. Call it after the gate passes to record WHAT was proven.',
+    description: 'Emit the durable intent-proof-v1 artifact for .intent source: per-claim verdicts (verified / failed / planned / needs_verification, each bound to the named test that checks it, with its evidence word: Tested, Partially checked, Unverified, or Violated) plus the freshness tuple (intent hash, compiler version, commit, dependency lockfile) that lets `thunder verify` mark the proof STALE later. Mirrors `thunder prove`; an unverified claim never reads as passed. Call it after the gate passes to record what was checked, and how.',
     inputSchema: {
       type: 'object', required: ['source'],
       properties: {
@@ -131,11 +131,7 @@ const TOOLS = [
         generatedAt: new Date().toISOString(),
       });
       // Fold per-claim verdicts into the proof so it records real status, not just planned/needs_verification.
-      const CLAIM_MAP = { verified: 'verified', failed: 'failed', declared: 'planned', unverified: 'needs_verification' };
-      const byId = new Map(resolved.obligations.map((o) => [o.id, o]));
-      const applyStatus = (claim) => { const o = byId.get(claim.id); return o ? { ...claim, status: CLAIM_MAP[o.status], provenBy: o.provenBy || null } : claim; };
-      proof.guarantees = proof.guarantees.map(applyStatus);
-      proof.neverRules = proof.neverRules.map(applyStatus);
+      foldObligations(proof, resolved);
       proof.freshness = proofFreshness(proof, environment);
       const ok = proof.verification.semanticPassed && resolved.tests.ok !== false && resolved.failed === 0;
       return { ok, proofId: `proof-${proof.sourceHash.replace('sha256:', '').slice(0, 6)}`, ...proof, tests: resolved.tests };
@@ -207,7 +203,7 @@ const TOOLS = [
   },
   {
     name: 'intent_test',
-    description: 'Run the in-file test blocks (case/scenario) in .intent source through the deterministic runtime. The spec proves itself.',
+    description: 'Run the in-file test blocks (case/scenario) in .intent source through the deterministic runtime. A passing case is Tested evidence for its own inputs, not a proof of every input.',
     inputSchema: { type: 'object', required: ['source'], properties: { source: str } },
     run: ({ source }) => runTests(parseIntent(String(source))),
   },

@@ -5,7 +5,7 @@ import { pageMeta } from "@/lib/seo";
 export const metadata = pageMeta({
   title: "How Thunder works",
   description:
-    "The Thunder architecture, the way Java has the JVM. Thunder (also called ThunderLang) is the language; the Thunder Compiler turns it into the Intent Graph; the Thunder Engine executes and proves it deterministically; OpenThunder verifies it stays true.",
+    "The Thunder architecture, the way Java has the JVM. Thunder (also called ThunderLang) is the language; the Thunder Compiler turns it into the Intent Graph; the Thunder Engine runs it deterministically and tests it on its declared cases; OpenThunder keeps checking it stays true.",
   path: "/architecture",
 });
 
@@ -13,8 +13,8 @@ const analogy: [string, string, string][] = [
   ["Java (the language)", "Thunder (ThunderLang)", "the language you read and write, in .thunder files"],
   ["javac (the compiler)", "Thunder Compiler", "source to the Intent Graph and to target code"],
   ["bytecode", "Intent Graph", "the canonical compiled model everything binds to"],
-  ["the JVM", "Thunder Engine", "runs and proves intent deterministically, no AI"],
-  ["—", "OpenThunder", "the platform that proves it stays true over time"],
+  ["the JVM", "Thunder Engine", "runs intent and its declared cases deterministically, no AI"],
+  ["—", "OpenThunder", "the platform that keeps checking it stays true over time"],
 ];
 
 const pipeline = [
@@ -49,7 +49,7 @@ const parts = [
   {
     name: "OpenThunder",
     tag: "the platform above",
-    body: "Consumes the proof artifact and the Intent Graph, then adds what only an independent observer can: the Change Ledger, proof freshness at scale, verification against the real repo and runtime, and policy gates. ThunderLang defines and proves locally; OpenThunder proves it stays true.",
+    body: "Consumes the proof artifact and the Intent Graph, then adds what only an independent observer can: the Change Ledger, proof freshness at scale, verification against the real repo and runtime, and policy gates. ThunderLang defines and tests locally; OpenThunder keeps checking it stays true.",
   },
 ];
 
@@ -59,7 +59,7 @@ export default function ArchitecturePage() {
       <PageHero
         eyebrow="Architecture"
         title="How Thunder works."
-        intro="Thunder is built the way Java is: a language, a compiler, a portable model, and an engine that runs it. Thunder (also called ThunderLang) is the language; the Thunder Compiler turns it into the Intent Graph; the Thunder Engine executes and proves it, deterministically and offline. OpenThunder is the platform that keeps the proof honest over time."
+        intro="Thunder is built the way Java is: a language, a compiler, a portable model, and an engine that runs it. Thunder (also called ThunderLang) is the language; the Thunder Compiler turns it into the Intent Graph; the Thunder Engine runs it deterministically and tests it on its declared cases and offline. OpenThunder is the platform that keeps the proof honest over time."
       />
 
       {/* The analogy */}
@@ -123,7 +123,7 @@ export default function ArchitecturePage() {
         </div>
         <p className="mt-6 text-sm leading-relaxed text-haze-400">
           The compiler and engine are deterministic. AI can help you author intent, but it never
-          decides whether something is proven, that is the engine&apos;s job, and every stage is
+          decides how strongly something is checked (Tested, Unverified, Violated); that is the engine&apos;s job, and every stage is
           inspectable by the engineer who owns it.
         </p>
       </Section>
@@ -151,7 +151,7 @@ export default function ArchitecturePage() {
             <SectionHeading
               eyebrow="The thunder CLI"
               title="Powerful on its own. No account, no network, no AI."
-              intro="The Thunder Engine ships as one binary, thunder. Define, build, test, and prove entirely on your machine. OpenThunder is a layer you add, not a dependency you need."
+              intro="The Thunder Engine ships as one binary, thunder. Define, build, test, and check entirely on your machine. OpenThunder is a layer you add, not a dependency you need."
             />
             <div className="mt-6 flex flex-wrap gap-2">
               {["check", "run", "test", "prove", "verify", "build", "graph", "atlas", "lift", "diff"].map((c) => (
@@ -175,10 +175,10 @@ export default function ArchitecturePage() {
               <span className="text-emerald-300">CanEnroll: Eligible</span>{" "}
               <span className="text-haze-500">[rule: adult]</span>
             </div>
-            <div className="mt-3 text-haze-500"># prove it, honestly</div>
+            <div className="mt-3 text-haze-500"># check it, honestly</div>
             <div className="mt-1">$ thunder test invoice.thunder --contracts --strict</div>
             <div>
-              <span className="text-gold-300">UNVERIFIED</span> never INV-N-004: invoice an unapproved order
+              <span className="text-gold-300">Unverified</span> prohibition INV-N-004: invoice an unapproved order  (nothing checks this yet)
             </div>
           </div>
         </div>

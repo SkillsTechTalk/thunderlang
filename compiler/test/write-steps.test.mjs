@@ -237,14 +237,14 @@ test('CLI: thunder write --edit is a dry run by default; --apply saves; --test r
   const edit = JSON.stringify({ op: 'setValue', member: 'can_refund', step: 'line:11', to: 10 });
   let out = execFileSync(process.execPath, [cli, 'write', file, '--edit', edit], { encoding: 'utf8' });
   assert.match(out, /Dry run; nothing was saved/);
-  assert.match(out, /edited     can_refund: reads exactly as the edit says/);
+  assert.match(out, /edited     can_refund: Proven: reads exactly as the edit says \(its tree matches\)/);
   assert.equal(readFileSync(file, 'utf8'), readFileSync(join(here, 'fixtures', 'write-steps', 'refunds.py'), 'utf8'));
   out = execFileSync(process.execPath, [cli, 'write', file, '--edit', edit, '--json'], { encoding: 'utf8' });
   assert.equal(JSON.parse(out).status, 'written');
   const check = join(dir, 'check.cjs');
   writeFileSync(check, `process.exit(require('fs').readFileSync(${JSON.stringify(file)}, 'utf8').includes('> 10') ? 0 : 1);\n`);
   out = execFileSync(process.execPath, [cli, 'write', file, '--edit', edit, '--test', `"${process.execPath}" "${check}"`, '--apply'], { encoding: 'utf8' });
-  assert.match(out, /run .*: passed/);
+  assert.match(out, /run .*: Tested: passed/);
   assert.match(out, /Saved/);
   assert.match(readFileSync(file, 'utf8'), /days_since > 10:  # policy/);
   // A failing test command leaves the file as it was, even with --apply.

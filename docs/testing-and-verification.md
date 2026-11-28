@@ -19,28 +19,27 @@ The deterministic compiler already ships a real, tested slice of this. All of th
 | Command | What it does |
 |---|---|
 | `thunder test <file>` | Runs example and decision tests (`test` / `case` / `given` / `expect`) through the deterministic interpreter, before any target code exists. `--json` for machine output. |
-| `thunder test <file> --contracts` | Derives one obligation from every `guarantee` and `never`, mapped to the *specific* test that verifies it: **PASS** (proven by a named passing test), **FAIL** (its test fails), **DECLARED** (a verification is named or classified but runs in target mode, not in-file), **UNVERIFIED** (nothing verifies it). Add `--strict` to fail the run on any UNVERIFIED obligation (CI gate: nothing left unproven). |
+| `thunder test <file> --contracts` | Derives one obligation from every `guarantee` and `never`, mapped to the *specific* test that checks it, with its [evidence word](./evidence-words.md): **Tested** (its named test passed, on that test's cases only), **Violated** (its test fails), **Partially checked** (some named tests ran and passed, others run only in target mode), **Unverified** (nothing checks it here: no test named, or the named test runs only in target mode). Add `--strict` to fail the run on any obligation that names no check (CI gate: nothing left unchecked). |
 | `thunder coverage <file>` | Reports how many declared claims carry a verification. |
-| `thunder prove <file>` | Runs the tests, evaluates every `guarantee` and `never` as an obligation, and emits a durable `intent-proof-v1` artifact. Unverified claims are reported as **UNVERIFIED**, never as passed. `--json` for the raw proof. |
+| `thunder prove <file>` | Runs the tests, evaluates every `guarantee` and `never` as an obligation, and emits a durable `intent-proof-v1` artifact. Unverified claims are reported as **Unverified**, never as passed; each claim carries its evidence word. `--json` for the raw evidence record. |
 | `thunder verify <proof.json> <source>` | Re-checks a proof against its source (hash + claims) to detect tampering or drift. |
 
 Example, honest by construction:
 
 ```text
 $ thunder prove CreateInvoice.thunder
-Proof created: proof-176a82
+Evidence record created: proof-176a82  (what was checked, and how: docs/evidence-words.md)
 
   Intent:        CreateInvoice
   Intent hash:   sha256:176a82...
-  Compiler:      ThunderLang 0.1.x
   Syntax:        PASS
   Semantics:     PASS
-  Guarantees:    3/3 carry a verification
-  Prohibitions:  1/2 carry a verification  (1 UNVERIFIED)
-  Proof status:  DRAFT  (has unverified claims)
+  Tests:         4/4 passed
+  Claims:        4 Tested, 0 Partially checked, 1 Unverified  (of 5; Tested = passed its named cases, only those)
+  Status:        DRAFT  (1 not fully tested)
 
-  UNVERIFIED (this is where drift hides):
-    - never create-invoice-for-unapproved-order: create invoice for unapproved order
+  Not tested yet, or Violated (this is where drift hides):
+    - Unverified        prohibition create-invoice-for-unapproved-order: create invoice for unapproved order
 ```
 
 The rest of this document is the design ThunderLang is being built toward. It is a roadmap, not a claim of current capability.
@@ -132,9 +131,11 @@ guarantee EveryInvoiceIsAuditable
 
 ## Honest verification states
 
-`PASS` `FAIL` `UNVERIFIED` `INCONCLUSIVE` `STALE` `BLOCKED` `NOT_APPLICABLE`
+Today every result uses the five [evidence words](./evidence-words.md): **Proven**, **Tested**, **Partially checked**,
+**Unverified**, **Violated**. States still being designed for later, beside them: `INCONCLUSIVE` `STALE` `BLOCKED`
+`NOT_APPLICABLE` (`thunder verify` already marks an evidence record STALE when its source changed).
 
-**UNVERIFIED must never silently become PASS.** (`thunder prove` already enforces this: a `guarantee` or `never` with nothing attached is reported UNVERIFIED and never counted as proven.) Honesty about what is not yet proven is a core trust advantage.
+**Unverified must never silently become Tested.** (`thunder prove` already enforces this: a `guarantee` or `never` with nothing attached is reported Unverified and never counted as Tested.) Honesty about what is not yet checked is a core trust advantage.
 
 ## Stable identities
 

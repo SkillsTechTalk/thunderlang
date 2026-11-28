@@ -23,7 +23,7 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 |---|---|---|
 | 1.1 | Unify the syntax, specification, and documentation | **done: #185, #188** |
 | 1.2 | Better semantic round-trip and behavioral testing | **done: #189** |
-| 1.3 | ThunderBench, a public benchmark | **done in this repo: #191** (its own public repo awaits founder approval; the people track awaits participants) |
+| 1.3 | ThunderBench, a public benchmark | **done: #191**, and its own public repo [SkillsTechTalk/thunderbench](https://github.com/SkillsTechTalk/thunderbench) (the people track awaits participants) |
 | 1.4 | A polished browser playground | **done: #192** |
 | 1.5 | One compelling end-to-end demonstration | **done: #194** |
 | 2.1 | TypeScript/npm package interoperability | **done: #186** |
@@ -49,11 +49,11 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 | Order | # | Item | First version (the rest moves to 2.x) | Status |
 |---|---|---|---|---|
 | 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | **done: #217**: `templateOf` and `thunder template` |
-| 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | **in review**: in the language server, so every LSP editor gets it; fields of records later |
-| 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | planned |
+| 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | **done: #218**: in the language server, so every LSP editor gets it; fields of records later |
+| 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | **in review**: docs/evidence-words.md; CLI, JSON, MCP, evidence events, site, docs |
 | 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | planned |
 | 12 | 4.1 | A stable language specification | The 2.0 spec: grammar, meaning, diagnostics, and compatibility promise, frozen for 2.x. Last, after every language change above | planned |
-| — | 1.3 | ThunderBench's own public repository | Almost no work; waits for founder approval | waiting |
+| — | 1.3 | ThunderBench's own public repository | Almost no work; waits for founder approval | **done**: [SkillsTechTalk/thunderbench](https://github.com/SkillsTechTalk/thunderbench) |
 
 ## After 2.0 (planned for 2.x)
 

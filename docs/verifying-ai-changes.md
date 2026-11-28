@@ -8,8 +8,8 @@ declared intent**, deterministically, and gate the merge on it.
 The loop, end to end:
 
 > **(a)** a human states intent → **(b)** a human or an AI writes code in any supported language →
-> **(c)** ThunderLang proves, deterministically, which guarantees and never-rules the code upholds
-> or breaks → **(d)** the merge is blocked if a commitment broke.
+> **(c)** ThunderLang checks, deterministically, which guarantees and never-rules the code upholds
+> or breaks, and says how strongly each is checked ([evidence words](./evidence-words.md)) → **(d)** the merge is blocked if a commitment broke.
 
 No AI runs in the check. It cannot prove a change is *correct* , tests and humans still own that.
 What it does is catch, with zero ambiguity, the mechanical violations AI diffs actually ship: a
@@ -20,7 +20,7 @@ the change quietly removed.
 
 Every step is one CLI verb, and they compose in order:
 
-| Step | Command | What it proves |
+| Step | Command | What it checks |
 | --- | --- | --- |
 | 1. Bootstrap intent from existing code | `thunder lift` | recovers a humble `.thunder` draft from the code you already have (14 languages); never claims verified |
 | 2. Approve the contract | `thunder approve` | stamps the reviewed intent with a source hash, the drift baseline |
@@ -48,7 +48,7 @@ thunder drift src/billing/invoice.ts --intent intents/CreateInvoice.thunder
 # 5. same tests, every implementation
 thunder conform intents/CreateInvoice.thunder --all-targets
 
-# 6. record WHAT was proven, durably
+# 6. record what was checked, and how strongly, durably
 thunder prove intents/CreateInvoice.thunder
 ```
 
@@ -190,5 +190,5 @@ contract from existing code (a human still approves it), `intent_check` to keep 
 sound, then , after proposing a change , **`intent_verify_diff` on its own output**, refusing to
 ship on a `BLOCK`. `intent_drift` confirms the finished code still lines up with the contract,
 `intent_conform` grades every target implementation against the same cases, and `intent_prove`
-records what was actually proven, per claim, with an unverified claim never counted as passed.
+records what was actually checked, per claim, with its evidence word (an Unverified claim is never counted as Tested).
 ThunderLang becomes part of how the agent thinks, not a step someone remembers to run.
