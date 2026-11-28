@@ -55,6 +55,12 @@ thunder diff <before> <after>      thunder merge <base> <ours> <theirs>
 
 # Code <-> intent
 thunder lift <file>   thunder approve <file>   thunder drift <file>
+
+# What a change does
+thunder review main                          # what changed in meaning since main; Core programs compared rule by rule and run
+thunder review main --services ../web,../billing   # also the services that call a changed endpoint
+thunder affected "review limit" --in app/    # what to look at again when a rule changes: functions, tests, Never rules
+thunder trace impact --diff ../web ../orders # what the current changes can affect across repositories
 ```
 
 Run `thunder help` for the full reference.
@@ -158,11 +164,12 @@ scannable location: `contract-graph.json`, `architecture-graph.json`,
 
 ## Status
 
-Deterministic and tested (330+ tests: unit, property, fuzz, composition). Five-profile
+Deterministic and tested (about 2,000 tests: unit, property, fuzz, composition, and cross-language conformance).
+Each command loads only the parts of the compiler it uses (`thunder check` takes about 40 ms of CPU on Node 22). Five-profile
 language with an executable runtime, first-class tests, outcome contracts, style intent,
 governance/privacy, and security/type checks; nine export adapters
 (DMN/BPMN/NuSMV/JSON-Schema/OpenAPI/Design-Tokens/CSS/Mermaid/Playwright), DMN/BPMN import,
 native graph<->source round-trip, schema migrations, a canonical proof envelope
-(`intent-proof-v1`), and SARIF code-scanning output. Draft (pre-1.0): the language and
-`intent-graph-v1` schema version independently and may still change. See the
+(`intent-proof-v1`), and SARIF code-scanning output. The language may still change before 2.0.0;
+from 2.0.0, programs stay compatible or `thunder upgrade` updates them. The `intent-graph-v1` schema versions on its own. See the
 [docs](https://thunderlang.dev/docs) and the [spec](https://thunderlang.dev/docs/spec).
