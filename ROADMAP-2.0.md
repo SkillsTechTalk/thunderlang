@@ -48,8 +48,8 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 
 | Order | # | Item | First version (the rest moves to 2.x) | Status |
 |---|---|---|---|---|
-| 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | **in review**: `templateOf` and `thunder template` |
-| 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | planned |
+| 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | **done: #217**: `templateOf` and `thunder template` |
+| 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | **in review**: in the language server, so every LSP editor gets it; fields of records later |
 | 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | planned |
 | 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | planned |
 | 12 | 4.1 | A stable language specification | The 2.0 spec: grammar, meaning, diagnostics, and compatibility promise, frozen for 2.x. Last, after every language change above | planned |

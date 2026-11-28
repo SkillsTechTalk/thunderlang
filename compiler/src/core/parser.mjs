@@ -311,7 +311,7 @@ export class ExprParser {
         const ak = this.longest(run, (key) => this.names.alts.has(key));
         if (ak && !this.longest(run, (key) => this.names.known.has(key))) {
           s.i += ak;
-          return wrap({ k: 'isAlt', e: l, alt: keyOf(run.slice(0, ak)), text: run.slice(0, ak).map((x) => x.text).join(' '), line });
+          return wrap({ k: 'isAlt', e: l, alt: keyOf(run.slice(0, ak)), text: run.slice(0, ak).map((x) => x.text).join(' '), col: run[0].col, line });
         }
       }
       return { k: 'cmp', op: neg ? '!=' : '==', l, r: this.add(s, o), line };
@@ -352,7 +352,7 @@ export class ExprParser {
         if (!run.length) s.fail(`I expected a field name after "'s".`, null, 'TC108');
         const k = this.longest(run, (key) => this.names.fields.has(key)) || run.length;
         s.i -= run.length - k;
-        e = { k: 'field', obj: e, name: keyOf(run.slice(0, k)), text: run.slice(0, k).map((w) => w.text).join(' '), line: s.line };
+        e = { k: 'field', obj: e, name: keyOf(run.slice(0, k)), text: run.slice(0, k).map((w) => w.text).join(' '), col: run[0].col, line: s.line };
       } else if (isWord(t, 'at') && !isWord(s.peek(1), 'least') && !isWord(s.peek(1), 'most')) {
         s.next();
         const key = this.unary(s, { ...o, noAnd: true });
@@ -446,7 +446,7 @@ export class ExprParser {
     if (!k) s.fail(`I don't know the kind of value "${run.map((x) => x.text).join(' ')}".`, 'Kinds: number, whole number, text, yes/no, money, date, list of …, map of … to …, optional …, or a record you defined with "A … has:".', 'TC306');
     s.i -= run.length - k;
     const key = keyOf(run.slice(0, k));
-    return { k: 'record', name: this.names.records.has(key) ? key : key.replace(/s$/, '') };
+    return { k: 'record', name: this.names.records.has(key) ? key : key.replace(/s$/, ''), col: run[0].col, line: s.line };
   }
 
   /** The fields a record is built with: with name "Ann" and balance $10 (none without "with"). */
@@ -572,7 +572,7 @@ export class ExprParser {
         const rk = this.longest(run.slice(i), (key) => recs.includes(key));
         if (!rk || i + rk !== run.length) continue;
         s.i -= run.length - i - rk;
-        const node = { k: 'new', record: keyOf(run.slice(i, i + rk)), alt, altText: run.slice(0, i).map((x) => x.text).join(' '), fields: this.recordFields(s, line), line };
+        const node = { k: 'new', record: keyOf(run.slice(i, i + rk)), alt, altText: run.slice(0, i).map((x) => x.text).join(' '), altCol: run[0].col, recordCol: run[i].col, fields: this.recordFields(s, line), line };
         return node;
       }
       // "a refunded Payment": words before a data type that has alternatives, but not one of them (the checker says so).
@@ -580,7 +580,7 @@ export class ExprParser {
         const rk = this.longest(run.slice(i), (key) => this.names.altsOf.has(key));
         if (!rk || i + rk !== run.length) continue;
         s.i -= run.length - i - rk;
-        return { k: 'new', record: keyOf(run.slice(i, i + rk)), alt: keyOf(run.slice(0, i)), altText: run.slice(0, i).map((x) => x.text).join(' '), fields: this.recordFields(s, line), line };
+        return { k: 'new', record: keyOf(run.slice(i, i + rk)), alt: keyOf(run.slice(0, i)), altText: run.slice(0, i).map((x) => x.text).join(' '), altCol: run[0].col, recordCol: run[i].col, fields: this.recordFields(s, line), line };
       }
     }
     // a record: "a Customer with name "Ann" and balance $10", "a new Customer"
@@ -591,7 +591,7 @@ export class ExprParser {
       s.i -= run.length - off - recK;
       const name = keyOf(run.slice(off, off + recK));
       const fields = this.recordFields(s, line);
-      const node = { k: 'new', record: name, fields, line };
+      const node = { k: 'new', record: name, recordCol: run[off].col, fields, line };
       if (!fields.length && this.open) this.open.push(node); // a block of "field: value" lines may fill it
       return node;
     }
@@ -607,18 +607,19 @@ export class ExprParser {
       const key = keyOf(run.slice(0, k));
       const text = run.slice(0, k).map((x) => x.text).join(' ');
       if (this.names.known.get(key) === 'func') {
-        if (isSym(s.peek(), '(')) return { k: 'call', name: key, text, args: this.parenArgs(s), line };
-        if (s.word('with')) return { k: 'call', name: key, text, args: this.withArgs(s), line };
-        const node = { k: 'call', name: key, text, args: [], line, bare: true };
+        const col = run[0].col;
+        if (isSym(s.peek(), '(')) return { k: 'call', name: key, text, col, args: this.parenArgs(s), line };
+        if (s.word('with')) return { k: 'call', name: key, text, col, args: this.withArgs(s), line };
+        const node = { k: 'call', name: key, text, col, args: [], line, bare: true };
         if (this.open) this.open.push(node); // a block of "input: value" lines may fill it
         return node;
       }
-      return { k: 'name', name: key, text, line };
+      return { k: 'name', name: key, text, col: run[0].col, line };
     }
     const fk = this.longest(run, (key) => this.names.fields.has(key));
-    if (fk) { s.i -= run.length - fk; return { k: 'name', name: keyOf(run.slice(0, fk)), text: run.slice(0, fk).map((x) => x.text).join(' '), line, unknown: true }; }
+    if (fk) { s.i -= run.length - fk; return { k: 'name', name: keyOf(run.slice(0, fk)), text: run.slice(0, fk).map((x) => x.text).join(' '), col: run[0].col, line, unknown: true }; }
     // An unknown name: kept whole, so the checker can say exactly what it did not know.
-    return { k: 'name', name: keyOf(run), text: run.map((x) => x.text).join(' '), line, unknown: true };
+    return { k: 'name', name: keyOf(run), text: run.map((x) => x.text).join(' '), col: run[0]?.col, line, unknown: true };
   }
 }
 
@@ -747,7 +748,7 @@ function nameWords(ts, line, what) {
     if (t.t !== 'word') throw new CoreError(diag('TC105', line, `A name can only use words, but "${show(t)}" is not a word.`));
     if (RESERVED.has(t.lower)) throw new CoreError(diag('TC202', line, `A name can't contain the word "${t.text}", because it belongs to Thunder.`, `Try a name without "${t.text}".`));
   }
-  return { name: keyOf(words), text: words.map((x) => x.text).join(' ') };
+  return { name: keyOf(words), text: words.map((x) => x.text).join(' '), col: words[0].col };
 }
 
 function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
@@ -843,8 +844,8 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
         if (!isSym(ct[ct.length - 1], ':') || ct.length < 2) throw new CoreError(diag('TC108', c.line, 'Under "Depending on", each case is an alternative and a colon, for example: Successful:'));
         const sub = parseBlock(c.children, ep, names, diagnostics, ctx);
         if (ct.length === 2 && isWord(ct[0], 'otherwise')) { otherwise = sub; continue; }
-        const { name, text } = nameWords(ct.slice(0, -1), c.line, 'A case');
-        cases.push({ alt: name, text, body: sub, line: c.line });
+        const { name, text, col } = nameWords(ct.slice(0, -1), c.line, 'A case');
+        cases.push({ alt: name, text, col, body: sub, line: c.line });
       } catch (e) { if (e instanceof CoreError) diagnostics.push(e.diagnostic); else throw e; }
     }
     return { k: 'depending', subject, cases, otherwise, line };
@@ -888,7 +889,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   }
   if (w0 === 'to' && isSym(ts[ts.length - 1], ':')) {
     if (!ctx.top) fail('TC402', 'A "To" block (a function) must be written at the left edge, not inside another block.');
-    const { name, text } = nameWords(header().slice(1), line, '"To"');
+    const { name, text, col } = nameWords(header().slice(1), line, '"To"');
     const kids = n.children;
     let params = [];
     let bodyNodes = kids;
@@ -900,7 +901,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       r++;
     }
     bodyNodes = kids.slice(r);
-    return { k: 'func', name, text, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true }), line };
+    return { k: 'func', name, text, col, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true }), line };
   }
   if (w0 === 'receive') fail('TC111', '"Receive" must be the first line inside a "To" block or a "Screen".');
   if (w0 === 'screen' && isSym(ts[ts.length - 1], ':')) {
@@ -921,7 +922,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   // makes sure a field is only read where the alternative is known, and that "Depending on" covers every one.
   if ((w0 === 'a' || w0 === 'an') && isOneOf(ts)) {
     if (!ctx.top) fail('TC402', 'A data type ("A … is one of:") must be written at the left edge, not inside another block.');
-    const { name, text } = nameWords(ts.slice(1, -4), line, 'A data type');
+    const { name, text, col } = nameWords(ts.slice(1, -4), line, 'A data type');
     const alts = [];
     for (const c of n.children) {
       try {
@@ -941,11 +942,11 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     const opt = (t) => (t.k === 'optional' ? t : { k: 'optional', of: t });
     const fields = [{ name: 'which', text: 'which', type: { k: 'text' }, line, hidden: true }];
     for (const a of alts) for (const f of a.fields) if (!fields.some((x) => x.name === f.name)) fields.push({ ...f, type: opt(f.type) });
-    return { k: 'record', name, text, fields, rules: [], alts, line };
+    return { k: 'record', name, text, col, fields, rules: [], alts, line };
   }
   if ((w0 === 'a' || w0 === 'an') && isWord(ts[ts.length - 2], 'has') && isSym(ts[ts.length - 1], ':')) {
     if (!ctx.top) fail('TC402', 'A record ("A … has:") must be written at the left edge, not inside another block.');
-    const { name, text } = nameWords(ts.slice(1, -2), line, 'A record');
+    const { name, text, col } = nameWords(ts.slice(1, -2), line, 'A record');
     const fields = [], rules = [];
     for (const c of n.children) {
       try {
@@ -955,7 +956,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
         fields.push({ ...nameWords(c.tokens.slice(0, k), c.line, 'A field'), type: typeOf(ep, c.tokens.slice(k + 1), c.line), line: c.line });
       } catch (e) { if (e instanceof CoreError) diagnostics.push(e.diagnostic); else throw e; }
     }
-    return { k: 'record', name, text, fields, rules, line };
+    return { k: 'record', name, text, col, fields, rules, line };
   }
   if (w0 === 'expect') return { ...parseExpect(rest, line, ep), raw: n.raw };
   if (w0 === 'never') return parseNever(ts, line, ep);

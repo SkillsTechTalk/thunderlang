@@ -13,7 +13,12 @@ files; files with the older `.intent` extension open too). Everything runs on yo
 
 - **Syntax highlighting** via a TextMate grammar (`source.thunder`).
 - **Diagnostics, completion, and hover** via the ThunderLang Language Server, the same
-  deterministic compiler the CLI uses. No AI involved.
+  deterministic compiler the CLI uses. No AI involved. Thunder Core programs get the Core
+  compiler's problems at their own lines.
+- **Go to definition, find references, and rename** (F12, Shift+F12, F2) for functions, data
+  types, alternatives, values, and inputs in Thunder Core programs, across a project's `src/` and
+  `tests/`, and for decisions, rules, and fields in missions. A rename that would break something
+  is refused with the reason, and nothing changes.
 - **Editing basics**: `#` line comments, bracket pairing, and indentation hints for
   block keywords (ThunderLang is indentation-structured).
 

@@ -1,5 +1,17 @@
 # Unreleased
 
+- **Go to definition, find references, and rename in VS Code and any LSP editor** (roadmap 2.4). In Thunder Core
+  programs: functions, data types, alternatives, kept and stored values, top-level values, and a function's inputs
+  and values (scoped to that function), across a project's `src/` and `tests/`, using unsaved editor text. In
+  missions: decisions, rules, the fields under `input`/`output`/`data`, and other named blocks. A rename keeps each
+  use's capital letter and plural, and is refused with the reason when the name is invalid, already used, would
+  give a file a new problem (Core files are compiled again to check), or is an endpoint input callers send. Fields
+  are not covered yet. Library: `symbolAt`, `definitionsAt`, `referencesAt`, `renameAt`, `applyRename` from
+  `@skillstech/thunderlang/program`.
+- **Thunder Core programs get Core diagnostics in the editor.** The language server used to run the mission checks
+  on every file, so a Core program showed false problems ("Unrecognized top-level block"); it now shows the Core
+  compiler's own problems at their lines, with the hint.
+
 - **Templates from data** (roadmap D.4, the Design Recipe's template step). `thunder template <file> <data type>`
   writes the shape of a function from a data definition: the input and a hole for an atomic kind, one `Set` line per
   field for a record, `Depending on` with a case per alternative for an either/or type, and a call to the function
@@ -1695,7 +1707,7 @@ The executable + interoperable release. Everything is deterministic and requires
   returns the canonical graph + flat PM fields; `proposeIntent(structured, { base })` regenerates
   ThunderLang source with a reviewable diff, surfaced ambiguities (non-factual nodes), round-trip
   fidelity gaps, and validation , never a silent rewrite. Browser-safe via `/core` (for Studio).
-- **Comment-preserving structural editing (`intent-patch-v1`).** `applyEdits(source, edits)`
+- **Comment-preserving structural editing (`intent-patch-v1`).** `applyRename(source, edits)`
   applies field-level edits (`setField`, `add/removeGuarantee`, `add/removeNever`,
   `add/removeField`, `setFieldType` on inputs/outputs, `add/removeMetric`, `setMetricField`,
   `add/removeOutcome`, and decision rules `add/removeRule`/`setRule`/`setDefault`) directly to
