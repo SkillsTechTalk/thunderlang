@@ -60,6 +60,15 @@ read files, call other services, or touch saved data (stored lists start empty a
 has a step limit and each comparison a time limit. A function that reads saved data or calls another service is not
 run, and the review says so. Endpoints are listed as what to look at again, not run.
 
+**Other services.** `thunder review main --services ../web,../billing` also reads those services and links them
+with [Thunder Trace](/docs/trace). A changed endpoint that one of them calls (for a Thunder program, also one whose
+rules changed, like `review limit`) becomes an item that names each caller with its file and line, and what changes
+in the endpoint's answers. `--services` reads the folders as they are on disk, so the new side is your working tree
+(or the commit you checked out).
+
+**Evidence.** `thunder review main --evidence` gives the Thunder Core comparison as an `evidence-event-v1` event
+(`behaviour.compared`): rule ids, kinds of change, counts, and whether tests now fail; never source lines or answers.
+
 What to look at again, without a change: `thunder affected "review limit" --in examples/apps/refund-desk` lists the
 functions and endpoints that use a rule, the tests and the Expect lines that reach it, and the Never rules and stored
 lists they rely on, each with its file and line. Nothing is run.
@@ -115,8 +124,8 @@ project folder and a rule's name). Both are local only.
 ## What it does not do yet
 
 - In Thunder Core programs: endpoints, and functions that use saved data or call another service, are listed but not
-  run. Behaviour across services (which other services call a changed endpoint) is next. Inputs are made for plain
-  values and data types; a function that takes a list of records or a map is not run yet, and says why.
+  run. Inputs are made for plain values and data types; a function that takes a list of records or a map is not run
+  yet, and says why. Other services are linked one hop out (their own callers are not listed).
 
 - Infrastructure (Terraform, Bicep, Kubernetes, Compose) and pipelines are flagged for a person to check, not read.
 - Thunder's words leave some details out (a call's arguments, some values). When the words read the same but the code

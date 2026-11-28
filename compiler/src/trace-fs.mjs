@@ -5,6 +5,8 @@ import { basename, resolve } from 'node:path';
 import { statSync } from 'node:fs';
 import { collectReadableFiles } from './read-repo-fs.mjs';
 import { thunderModel } from './model.mjs';
+import { coreServiceFacts } from './core-services.mjs';
+import { coreChanges } from './core-changes.mjs';
 import { serviceFacts } from './system.mjs';
 import { tablesIn } from './trace-data.mjs';
 
@@ -25,7 +27,9 @@ export function readRepoDir(dir, { maxFiles = 5000 } = {}) {
   const dirty = top ? !!git(root, ['status', '--porcelain'])?.trim() : false;
   // Manifests come too: package.json, go.mod, requirements.txt, and *.csproj say which packages a repository
   // publishes and depends on (they are not read as code).
-  return { name: basename(root), root, sha, dirty, files: collectReadableFiles(root, { maxFiles, manifests: true, manifestNames: TRACE_MANIFESTS }) };
+  const files = collectReadableFiles(root, { maxFiles, manifests: true, manifestNames: TRACE_MANIFESTS, thunder: true });
+  // Thunder Core programs' endpoints and calls, read here so buildTrace (in the small /core entry) needs no compiler.
+  return { name: basename(root), root, sha, dirty, files, coreFacts: coreServiceFacts(files) };
 }
 
 /** The commit a branch started from: --base if given, else where HEAD left main/master (origin first), else HEAD. */
@@ -67,6 +71,7 @@ export function gitChanges(repo, base) {
     if (!byFile.has(file)) byFile.set(file, { file, ranges: [], status: 'added' });
   }
   const changes = [];
+  const oldSources = new Map();
   for (const c of byFile.values()) {
     if (!c.file.startsWith(prefix)) continue;
     const file = c.file.slice(prefix.length); // paths relative to the folder that was traced
@@ -74,10 +79,31 @@ export function gitChanges(repo, base) {
     if (c.status !== 'added') {
       const old = git(dir, ['show', `${b}:${c.file}`]);
       if (old != null) {
-        try { const files = [{ path: file, source: old }]; const f = serviceFacts(thunderModel(files), files); before = { routes: f.routes, listeners: f.listeners, publishes: f.publishes, tables: tablesIn(files) }; } catch { before = null; }
+        const thunder = /\.thunder$/i.test(file);
+        try {
+          const files = [{ path: file, source: old }];
+          const f = thunder ? { ...coreServiceFacts(files), listeners: [], publishes: [] } : serviceFacts(thunderModel(files), files);
+          before = { routes: f.routes, listeners: f.listeners, publishes: f.publishes, tables: thunder ? [] : tablesIn(files) };
+        } catch { before = null; }
+        // A Thunder Core program's old text, so both versions can be compared (coreBehaviourOf).
+        if (thunder) oldSources.set(file, old);
       }
     }
     changes.push({ repo: repo.name, file, ranges: c.ranges, status: c.status, ...(before ? { before } : {}) });
   }
-  return { base: b, changes };
+  return { base: b, changes, oldSources };
+}
+
+/**
+ * Both versions of a repository's Thunder Core programs compared (core-changes.mjs; this runs them on the Thunder
+ * engine), when any changed: the new side from the folder, the old side with the changed files as they were at the
+ * base. Null when no Thunder Core program changed.
+ */
+export function coreBehaviourOf(repo, g) {
+  const changed = (g.changes ?? []).filter((c) => /\.thunder$/i.test(c.file));
+  if (!changed.length) return null;
+  const now = repo.files.filter((f) => /\.thunder$/i.test(f.path));
+  const gone = new Set(changed.map((c) => c.file));
+  const before = [...now.filter((f) => !gone.has(f.path)), ...changed.filter((c) => g.oldSources?.has(c.file)).map((c) => ({ path: c.file, source: g.oldSources.get(c.file) }))];
+  return coreChanges(before, now);
 }

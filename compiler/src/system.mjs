@@ -927,7 +927,7 @@ export function serviceFacts(model, files) {
   return { routes, listeners, requests, publishes, unknown };
 }
 
-export { segsMatch };
+export { segsMatch, routeSegs, requestTarget };
 
 // ── The app's map: which areas call which ────────────────────────────────────────────────────────────
 
