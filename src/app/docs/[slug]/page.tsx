@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { DraftNote } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
-import { getDoc, getDocSlugs, getDocList, getDocCategories } from "@/lib/docs";
+import { getDoc, getDocSlugs, getDocList, getDocCategories, getDocDescription } from "@/lib/docs";
 import { DocCopy } from "@/components/DocCopy";
 
 export function generateStaticParams() {
@@ -19,7 +19,7 @@ export function generateMetadata({
   if (!doc) return pageMeta({ title: "Docs", description: "", path: "/docs" });
   return pageMeta({
     title: doc.label,
-    description: `${doc.label}: ThunderLang documentation.`,
+    description: getDocDescription(params.slug) || `${doc.label}: ThunderLang documentation.`,
     path: `/docs/${params.slug}`,
   });
 }

@@ -21,7 +21,7 @@ The rules below in "What a value means" are the rules every future target must k
 You need Node.js 18+ (for the `thunder` command) and Python 3.10+ (to run what it builds).
 
 ```sh
-npm install -g @skillstech/thunderlang   # 1.1.0 or later has Thunder Core
+npm install -g @skillstech/thunderlang   # the latest version: thunderlang.dev/install
 thunder doctor              # is everything ready? (Node.js, Python, PATH)
 thunder new my-program      # thunder.toml, src/main.thunder, tests/
 thunder run my-program      # check, build, and run it

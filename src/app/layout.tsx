@@ -29,10 +29,12 @@ const jetbrains = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.url),
   title: {
-    default: "ThunderLang™: The Human Programming Language",
-    template: "%s | ThunderLang™: The Human Programming Language",
+    // Short enough that search results show it whole: "Thunder" first (what people type), ThunderLang in every
+    // page's suffix, so the two names stay tied together.
+    default: "Thunder™ | The Human Programming Language",
+    template: "%s | ThunderLang™",
   },
-  description: siteConfig.description,
+  description: siteConfig.metaDescription,
   keywords: [...siteConfig.keywords],
   authors: [{ name: "SkillsTech" }],
   creator: "SkillsTech",
@@ -44,13 +46,13 @@ export const metadata: Metadata = {
     locale: "en_US",
     url: siteConfig.url,
     siteName: "ThunderLang™",
-    title: "ThunderLang™: The Human Programming Language. One language. Every ecosystem.",
-    description: siteConfig.description,
+    title: "Thunder™: One Language. Every Ecosystem.",
+    description: siteConfig.metaDescription,
   },
   twitter: {
     card: "summary_large_image",
-    title: "ThunderLang™: The Human Programming Language. One language. Every ecosystem.",
-    description: siteConfig.description,
+    title: "Thunder™: One Language. Every Ecosystem.",
+    description: siteConfig.metaDescription,
     creator: siteConfig.twitter,
   },
   robots: {
