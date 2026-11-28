@@ -1,5 +1,15 @@
 # Unreleased
 
+- **Behaviour changes across services** (roadmap 3.4 + D.5, part 2). Thunder Trace reads Thunder Core programs:
+  each endpoint is a route and each `the answer from GET "https://…"` a request, so other services link to them and
+  they link to others. A Thunder endpoint also changes when a rule it uses changes: `thunder trace impact --diff` says
+  "POST /orders/{number}/refunds changed (through review limit, which changed), and 1 caller in other repositories
+  depends on it", and, from running both versions, what changes in its answers. `thunder review --services
+  <folder,…>` adds an item for each changed endpoint another service calls, naming the callers. `thunder review
+  --evidence` gives the comparison as an `evidence-event-v1` event (`behaviour.compared`, safe-derived). The MCP tool
+  `intent_trace` with `diff` carries the same. `buildTrace` stays free of the Core compiler: `readRepoDir` reads
+  the Core facts, or pass `buildTrace(repos, { core: coreServiceFacts })`.
+
 - **Behaviour changes in Thunder Core programs, and what to look at again** (roadmap 3.4 + D.5, part 1).
   `thunder review` now reads `.thunder` programs instead of listing them as not read. Each rule has a stable name
   from what it is (`function:decide refund`, `keep:review limit`, `endpoint:POST /orders`, a Never rule, a test), so

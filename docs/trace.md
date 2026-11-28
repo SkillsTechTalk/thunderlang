@@ -89,6 +89,7 @@ Fixed path parts match regardless of case across repositories (ASP.NET routes ig
 | **Tables** | SQL files: `CREATE TABLE` (not temporary tables), `ALTER TABLE`, `DROP TABLE`, and the tables views and statements read and write. Code: SQL in strings and multi-line strings (template literals, `"""…"""`) shaped like a statement. `REFERENCES` and `GRANT`/`REVOKE` are not uses. |
 | **Settings** | `process.env`, `import.meta.env`, `Deno.env.get`, Python `os.environ`/`os.getenv`, Go `os.Getenv`, Java `System.getenv`, C# `Environment.GetEnvironmentVariable`, Ruby `ENV`, Rust `env::var`, PHP `getenv`/`$_ENV`, by a written key |
 | **Packages** | `package.json` (name, dependencies, dev, peer, optional), `go.mod` (module, require), `requirements.txt`, `.csproj` (`PackageId`, `PackageReference`) |
+| **Thunder Core** | `.thunder` programs: each `When someone calls POST /orders:` is a route, and each `the answer from GET "https://…"` is a request. A Thunder route also changes when a rule it uses changes (a helper, a kept value): `impact --diff` names it, says through what, and, from running both versions on the Thunder engine, what changes in its answers ("now a review Refund instead of an approved Refund when amount is from $50.00 to $99.99"). |
 | **Events** | `publish`/`emit`/`produce`/`sendToQueue`/`basic_publish` with a written name, BullMQ queues; listeners through `.on/.subscribe/.consume(…)` and `@KafkaListener`, `@RabbitListener`, `@SqsListener`, `@EventPattern`, `@MessagePattern`, `@OnEvent` and similar |
 
 Not read yet, so these are not linked: Go `http.HandleFunc` routes, ASP.NET minimal APIs (`app.MapGet`), gRPC,
@@ -123,5 +124,6 @@ The engine (`compiler/src/trace.mjs`, with `compiler/src/trace-data.mjs` for tab
 
 - Infrastructure links, from the Terraform, Bicep, Kubernetes, and Compose readers Thunder already has.
 - A Thunder Trace section in the Thunder review GitHub Action comment (`impact --diff` on every pull request).
+  `thunder review --services <folder,…>` does this on your computer today.
 - Rules written in Thunder (`Never allow a service to read another service's database`) and checked against the
   graph.

@@ -14,3 +14,5 @@ export { toReact, hasScreens } from './core/target-react.mjs';
 export { pythonToCore } from './core/from-python.mjs';
 export { examplesOf, EXAMPLES_SCHEMA } from './examples.mjs';
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA } from './core-changes.mjs';
+export { withCoreBehaviour } from './core-changes.mjs';
+export { coreServiceFacts } from './core-services.mjs';

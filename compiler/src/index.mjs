@@ -209,6 +209,8 @@ export { WRITE_SCHEMA, writeRule, changedCases, ruleParts, joinRuleParts, COMPAR
 export { WRITE_STEPS_SCHEMA, WRITE_STEPS_LANGUAGES, EDIT_OPS, thunderWrite, proveChange, describeEdit, unifiedDiff } from "./write-steps.mjs";
 export { examplesOf, EXAMPLES_SCHEMA } from "./examples.mjs";
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA } from "./core-changes.mjs";
+export { withCoreBehaviour } from "./core-changes.mjs";
+export { coreServiceFacts } from "./core-services.mjs";
 // The Thunder Software Passport (docs/passport.md): build one from folders (git, runs) and check it on disk.
 export { buildPassport, checkPassportOnDisk, accessEvidence } from './passport-fs.mjs';
 export { PASSPORT_SCHEMA, assemblePassport, checkPassport, renderPassportSummary, renderPassportMarkdown } from './passport.mjs';

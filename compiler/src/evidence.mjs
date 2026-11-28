@@ -13,6 +13,8 @@
 // NOTE: the evidence-event-v1 envelope below is ThunderLang's PROPOSED shape, pending STW's canonical
 // schema (see the TL->STW proposal on the comms bus). Field names may adjust once STW confirms.
 
+import { sha256hex } from './hash.mjs';
+
 const COUNTED_STATUSES = ['verified', 'failed', 'planned', 'needs_verification'];
 const stripHash = (h) => String(h || '').replace(/^sha256:/, '');
 const short = (h, n = 16) => stripHash(h).slice(0, n);
@@ -112,5 +114,31 @@ export function driftToEvidence(report, ctx = {}) {
     total: findings.length,
     blocking: report.summary?.blocking ?? 0,
     findings: findings.map(safeFinding),
+  })];
+}
+
+// behaviour.compared , from a thunder-core-changes-v1 result (thunder review on Thunder Core programs, roadmap 3.4).
+// Safe-derived like the others: rule ids, kinds of change, and counts; never source lines, answers, or messages.
+// The comparison ran both versions on the inputs it tried: tested evidence, not a proof, and the payload says so.
+export function behaviourToEvidence(result, ctx = {}) {
+  if (!result || typeof result !== 'object' || !Array.isArray(result.changes)) return [];
+  const changes = result.changes;
+  // Stable for the same change: the refs and what was found (not when it ran).
+  const id = `tl-behaviour-${short(ctx.changeHash || sha256hex(JSON.stringify([ctx.base ?? null, ctx.head ?? null, changes.map((c) => [c.id, c.change, c.severity, c.behaviour?.changed ?? null])])), 16)}`;
+  const runs = changes.map((c) => c.behaviour).filter((b) => b && !b.why);
+  return [envelope('behaviour.compared', id, ctx, {
+    method: 'both versions run on the same inputs; tested on the inputs tried, not proven',
+    base: ctx.base || null,
+    head: ctx.head || null,
+    total: changes.length,
+    risks: changes.filter((c) => c.severity === 'risk').length,
+    testsNowFailing: changes.filter((c) => c.kind === 'test' && c.severity === 'risk' && c.change !== 'removed').length,
+    inputsTried: runs.reduce((n, b) => n + (b.tried || 0), 0),
+    answersChanged: runs.reduce((n, b) => n + (b.changed || 0), 0),
+    rules: changes.map((c) => ({
+      id: c.id, change: c.change, severity: c.severity,
+      ...(c.behaviour ? (c.behaviour.why ? { run: false } : { run: true, tried: c.behaviour.tried, changed: c.behaviour.changed, kinds: c.behaviour.groups.length }) : {}),
+      affects: (c.affects || []).length,
+    })),
   })];
 }

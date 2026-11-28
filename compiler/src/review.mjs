@@ -19,7 +19,7 @@ export const REVIEW_MARKER = '<!-- thunder-review -->';
 
 const SEVERITY_ORDER = ['risk', 'meaning', 'form'];
 // Within a severity, what a reviewer should read first.
-const KIND_ORDER = ['unreadable', 'test-fails', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
+const KIND_ORDER = ['unreadable', 'test-fails', 'callers', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
   'rule-limit', 'rule-answer', 'rule-new-answer', 'rule-removed-answer', 'rule-facts', 'input-added', 'input-removed',
   'gives-back-added', 'gives-back-removed', 'gives-back-changed', 'effect-removed', 'effect-changed', 'relies-on', 'hidden',
   'steps', 'outside', 'added', 'removed', 'thing', 'renamed', 'moved', 'form'];
@@ -595,7 +595,8 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
   compareThings(A, B, items);
 
   // Thunder Core programs: rule by rule, with both versions run (core-changes.mjs).
-  const corePaths = core ? coreReview(core, oldFiles || [], newFiles || [], context, items) : new Set();
+  const coreRead = core ? coreReview(core, oldFiles || [], newFiles || [], context, items) : { paths: new Set(), result: null };
+  const corePaths = coreRead.paths;
 
   // Files: code outside every action and rule, files Thunder could not read, and files it does not read.
   const paths = [...new Set([...A.sources.keys(), ...B.sources.keys()])];
@@ -665,7 +666,10 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
   const count = (s) => items.filter((x) => x.severity === s).length;
   const summary = { meaning: count('meaning'), risk: count('risk'), form: count('form'), unchanged, files: paths.filter((p) => A.sources.get(p) !== B.sources.get(p)).length };
   const onlyNotRead = !items.length && summary.files && notRead.length === summary.files;
-  return { schema: REVIEW_SCHEMA, summary, says: onlyNotRead ? 'Only files Thunder does not read changed.' : summaryLine(summary), items, notRead };
+  const out = { schema: REVIEW_SCHEMA, summary, says: onlyNotRead ? 'Only files Thunder does not read changed.' : summaryLine(summary), items, notRead };
+  // The Thunder Core comparison itself (thunder-core-changes-v1), for callers that go on with it (review --services).
+  if (coreRead.result) Object.defineProperty(out, 'core', { value: coreRead.result, enumerable: false });
+  return out;
 }
 
 // The review kind for a Thunder Core change, so it sorts with the changes like it in other languages.
@@ -687,7 +691,7 @@ function coreReview(coreChanges, oldFiles, newFiles, context, items) {
   const core = (fs) => fs.filter((f) => f && isCoreProgram(f.path, f.source));
   const merge = (changed, extra) => { const have = new Set(changed.map((f) => f.path)); return [...changed, ...core(extra ?? []).filter((f) => !have.has(f.path))]; };
   const oldCore = core(oldFiles), newCore = core(newFiles);
-  if (!oldCore.length && !newCore.length) return new Set();
+  if (!oldCore.length && !newCore.length) return { paths: new Set(), result: null };
   const r = coreChanges(merge(oldCore, context?.old), merge(newCore, context?.new));
   for (const c of r.changes) {
     const look = (c.affects ?? []).slice(0, 6).map((x) => `${x.subject} (\`${x.file}:${x.line}\`${x.test ? `, ${x.test === 'fails' ? '**fails now**' : 'passes'}` : ''})`);
@@ -696,7 +700,27 @@ function coreReview(coreChanges, oldFiles, newFiles, context, items) {
     const evidence = c.before || c.after ? { before: c.before, after: c.after } : null;
     items.push(item(coreKind(c), c.severity, (CORE_SUBJECT[c.kind] ?? ((x) => x.subject))(c), { file: c.file, line: c.line }, says, evidence));
   }
-  return new Set([...oldCore, ...newCore].map((f) => f.path));
+  return { paths: new Set([...oldCore, ...newCore].map((f) => f.path)), result: r };
+}
+
+/**
+ * Add other services to a review (thunder review --services): each Thunder Trace finding with callers in another
+ * repository becomes an item that names them, with what changes in the answers when Thunder Core said so. Mutates
+ * and gives back the review, with its summary counted again.
+ */
+export function addServiceCallers(review, impact) {
+  for (const f of impact.findings) {
+    if (!f.dependents?.length) continue;
+    const who = f.dependents.slice(0, 6).map((d) => `${d.repo}: ${d.label} (\`${d.cite}\`)`).join(', ') + (f.dependents.length > 6 ? `, and ${f.dependents.length - 6} more` : '');
+    const what = (f.behaviour ?? []).map((x) => x.says).join(' ');
+    review.items.push(item('callers', f.risk === 'high' ? 'risk' : 'meaning', f.at.label, { file: f.at.file, line: f.at.line },
+      `${cap(f.says)}. Called from: ${who}.${what ? ` What changes: ${what}` : ''}`));
+  }
+  review.items.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+    || byText(String(a.where.file), String(b.where.file)) || (a.where.line ?? 0) - (b.where.line ?? 0));
+  for (const s of ['meaning', 'risk', 'form']) review.summary[s] = review.items.filter((x) => x.severity === s).length;
+  review.says = summaryLine(review.summary);
+  return review;
 }
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

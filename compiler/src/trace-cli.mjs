@@ -4,7 +4,8 @@
 //   thunder trace impact --diff [--base <ref>] <folder…>      what the current changes (branch + uncommitted) can affect
 import { writeFileSync } from 'node:fs';
 import { buildTrace, renderTrace, traceImpact, traceImpactOf, renderImpact } from './trace.mjs';
-import { readRepoDir, gitChanges } from './trace-fs.mjs';
+import { readRepoDir, gitChanges, coreBehaviourOf } from './trace-fs.mjs';
+import { withCoreBehaviour } from './core-changes.mjs';
 
 const USAGE = `usage: thunder trace <folder> <folder> … [--json] [--out graph.json]
        thunder trace impact "<POST /api/orders | event name | table:orders | setting:KEY | package:name | repo:file[:line]>" <folder> … [--json]
@@ -43,11 +44,15 @@ export function traceMain(argv) {
     return r.matched.length ? 0 : 1;
   }
   const changes = [], notes = [];
+  const behaviour = new Map();
   for (const repo of repos) {
     const g = gitChanges(repo, a.base);
-    if (!g.base) notes.push(g.why); else changes.push(...g.changes);
+    if (!g.base) { notes.push(g.why); continue; }
+    changes.push(...g.changes);
+    const cc = coreBehaviourOf(repo, g);
+    if (cc) behaviour.set(repo.name, cc);
   }
-  const r = traceImpact(trace, changes);
+  const r = withCoreBehaviour(traceImpact(trace, changes), behaviour);
   if (a.json) console.log(JSON.stringify({ ...r, notes }, null, 2));
   else {
     console.log(`${changes.length ? `${changes.length} changed file${changes.length === 1 ? '' : 's'} across ${new Set(changes.map((c) => c.repo)).size} of ${repos.length} repositories.` : 'No changes found.'}`);

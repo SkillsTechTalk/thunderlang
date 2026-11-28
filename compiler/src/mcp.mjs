@@ -20,10 +20,10 @@ import { resolveObligations } from './obligations.mjs';
 import { buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode } from './review-atlas.mjs';
 import { evaluateDecision } from './runtime.mjs';
 import { buildTrace, traceImpact, traceImpactOf, renderImpact } from './trace.mjs';
-import { coreChanges, affectedBy } from './core-changes.mjs';
+import { coreChanges, affectedBy, withCoreBehaviour } from './core-changes.mjs';
 import { coreFilesIn } from './core-changes-fs.mjs';
 import { thunderWrite } from './write-steps.mjs';
-import { readRepoDir, gitChanges } from './trace-fs.mjs';
+import { readRepoDir, gitChanges, coreBehaviourOf } from './trace-fs.mjs';
 import { buildIntentGraph } from './intent-graph.mjs';
 import { buildConformance } from './conformance.mjs';
 import { checkDrift } from './drift.mjs';
@@ -269,7 +269,7 @@ const TOOLS = [
   },
   {
     name: 'intent_trace',
-    description: 'ASK THUNDER TRACE BEFORE CHANGING CODE THAT OTHER REPOSITORIES USE (local only). Give the repository folders. With "thing" (a route like "POST /api/orders", an event name, "table:orders", "setting:ORDERS_URL", "package:@acme/client", or "repo:file[:line]") or "diff": true (the branch and uncommitted changes), it answers what the change can affect in the OTHER repositories: callers of a changed or removed route, listeners of a published event, code that uses a changed, dropped, or removed table, other readers of a setting, dependents of a published package, ranked high/medium/low, one hop out, every item cited repo@sha:file:line. With neither, it gives the links between the repositories (HTTP, events, tables, packages) and what they share (settings, tables, package versions that differ). Read from code; nothing is run; a call whose address is worked out when it runs is listed as not linked, never guessed.',
+    description: 'ASK THUNDER TRACE BEFORE CHANGING CODE THAT OTHER REPOSITORIES USE (local only). Give the repository folders. With "thing" (a route like "POST /api/orders", an event name, "table:orders", "setting:ORDERS_URL", "package:@acme/client", or "repo:file[:line]") or "diff": true (the branch and uncommitted changes), it answers what the change can affect in the OTHER repositories: callers of a changed or removed route (for a Thunder Core endpoint, also when a rule it uses changed, with what changes in its answers: diff runs both versions on the Thunder engine), listeners of a published event, code that uses a changed, dropped, or removed table, other readers of a setting, dependents of a published package, ranked high/medium/low, one hop out, every item cited repo@sha:file:line. With neither, it gives the links between the repositories (HTTP, events, tables, packages) and what they share (settings, tables, package versions that differ). Read from code; nothing is run, apart from changed Thunder Core programs with diff (on the Thunder engine: no files, network, or saved data); a call whose address is worked out when it runs is listed as not linked, never guessed.',
     inputSchema: {
       type: 'object', required: ['paths'],
       properties: {
@@ -284,7 +284,16 @@ const TOOLS = [
       const repos = paths.map((p) => readRepoDir(resolve(String(p))));
       const trace = buildTrace(repos);
       if (!thing && !diff) return { trace };
-      const r = thing ? traceImpactOf(trace, String(thing)) : traceImpact(trace, repos.flatMap((repo) => gitChanges(repo, base).changes));
+      if (thing) { const r = traceImpactOf(trace, String(thing)); return { ...r, text: renderImpact(r) }; }
+      // With diff, a changed Thunder Core program is also run before and after, to say what changes in its answers.
+      const changes = [], behaviour = new Map();
+      for (const repo of repos) {
+        const g = gitChanges(repo, base);
+        changes.push(...g.changes);
+        const cc = g.base ? coreBehaviourOf(repo, g) : null;
+        if (cc) behaviour.set(repo.name, cc);
+      }
+      const r = withCoreBehaviour(traceImpact(trace, changes), behaviour);
       return { ...r, text: renderImpact(r) };
     },
   },
