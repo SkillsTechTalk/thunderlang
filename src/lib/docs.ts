@@ -334,6 +334,32 @@ export type DocHeading = { id: string; text: string };
  * One doc as HTML, plus its sections for "On this page". Code blocks become code windows (src/lib/doc-code.ts), and
  * every heading gets an id and a # link, so a section can be linked to.
  */
+/**
+ * What a doc page says in search results: its hand-written blurb (the one the docs index shows), or else its first
+ * paragraph as plain text, cut at a word near 160 characters. Never a generic line: search engines show this text.
+ */
+export function getDocDescription(slug: string): string {
+  if (DOC_BLURBS[slug]) return DOC_BLURBS[slug];
+  const file = path.join(DOCS_DIR, `${slug}.md`);
+  if (!fs.existsSync(file)) return "";
+  return firstParagraph(fs.readFileSync(file, "utf8"));
+}
+
+/** The first prose paragraph of Markdown as plain text (no headings, code, lists, tables, or quotes), about 160 characters. */
+export function firstParagraph(markdown: string, max = 160): string {
+  const blocks = markdown.replace(/```[\s\S]*?```/g, "").split(/\n\s*\n/);
+  const para = blocks.map((b) => b.trim()).find((b) => b && !/^(#|[-*+] |\d+\. |\||>|<|!\[)/.test(b)) ?? "";
+  const text = para
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, cut.lastIndexOf(" ")).replace(/[,;:(]$/, "")}...`;
+}
+
 export function getDoc(slug: string): { label: string; html: string; headings: DocHeading[] } | null {
   const file = path.join(DOCS_DIR, `${slug}.md`);
   if (!fs.existsSync(file)) return null;

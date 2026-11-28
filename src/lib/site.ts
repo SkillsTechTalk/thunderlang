@@ -15,6 +15,9 @@ export const siteConfig = {
     "https://thunderlang.dev",
   description:
     "Thunder (also called ThunderLang) is the human programming language. Write software in a language you understand, build with AI, and compile to the ecosystem you choose. Today Thunder reads code in seventeen languages and compiles rules to six; you can also write whole programs in Thunder and run them as Python, TypeScript, C#, Java, Go, or Rust.",
+  // The one-line description search results show (about 155 characters). Every claim in it is shipped today.
+  metaDescription:
+    "Learn programming, read code visually, build with AI and compile to Python, Java, C#, TypeScript, Go and Rust using an open-source programming language.",
   promise:
     "Write software in a language you understand. Build with AI. Compile to the ecosystem you choose.",
   twitter: "@skillstech",
@@ -23,20 +26,22 @@ export const siteConfig = {
     "Thunder language",
     "ThunderLang",
     "Thunder",
-    "human-native programming language",
     "human programming language",
+    "human-readable programming language",
+    "human-native programming language",
     "one language every ecosystem",
     "visual programming language",
-    "learn Thunder",
-    "Intent programming language",
-    "Intent-Oriented Programming",
+    "learn programming visually",
+    "easy programming language",
+    "programming for beginners",
     "AI programming language",
-    "programming language for AI era",
-    "pseudocode programming language",
-    "AI-assisted software engineering",
+    "programming with AI",
+    "code to plain English",
+    "cross-language compiler",
+    "transpiler",
+    "design recipe",
+    "learn Thunder",
     "software verification",
-    "architecture as code",
-    "SkillsTech Intent",
   ],
 } as const;
 
