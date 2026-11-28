@@ -1,3 +1,13 @@
+# Unreleased
+
+- **Templates from data** (roadmap D.4, the Design Recipe's template step). `thunder template <file> <data type>`
+  writes the shape of a function from a data definition: the input and a hole for an atomic kind, one `Set` line per
+  field for a record, `Depending on` with a case per alternative for an either/or type, and a call to the function
+  itself for each recursive part (`For each child in children:` for a list of the same type), with holes for the
+  answers. Checked before it is shown: added to the file it is a draft with only holes. `--name`, `--gives <kind>`,
+  `--write` (writes nothing if the template would cause a problem), `--json`. Deterministic. Library:
+  `templateOf(source, type, { name, gives })` from `@skillstech/thunderlang/program` (`thunder-template-v1`).
+
 # 1.8.0
 
 - **Behaviour changes across services** (roadmap 3.4 + D.5, part 2). Thunder Trace reads Thunder Core programs:

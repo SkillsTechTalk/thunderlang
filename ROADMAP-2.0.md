@@ -42,13 +42,13 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 | 4 | 2.3b | HTTP | Serve and call HTTP from Core on Python and TypeScript, with the same meaning on both | The reference app needs it | **done: #208**: endpoints and calls on Python, TypeScript, and the Thunder engine |
 | 5 | 2.5 | One complete reference application | A real app (data, sign-in, API, screens, tests) written in Thunder that someone can use, built only from shipped features | The strongest proof that Thunder works; building it finds the real gaps | **done: #210**: Refund Desk (`examples/apps/refund-desk`): data, API, tests, the same on Python, TypeScript, and the Thunder engine. Sign-in and screens wait on missing features (auth, HTTP in the React target) |
 | 6 | 3.4 + D.5 | Behaviour changes across services, and change impact | Thunder Review shows which *behaviours* changed across services ("$100 refunds now go to review"), with stable rule identities; `affectedBy(change)` lists the functions, examples, and guarantees to look at again | What sets Thunder apart; builds on Trace (#125) and `write --behaviour` (#194); feeds the evidence graph | **done: #211 (part 1), #214 (part 2)**: `thunder review` compares Thunder Core programs rule by rule and runs both versions; `affectedBy` and `thunder affected`. **Part 2 (#214)**: across services through Trace (`impact --diff`, `review --services`) and the `behaviour.compared` evidence event |
-| 7 | Speed | Everyday commands under 80 ms | The targets in *Speed* below | Every person feels it on every command; a 2.0 gate anyway | **in review**: each command loads only what it uses; every target met on Node 22 (see *Speed*) |
+| 7 | Speed | Everyday commands under 80 ms | The targets in *Speed* below | Every person feels it on every command; a 2.0 gate anyway | **done: #213**: each command loads only what it uses; every target met on Node 22 (see *Speed*) |
 
 ### Then: cut to a first useful version
 
 | Order | # | Item | First version (the rest moves to 2.x) | Status |
 |---|---|---|---|---|
-| 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | planned |
+| 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | **in review**: `templateOf` and `thunder template` |
 | 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | planned |
 | 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | planned |
 | 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | planned |
