@@ -41,6 +41,7 @@ const DOC_ORDER = [
   "verifying-ai-changes",
   "evidence-words",
   "meaning",
+  "spec-2",
   "mcp",
   "reading-code",
   "access-flow",
@@ -130,6 +131,7 @@ const DOC_LABELS: Record<string, string> = {
   "review-in-thunder": "Review in Thunder",
   "evidence-words": "Evidence words: how strongly something is checked",
   "meaning": "What Thunder means: the rules, and the tests that check them",
+  "spec-2": "The Thunder 2.0 language specification",
   "github-action": "Thunder review on every pull request",
   "runtime-enforcement": "Runtime enforcement",
   "intent-scanner": "Intent Scanner and Fable",
@@ -194,6 +196,7 @@ const DOC_BLURBS: Record<string, string> = {
   "reading-kit": "@skillstech/thunderlang/react: Thing and Data cards and the Big Picture, from one layout, styled with CSS variables.",
   "access-flow": "Does every path that sends back a record chosen by the request limit it to the caller? Three honest verdicts, each step linked to its line.",
   "reading-code": "See what code in TypeScript, Python, Go, Rust, C#, or Java decides, in plain English and in a language you know.",
+  "spec-2": "The grammar, meaning, diagnostic codes, and compatibility promise of Thunder language 2, frozen for every 2.x release.",
   "meaning": "Decimals, division, rounding, text, nothing, changing values, errors, large numbers, and effects: the same on every target, each rule tied to its tests.",
   "evidence-words": "Proven, Tested, Partially checked, Unverified, Violated: what each means, and where Thunder uses it.",
   "review-in-thunder": "See what a pull request changed in meaning, in plain sentences, and keep it as one pull request comment.",
@@ -302,7 +305,7 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Reference",
     blurb: "The exhaustive specification and catalogs.",
-    slugs: ["spec", "spec-v0-2", "diagnostics", "language-support-matrix", "intent-graph", "schema-stability", "single-compiler", "ai-age-best-practices", "operating-checklist"],
+    slugs: ["spec-2", "spec", "spec-v0-2", "diagnostics", "language-support-matrix", "intent-graph", "schema-stability", "single-compiler", "ai-age-best-practices", "operating-checklist"],
   },
   {
     title: "Ecosystem",

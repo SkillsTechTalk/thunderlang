@@ -116,7 +116,9 @@ A fixed rule, in this order, never a guess:
 
 When a mission check finds no mission in a file, the message says how to read the file as a program instead.
 
-## What comes next
+## The 2.0 specification
 
-The road to 2.0 brings these together in one stable specification (grammar, meaning, diagnostics, and a
-compatibility promise), so that a program written for 2.0 keeps working in every 2.x release.
+[The Thunder 2.0 language specification](/docs/spec-2) brings these together: the grammar of Thunder Core, its
+meaning ([What Thunder means](/docs/meaning)), the diagnostic codes, and a compatibility promise, so that a program
+written for 2.0 keeps working, and means the same, in every 2.x release. `thunder.toml` names the language version
+(`language = "2"`), and `thunder --version` prints the one the compiler speaks.

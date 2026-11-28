@@ -7,7 +7,7 @@ Go, and Java. This page writes down what that meaning is, topic by topic, and na
 same output, the same error, and the same exit status from all of them (`runBoth` in
 `compiler/test/core-engines.mjs`; C# is built in one batch at the end of each file). A target whose toolchain is not
 installed is left out of that run, and CI installs them. Test files are in `compiler/test/`; "both engines agree: …"
-tests are in `core-engine.test.mjs`. This page is part of the 2.0 language specification.
+tests are in `core-engine.test.mjs`. This page is part of the [2.0 language specification](./spec-2.md).
 
 ## 1. Decimals
 
