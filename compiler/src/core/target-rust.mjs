@@ -375,6 +375,20 @@ class Gen {
     const py = isName ? s.target.ref?.py ?? 'unknown' : null;
     const v = this.fresh('v'), t = this.fresh('t');
     const head = `let ${v} = ${this.x(s.e)}; let ${t} = ${this.x(s.target)};`;
+    if (s.guard) {
+      // A list a Never rule watches: change a copy, check it, then keep it (the old list stays if refused).
+      const n = this.fresh('new');
+      const op = s.k === 'add' ? `T::append_to(${n}.clone(), ${v});` : `T::remove_from(${n}.clone(), ${v});`;
+      if (isName) {
+        this.line(L, `{ ${head} let ${n} = T::copy_list(${t}); ${op}`);
+        this.ind++;
+        for (const rule of s.rules) this.emit(`T::never(${this.x(rule.rule.cond, { subject: `${n}.clone()` })}, ${rs(rule.text)}, ${rule.line}, ${n}.clone());`, L);
+        this.emit(`${id(py)} = ${n}; }`, L);
+        this.ind--;
+        this.rulesAfter(s, py);
+      } else this.line(L, `{ ${head} let ${n} = T::copy_list(${t}); ${op} ${this.storeCode(s.target, n)} }`);
+      return;
+    }
     let body;
     if (s.targetKind === 'list') body = s.k === 'add' ? `T::append_to(${t}, ${v});` : `T::remove_from(${t}, ${v});`;
     else if (s.targetKind === 'map') body = `T::remove_from(${t}, ${v});`;

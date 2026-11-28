@@ -389,6 +389,13 @@ class Engine {
     const isName = s.target.k === 'name';
     const target = this.x(s.target, env);
     const py = isName ? s.target.ref?.py ?? 'unknown' : null;
+    if (s.guard) {
+      // A watched list: change a copy, then keep it through the checked assignment (the old list stays if refused).
+      const copy = V.copyList(target);
+      if (s.k === 'add') V.appendTo(copy, v); else this.removeFrom(copy, v);
+      if (isName) this.assign(s, py, copy, env); else this.store(s.target, copy, env);
+      return;
+    }
     if (s.targetKind === 'list') { if (s.k === 'add') { if (!Array.isArray(target)) throw attrErr(target, 'append'); target.push(v); } else this.removeFrom(target, v); }
     else if (s.targetKind === 'map') this.removeFrom(target, v);
     else if (s.targetKind === 'number') {

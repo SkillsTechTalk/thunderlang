@@ -470,6 +470,13 @@ class Checker {
         // An empty list learns what it holds from the first thing added to it.
         if (s.k === 'add' && s.targetKind === 'list' && !known(tt.of) && known(te) && s.target.k === 'name' && s.target.ref?.type?.k === 'list') s.target.ref.type = T('list', { of: te });
         this.afterAssign(s, s.target, sc);
+        // A list a Never rule watches (a name, or a record's field) is changed on a copy, checked, then kept: a change
+        // that breaks the rule is refused and the old list stays, like any other value. Every target does the same.
+        if (s.targetKind === 'list' || (s.targetKind === 'map' && s.k === 'remove')) {
+          const watched = s.target.k === 'name' ? s.rules?.length > 0
+            : s.target.k === 'field' && (this.records.get(s.target.record)?.rulesToCheck ?? []).some((r) => r.subject === s.target.name);
+          if (watched && s.targetKind === 'list') s.guard = true;
+        }
         return;
       }
       case 'increase': case 'decrease': {
@@ -761,6 +768,7 @@ class Checker {
       case 'field': {
         const ot = this.ex(e.obj, sc, o);
         const r = ot.k === 'record' ? this.records.get(ot.name) : null;
+        if (r) e.record = r.name;
         if (r?.altMap && e.name !== 'which' && r.fieldMap.has(e.name)) {
           // A field one alternative has: only where that alternative is known.
           const alt = this.narrowed(e.obj);

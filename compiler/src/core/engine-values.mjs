@@ -826,6 +826,8 @@ export function setFieldWith(setAttr, obj, key, value) {
 }
 
 export function addTo(target, value) { if (Array.isArray(target)) { target.push(value); return target; } return add(target, value); }
+/** A new list with the same items (a watched list is changed on a copy, so a refused change leaves it as it was). */
+export function copyList(target) { if (!Array.isArray(target)) throw attrErr(target, 'append'); return [...target]; }
 export function appendTo(target, value) { if (!Array.isArray(target)) throw attrErr(target, 'append'); target.push(value); }
 export function removeFrom(target, value) {
   if (target instanceof PyDict) { if (!target.has(value)) throw MissingValue(`There is no entry for ${show(value)} to remove.`); target.delete(value); return; }

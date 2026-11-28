@@ -405,21 +405,28 @@ equals contains between joined split replacing starts ends`. A yes/no function t
 
 ## What a value means (the same in every target)
 
+The short version. [What Thunder means](./meaning.md) has every rule, topic by topic, with the tests that check it on
+every target.
+
 1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`.
 2. **Money is exact.** Money adds to money and multiplies or divides by plain numbers. `$5 + 1` is an error
    (write `$1`). `$2 * $3` is an error. An average of money keeps every digit; round it to show cents.
-3. **Rounding** is half up: `round 2.5` is `3`, and `round $2.345 to 2 places` is `$2.35`.
+3. **Rounding** is half away from zero: `round 2.5` is `3`, `round -2.5` is `-3`, and `round $2.345 to 2 places` is
+   `$2.35`.
 4. **Positions start at 1.**
-5. **Nothing is not zero, not empty, and not false.** Using `nothing` where a value is needed is an error.
+5. **Lists, maps, and records are shared, not copied.** `Set b to a` gives the same list a second name. A Never rule
+   is checked before every change is kept, including `Add` and `Remove` on a list it watches.
+6. **Whole numbers have no limit; decimals keep 28 significant digits.**
+7. **Nothing is not zero, not empty, and not false.** Using `nothing` where a value is needed is an error.
    The checker reports it when it can tell in advance (TC305). Otherwise the program reports it while
    running (TC502).
-6. **Yes/no is explicit.** Write `member is true`. Each language treats other values as true or false
+8. **Yes/no is explicit.** Write `member is true`. Each language treats other values as true or false
    differently, so Thunder does not. When a value's kind is not known in advance (an input, a value from Python),
    a condition, `and`, `or`, `not`, or a comparison with `true`/`false` checks it while running: `1` or `"yes"` stops
    with "This needs a yes/no value, but it is the number 1", never quietly counted as true or false.
-7. **A Python float is the exact number it is written as.** A float that reaches Thunder (an input, a field of a
+9. **A Python float is the exact number it is written as.** A float that reaches Thunder (an input, a field of a
    Python object) becomes the exact decimal `19.99`, never `19.989999999999998`, before any arithmetic or comparison.
-8. **Nothing is silently changed.** If code cannot do what it says, it fails with a message in words. Thunder
+10. **Nothing is silently changed.** If code cannot do what it says, it fails with a message in words. Thunder
    never substitutes a different behavior.
 
 ## Either/or data: one of several alternatives

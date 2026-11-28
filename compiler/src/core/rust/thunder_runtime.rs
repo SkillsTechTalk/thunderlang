@@ -1389,6 +1389,7 @@ pub fn map_get(m: Value, k: Value, dflt: Option<Value>) -> Value {
 }
 
 pub fn add_to(target: Value, value: Value) -> Value { if let List(l) = &target { l.borrow_mut().push(value); return target; } add(target, value) }
+pub fn copy_list(target: Value) -> Value { if let List(l) = &target { list(l.borrow().clone()) } else { raise(attr_err(&target, "append")) } }
 pub fn append_to(target: Value, value: Value) { if let List(l) = &target { l.borrow_mut().push(value); } else { raise(attr_err(&target, "append")) } }
 pub fn remove_from(target: Value, value: Value) {
     if let Map(d) = &target { if !d.borrow().has(&value) { missing_value(format!("There is no entry for {} to remove.", show_s(&value))) } d.borrow_mut().delete(&value); return; }

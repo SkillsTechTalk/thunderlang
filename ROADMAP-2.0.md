@@ -50,8 +50,8 @@ Status: **done** · **in progress** · **in review** (PR open) · **next** · **
 |---|---|---|---|---|
 | 8 | D.4 | Templates from data | A deterministic library call turns a data definition into a code template (atomic, compound, either/or, recursive); small once D.3 is in | **done: #217**: `templateOf` and `thunder template` |
 | 9 | 2.4 | VS Code extension | Go to definition, references, and rename, for Core and mission files. Code actions with previewed fixes later | **done: #218**: in the language server, so every LSP editor gets it; fields of records later |
-| 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | **in review**: docs/evidence-words.md; CLI, JSON, MCP, evidence events, site, docs |
-| 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | planned |
+| 10 | 4.5 | Evidence words | Proven, Tested, Partially checked, Unverified, Violated used the same way everywhere. More solver proofs later | **done: #219**: docs/evidence-words.md; CLI, JSON, MCP, evidence events, site, docs |
+| 11 | 3.1 | Thunder's meaning in its own words | Decimals, division, rounding, text, nothing, mutation, errors, overflow, and effects written down, each rule tied to the cross-target conformance tests that already check it | **in review**: docs/meaning.md and core-meaning.test.mjs; fixes Never rules on list changes and Go/C# lowercase |
 | 12 | 4.1 | A stable language specification | The 2.0 spec: grammar, meaning, diagnostics, and compatibility promise, frozen for 2.x. Last, after every language change above | planned |
 | — | 1.3 | ThunderBench's own public repository | Almost no work; waits for founder approval | **done**: [SkillsTechTalk/thunderbench](https://github.com/SkillsTechTalk/thunderbench) |
 

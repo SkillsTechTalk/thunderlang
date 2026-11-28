@@ -1,5 +1,17 @@
 # Unreleased
 
+- **Thunder's meaning, written down** (roadmap 3.1). `docs/meaning.md` gives every rule for decimals, division,
+  rounding, text, nothing, changing values, errors, large numbers, and effects, each tied to the cross-target tests
+  that check it, and lists what no cross-target test covers yet. New `core-meaning.test.mjs` closes the gaps found:
+  shared lists and records, whole numbers past 64 bits, 28-digit decimals, text length and order by code point,
+  Unicode case, nothing in a comparison, and If this fails.
+- **Fix: a Never rule now watches Add and Remove on a list, on every target.** Adding to a record's list field never
+  checked the record's rules, and adding to a watched list name was refused but kept the item. Now a watched list is
+  changed on a copy, checked, then kept: a refused change leaves the list as it was, like any other value.
+- **Fix: lowercase on Go and C#.** A word-final `Σ` became `σ` instead of `ς` (Go and C#), and `İ` stayed `İ` (C#);
+  both now match Python, the Thunder engine, TypeScript, Rust, and Java.
+- **docs/core.md:** rounding is half away from zero (`round -2.5` is `-3`); it was described as "half up".
+
 - **Evidence words** (roadmap 4.5). Everywhere Thunder says how strongly something is checked, it now uses one of
   five words with one meaning (docs/evidence-words.md): **Proven** (every possible input; today only structural facts,
   like `thunder write`'s tree comparison), **Tested** (passed on the cases that ran, only those), **Partially

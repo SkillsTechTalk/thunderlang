@@ -399,6 +399,20 @@ export class Gen {
     const py = isName ? s.target.ref?.py ?? 'unknown' : null;
     const v = this.fresh('v'), t = this.fresh('t');
     const head = `const ${v} = ${this.x(s.e)}, ${t} = ${this.x(s.target)};`;
+    if (s.guard) {
+      // A list a Never rule watches: change a copy, check it, then keep it (the old list stays if refused).
+      const n = this.fresh('new');
+      const op = s.k === 'add' ? `T.appendTo(${n}, ${v});` : `T.removeFrom(${n}, ${v});`;
+      if (isName) {
+        this.line(L, `{ ${head} const ${n} = T.copyList(${t}); ${op}`);
+        this.ind++;
+        for (const rule of s.rules) this.emit(`T.never(${this.x(rule.rule.cond, { subject: n })}, ${js(rule.text)}, ${rule.line}, ${n});`, L);
+        this.emit(`${id(py)} = ${n}; }`, L);
+        this.ind--;
+        this.rulesAfter(s, py);
+      } else this.line(L, `{ ${head} const ${n} = T.copyList(${t}); ${op} ${this.storeCode(s.target, n)} }`);
+      return;
+    }
     let body;
     if (s.targetKind === 'list') body = s.k === 'add' ? `T.appendTo(${t}, ${v});` : `T.removeFrom(${t}, ${v});`;
     else if (s.targetKind === 'map') body = `T.removeFrom(${t}, ${v});`;
