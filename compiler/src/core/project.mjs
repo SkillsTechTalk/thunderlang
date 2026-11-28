@@ -24,7 +24,9 @@ export const TARGETS = ['python', 'typescript', 'csharp', 'rust', 'go', 'java', 
 /** How a target is named to people. */
 export const TARGET_NAMES = { python: 'Python', typescript: 'TypeScript', csharp: 'C#', rust: 'Rust', go: 'Go', java: 'Java', react: 'React' };
 
-export const PROJECT_FILE = 'thunder.toml';
+import { PROJECT_FILE, findProjectRoot } from './project-root.mjs';
+
+export { PROJECT_FILE, findProjectRoot };
 
 /** A tiny TOML subset: [sections], key = "text" | number | true | false, and # comments. */
 export function parseToml(text) {
@@ -41,18 +43,6 @@ export function parseToml(text) {
     section[kv[1]] = /^".*"$/.test(v) ? JSON.parse(v) : v === 'true' ? true : v === 'false' ? false : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
   });
   return out;
-}
-
-/** The nearest folder at or above `start` that holds a thunder.toml, or null. */
-export function findProjectRoot(start) {
-  let dir = resolve(start);
-  if (existsSync(dir) && !statSync(dir).isDirectory()) dir = dirname(dir);
-  for (;;) {
-    if (existsSync(join(dir, PROJECT_FILE))) return dir;
-    const up = dirname(dir);
-    if (up === dir) return null;
-    dir = up;
-  }
 }
 
 export function loadProject(root) {

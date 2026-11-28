@@ -26,6 +26,13 @@
   `coreChanges(oldFiles, newFiles)` and `affectedBy(files, change)` from `@skillstech/thunderlang/program`
   (`thunder-core-changes-v1`, `thunder-affected-v1`). MCP: `intent_core_changes` and `intent_affected` (local only).
 
+- **Faster everyday commands (roadmap 2.0, Speed).** Each command now loads only the parts of the compiler it uses,
+  instead of all ~180 files every time. CPU time on Node 22: `thunder check` 80 → 40 ms, `thunder run` and
+  `thunder test` 90 → 40 ms, `thunder read` of a small file 110 → 60 ms, of 4,300 lines of Go 350 → 230 ms,
+  `thunder --version` 80 → 20 ms. Nothing a command prints changed. (For contributors: `compiler/scripts/lazy-cli.mjs`
+  works out, from the code, which modules each command can reach; after adding an import or a command to
+  `cli-main.mjs`, run it. A test fails if it is out of date.)
+
 - **The reference application: Refund Desk** (`examples/apps/refund-desk`). Products and stock, orders, and refunds
   decided by one rule, with saved data, an HTTP API, and tests, built only from shipped features. Its tests pass, and
   a client session gets the same bytes, on Python, compiled TypeScript, and the Thunder engine. Building it fixed:

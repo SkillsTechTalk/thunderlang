@@ -13,107 +13,247 @@
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { basename, join, relative, dirname, resolve } from 'node:path';
-import { parseIntent, slug, subjectName, KNOWN_LENSES } from './parse.mjs';
-import { previewHumanContract, renderHumanContract } from './human-contract.mjs';
-import { previewPlainContract } from './plain-contract.mjs';
-import { thunderRepo, renderThunderRepo, parseGitHub, cloneGitHub } from './thunder-repo.mjs';
-import { thunderizeFiles, THUNDER_TEXT_EXT } from './thunderize.mjs';
-import { sameMeaning, renderSame } from './same.mjs';
-import { anchorReport } from './anchor.mjs';
-import { writeRule } from './write.mjs';
-import { thunderWrite } from './write-steps.mjs';
-import { readCode, searchReading } from './read.mjs';
-import { readRepo, searchRepo, groupByFile } from './read-repo.mjs';
-import { promoteDecision } from './promote.mjs';
-import { collectReadableFiles } from './read-repo-fs.mjs';
-import { accessFlow, accessText } from './flow/access.mjs';
-import { translateDecisions } from './translate.mjs';
-import {
-  buildContractGraph, buildArchitectureGraph, buildImplementationPlan,
-  semanticDiagnostics, buildProof, sha256, COMPILER_VERSION,
-} from './emit.mjs';
-import { toSarif } from './sarif.mjs';
-import { renderMarkdown, renderLensDoc, renderMermaid, renderTestplan } from './compile.mjs';
-import { getCompletions, getHover, getCodeActions, autocorrectSource } from './intellisense.mjs';
-import { startLspServer } from './lsp.mjs';
-import { startMcpServer } from './mcp.mjs';
-import { formatSource } from './format.mjs';
-import { applyEdits } from './patch.mjs';
-import { buildReport } from './report.mjs';
-import { scanProject } from './scan.mjs';
-import { VIEWS } from './scan-queries.mjs';
-import { guardianReport } from './guardian.mjs';
-import { simulateChange } from './simulate.mjs';
-import { verifyLedger, explain as ledgerExplain } from './ledger.mjs';
-import { verifyDiff } from './verify-diff.mjs';
-import { verifyRun, executedText, mergeTraces } from './executed.mjs';
-import { runtimeOverlay, runtimeText, fromTrace, fromStack, fromLogs, fromOtlp, parseStacks, explainError, countWords } from './running.mjs';
-import { thunderModel } from './model.mjs';
-import { LEVELS, readLevel, renderLevel, findFocus, nearestLevel } from './read-level.mjs';
-import { traceMain } from './trace-cli.mjs';
-import { passportMain } from './passport-cli.mjs';
-import { isWriteAcross, writeAcrossMain } from './write-across-cli.mjs';
-import { whyMain } from './why-cli.mjs';
-import { tryMain } from './try-cli.mjs';
-import { replayMain } from './replay-cli.mjs';
-import { homeText, helpFor, knownCommands, unknownCommandText, noProjectText, doctorMain, completionMain } from './cli-home.mjs';
-import { paint, paintHelp, paintThunder, useColor } from './term.mjs';
-import { coreMain } from './core/cli.mjs';
-import { behaviourCheck } from './behaviour.mjs';
-import { findProjectRoot } from './core/project.mjs';
-import { pythonToCore } from './core/from-python.mjs';
-import { guardSummary } from './guard.mjs';
-import { draftIntent } from './draft.mjs';
-import { liftSource, liftAll, liftRepo, languageForFile } from './lift.mjs';
-import { approveIntent, checkDrift, buildDriftHandoff } from './drift.mjs';
-import { buildMissionIndex } from './atlas.mjs';
-import { parseSelection, regionMetrics, selectCandidate } from './select.mjs';
-import { buildIntentGraph, safeGraph } from './intent-graph.mjs';
-import { buildAtlas, searchAtlas, expandNode } from './intent-atlas.mjs';
-import { buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode } from './review-atlas.mjs';
-import { buildFocusGraph, intentBrief, makeScope } from './focus.mjs';
-import { comprehensionLevel, comprehensionReport, LEVELS as COMPREHENSION_LEVELS } from './comprehension.mjs';
-import { twelveFactorReport } from './twelve-factor.mjs';
-import { GENERATORS, generateWithDiagnostics } from './codegen.mjs';
-import { changeReport } from './changes.mjs';
 import { execSync, execFileSync, spawnSync } from 'node:child_process';
-import { diffGraphs, mergeGraphs } from './semantic-diff.mjs';
-import { applyWaivers, governanceDiagnostics } from './governance.mjs';
-import { exportIntent, EXPORT_FORMATS } from './exporters.mjs';
-import { evaluateDecision, simulateLifecycle } from './runtime.mjs';
-import { runProperties } from './property.mjs';
-import { runMutations } from './mutate.mjs';
-import { thunderReview, renderReview, addServiceCallers } from './review.mjs';
-import { buildTrace, traceImpact } from './trace.mjs';
-import { readRepoDir, gitChanges } from './trace-fs.mjs';
-import { coreChanges, affectedBy, renderAffected, withCoreBehaviour } from './core-changes.mjs';
-import { coreFilesIn } from './core-changes-fs.mjs';
-import { buildConformance } from './conformance.mjs';
-import { semanticCoverage } from './coverage.mjs';
-import { runTypescriptTarget } from './target-ts.mjs';
-import { runPythonTarget, pythonAvailable } from './target-py.mjs';
-import { runCSharpTarget, csharpAvailable } from './target-cs.mjs';
-import { runJavaTarget, javaAvailable } from './target-java.mjs';
-import { runGoTarget, goAvailable } from './target-go.mjs';
-import { runRustTarget, rustAvailable } from './target-rust.mjs';
-import { runKotlinTarget, kotlinAvailable } from './target-kotlin.mjs';
-import { runScalaTarget, scalaAvailable } from './target-scala.mjs';
-import { runElixirTarget, elixirAvailable } from './target-elixir.mjs';
-import { errorResult, runFailure } from './target-result.mjs';
-import { byText } from './text-order.mjs';
+// <lazy-imports> generated by scripts/lazy-cli.mjs: run it after changing imports or commands
+// Thunder's own modules, loaded by preload(cmd) only for the commands that use them (see that script for how).
+let parseIntent, slug, subjectName, KNOWN_LENSES, previewHumanContract, renderHumanContract, previewPlainContract,
+    thunderRepo, renderThunderRepo, parseGitHub, cloneGitHub, thunderizeFiles, THUNDER_TEXT_EXT, sameMeaning,
+    renderSame, anchorReport, writeRule, thunderWrite, readCode, searchReading, readRepo, searchRepo,
+    groupByFile, promoteDecision, collectReadableFiles, accessFlow, accessText, translateDecisions,
+    buildContractGraph, buildArchitectureGraph, buildImplementationPlan, semanticDiagnostics, buildProof,
+    sha256, COMPILER_VERSION, toSarif, renderMarkdown, renderLensDoc, renderMermaid, renderTestplan,
+    getCompletions, getHover, getCodeActions, autocorrectSource, startLspServer, startMcpServer, formatSource,
+    applyEdits, buildReport, scanProject, VIEWS, guardianReport, simulateChange, verifyLedger, ledgerExplain,
+    verifyDiff, verifyRun, executedText, mergeTraces, runtimeOverlay, runtimeText, fromTrace, fromStack,
+    fromLogs, fromOtlp, parseStacks, explainError, countWords, thunderModel, LEVELS, readLevel, renderLevel,
+    findFocus, nearestLevel, traceMain, passportMain, isWriteAcross, writeAcrossMain, whyMain, tryMain,
+    replayMain, homeText, helpFor, knownCommands, unknownCommandText, noProjectText, doctorMain,
+    completionMain, paint, paintHelp, paintThunder, useColor, coreMain, behaviourCheck, findProjectRoot,
+    pythonToCore, guardSummary, draftIntent, liftSource, liftAll, liftRepo, languageForFile, approveIntent,
+    checkDrift, buildDriftHandoff, buildMissionIndex, parseSelection, regionMetrics, selectCandidate,
+    buildIntentGraph, safeGraph, buildAtlas, searchAtlas, expandNode, buildReviewAtlas, renderReviewBrief,
+    reviewAtlasExitCode, buildFocusGraph, intentBrief, makeScope, comprehensionLevel, comprehensionReport,
+    COMPREHENSION_LEVELS, twelveFactorReport, GENERATORS, generateWithDiagnostics, changeReport, diffGraphs,
+    mergeGraphs, applyWaivers, governanceDiagnostics, exportIntent, EXPORT_FORMATS, evaluateDecision,
+    simulateLifecycle, runProperties, runMutations, thunderReview, renderReview, addServiceCallers,
+    buildTrace, traceImpact, readRepoDir, gitChanges, coreChanges, affectedBy, renderAffected,
+    withCoreBehaviour, coreFilesIn, buildConformance, semanticCoverage, runTypescriptTarget, runPythonTarget,
+    pythonAvailable, runCSharpTarget, csharpAvailable, runJavaTarget, javaAvailable, runGoTarget, goAvailable,
+    runRustTarget, rustAvailable, runKotlinTarget, kotlinAvailable, runScalaTarget, scalaAvailable,
+    runElixirTarget, elixirAvailable, errorResult, runFailure, byText, importIntent, importReport,
+    detectFormat, IMPORT_FORMATS, runTests, resolveObligations, toEvidenceEvents, verifyDiffToEvidence,
+    conformToEvidence, driftToEvidence, behaviourToEvidence, evaluateOutcomes, analyzeStyle,
+    intentProofJsonSchema, validateProof, graphToSource, migrateGraph, validateGraph, SCHEMA_VERSION,
+    NODE_TYPES, RELATIONSHIP_TYPES, DIAGNOSTIC_RULES, ALL_DIAGNOSTICS, intentGraphJsonSchema, CLASSIFICATIONS,
+    buildManifest, buildImplementationPrompt, resolveState, productionGate, adoptRegion, parseMarkers,
+    contractHash, implementationHash, recordDecision, approvalFor, emptyApprovals, makeEvent, parseEventLog,
+    serializeEventLog, recordEvent, timeline;
+const LAZY = {
+  './parse.mjs': (m) => ({ parseIntent, slug, subjectName, KNOWN_LENSES } = m),
+  './human-contract.mjs': (m) => ({ previewHumanContract, renderHumanContract } = m),
+  './plain-contract.mjs': (m) => ({ previewPlainContract } = m),
+  './thunder-repo.mjs': (m) => ({ thunderRepo, renderThunderRepo, parseGitHub, cloneGitHub } = m),
+  './thunderize.mjs': (m) => ({ thunderizeFiles, THUNDER_TEXT_EXT } = m),
+  './same.mjs': (m) => ({ sameMeaning, renderSame } = m),
+  './anchor.mjs': (m) => ({ anchorReport } = m),
+  './write.mjs': (m) => ({ writeRule } = m),
+  './write-steps.mjs': (m) => ({ thunderWrite } = m),
+  './read.mjs': (m) => ({ readCode, searchReading } = m),
+  './read-repo.mjs': (m) => ({ readRepo, searchRepo, groupByFile } = m),
+  './promote.mjs': (m) => ({ promoteDecision } = m),
+  './read-repo-fs.mjs': (m) => ({ collectReadableFiles } = m),
+  './flow/access.mjs': (m) => ({ accessFlow, accessText } = m),
+  './translate.mjs': (m) => ({ translateDecisions } = m),
+  './emit.mjs': (m) => ({ buildContractGraph, buildArchitectureGraph, buildImplementationPlan, semanticDiagnostics, buildProof, sha256, COMPILER_VERSION } = m),
+  './sarif.mjs': (m) => ({ toSarif } = m),
+  './compile.mjs': (m) => ({ renderMarkdown, renderLensDoc, renderMermaid, renderTestplan } = m),
+  './intellisense.mjs': (m) => ({ getCompletions, getHover, getCodeActions, autocorrectSource } = m),
+  './lsp.mjs': (m) => ({ startLspServer } = m),
+  './mcp.mjs': (m) => ({ startMcpServer } = m),
+  './format.mjs': (m) => ({ formatSource } = m),
+  './patch.mjs': (m) => ({ applyEdits } = m),
+  './report.mjs': (m) => ({ buildReport } = m),
+  './scan.mjs': (m) => ({ scanProject } = m),
+  './scan-queries.mjs': (m) => ({ VIEWS } = m),
+  './guardian.mjs': (m) => ({ guardianReport } = m),
+  './simulate.mjs': (m) => ({ simulateChange } = m),
+  './ledger.mjs': (m) => ({ verifyLedger, explain: ledgerExplain } = m),
+  './verify-diff.mjs': (m) => ({ verifyDiff } = m),
+  './executed.mjs': (m) => ({ verifyRun, executedText, mergeTraces } = m),
+  './running.mjs': (m) => ({ runtimeOverlay, runtimeText, fromTrace, fromStack, fromLogs, fromOtlp, parseStacks, explainError, countWords } = m),
+  './model.mjs': (m) => ({ thunderModel } = m),
+  './read-level.mjs': (m) => ({ LEVELS, readLevel, renderLevel, findFocus, nearestLevel } = m),
+  './trace-cli.mjs': (m) => ({ traceMain } = m),
+  './passport-cli.mjs': (m) => ({ passportMain } = m),
+  './write-across-cli.mjs': (m) => ({ isWriteAcross, writeAcrossMain } = m),
+  './why-cli.mjs': (m) => ({ whyMain } = m),
+  './try-cli.mjs': (m) => ({ tryMain } = m),
+  './replay-cli.mjs': (m) => ({ replayMain } = m),
+  './cli-home.mjs': (m) => ({ homeText, helpFor, knownCommands, unknownCommandText, noProjectText, doctorMain, completionMain } = m),
+  './term.mjs': (m) => ({ paint, paintHelp, paintThunder, useColor } = m),
+  './core/cli.mjs': (m) => ({ coreMain } = m),
+  './behaviour.mjs': (m) => ({ behaviourCheck } = m),
+  './core/project-root.mjs': (m) => ({ findProjectRoot } = m),
+  './core/from-python.mjs': (m) => ({ pythonToCore } = m),
+  './guard.mjs': (m) => ({ guardSummary } = m),
+  './draft.mjs': (m) => ({ draftIntent } = m),
+  './lift.mjs': (m) => ({ liftSource, liftAll, liftRepo, languageForFile } = m),
+  './drift.mjs': (m) => ({ approveIntent, checkDrift, buildDriftHandoff } = m),
+  './atlas.mjs': (m) => ({ buildMissionIndex } = m),
+  './select.mjs': (m) => ({ parseSelection, regionMetrics, selectCandidate } = m),
+  './intent-graph.mjs': (m) => ({ buildIntentGraph, safeGraph } = m),
+  './intent-atlas.mjs': (m) => ({ buildAtlas, searchAtlas, expandNode } = m),
+  './review-atlas.mjs': (m) => ({ buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode } = m),
+  './focus.mjs': (m) => ({ buildFocusGraph, intentBrief, makeScope } = m),
+  './comprehension.mjs': (m) => ({ comprehensionLevel, comprehensionReport, LEVELS: COMPREHENSION_LEVELS } = m),
+  './twelve-factor.mjs': (m) => ({ twelveFactorReport } = m),
+  './codegen.mjs': (m) => ({ GENERATORS, generateWithDiagnostics } = m),
+  './changes.mjs': (m) => ({ changeReport } = m),
+  './semantic-diff.mjs': (m) => ({ diffGraphs, mergeGraphs } = m),
+  './governance.mjs': (m) => ({ applyWaivers, governanceDiagnostics } = m),
+  './exporters.mjs': (m) => ({ exportIntent, EXPORT_FORMATS } = m),
+  './runtime.mjs': (m) => ({ evaluateDecision, simulateLifecycle } = m),
+  './property.mjs': (m) => ({ runProperties } = m),
+  './mutate.mjs': (m) => ({ runMutations } = m),
+  './review.mjs': (m) => ({ thunderReview, renderReview, addServiceCallers } = m),
+  './trace.mjs': (m) => ({ buildTrace, traceImpact } = m),
+  './trace-fs.mjs': (m) => ({ readRepoDir, gitChanges } = m),
+  './core-changes.mjs': (m) => ({ coreChanges, affectedBy, renderAffected, withCoreBehaviour } = m),
+  './core-changes-fs.mjs': (m) => ({ coreFilesIn } = m),
+  './conformance.mjs': (m) => ({ buildConformance } = m),
+  './coverage.mjs': (m) => ({ semanticCoverage } = m),
+  './target-ts.mjs': (m) => ({ runTypescriptTarget } = m),
+  './target-py.mjs': (m) => ({ runPythonTarget, pythonAvailable } = m),
+  './target-cs.mjs': (m) => ({ runCSharpTarget, csharpAvailable } = m),
+  './target-java.mjs': (m) => ({ runJavaTarget, javaAvailable } = m),
+  './target-go.mjs': (m) => ({ runGoTarget, goAvailable } = m),
+  './target-rust.mjs': (m) => ({ runRustTarget, rustAvailable } = m),
+  './target-kotlin.mjs': (m) => ({ runKotlinTarget, kotlinAvailable } = m),
+  './target-scala.mjs': (m) => ({ runScalaTarget, scalaAvailable } = m),
+  './target-elixir.mjs': (m) => ({ runElixirTarget, elixirAvailable } = m),
+  './target-result.mjs': (m) => ({ errorResult, runFailure } = m),
+  './text-order.mjs': (m) => ({ byText } = m),
+  './importers.mjs': (m) => ({ importIntent, importReport, detectFormat, IMPORT_FORMATS } = m),
+  './testing.mjs': (m) => ({ runTests } = m),
+  './obligations.mjs': (m) => ({ resolveObligations } = m),
+  './evidence.mjs': (m) => ({ toEvidenceEvents, verifyDiffToEvidence, conformToEvidence, driftToEvidence, behaviourToEvidence } = m),
+  './outcome.mjs': (m) => ({ evaluateOutcomes } = m),
+  './style.mjs': (m) => ({ analyzeStyle } = m),
+  './proof-schema.mjs': (m) => ({ intentProofJsonSchema, validateProof } = m),
+  './graph-source.mjs': (m) => ({ graphToSource } = m),
+  './migrate.mjs': (m) => ({ migrateGraph, validateGraph } = m),
+  './intent-schema.mjs': (m) => ({ SCHEMA_VERSION, NODE_TYPES, RELATIONSHIP_TYPES, DIAGNOSTIC_RULES, ALL_DIAGNOSTICS, intentGraphJsonSchema } = m),
+  './classification.mjs': (m) => ({ CLASSIFICATIONS } = m),
+  './ai.mjs': (m) => ({ buildManifest, buildImplementationPrompt, resolveState, productionGate, adoptRegion, parseMarkers, contractHash, implementationHash, recordDecision, approvalFor, emptyApprovals, makeEvent } = m),
+  './ai-events.mjs': (m) => ({ parseEventLog, serializeEventLog, recordEvent, timeline } = m),
+};
+// The modules each command can reach. A command that is not listed loads them all.
+const COMMAND_MODULES = {
+  "": [15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "--help": [15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "--version": [15, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "-h": [15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "-v": [15, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "12factor": [0, 25, 40, 41, 44, 57, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "affected": [25, 40, 41, 44, 69, 70, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "ai": [0, 25, 40, 41, 44, 48, 51, 73, 74, 75, 76, 77, 78, 79, 80, 81, 95, 96],
+  "anchor": [6, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "apply-fix": [0, 15, 18, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "approve": [25, 40, 41, 44, 49, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "atlas": [0, 25, 40, 41, 44, 52, 53, 54, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "build": [0, 15, 17, 24, 25, 40, 41, 42, 44, 52, 73, 74, 75, 76, 77, 78, 79, 80, 81, 95],
+  "changes": [0, 25, 40, 41, 44, 52, 59, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "check": [0, 15, 16, 24, 25, 40, 41, 42, 44, 61, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "code-actions": [0, 15, 18, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "completion": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "completions": [0, 15, 18, 24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "comprehension": [0, 25, 40, 41, 44, 56, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "conform": [0, 15, 25, 40, 41, 44, 71, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 87],
+  "diff": [0, 25, 40, 41, 44, 52, 53, 60, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "docs": [0, 17, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "doctor": [15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "draft": [25, 40, 41, 44, 47, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "drift": [0, 15, 25, 40, 41, 44, 48, 49, 73, 74, 75, 76, 77, 78, 79, 80, 81, 87],
+  "edit": [22, 24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "evidence": [0, 15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 86, 87],
+  "explain": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 93],
+  "export": [0, 25, 40, 41, 44, 62, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "fmt": [21, 24, 25, 40, 41, 42, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "focus": [0, 25, 40, 41, 44, 52, 53, 55, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "format": [0, 15, 24, 25, 40, 41, 42, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "gen": [0, 25, 40, 41, 44, 58, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "graph": [0, 15, 24, 25, 40, 41, 44, 52, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "guard": [0, 25, 40, 41, 44, 46, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "guardian": [25, 26, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "handoff": [0, 25, 40, 41, 44, 49, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "help": [15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "hover": [0, 15, 18, 24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "human": [1, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "impact": [25, 27, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "import": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 84],
+  "index": [25, 40, 41, 44, 50, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "init": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "ledger": [25, 28, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "lift": [0, 25, 40, 41, 44, 48, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "lsp": [19, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "mcp": [20, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "merge": [0, 25, 40, 41, 44, 52, 53, 60, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "migrate": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 92],
+  "mission": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 83],
+  "new": [25, 40, 41, 42, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "notes": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "outcomes": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 88],
+  "passport": [25, 35, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "plain": [2, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "proof": [0, 15, 24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 90],
+  "prove": [0, 15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 86],
+  "read": [0, 1, 9, 10, 11, 12, 13, 14, 25, 32, 33, 40, 41, 44, 45, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "replay": [25, 39, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "repo": [3, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "report": [23, 24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "review": [15, 25, 40, 41, 44, 66, 67, 68, 69, 73, 74, 75, 76, 77, 78, 79, 80, 81, 87],
+  "rules": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 93],
+  "run": [0, 25, 40, 41, 42, 44, 63, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "runtime": [12, 25, 30, 31, 32, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "same": [0, 5, 12, 15, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "scan": [24, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "schema": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 93, 94],
+  "simulate": [0, 25, 40, 41, 44, 63, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "source": [0, 25, 40, 41, 44, 52, 73, 74, 75, 76, 77, 78, 79, 80, 81, 91],
+  "style": [0, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 89],
+  "test": [0, 25, 40, 41, 42, 44, 64, 65, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 85, 86],
+  "text": [2, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "thunderize": [3, 4, 12, 25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "trace": [25, 34, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "try": [25, 38, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "twelve-factor": [0, 25, 40, 41, 44, 57, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "validate": [25, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 92],
+  "verify": [0, 15, 25, 30, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81, 90],
+  "verify-diff": [0, 15, 25, 29, 40, 41, 44, 48, 73, 74, 75, 76, 77, 78, 79, 80, 81, 87],
+  "version": [15, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "why": [25, 37, 40, 41, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+  "write": [7, 8, 25, 36, 40, 41, 43, 44, 73, 74, 75, 76, 77, 78, 79, 80, 81],
+};
+async function preload(cmd) {
+  const specs = Object.keys(LAZY);
+  const wanted = COMMAND_MODULES[cmd ?? '']?.map((i) => specs[i]) ?? specs;
+  await Promise.all(wanted.map(async (s) => LAZY[s](await import(s))));
+}
+// </lazy-imports>
 
 // The live-target registry: one entry per canonical target that can be compiled + executed.
 // `available()` is a (cached) toolchain probe; TypeScript/JS runs in-process so it is always live.
+// Each entry calls through an arrow, so a runner's module loads only for the commands that run targets.
 const LIVE_TARGETS = [
-  { key: 'typescript', run: runTypescriptTarget, available: () => true },
-  { key: 'python', run: runPythonTarget, available: pythonAvailable },
-  { key: 'csharp', run: runCSharpTarget, available: csharpAvailable },
-  { key: 'java', run: runJavaTarget, available: javaAvailable },
-  { key: 'go', run: runGoTarget, available: goAvailable },
-  { key: 'rust', run: runRustTarget, available: rustAvailable },
-  { key: 'kotlin', run: runKotlinTarget, available: kotlinAvailable },
-  { key: 'scala', run: runScalaTarget, available: scalaAvailable },
-  { key: 'elixir', run: runElixirTarget, available: elixirAvailable },
+  { key: 'typescript', run: (ast) => runTypescriptTarget(ast), available: () => true },
+  { key: 'python', run: (ast) => runPythonTarget(ast), available: () => pythonAvailable() },
+  { key: 'csharp', run: (ast) => runCSharpTarget(ast), available: () => csharpAvailable() },
+  { key: 'java', run: (ast) => runJavaTarget(ast), available: () => javaAvailable() },
+  { key: 'go', run: (ast) => runGoTarget(ast), available: () => goAvailable() },
+  { key: 'rust', run: (ast) => runRustTarget(ast), available: () => rustAvailable() },
+  { key: 'kotlin', run: (ast) => runKotlinTarget(ast), available: () => kotlinAvailable() },
+  { key: 'scala', run: (ast) => runScalaTarget(ast), available: () => scalaAvailable() },
+  { key: 'elixir', run: (ast) => runElixirTarget(ast), available: () => elixirAvailable() },
 ];
 const LIVE_BY_KEY = new Map(LIVE_TARGETS.map((t) => [t.key, t]));
 LIVE_BY_KEY.set('javascript', LIVE_BY_KEY.get('typescript')); // js is the same in-process runner
@@ -165,22 +305,6 @@ function caseResultsOf(ast, run) {
 const caseLine = (c) => (c.status === 'error'
   ? `ERROR ${c.key} , ${c.kind === 'not-translated' ? 'not translated' : c.kind === 'missing-input' ? 'missing input' : c.kind}: ${c.message}`
   : `FAIL ${c.key} , expected ${c.expected}, got ${c.actual === null ? 'null' : c.actual}`);
-import { importIntent, importReport, detectFormat, IMPORT_FORMATS } from './importers.mjs';
-import { runTests } from './testing.mjs';
-import { resolveObligations } from './obligations.mjs';
-import { toEvidenceEvents, verifyDiffToEvidence, conformToEvidence, driftToEvidence, behaviourToEvidence } from './evidence.mjs';
-import { evaluateOutcomes } from './outcome.mjs';
-import { analyzeStyle } from './style.mjs';
-import { intentProofJsonSchema, validateProof } from './proof-schema.mjs';
-import { graphToSource } from './graph-source.mjs';
-import { migrateGraph, validateGraph } from './migrate.mjs';
-import { SCHEMA_VERSION, NODE_TYPES, RELATIONSHIP_TYPES, DIAGNOSTIC_RULES, ALL_DIAGNOSTICS, intentGraphJsonSchema } from './intent-schema.mjs';
-import { CLASSIFICATIONS } from './classification.mjs';
-import {
-  buildManifest, buildImplementationPrompt, resolveState, productionGate, adoptRegion, parseMarkers,
-  contractHash, implementationHash, recordDecision, approvalFor, emptyApprovals, makeEvent,
-} from './ai.mjs';
-import { parseEventLog, serializeEventLog, recordEvent, timeline } from './ai-events.mjs';
 
 // Recursively collect supported source files, skipping vendored / build dirs.
 // Kept in sync with lift.mjs languageForFile(): every language the lift adapters support,
@@ -714,8 +838,12 @@ function main() {
   if (cmd === 'replay') { replayMain(restArgv).then((code) => { process.exitCode = code; }); return; }
   // Thunder Core (programs you write and run): thunder new <dir>, and run/build/test/check/format inside a
   // project with thunder.toml (or with --core). Mission files fall through unchanged. See src/core/cli.mjs.
-  const coreCode = coreMain(cmd, restArgv);
-  if (coreCode !== null) { process.exitCode = coreCode; return; }
+  // (Only Core's own commands can be Core programs: the list is core/cli.mjs CORE_COMMANDS, kept equal by a test, and
+  // written out here so other commands don't load Thunder Core at all.)
+  if (['new', 'run', 'build', 'test', 'check', 'format', 'fmt'].includes(cmd)) {
+    const coreCode = coreMain(cmd, restArgv);
+    if (coreCode !== null) { process.exitCode = coreCode; return; }
+  }
   if (cmd === 'read') {
     try {
       if (!file) throw new Error('Use thunder read <file> [--search q] [--kind decision,function,error,test] [--in <lang>] [--json].');
@@ -2884,4 +3012,4 @@ function missingFile(e) {
   return true;
 }
 process.on('uncaughtException', (e) => { if (!missingFile(e)) { console.error(e); process.exitCode = 1; } });
-try { main(); } catch (e) { if (!missingFile(e)) throw e; }
+try { await preload(process.argv[2]); main(); } catch (e) { if (!missingFile(e)) throw e; }

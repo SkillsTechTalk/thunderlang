@@ -33,5 +33,10 @@ jobs:
         env:
           THUNDER_TSC: '1'
 
+      # The thunder command loads only the modules each command uses; this checks that table is up to date (it needs
+      # the typescript package, so it runs here, where dependencies are installed).
+      - name: Per-command module table is up to date
+        run: node compiler/scripts/lazy-cli.mjs --check
+
       - name: Build
         run: npm run build
