@@ -611,6 +611,53 @@ thunder check: a draft with 1 hole to fill in, and nothing else to fix.
 - **For tools.** `compileCore` gives `holes` (each TC120 diagnostic, with `hole: { col, needs, written, available }`)
   and `draft` (true when holes are the only problems); `thunder check --json` includes the same `hole` data.
 
+## Templates from data: let the data shape the function
+
+How a function is shaped follows from the data it takes. That is the template step of the Design Recipe in
+*How to Design Programs* (Felleisen, Findler, Flatt, Krishnamurthi). `thunder template` writes that shape from a data
+definition, with holes where the answers go. You fill them in; Thunder never does.
+
+```
+$ thunder template main.thunder Tree --name total --gives number
+```
+
+```thunder
+To total:
+  Receive tree as Tree
+  Depending on tree:
+    Leaf:
+      Give ?number
+    Branch:
+      Set left to tree's left
+      Set value to tree's value
+      Set right to tree's right
+      Set left result to total with left
+      Set right result to total with right
+      Give ?number
+```
+
+| The data is | The template has |
+|---|---|
+| atomic: number, whole number, text, money, yes/no, date | the input and a hole |
+| a record (`A Customer has:`) | one `Set` line per field |
+| either/or (`A Payment is one of:`) | `Depending on`, one case per alternative, each with its own fields |
+| recursive (a field of the same data type, or a list of it) | a call to the function itself for that part (`For each child in children:` for a list) |
+
+- **Checked before you see it.** Added to the file, the template is a draft whose only problems are its holes; it
+  says so, with the count. `thunder check` then says what each hole needs and what already fits (`left result`,
+  `value`).
+- **Options.** `--name` names the function (by default `handle <data type>`); `--gives <kind>` gives every hole that
+  kind (`?number`); `--write` adds the template to the end of the file, and writes nothing if that would cause a
+  problem, for example a function with the same name already there; `--json` gives the data below.
+- **The same every time.** The same definition and options give the same text, character for character.
+- **Other data types.** A field of another data type (`Home is Address`) is taken out like any field, and the command
+  says which data types are used, so you can ask for their templates too.
+
+From code: `templateOf(source, "Tree", { name, gives })` from `@skillstech/thunderlang/program` returns the text and
+the shape as data (`thunder-template-v1`): the form (`atomic`, `compound`, `alternatives`), whether it is recursive,
+each case with its fields (name, kind, the value it is taken out into, whether it recurses), the other data types it
+uses, and the check (`draft`, `holes`, `problems`).
+
 ## Problems and failures
 
 The checker reports problems before anything runs, each with a line and a stable code:
