@@ -32,9 +32,10 @@ Each compilation capability is advertised only once it works.
 | Capability | Status |
 |---|---|
 | **Read** existing code in Thunder: 17 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files | Available <!-- capability:thunderedRead --> |
-| **Change** existing code from Thunder: the compiler writes and proves the patch in TypeScript, JavaScript, Python, and Go; other languages are handed to an AI agent and labeled AI-written | Available <!-- capability:thunderedEdit --> |
+| **Change** existing code from Thunder: the compiler writes and checks the patch in TypeScript, JavaScript, Python, and Go; other languages are handed to an AI agent and labeled AI-written | Available <!-- capability:thunderedEdit --> |
 | **Compile rules**: decisions written in Thunder compile to TypeScript, Python, Go, Rust, C#, and Java, and their examples run against the generated code | Available <!-- capability:decisionTargets --> |
 | **Write whole programs** in Thunder (Thunder Core) and run them as Python: `thunder new`, `run`, `build`, `test` | Available <!-- capability:thunderCore --> |
+| **A stable language**: Thunder language 2 is [specified](./docs/spec-2.md) and frozen for every 2.x release: grammar, [meaning on every target](./docs/meaning.md), diagnostic codes, and a compatibility promise | Available <!-- capability:languageSpec --> |
 | **Compile Thunder Core to TypeScript**: `thunder build --target typescript`; the same output as Python and the Thunder engine on every Core test program, and npm packages through `Use "<package>" from npm as <name>` | Available <!-- capability:coreTypeScript --> |
 | **Compile Thunder Core to C#**: `thunder build --target csharp`; the same output as Python, the Thunder engine, and TypeScript on every Core test program | Available <!-- capability:coreCsharp --> |
 | **Compile Thunder Core to Rust**: `thunder build --target rust`; a standard-library-only runtime, and the same output as Python, the Thunder engine, and TypeScript on every Core test program | Available <!-- capability:coreRust --> |
@@ -43,7 +44,8 @@ Each compilation capability is advertised only once it works.
 | **Save data between runs** in Thunder Core: `Store habits as a list of Habit` keeps records in `data/habits.json`, saved only when the program finishes well; Python, TypeScript, Go, and the Thunder engine share the file | Available <!-- capability:coreStore --> |
 | **Answer and call over HTTP** in Thunder Core: `When someone calls GET /habits:` endpoints and `the answer from GET "…" as Rate`, with the same statuses and JSON on Python, TypeScript, and the Thunder engine | Available <!-- capability:coreHttp --> |
 
-Thunder Core is young: programs compile to Python, TypeScript, C#, Java, Go, and Rust (the table above). Three of
+Thunder Core programs compile to Python, TypeScript, C#, Java, Go, and Rust (the table above), with the same meaning on
+each, and from 2.0 the language is stable: a program written for 2.0 keeps working in every 2.x release. Three of
 them can use libraries: Python modules on Python (`Use csv as csv`), npm packages on TypeScript
 (`Use "date-fns" from npm as dates`), and .NET types and NuGet packages on C# (`Use "System.IO.Path" from .NET as
 paths`), each written that language's way; Thunder's rules, like exact money, apply to Thunder values, not inside the
@@ -250,7 +252,7 @@ Read more: [Thunder 2.0 language specification](./docs/spec-2.md) · [What Thund
 
 ## Status
 
-Honest about what works. The compiler is real, deterministic, and tested (1,700+ compiler tests, including fuzz,
+Honest about what works. The compiler is real, deterministic, and tested (2,000+ compiler tests, including fuzz,
 property, composition, and cross-engine conformance tests, with CI guards for checks, docs, schema sync, status
 labels, and formatting). The visual card,
 plain notation, and Thunder map are experimental. Whether Thunder is easier to read than Python for

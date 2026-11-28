@@ -47,11 +47,12 @@ test('initialize negotiates the client protocol version when supported', () => {
   assert.equal(handle({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
 });
 
-test('intent_read_repo reads a folder locally and is never offered to remote clients', async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+test('intent_read_repo reads a folder locally and is never offered to remote clients', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const root = mkdtempSync(join(tmpdir(), 'thunder-mcp-repo-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'api'));
   writeFileSync(join(root, 'api/routes.ts'), 'app.post("/refunds", (req, res) => {\n  if (!req.user) return res.status(401).end();\n  res.json({});\n});\n');
   const r = call(createMcpHandler(), 'intent_read_repo', { path: root, kinds: ['route'], answer: '401' });

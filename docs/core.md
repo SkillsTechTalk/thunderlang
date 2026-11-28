@@ -864,7 +864,7 @@ Or set it for the project in `thunder.toml`: `target = "typescript"` under `[bui
 - **The same meaning.** Every Core test program runs three ways: compiled to Python, on the Thunder engine, and
   compiled to TypeScript. The output, every error (its code, its words, its line, and "reached from"), and the exit
   status must be the same, or the tests fail. The runtime written next to the TypeScript (`thunder_runtime.mjs`) is
-  the Thunder engine's own value code, so exact numbers, money rounded half up, positions from 1, and yes/no checks
+  the Thunder engine's own value code, so exact numbers, money rounded half away from zero, positions from 1, and yes/no checks
   are not reimplemented a third time.
 - **Readable, typed, erasable.** Plain exported functions, records, and kept values; every line ends with
   `// thunder:N`. The code uses only types Node can strip, and `tsc --strict` accepts it (`tsc -p generated/typescript`).
@@ -892,7 +892,7 @@ project: `dotnet run --project generated/csharp` runs it without Thunder (`-- te
 - **The same meaning.** Every Core test program also runs compiled to C#, and the output, every error (its code, its
   words, its line, and "reached from"), and the exit status must be the same as on Python, the Thunder engine, and
   TypeScript, or the tests fail. `ThunderRuntime.cs` (base class library only) is a line-by-line port of the engine's
-  value code: exact decimals on `BigInteger` (not .NET's 28-digit `decimal`), money rounded half up, positions from 1,
+  value code: exact decimals on `BigInteger` (not .NET's 28-digit `decimal`), money rounded half away from zero, positions from 1,
   strict yes/no, and the same words for every error.
 - **Readable.** One static class per Thunder file, a static method per function (an input with a default gets an
   overload), records with their Never rules, and every line ends with `// thunder:N`. Values whose kind Thunder checks
@@ -922,7 +922,7 @@ generated/rust/Cargo.toml` runs it without Thunder (`-- --tests` runs the tests)
 - **The same meaning.** Every Core test program runs on Python, the Thunder engine, compiled TypeScript, and compiled
   Rust; the output, every error (its code, its words, its line, and "reached from"), and the exit status must be the
   same, or the tests fail. `thunder_runtime.rs` is a line-by-line port of the Thunder engine's value code: exact
-  decimals of any size, money rounded half up, positions from 1, strict yes/no, the same text for every value and
+  decimals of any size, money rounded half away from zero, positions from 1, strict yes/no, the same text for every value and
   every error.
 - **No dependencies.** The runtime uses only Rust's standard library (its exact numbers are written in it), so the
   program builds offline. Calls can go as deep as on Python (about a thousand): the program runs on a thread with a
@@ -952,7 +952,7 @@ Thunder, and `go run -tags thundertests .` runs its tests.
 - **The same meaning.** Every Core test program runs four ways: compiled to Python, on the Thunder engine, compiled to
   TypeScript, and compiled to Go. The output, every error (its code, its words, its line, and "reached from"), and the
   exit status must be the same, or the tests fail. The runtime (`thunder/thunder_runtime.go`) is a port of the Thunder
-  engine's value code: exact decimals (`math/big`), money rounded half up, positions from 1, strict yes/no, and the
+  engine's value code: exact decimals (`math/big`), money rounded half away from zero, positions from 1, strict yes/no, and the
   same messages.
 - **Readable Go, standard library only.** Plain functions in one `main` package, records, and kept values; every
   statement ends with `// thunder:N`. Values whose kind Thunder checks while running have the type `T.V`. A Thunder
@@ -978,7 +978,7 @@ Or set it for the project in `thunder.toml`: `target = "java"` under `[build]`.
 - **The same meaning.** Every Core test program runs four ways: compiled to Python, on the Thunder engine, compiled to
   TypeScript, and compiled to Java. The output, every error (its code, its words, its line, and "reached from"), and
   the exit status must be the same, or the tests fail. The Java runtime (`thunder/ThunderRuntime.java`, JDK only)
-  follows the Thunder engine's value code line for line: exact decimals as Python's `Decimal`, money rounded half up,
+  follows the Thunder engine's value code line for line: exact decimals as Python's `Decimal`, money rounded half away from zero,
   positions from 1, strict yes/no, and the same messages.
 - **Readable.** One class per Thunder file (`main.thunder` is `app.Main`), with a static method per function, records,
   and kept values; every line ends with `// thunder:N`. Calls go as deep as on Python: the program runs on a thread
@@ -1026,7 +1026,7 @@ marked, and it becomes a line that stops if it runs:
 ```text
 To with_tax:
   Receive orders
-  # Not translated (line 11): Python round() rounds halves to even; Thunder rounds half up
+  # Not translated (line 11): Python round() rounds halves to even; Thunder rounds halves away from zero
   Stop with "Line 11 of the Python was not translated: return round(total_paid(orders) * (1 + TAX), 2)"
 ```
 

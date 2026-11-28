@@ -1,11 +1,16 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findSameRule, writeRuleAcross, writeAcrossEvidence, WRITE_ACROSS_SCHEMA } from '../src/write-across.mjs';
+
+// Temporary folders made here are removed when the file's tests finish.
+const TEMPS = [];
+const tempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); TEMPS.push(d); return d; };
+after(() => { for (const d of TEMPS) rmSync(d, { recursive: true, force: true }); });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, '../src/cli.mjs');
@@ -136,7 +141,7 @@ test('passport evidence: one item per implementation, plus the lookalikes left f
 });
 
 test('thunder write <folders…>: the plan changes nothing; --write changes every file; --json for tools', () => {
-  const root = mkdtempSync(join(tmpdir(), 'thunder-write-across-'));
+  const root = tempDir('thunder-write-across-');
   const put = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
   put('web/shipping.ts', WEB); put('orders/Shipping.cs', ORDERS); put('billing/billing.py', BILLING); put('billing/test_billing.py', TEST);
   const run = (...args) => spawnSync(process.execPath, [cli, 'write', 'web', 'orders', 'billing', '--decision', 'shippingNote', '--rule', '1', '--when', 'orderSubtotal >= 75', ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });

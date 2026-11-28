@@ -82,7 +82,7 @@ export const PROGRAMS = [
 // The honesty corpus: Python that Thunder Core cannot say with the same meaning (yet). Reading it as Core must mark
 // each one "not translated" and never print something close but different. Each entry says why it is different.
 export const HONESTY = [
-  { name: 'banker', why: 'Python round() rounds halves to even; Thunder rounds half up', python: 'def banker(x):\n    return round(x)\n' },
+  { name: 'banker', why: 'Python round() rounds halves to even; Thunder rounds halves away from zero', python: 'def banker(x):\n    return round(x)\n' },
   { name: 'floor_div', why: 'floor division', python: 'def floor_div(a, b):\n    return a // b\n' },
   { name: 'safe', why: 'an error handler that names its error kinds', python: 'def safe(a, b):\n    try:\n        return a / b\n    except ZeroDivisionError:\n        return 0\n' },
   { name: 'first_word', why: 'split with a maximum number of parts', python: 'def first_word(s):\n    return s.split(" ", 1)[0]\n' },

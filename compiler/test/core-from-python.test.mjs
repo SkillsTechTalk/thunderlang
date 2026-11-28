@@ -70,7 +70,7 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
 test('a meaning Core cannot say is refused, marked, and stops loudly if it runs: never rewritten into something close', () => {
   const cases = [
     ['def f(t):\n    return t.split(",", 2)\n', /maximum number of parts/],
-    ['def f(x):\n    return round(x, 2)\n', /rounds halves to even; Thunder rounds half up/],
+    ['def f(x):\n    return round(x, 2)\n', /rounds halves to even; Thunder rounds halves away from zero/],
     ['def f(a, b):\n    return a // b\n', /rounds down to a whole number/],
     ['def f(x, y):\n    try:\n        return x / y\n    except ZeroDivisionError:\n        return None\n', /Python try/],
     ['def f(xs):\n    return sorted(xs, key=len)\n', /sort key other than lambda/],

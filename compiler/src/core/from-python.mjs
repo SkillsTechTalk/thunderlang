@@ -543,7 +543,7 @@ class FunctionPrinter {
       if (f === 'sum' && one) return `the sum of ${paren(this.value(one, item))}`;
       if (f === 'min' && one) return `the smallest of ${paren(this.value(one, item))}`;
       if (f === 'max' && one) return `the largest of ${paren(this.value(one, item))}`;
-      if (f === 'round') nt('Python round() rounds halves to even; Thunder rounds half up');
+      if (f === 'round') nt('Python round() rounds halves to even; Thunder rounds halves away from zero');
       if (f === 'sorted') return this.sorted(e, item);
       if (f === 'abs' && one) return `the absolute value of ${paren(this.value(one, item))}`;
       if ((f === 'max' || f === 'min') && args.length >= 2) {
