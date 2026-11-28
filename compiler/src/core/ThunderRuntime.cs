@@ -10,6 +10,7 @@
 #pragma warning disable CS0162, CS0168, CS0219, CS8321
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -425,7 +426,26 @@ namespace Thunder
             for (int i = 0; i < ip.Length; i++) { if (i > 0 && (ip.Length - i) % 3 == 0) sb.Append(','); sb.Append(ip[i]); }
             return sb.ToString();
         }
-        static string jsLower(string s) => s.ToLowerInvariant();
+        // Lowercase as Python and JavaScript do, including Unicode's Final_Sigma rule (.NET's ToLowerInvariant has no
+        // context, so a word-final Σ would become σ instead of ς).
+        static string jsLower(string s)
+        {
+            // ToLowerInvariant maps one UTF-16 unit to one, so positions line up for the Σ pass. It leaves İ as it is;
+            // Python and JavaScript give i followed by a combining dot, so that is done last.
+            var sb = new StringBuilder(s.ToLowerInvariant());
+            if (s.IndexOf('Σ') >= 0) for (int i = 0; i < s.Length; i++) if (s[i] == 'Σ' && finalSigma(s, i)) sb[i] = 'ς';
+            return sb.ToString().Replace("İ", "i\u0307");
+        }
+        static bool finalSigma(string s, int i)
+        {
+            static bool cased(char c) => char.IsUpper(c) || char.IsLower(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.TitlecaseLetter;
+            static bool ignorable(char c) { var k = CharUnicodeInfo.GetUnicodeCategory(c); return k == UnicodeCategory.NonSpacingMark || k == UnicodeCategory.EnclosingMark || k == UnicodeCategory.Format || k == UnicodeCategory.ModifierLetter || k == UnicodeCategory.ModifierSymbol || c == '\'' || c == '.' || c == ':' || c == '’' || c == '·'; }
+            bool before = false;
+            for (int j = i - 1; j >= 0; j--) { if (ignorable(s[j])) continue; before = cased(s[j]); break; }
+            if (!before) return false;
+            for (int j = i + 1; j < s.Length; j++) { if (ignorable(s[j])) continue; return !cased(s[j]); }
+            return true;
+        }
         static string jsUpper(string s) => s.ToUpperInvariant().Replace("ß", "SS");
 
         // ── Kinds ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -1054,6 +1074,7 @@ namespace Thunder
         }
 
         public static object addTo(object target, object value) { if (target is List<object> l) { l.Add(value); return l; } return add(target, value); }
+        public static List<object> copyList(object target) { if (!(target is List<object> l)) throw attrErr(target, "append"); return new List<object>(l); }
         public static void appendTo(object target, object value) { if (!(target is List<object> l)) throw attrErr(target, "append"); l.Add(value); }
         public static void removeFrom(object target, object value)
         {

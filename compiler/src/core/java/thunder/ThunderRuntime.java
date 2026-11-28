@@ -989,6 +989,7 @@ public class ThunderRuntime {
   }
 
   public static Object addTo(Object target, Object value) { if (isList(target)) { asList(target).add(value); return target; } return add(target, value); }
+  public static Object copyList(Object target) { if (!isList(target)) throw attrErr(target, "append"); return new java.util.ArrayList<Object>(asList(target)); }
   public static void appendTo(Object target, Object value) { if (!isList(target)) throw attrErr(target, "append"); asList(target).add(value); }
   public static void removeFrom(Object target, Object value) {
     if (target instanceof PyDict) { PyDict d = (PyDict) target; if (!d.has(value)) throw MissingValue("There is no entry for " + show(value) + " to remove."); d.delete(value); return; }

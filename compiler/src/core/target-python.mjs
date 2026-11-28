@@ -267,6 +267,14 @@ class Gen {
       case 'add': case 'remove': {
         const v = this.x(s.e).c;
         const target = this.lv(s.target);
+        if (s.guard) {
+          // A list a Never rule watches: change a copy, check it, then keep it (the old list stays if refused).
+          const copy = `_copy_${s.line}_`;
+          this.emit(`${copy} = list(${target})`, L);
+          this.emit(s.k === 'add' ? `${copy}.append(${v})` : `${this.R('remove_from')}(${copy}, ${v})`, L);
+          if (s.target.k === 'name') this.assign(s, target, copy); else this.store(s.target, copy, L);
+          return;
+        }
         if (s.targetKind === 'list') this.emit(s.k === 'add' ? `${target}.append(${v})` : `${this.R('remove_from')}(${target}, ${v})`, L);
         else if (s.targetKind === 'map') this.emit(`${this.R('remove_from')}(${target}, ${v})`, L);
         else if (s.targetKind === 'number') { if (s.target.k === 'name' && s.rules?.length) { this.assign(s, target, `${target} ${s.k === 'add' ? '+' : '-'} ${v}`); return; } this.emit(`${target} ${s.k === 'add' ? '+' : '-'}= ${v}`, L); }

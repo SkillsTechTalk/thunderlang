@@ -40,6 +40,7 @@ const DOC_ORDER = [
   "case-study-feature-flags",
   "verifying-ai-changes",
   "evidence-words",
+  "meaning",
   "mcp",
   "reading-code",
   "access-flow",
@@ -128,6 +129,7 @@ const DOC_LABELS: Record<string, string> = {
   "core-read-write": "Reading and writing: how close the reader is to Core",
   "review-in-thunder": "Review in Thunder",
   "evidence-words": "Evidence words: how strongly something is checked",
+  "meaning": "What Thunder means: the rules, and the tests that check them",
   "github-action": "Thunder review on every pull request",
   "runtime-enforcement": "Runtime enforcement",
   "intent-scanner": "Intent Scanner and Fable",
@@ -192,6 +194,7 @@ const DOC_BLURBS: Record<string, string> = {
   "reading-kit": "@skillstech/thunderlang/react: Thing and Data cards and the Big Picture, from one layout, styled with CSS variables.",
   "access-flow": "Does every path that sends back a record chosen by the request limit it to the caller? Three honest verdicts, each step linked to its line.",
   "reading-code": "See what code in TypeScript, Python, Go, Rust, C#, or Java decides, in plain English and in a language you know.",
+  "meaning": "Decimals, division, rounding, text, nothing, changing values, errors, large numbers, and effects: the same on every target, each rule tied to its tests.",
   "evidence-words": "Proven, Tested, Partially checked, Unverified, Violated: what each means, and where Thunder uses it.",
   "review-in-thunder": "See what a pull request changed in meaning, in plain sentences, and keep it as one pull request comment.",
   "github-action": "Add one step to a workflow and every pull request gets one comment that says what the change does. Runs in your CI, no AI.",
@@ -279,7 +282,7 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Understand the language",
     blurb: "The syntax and the constructs you write.",
-    slugs: ["language", "syntax-overview", "language-principles", "intent-runtime", "intent-tests", "outcome-contracts", "data-privacy", "style-intent", "governance"],
+    slugs: ["language", "meaning", "syntax-overview", "language-principles", "intent-runtime", "intent-tests", "outcome-contracts", "data-privacy", "style-intent", "governance"],
   },
   {
     title: "Understand software",

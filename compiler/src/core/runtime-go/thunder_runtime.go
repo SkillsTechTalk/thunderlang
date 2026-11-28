@@ -2285,6 +2285,14 @@ func AddTo(target, value V) V {
 	}
 	return Add(target, value)
 }
+// CopyList: a new list with the same items (a watched list is changed on a copy).
+func CopyList(target V) V {
+	l, ok := target.(*List)
+	if !ok {
+		panic(attrErr(target, "append"))
+	}
+	return &List{append([]V(nil), l.Items...)}
+}
 func AppendTo(target, value V) {
 	l, ok := target.(*List)
 	if !ok {
@@ -2482,14 +2490,46 @@ func ApplyOp(op string, a V) V {
 // pyLower / pyUpper: Unicode case mapping, with the special cases JavaScript and Python share.
 func pyLower(s string) string {
 	var b strings.Builder
-	for _, r := range s {
+	rs := []rune(s)
+	for i, r := range rs {
 		if r == 'İ' {
 			b.WriteString("i̇")
+			continue
+		}
+		if r == 'Σ' && finalSigma(rs, i) {
+			b.WriteRune('ς')
 			continue
 		}
 		b.WriteRune(unicode.ToLower(r))
 	}
 	return b.String()
+}
+
+// finalSigma: Unicode's Final_Sigma rule, as Python and JavaScript apply it: a cased letter comes before (skipping
+// case-ignorable characters) and none comes after.
+func finalSigma(rs []rune, i int) bool {
+	cased := func(r rune) bool { return unicode.IsUpper(r) || unicode.IsLower(r) || unicode.IsTitle(r) }
+	ignorable := func(r rune) bool {
+		return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk) || r == '\'' || r == '.' || r == ':' || r == '’' || r == '·'
+	}
+	before := false
+	for j := i - 1; j >= 0; j-- {
+		if ignorable(rs[j]) {
+			continue
+		}
+		before = cased(rs[j])
+		break
+	}
+	if !before {
+		return false
+	}
+	for j := i + 1; j < len(rs); j++ {
+		if ignorable(rs[j]) {
+			continue
+		}
+		return !cased(rs[j])
+	}
+	return true
 }
 func pyUpper(s string) string {
 	var b strings.Builder
