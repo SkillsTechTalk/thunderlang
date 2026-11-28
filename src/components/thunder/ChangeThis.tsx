@@ -58,7 +58,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
   return (
     <section aria-labelledby="change-this" className="rounded-2xl border border-white/10 p-5">
       <h4 id="change-this" className="text-xs font-semibold uppercase tracking-wider text-haze-400">Change this</h4>
-      <p className="mt-2 text-sm text-haze-200">Make a change in Thunder. The compiler writes the code, then checks, by comparing the code's trees, that the changed step says exactly what you asked and nothing else changed. Nothing is saved.</p>
+      <p className="mt-2 text-sm text-haze-200">Make a change in Thunder. The compiler writes the code, then checks, by comparing the code&apos;s trees, that the changed step says exactly what you asked and nothing else changed. Nothing is saved.</p>
 
       <fieldset className="mt-4">
         <legend className="sr-only">What to change</legend>
