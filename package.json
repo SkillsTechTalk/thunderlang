@@ -17,6 +17,7 @@
     "intent:prove": "node scripts/intent-prove.mjs",
     "accuracy:gate": "node compiler/scripts/accuracy-gate.mjs",
     "docs:check": "node scripts/docs-check.mjs",
+    "privacy:check": "node scripts/privacy-check.mjs",
     "pack:smoke": "node scripts/pack-smoke.mjs",
     "schema:emit": "node compiler/src/cli.mjs schema > compiler/intent-graph.schema.json",
     "schema:check": "node scripts/schema-check.mjs",
