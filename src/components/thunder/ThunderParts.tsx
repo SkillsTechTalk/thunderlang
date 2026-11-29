@@ -2,6 +2,7 @@
 // The Thunder drawing parts, shared by every page that draws Thunder (Semantic Zoom, Learn Thunder): the symbols, a
 // Thing card, a Data card, and the flow with its Yes and No sides. Everything they draw comes from the compiler's
 // model (thunder-model-v1) and grammar (thunder-visual-v1); nothing here decides meaning.
+import { HighlightedQuestion, HighlightedSentence } from "@/lib/reading";
 import type { ReactNode } from "react";
 import type { ThunderModel, Member, Thing, Flow, FlowNode, FlowBlock, Permission, Setting } from "../../../compiler/src/model.d.mts";
 import { THUNDER_VISUAL } from "../../../compiler/src/visual.mjs";
@@ -60,23 +61,23 @@ export function FlowNodeCard({ n, onOpen, onLine, model, run, calls }: { n: Flow
   const target = n.uses ? model.members.find((m) => m.id === n.uses) : undefined;
   const chip = <RunChip text={runWords(run, calls)} failed={!!run?.failed?.length} />;
   const line = n.line ? <><span className="ml-auto" />{chip}<button type="button" onClick={() => onLine(n.line!)} className={`shrink-0 rounded font-mono text-xs text-haze-400 hover:text-white ${focus}`} aria-label={`Show line ${n.line} in the original code`}>{n.line}</button></> : chip;
-  if (n.kind === "start") return <div className="flex items-center gap-3 rounded-full border border-[#FCD34D]/40 bg-[#FCD34D]/[0.06] px-4 py-2 text-[15px] text-white"><span aria-hidden="true" className="text-[#FCD34D]">{d.mark}</span>{n.does === "when" && <span className="sr-only">Runs when: </span>}{n.text}</div>;
+  if (n.kind === "start") return <div className="flex items-center gap-3 rounded-full border border-[#FCD34D]/40 bg-[#FCD34D]/[0.06] px-4 py-2 text-[15px] text-white"><span aria-hidden="true" className="text-[#FCD34D]">{d.mark}</span>{n.does === "when" && <span className="sr-only">Runs when: </span>}<span><HighlightedSentence text={n.text} /></span></div>;
   if (n.kind === "decision") return (
     <div className="flex items-center gap-3 rounded-2xl border-2 border-[#7FB2FF]/70 bg-[#7FB2FF]/[0.07] px-4 py-3">
       <Symbol id="rule" size={26} />
-      <span className="text-[17px] font-semibold text-white">{n.text}</span>
+      <span className="text-[17px] font-semibold text-white"><HighlightedQuestion text={n.text} /></span>
       {target && <button type="button" onClick={() => onOpen(target.id)} className={`rounded-lg border border-[#7FB2FF]/50 px-2.5 py-1 text-sm text-[#A9C9FF] hover:bg-[#7FB2FF]/10 ${focus}`}>Open the rule →</button>}
       {line}
     </div>
   );
-  if (n.kind === "stop") return <div className="flex items-center gap-3 rounded-2xl border-2 border-[#FDBA74]/70 bg-[#FDBA74]/[0.07] px-4 py-3"><Symbol id="stop" size={26} /><span className="text-[16px] text-white">{n.text}</span>{line}</div>;
+  if (n.kind === "stop") return <div className="flex items-center gap-3 rounded-2xl border-2 border-[#FDBA74]/70 bg-[#FDBA74]/[0.07] px-4 py-3"><Symbol id="stop" size={26} /><span className="text-[16px] text-white"><HighlightedSentence text={n.text} /></span>{line}</div>;
   if (n.kind === "end") return <div className="flex items-center gap-3 px-1 py-1"><span className="rounded-full border border-[#67E8F9]/60 px-3 py-1 text-[15px] text-[#67E8F9]">{n.answer ? n.text : n.text === "Done" ? "Done" : n.text}</span>{n.otherwise && <span className="text-sm text-haze-400">otherwise</span>}{line}</div>;
   if (n.kind === "code") return <div className="flex items-center gap-3 rounded-xl border border-dashed border-white/25 px-4 py-2.5"><Symbol id="not-read" size={22} label="Not read yet" /><code className="min-w-0 break-all font-mono text-[13px] text-haze-300">{n.text}</code>{line}</div>;
   return (
     <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-ink-850/50 px-4 py-2.5">
       <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border text-sm font-semibold" style={{ color: HEX[d.color], borderColor: `${HEX[d.color]}66` }}>{d.mark}</span>
       <span className="sr-only">{d.label}: </span>
-      <span className="text-[16px] text-haze-100">{n.text}</span>
+      <span className="text-[16px] text-haze-100"><HighlightedSentence text={n.text} /></span>
       {target && <button type="button" onClick={() => onOpen(target.id)} className={`rounded-lg border border-white/20 px-2.5 py-1 text-sm text-haze-200 hover:text-white ${focus}`}>{n.usesFile ? `Open in ${n.usesFile.split("/").pop()} →` : "Open →"}</button>}
       {line}
     </div>

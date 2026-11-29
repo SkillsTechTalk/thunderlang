@@ -2,7 +2,7 @@
 
 - **Thunder text in color, everywhere.** Readings are colored word by word, like code in an IDE: titles, questions,
   facts, comparisons, amounts, outcomes, and example names. `thunderTokens` now colors whole rules ("Approve when all
-  of these are true", "the amount is at most 100", "Otherwise, Review") and steps ("Sets", "Calls", "If"), so every
+  of these are true", "the amount is at most 100", "Otherwise, Review") and steps ("Sets", "Adds … to …", "Calls", "If"), so every
   view that uses it improves at once. In the terminal, `thunder read`, `human`, `try`, `template`, and rule source use
   the same roles in your terminal's own colors; piped output, NO_COLOR, and --json are unchanged.
 

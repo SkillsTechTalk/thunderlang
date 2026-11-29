@@ -327,6 +327,9 @@ export function thunderTokens(line) {
     push(m[1], 'structure'); push(m[2]); push(m[3], 'question'); push(m[4]); push(m[5], 'structure');
   } else if ((m = rest.match(/^(Author's note:)(\s*)(.*)$/))) {
     push(m[1], 'structure'); push(m[2]); push(m[3], 'name'); // the author's own words, quoted or not
+  } else if ((m = rest.match(/^(You get back:)(\s+)([^;]+)(; )(or it stops with)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); list(m[3], 'outcome'); push(m[4]); push(m[5], 'structure'); push(m[6]);
+    for (const part of m[7].split(/(,\s+| or | and )/)) push(part, /^(?:,\s+| or | and )$/.test(part) ? null : 'failure');
   } else if ((m = rest.match(/^(Takes|You give it:|It knows:?|You get back:)(\s+)(.+)$/))) {
     push(m[1], 'structure'); push(m[2]); list(m[3], m[1] === 'You get back:' ? 'outcome' : 'fact');
   } else if ((m = rest.match(/^(If|Otherwise, if)( )(.+?)(, )(the answer is)( )([\w -]+)(\.?)$/))) {
@@ -339,10 +342,26 @@ export function thunderTokens(line) {
     push(m[1], 'outcome'); push(m[2]); push(m[3], 'structure'); push(m[4]); condition(m[5]); // "Approve when …"
   } else if (lead && (m = rest.match(/^([A-Z][\w-]*(?: [\w-]+){0,3}?)( )(otherwise)$/))) {
     push(m[1], 'outcome'); push(m[2]); push(m[3], 'structure'); // "Review otherwise"
+  } else if ((m = rest.match(/^(If)( )([\w.]+)( )(goes wrong)(:?\??)$/))) {
+    push(m[1], 'question'); push(m[2]); push(m[3], 'failure'); push(m[4]); push(m[5], 'structure'); push(m[6]);
   } else if ((m = rest.match(/^(If|Otherwise, if|Keeps only|Repeats while)( )(.+)$/))) {
     push(m[1], m[1] === 'If' ? 'question' : 'structure'); push(m[2]); condition(m[3]);
-  } else if ((m = rest.match(/^(Sets)( )(.+?)( )(to)( )(.+)$/))) {
-    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); words(m[7]);
+  } else if ((m = rest.match(/^(Sets|Adds|Subtracts|Removes|Puts|Multiplies|Divides)( )(.+?)( )(to|from|by|into|in|with)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); value(m[3]); push(m[4]); push(m[5], 'structure'); push(m[6]); value(m[7]); // "Adds item price to total"
+  } else if ((m = rest.match(/^(Works out)( )([^:]+)(: )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); value(m[5]);
+  } else if ((m = rest.match(/^(Saves|Sends|Creates|Makes|Deletes|Updates|Tells|Opens|Closes)( )([^:,(]+)(.*)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); words(m[4]);
+  } else if ((m = rest.match(/^(Finds|Gets|Reads|Looks up|Keeps|Loads|Sorts|Counts|Checks)( )([^:,(]+)(.*)$/))) {
+    push(m[1], 'structure'); push(m[2]); words(m[3], 'fact'); words(m[4]);
+  } else if (lead.includes('-') && (m = rest.match(/^(Writes|Tries|Runs|Repeats|Starts|Turns|Waits|Asks|Redirects)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); words(m[3]);
+  } else if ((m = rest.match(/^(Thing|Record|Choices|Resource)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'question');
+  } else if ((m = rest.match(/^(One of:)(\s+)(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); list(m[3], 'outcome');
+  } else if (/^\s/.test(lead) && !lead.includes('-') && (m = rest.match(/^([a-z][\w ]*)(: )(.+)$/))) {
+    push(m[1], 'fact'); push(m[2]); words(m[3]); // what a Thing knows: "max books: a number, 3 unless told otherwise"
   } else if ((m = rest.match(/^(For each)( )(.+?)( )(in)( )(.+)$/))) {
     push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'fact');
   } else if ((m = rest.match(/^(When someone calls)( )(.+)$/))) {
@@ -350,7 +369,9 @@ export function thunderTokens(line) {
   } else if ((m = rest.match(/^(Works out)( )(.+?)( )(from)( )(.+)$/))) {
     push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'outcome');
   } else if ((m = rest.match(/^(Calls)( )([\w.]+)(.*)$/))) {
-    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); words(m[4]);
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome');
+    const given = m[4].match(/^( \(with )(.+)(\).*)$/);
+    if (given) { push(given[1]); list(given[2], 'fact'); push(given[3]); } else words(m[4]);
   } else if ((m = rest.match(/^(.+?)(\s+)(gives)(\s+)(\S+(?: \S+)*?)(\s+\([^)]*\))?(\s*)$/)) && /^\s/.test(lead)) {
     list(m[1], 'fact'); push(m[2]); push(m[3], 'structure'); push(m[4]); push(m[5], 'outcome'); push(m[6], 'name'); push(m[7]); // an example
   } else if ((m = rest.match(/^(whether it is)( )(.+?)( )(or)( )(.+?)(\.?)$/))) {
@@ -375,9 +396,15 @@ export function thunderTokens(line) {
     for (const part of text.split(/(,\s+)/)) push(part, /^,\s+$/.test(part) ? null : /^-?\$?-?\d[\d,]*(?:\.\d+)?%?$/.test(part) ? 'amount' : role);
   }
 
+  // What is added, set, or worked out: a value (0, True), or facts with any numbers in them picked out.
+  function value(text) {
+    if (VALUE.test(text)) push(text, 'amount'); else words(text, 'fact');
+  }
+
   // A condition: "all of these are true:", "it is on time", "the amount is at least 0", "total is at least 100".
   function condition(text) {
     let x;
+    if ((x = text.match(/^(.+[^.])(\.)$/))) { condition(x[1]); push(x[2]); return; }
     if ((x = text.match(/^(?:all|any) of these (?:are|is) true(?::)?$/))) { push(text, 'structure'); return; }
     if ((x = text.match(/^(it is(?: not)?)( )(.+)$/)) && !COMPARES.test(x[3]) && !/\d/.test(x[3])) { push(x[1], 'structure'); push(x[2]); words(x[3], 'fact'); return; }
     words(text, 'fact', true);
