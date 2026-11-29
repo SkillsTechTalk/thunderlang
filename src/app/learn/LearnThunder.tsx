@@ -4,7 +4,7 @@
 // answer before revealing ours.
 import { useState } from "react";
 import { HighlightedCode } from "@/lib/highlight";
-import { HighlightedReading } from "@/lib/reading";
+import { HighlightedIfThunder, HighlightedReading } from "@/lib/reading";
 import Link from "next/link";
 import { StepsView, type Step } from "@/app/try/StepsView";
 import { PlainRuleCard } from "@/app/try/PlainRuleCard";
@@ -137,7 +137,7 @@ function Picture({ view, lessonSlug }: { view: View; lessonSlug: string }) {
       </div>
       <div className={`rounded-2xl border p-5 ${dashed ? "border-dashed border-white/25" : "border-white/10 bg-ink-850/40"}`}>
         {view.visual.badge && <p className="text-xs font-semibold uppercase tracking-wider text-[#FCD34D]">{view.visual.badge.text}</p>}
-        <p className="mt-1 text-base font-semibold text-white">{view.visual.title}</p>
+        <p className="mt-1 text-base font-semibold text-white"><HighlightedReading text={view.visual.title} /></p>
         {view.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{view.doc}”</p>}
         <div className="mt-4"><StepsView steps={view.steps} /></div>
       </div>
@@ -226,7 +226,7 @@ function WholeApp({ app }: { app: NonNullable<BuiltLesson["app"]> }) {
             <p className="flex items-center gap-2 text-xl font-bold text-white"><Symbol id="app" size={28} />{app.name}</p>
             <p className="mt-2 text-sm text-haze-300">1 file · {app.actions.length} doors people can use · 1 rule</p>
             <ul className="mt-4 space-y-2 text-sm text-haze-200">
-              {app.actions.map((a) => <li key={a.route} className="flex items-center gap-2"><Symbol id="action" size={20} /><span className="font-mono text-[#67E8F9]">{a.route}</span> {a.label}</li>)}
+              {app.actions.map((a) => <li key={a.route} className="flex items-center gap-2"><Symbol id="action" size={20} /><span className="font-mono text-[#FCD34D]">{a.route}</span> {a.label}</li>)}
               <li className="flex items-center gap-2"><Symbol id="rule" size={20} />{app.rule.label}</li>
             </ul>
           </div>
@@ -243,15 +243,15 @@ function WholeApp({ app }: { app: NonNullable<BuiltLesson["app"]> }) {
         )}
         {level === 2 && (
           <div>
-            <p className="font-mono text-sm text-[#67E8F9]">{action.route}</p>
-            <p className="text-xl font-bold text-white">{action.label}</p>
+            <p className="font-mono text-sm text-[#FCD34D]">{action.route}</p>
+            <p className="text-xl font-bold text-[#7FB2FF]">{action.label}</p>
             {action.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{action.doc}”</p>}
             <div className="mt-4"><StepsView steps={action.steps} /></div>
           </div>
         )}
         {level === 3 && (
           <div>
-            <p className="flex items-center gap-2 text-xl font-bold text-white"><Symbol id="rule" size={28} />{app.rule.label}</p>
+            <p className="flex items-center gap-2 text-xl font-bold text-[#7FB2FF]"><Symbol id="rule" size={28} />{app.rule.label}</p>
             {app.rule.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{app.rule.doc}”</p>}
             <pre className="mt-4 overflow-x-auto rounded-xl bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code><HighlightedReading text={app.rule.text} /></code></pre>
           </div>
@@ -299,7 +299,7 @@ function Quiz({ quiz, slug }: { quiz: BuiltLesson["quiz"]; slug: string }) {
                     return (
                       <label key={c} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm ${mine ? "border-gold-300/60 bg-gold-400/[0.05] text-white" : "border-white/12 text-haze-200"} ${done ? "cursor-default" : "hover:border-white/30"}`}>
                         <input type="radio" name={`${slug}-q${i}`} value={c} checked={mine} onChange={() => setChosen((x) => ({ ...x, [i]: c }))} className="accent-[#FCD34D]" />
-                        <span className="flex-1">{c}</span>
+                        <span className="flex-1"><HighlightedIfThunder text={c} /></span>
                         {tag && <span className={`text-xs font-semibold ${tag.startsWith("✓") ? "text-[#86EFAC]" : "text-[#FCA5A5]"}`}>{tag}</span>}
                       </label>
                     );
@@ -394,7 +394,7 @@ export function LearnThunder({ lessons }: { lessons: BuiltLesson[] }) {
                   {member && (
                     <div className="rounded-2xl border border-white/10 bg-ink-850/40 p-5">
                       <p className="text-xs text-haze-400">{model.things.find((t) => t.id === member.owner)?.label ?? ""} can</p>
-                      <p className="text-xl font-bold text-white">{member.label}</p>
+                      <p className="text-xl font-bold text-[#7FB2FF]">{member.label}</p>
                       {member.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{member.doc}”</p>}
                       {member.youGive.length > 0 && <p className="mt-2 text-sm"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You give it</span><span className="text-[#FCD34D]">{member.youGive.join(", ")}</span></p>}
                       <div className="mt-4"><FlowBlocks blocks={member.flow.blocks} flow={member.flow} onOpen={() => {}} onLine={() => {}} model={model} /></div>
