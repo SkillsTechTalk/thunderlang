@@ -76,7 +76,7 @@ export default function WhyICreatedThunder() {
         <P>That distinction is why I created Thunder.</P>
 
         <H2>The problem I kept seeing</H2>
-        <P>As an application architect, I&apos;ve spent years working with software systems, understanding how their components interact, reviewing architectural decisions, and helping engineering teams build and maintain applications.</P>
+        <P>In any large software system, components interact in ways that are hard to see, architectural decisions build up, and teams have to keep building on all of it.</P>
         <P>One of the most difficult parts of software engineering isn&apos;t necessarily writing code.</P>
         <P>It&apos;s understanding code.</P>
         <P>Open an unfamiliar application, and you might encounter thousands of files, dozens of services, complicated dependencies, database operations, event handlers, configuration files, and business rules scattered across multiple layers.</P>

@@ -119,7 +119,7 @@ export default function LanguagePage() {
         </div>
       </Section>
 
-      {/* The whole stack at a glance (founder's wording, 2026-11-23). */}
+      {/* The whole stack at a glance (wording settled 2026-11-23). */}
       <Section className="!pt-0">
         <div className="mx-auto max-w-2xl rounded-2xl border border-white/10 p-6">
           <p className="text-center text-2xl font-semibold text-white">Thunder</p>
