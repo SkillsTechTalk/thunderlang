@@ -87,7 +87,7 @@ export function Header() {
       </div>
 
       {mobileOpen && (
-        <div id="mobile-menu" className="max-h-[calc(100vh-4rem)] overflow-y-auto border-t border-white/8 bg-ink-900 lg:hidden">
+        <div id="mobile-menu" className="max-h-[calc(100vh-4rem)] overflow-y-auto overscroll-contain border-t border-white/8 bg-ink-900 pb-[env(safe-area-inset-bottom)] supports-[height:100dvh]:max-h-[calc(100dvh-4rem)] lg:hidden">
           <nav className="container-x flex flex-col py-3" aria-label="Mobile">
             <Link href={PRIMARY_ACTION.href} className="btn-primary mb-3 w-full">{PRIMARY_ACTION.label}</Link>
             {NAV_GROUPS.map((g) => {
