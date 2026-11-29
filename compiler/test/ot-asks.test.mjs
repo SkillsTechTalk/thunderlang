@@ -52,6 +52,32 @@ test('thunderTokens tags every word with a color role and joins back to the line
   assert.ok(thunderTokens('  - Stop: X: "why"').some((x) => x.role === 'failure'));
 });
 
+test('thunderTokens colors a whole rule like an IDE: title, question, outcomes, facts, comparisons, amounts, examples', () => {
+  const roles = (line) => { const t = thunderTokens(line); assert.equal(t.map((x) => x.text).join(''), line); return t.filter((x) => x.role).map((x) => `${x.role}=${x.text}`); };
+  assert.deepEqual(roles('Refund policy'), ['question=Refund policy']);
+  assert.deepEqual(roles('Shipping tier: a rule'), ['question=Shipping tier', 'structure=: a rule']);
+  assert.deepEqual(roles('When do we approve a refund?'), ['question=When do we approve a refund?']);
+  assert.deepEqual(roles('Approve when all of these are true:'), ['outcome=Approve', 'structure=when', 'structure=all of these are true:']);
+  assert.deepEqual(roles('  it is on time'), ['structure=it is', 'fact=on time']);
+  assert.deepEqual(roles('  the amount is at most 100'), ['fact=the amount', 'comparison=is at most', 'amount=100']);
+  assert.deepEqual(roles('Otherwise, Review.'), ['structure=Otherwise,', 'outcome=Review']);
+  assert.deepEqual(roles('  - Free when total is at least $1,000 and user is not nothing'), ['structure=- ', 'outcome=Free', 'structure=when', 'fact=total', 'comparison=is at least', 'amount=$1,000', 'structure=and', 'fact=user', 'comparison=is not', 'amount=nothing']);
+  assert.deepEqual(roles('  - If order is None'), ['structure=- ', 'question=If', 'fact=order', 'comparison=is', 'amount=None']);
+  assert.deepEqual(roles('  - Sets total to the price times 2'), ['structure=- ', 'structure=Sets', 'fact=total', 'structure=to', 'amount=2']);
+  assert.deepEqual(roles('  - For each item in orders'), ['structure=- ', 'structure=For each', 'fact=item', 'structure=in', 'fact=orders']);
+  assert.deepEqual(roles('When someone calls POST /refunds'), ['structure=When someone calls', 'fact=POST /refunds']);
+  assert.deepEqual(roles('  - Works out decision from refund decision'), ['structure=- ', 'structure=Works out', 'fact=decision', 'structure=from', 'outcome=refund decision']);
+  assert.deepEqual(roles('  Review otherwise'), ['outcome=Review', 'structure=otherwise']);
+  assert.deepEqual(roles('  - Calls audit'), ['structure=- ', 'structure=Calls', 'outcome=audit']);
+  assert.deepEqual(roles('  Takes order, days since'), ['structure=Takes', 'fact=order', 'fact=days since']);
+  assert.deepEqual(roles('  whether it is on time or late'), ['structure=whether it is', 'fact=on time', 'structure=or', 'fact=late']);
+  assert.deepEqual(roles('  the amount, in dollars'), ['fact=the amount', 'structure=in dollars']);
+  assert.deepEqual(roles('  $100, on time   gives Approve   (at the limit)'), ['amount=$100', 'fact=on time', 'structure=gives', 'outcome=Approve', 'name=   (at the limit)']);
+  // A plain sentence stays plain, and green and red are never used: they mean only passed and failed.
+  assert.deepEqual(roles('Nothing here decides anything.'), []);
+  for (const l of ['Refund policy', '  - Stop: X: "why"', '  it is on time']) assert.ok(!thunderTokens(l).some((x) => x.role === 'pass' || x.role === 'fail'));
+});
+
 test('/core exports what OpenThunder imported from internal files', () => {
   for (const k of ['plainFromReading', 'getCompletions', 'getHover', 'autocorrectSource', 'getCodeActions', 'SEMANTIC_TYPES', 'thunderTokens', 'completenessOf', 'displayLabel', 'thunderModel', 'sameMeaning', 'thunderizeFiles', 'READ_SKIP_DIRS']) assert.ok(k in core, k);
 });

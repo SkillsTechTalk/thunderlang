@@ -4,7 +4,8 @@ import type { Metadata } from "next";
 import { PageHero, Section } from "@/components/ui";
 import { ConvertTool } from "@/components/ConvertTool";
 import { JsonLd } from "@/components/JsonLd";
-import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
+import { HighlightedCode } from "@/lib/highlight";
+import { HighlightedReading } from "@/lib/reading";
 import { pageMeta } from "@/lib/seo";
 import { absoluteUrl } from "@/lib/site";
 import { PUBLISHED_VERSION } from "@/lib/facts";
@@ -77,7 +78,7 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
         <p className="mt-2 max-w-3xl text-haze-300">Written by the Thunder compiler {PUBLISHED_VERSION} while this page was built, not by hand.</p>
         <div className="mt-6 grid gap-6 lg:grid-cols-2">
           <div className="min-w-0"><p className="mb-2 text-sm font-medium text-white">{name}</p><pre className="max-h-[32rem] overflow-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[12.5px] leading-6"><code><HighlightedCode source={e.example.trimEnd()} lang={LANGUAGES[e.lang as Lang].file} /></code></pre></div>
-          <div className="min-w-0"><p className="mb-2 text-sm font-medium text-white">In plain English</p><pre className="max-h-[32rem] overflow-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[12.5px] leading-6"><code><HighlightedSource source={reading.text} /></code></pre></div>
+          <div className="min-w-0"><p className="mb-2 text-sm font-medium text-white">In plain English</p><pre className="max-h-[32rem] overflow-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[12.5px] leading-6"><code><HighlightedReading text={reading.text} /></code></pre></div>
         </div>
       </Section>
       <Section className="border-t border-white/8">

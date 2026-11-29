@@ -1,3 +1,4 @@
+import { HighlightedCode } from "@/lib/highlight";
 import Link from "next/link";
 import fs from "node:fs";
 import path from "node:path";
@@ -139,7 +140,7 @@ export default function HomePage() {
                   {CORE_LIVE && HELLO_PYTHON && (
                     <div className="mt-3">
                       <p className="text-xs text-haze-400">The Thunder compiler writes this Python, and it prints <span className="font-mono text-haze-200">Hello, world!</span></p>
-                      <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300"><code>{HELLO_PYTHON}</code></pre>
+                      <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300"><code><HighlightedCode source={HELLO_PYTHON} lang="python" /></code></pre>
                     </div>
                   )}
                   <p className="mt-5 text-sm font-medium text-haze-100">One program, compiled to the ecosystem you choose:</p>

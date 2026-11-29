@@ -3,6 +3,7 @@
 // The converter (/convert/<from>-to-<to>) and the explainer (/explain/<language>), in the browser: the same
 // convert() and explain() the page's worked example and the tests use (src/lib/convert.mjs), so what you see is
 // the compiler's own output. Nothing is sent anywhere.
+import { HighlightedReading } from "@/lib/reading";
 import { useDeferredValue, useMemo, useState } from "react";
 import { ThunderEditor } from "@/components/ThunderEditor";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
@@ -64,7 +65,8 @@ export function ConvertTool({ mode, from, to, example }: { mode: "convert" | "ex
         </div>
         <pre className={`${panel} min-h-[20rem] overflow-x-auto p-4 font-mono text-[13px] leading-6 ${result.ok ? "" : "opacity-50"}`}><code>
           {!result.output ? <span className="text-haze-400">The {mode === "explain" ? "explanation" : "conversion"} shows here.</span>
-            : to === "thunder" || mode === "explain" ? <HighlightedSource source={result.output.trimEnd()} />
+            : mode === "explain" ? <HighlightedReading text={result.output.trimEnd()} />
+            : to === "thunder" ? <HighlightedSource source={result.output.trimEnd()} />
             : <HighlightedCode source={result.output.trimEnd()} lang={LANGUAGES[to!].file} />}
         </code></pre>
       </div>

@@ -5,6 +5,7 @@
 // values you give. Rules too complex for it are refused with the reason, never approximated.
 import { readFileSync } from 'node:fs';
 import { paint, useColor } from './term.mjs';
+import { paintReading } from './term-reading.mjs';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readCode } from './read.mjs';
@@ -191,7 +192,7 @@ export async function tryMain(argv, { input = process.stdin, output = process.st
     const w = parseWith(plain, a.with);
     if (w.error) { console.error(`thunder try: ${w.error}`); return 2; }
     const t = run(w.values);
-    console.log(a.json ? JSON.stringify({ rule: rule.name, file, ...t }, null, 2) : paint(renderTry(t)));
+    console.log(a.json ? JSON.stringify({ rule: rule.name, file, ...t }, null, 2) : paintReading(renderTry(t)));
     return 0;
   }
 
@@ -217,7 +218,7 @@ export async function tryMain(argv, { input = process.stdin, output = process.st
       }
     }
     say('');
-    say(renderTry(run(values)));
+    output.write(`${paintReading(renderTry(run(values)), useColor(output))}\n`);
     say('');
     const again = await ask('Try another? (y/n) > ');
     if (again == null || !/^y/i.test(again.trim())) { rl.close(); return 0; }

@@ -5,13 +5,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { thunderModel, readLevel } from "../../../compiler/src/model.mjs";
 import type { ThunderModel, LevelId, LevelView } from "../../../compiler/src/model.d.mts";
-import { LEVELS, THUNDER_VISUAL, thunderTokens } from "../../../compiler/src/visual.mjs";
+import { LEVELS, THUNDER_VISUAL } from "../../../compiler/src/visual.mjs";
 import { explainPlain } from "../../../compiler/src/plain-contract.mjs";
 import { runtimeOverlay, fromTrace, explainError } from "../../../compiler/src/running.mjs";
 import type { RuntimeOverlay, MemberRun, ErrorExplanation } from "../../../compiler/src/running.d.mts";
 import { Symbol, ThingCard, DataCard, ResourceCard, PermissionList, SettingList, FlowBlocks, HEX, focus, runWords, type SymbolId } from "./ThunderParts";
 import { sourceLines } from "../../lib/source-tokens.mjs";
 import { ChangeThis } from "./ChangeThis";
+import { HighlightedReading } from "@/lib/reading";
 import { memberRef } from "../../lib/share-link.mjs";
 
 /** The same answer words the flow uses: BigFee -> Big fee, true -> Yes. */
@@ -46,11 +47,7 @@ export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
 /** Thunder Text, each word colored by the role the compiler gives it. */
 function ColoredText({ text }: { text: string }) {
   return (
-    <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-5 font-mono text-[13.5px] leading-relaxed text-haze-100"><code>
-      {text.split("\n").map((line, i) => (
-        <div key={i}>{thunderTokens(line).map((t, j) => <span key={j} style={t.role && t.role !== "unread" ? { color: HEX[t.role] } : t.role === "unread" ? { color: "#8A93A6" } : undefined}>{t.text}</span>)}{line === "" ? " " : null}</div>
-      ))}
-    </code></pre>
+    <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-5 font-mono text-[13.5px] leading-relaxed text-haze-100"><code><HighlightedReading text={text} /></code></pre>
   );
 }
 

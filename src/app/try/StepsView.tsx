@@ -1,5 +1,7 @@
 // The Steps card: any function, read as plain steps. Decisions become rules (the rule picture);
 // everything else becomes steps. Shape and color say the kind of step; words say what it does.
+import { HighlightedSentence } from "@/lib/reading";
+
 export type Step = { kind: string; says: string; code?: string; line?: number; children?: Step[]; restates?: boolean };
 
 const MARK: Record<string, { mark: string; cls: string; label: string }> = {
@@ -20,7 +22,7 @@ function StepRow({ s, onLine }: { s: Step; onLine?: (line: number) => void }) {
   const m = asCode ? MARK.other : MARK[s.kind] ?? MARK.other;
   const body = asCode
     ? <code className="font-mono text-[12.5px] text-haze-300">{s.code ?? s.says}</code>
-    : <span className="text-haze-100">{s.says}</span>;
+    : <span className="text-haze-100"><HighlightedSentence text={s.says} /></span>;
   return (
     <li>
       <div className="flex items-start gap-2.5">
