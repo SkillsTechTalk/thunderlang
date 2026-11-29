@@ -291,12 +291,14 @@ export const THUNDER_VISUAL = { schema: VISUAL_SCHEMA, principle: PRINCIPLE, for
 // ── Thunder Text colors: each word's role, decided by the compiler so every view colors it the same way ──────
 
 const STRUCTURE_WORDS = /^(?:Resource|Permissions|Settings|Ask:|Yes:|No:|Otherwise:|Otherwise,|Always, at the end:|For each:|When done:|You give it:|You get back:|Takes|Author's note:|It knows|It can|One of:|We need|Examples|Why:|When someone calls|What|Thing|Record|Choices|Area|File|App|Not read)(?=\s|$)/;
-const COMPARISON_RE = /\b(?:is at least|is at most|is less than|is more than|is not in|is in|is not|at least|at most|less than|more than|under|over|exactly|whether|is set|is not set|is empty|is not empty|has no|has|is)\b/;
+const COMPARES = /\b(?:is at least|is at most|is less than|is more than|is exactly|is not in|is in|is not set|is set|is not empty|is empty|is not|at least|at most|less than|more than|exactly|(?:is )?(?:under|over|below|above)(?= \$?-?\d)|has no|is)\b/;
+const VALUE = /^(?:true|false|None|null|nothing|yes|no|True|False)$/;
 
 /**
  * Split one line of Thunder Text into tokens tagged with a COLORS role, so views color Thunder Text like an IDE
  * without guessing: { text, role } where role is a COLORS key, or null for plain text. Line numbers ("(line 12)")
  * are role 'unread' (quiet). Deterministic; whitespace is preserved, so joining the texts gives the line back.
+ * It looks only at the line's own words, so it never claims more than the text says; a word it does not know is plain.
  */
 export function thunderTokens(line) {
   const out = [];
@@ -311,33 +313,95 @@ export function thunderTokens(line) {
   if (lineNo) rest = rest.slice(0, rest.length - tail.length);
   // Whole-line kinds first.
   let m;
-  if ((m = rest.match(/^(Stop|Fails with)(:?\s*)([\w.]*)(:?\s*)(.*)$/)) && (/^Stop/.test(rest) || /^Fails with/.test(rest))) {
+  if (/^(?:Stop|Fails with|Can fail with)\b/.test(rest) && (m = rest.match(/^(Stop|Fails with|Can fail with)(:?\s*)([\w.]*)(:?\s*)(.*)$/))) {
     push(m[1], 'failure'); push(m[2]); push(m[3], 'failure'); push(m[4]); words(m[5]);
+  } else if ((m = rest.match(/^(Returns)( )([^,]+?)( )(early if)( )(.+?)(\.?)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); push(m[4]); push(m[5], 'structure'); push(m[6]); condition(m[7]); push(m[8]);
   } else if ((m = rest.match(/^(Answer:|Gives back|Returns)(\s*)(.*)$/))) {
     push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome');
   } else if ((m = rest.match(/^(Ask:)(\s*)(.*)$/))) {
     push(m[1], 'structure'); push(m[2]); words(m[3], 'question');
   } else if ((m = rest.match(/^`(.*)`(.*)$/))) {
     push(`\`${m[1]}\``, 'unread'); push(m[2], 'unread');
-  } else {
-    const s = rest.match(STRUCTURE_WORDS);
-    if (s) { push(s[0], 'structure'); words(rest.slice(s[0].length)); } else words(rest);
-  }
+  } else if ((m = rest.match(/^(What|How)( )(.+)( )(does|decides)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'question'); push(m[4]); push(m[5], 'structure');
+  } else if ((m = rest.match(/^(Author's note:)(\s*)(.*)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'name'); // the author's own words, quoted or not
+  } else if ((m = rest.match(/^(Takes|You give it:|It knows:?|You get back:)(\s+)(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); list(m[3], m[1] === 'You get back:' ? 'outcome' : 'fact');
+  } else if ((m = rest.match(/^(If|Otherwise, if)( )(.+?)(, )(the answer is)( )([\w -]+)(\.?)$/))) {
+    push(m[1], m[1] === 'If' ? 'question' : 'structure'); push(m[2]); condition(m[3]); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'outcome'); push(m[8]);
+  } else if ((m = rest.match(/^(Otherwise, the answer is|The answer is)( )([\w -]+)(\.?)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); push(m[4]);
+  } else if ((m = rest.match(/^(Otherwise,)(\s+)([^.]+)(\.?)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); push(m[4]);
+  } else if ((m = rest.match(/^([A-Z][\w-]*(?: [\w-]+){0,4}?)( )(when)( )(.+)$/))) {
+    push(m[1], 'outcome'); push(m[2]); push(m[3], 'structure'); push(m[4]); condition(m[5]); // "Approve when …"
+  } else if (lead && (m = rest.match(/^([A-Z][\w-]*(?: [\w-]+){0,3}?)( )(otherwise)$/))) {
+    push(m[1], 'outcome'); push(m[2]); push(m[3], 'structure'); // "Review otherwise"
+  } else if ((m = rest.match(/^(If|Otherwise, if|Keeps only|Repeats while)( )(.+)$/))) {
+    push(m[1], m[1] === 'If' ? 'question' : 'structure'); push(m[2]); condition(m[3]);
+  } else if ((m = rest.match(/^(Sets)( )(.+?)( )(to)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); words(m[7]);
+  } else if ((m = rest.match(/^(For each)( )(.+?)( )(in)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'fact');
+  } else if ((m = rest.match(/^(When someone calls)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); // the route
+  } else if ((m = rest.match(/^(Works out)( )(.+?)( )(from)( )(.+)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'outcome');
+  } else if ((m = rest.match(/^(Calls)( )([\w.]+)(.*)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'outcome'); words(m[4]);
+  } else if ((m = rest.match(/^(.+?)(\s+)(gives)(\s+)(\S+(?: \S+)*?)(\s+\([^)]*\))?(\s*)$/)) && /^\s/.test(lead)) {
+    list(m[1], 'fact'); push(m[2]); push(m[3], 'structure'); push(m[4]); push(m[5], 'outcome'); push(m[6], 'name'); push(m[7]); // an example
+  } else if ((m = rest.match(/^(whether it is)( )(.+?)( )(or)( )(.+?)(\.?)$/))) {
+    push(m[1], 'structure'); push(m[2]); push(m[3], 'fact'); push(m[4]); push(m[5], 'structure'); push(m[6]); push(m[7], 'fact'); push(m[8]);
+  } else if ((m = rest.match(/^(the [^,]+)(,\s+)(in dollars|a number|in .+)$/))) {
+    push(m[1], 'fact'); push(m[2]); push(m[3], 'structure');
+  } else if (!lead && /\?$/.test(rest)) {
+    push(rest, 'question');
+  } else if (STRUCTURE_WORDS.test(rest)) {
+    const s = rest.match(STRUCTURE_WORDS)[0];
+    push(s, 'structure'); words(rest.slice(s.length));
+  } else if (/^\s/.test(lead) && !lead.includes('-') && (/^(?:it is|it's) /.test(rest) || COMPARES.test(rest)) && !/[.!]$/.test(rest)) {
+    condition(rest); // one line of "all of these are true"
+  } else if (!lead && (m = rest.match(/^([A-Z][^.,:!]*?)(: a rule)?$/)) && rest.split(' ').length <= 8) {
+    push(m[1], 'question'); push(m[2], 'structure'); // the title: the name of the rule or action
+  } else words(rest);
   push(tail, 'unread');
   return out;
 
+  // "order, days since" or "$100, on time": each entry is a fact, or an amount when it is a number.
+  function list(text, role) {
+    for (const part of text.split(/(,\s+)/)) push(part, /^,\s+$/.test(part) ? null : /^-?\$?-?\d[\d,]*(?:\.\d+)?%?$/.test(part) ? 'amount' : role);
+  }
+
+  // A condition: "all of these are true:", "it is on time", "the amount is at least 0", "total is at least 100".
+  function condition(text) {
+    let x;
+    if ((x = text.match(/^(?:all|any) of these (?:are|is) true(?::)?$/))) { push(text, 'structure'); return; }
+    if ((x = text.match(/^(it is(?: not)?)( )(.+)$/)) && !COMPARES.test(x[3]) && !/\d/.test(x[3])) { push(x[1], 'structure'); push(x[2]); words(x[3], 'fact'); return; }
+    words(text, 'fact', true);
+  }
+
   // Inside a phrase: comparisons pink, numbers and money orange, quoted text lime, structure words violet.
-  function words(text, base = null) {
-    const re = /("[^"]*")|(\$?-?\d[\d,]*(?:\.\d+)?%?)|\b(and|or|not|if|otherwise|for each|in|from|to|of)\b|\b(is at least|is at most|is less than|is more than|is not in|is in|is not set|is set|is not empty|is empty|is not|at least|at most|less than|more than|exactly|whether|has no)\b/g;
+  function words(text, base = null, inCondition = false) {
+    const re = inCondition
+      ? new RegExp(`("[^"]*")|((?<![\\w.])\\$?-?\\d+(?:,\\d{3})*(?:\\.\\d+)?%?)|\\b(and|or|not)\\b(?! set| empty)|(${COMPARES.source})`, 'g')
+      : /("[^"]*")|((?<![\w.])\$?-?\d+(?:,\d{3})*(?:\.\d+)?%?)|\b(and|or|not|if|otherwise|for each|in|from|to|of)\b|\b(is at least|is at most|is less than|is more than|is not in|is in|is not set|is set|is not empty|is empty|is not|at least|at most|less than|more than|exactly|whether|has no)\b/g;
     let last = 0, x;
+    const plain = (t) => {
+      if (!inCondition) { push(t, base); return; }
+      // Spaces stay uncolored, and a plain value (yes, no, nothing, true) is a value, not a fact.
+      for (const part of t.split(/(^\s+|\s+$)/)) push(part, !part.trim() ? null : /^: (?:Yes|No|Otherwise)$/.test(part) ? 'structure' : VALUE.test(part) ? 'amount' : base);
+    };
     while ((x = re.exec(text))) {
-      push(text.slice(last, x.index), base);
+      plain(text.slice(last, x.index));
       if (x[1]) push(x[1], 'name');
       else if (x[2]) push(x[2], 'amount');
       else if (x[3]) push(x[3], 'structure');
       else push(x[4], 'comparison');
       last = x.index + x[0].length;
     }
-    push(text.slice(last), base);
+    plain(text.slice(last));
   }
 }

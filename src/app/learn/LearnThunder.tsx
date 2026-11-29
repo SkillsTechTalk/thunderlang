@@ -4,6 +4,7 @@
 // answer before revealing ours.
 import { useState } from "react";
 import { HighlightedCode } from "@/lib/highlight";
+import { HighlightedReading } from "@/lib/reading";
 import Link from "next/link";
 import { StepsView, type Step } from "@/app/try/StepsView";
 import { PlainRuleCard } from "@/app/try/PlainRuleCard";
@@ -148,7 +149,7 @@ function ThunderText({ text }: { text: string }) {
   return (
     <figure>
       <figcaption className="mb-2 text-sm font-medium text-haze-300">Thunder Text: the same meaning, in words</figcaption>
-      <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code>{text}</code></pre>
+      <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code><HighlightedReading text={text} /></code></pre>
     </figure>
   );
 }
@@ -252,7 +253,7 @@ function WholeApp({ app }: { app: NonNullable<BuiltLesson["app"]> }) {
           <div>
             <p className="flex items-center gap-2 text-xl font-bold text-white"><Symbol id="rule" size={28} />{app.rule.label}</p>
             {app.rule.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{app.rule.doc}”</p>}
-            <pre className="mt-4 overflow-x-auto rounded-xl bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code>{app.rule.text}</code></pre>
+            <pre className="mt-4 overflow-x-auto rounded-xl bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code><HighlightedReading text={app.rule.text} /></code></pre>
           </div>
         )}
       </div>

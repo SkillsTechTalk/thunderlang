@@ -3,6 +3,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ThunderEditor } from "@/components/ThunderEditor";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
+import { HighlightedReading } from "@/lib/reading";
 import { thunderModel, readLevel } from "../../../compiler/src/model.mjs";
 import { pythonToCore } from "../../../compiler/src/core/from-python.mjs";
 import { compileCore } from "../../../compiler/src/core/index.mjs";
@@ -213,7 +214,7 @@ export function LiveClient() {
           <div>
             <p className="mb-2 text-sm font-medium text-white">In Thunder</p>
             <pre aria-live="polite" className={`${panel} min-h-[16rem] overflow-x-auto p-4 font-mono text-[13px] leading-6`}><code>
-              {reading.error ? <span className="text-amber-200">{reading.error}</span> : reading.text ? <HighlightedSource source={reading.text} /> : <span className="text-haze-400">Nothing Thunder can read yet: write a function, a class, or a rule.</span>}
+              {reading.error ? <span className="text-amber-200">{reading.error}</span> : reading.text ? <HighlightedReading text={reading.text} /> : <span className="text-haze-400">Nothing Thunder can read yet: write a function, a class, or a rule.</span>}
             </code></pre>
             {reading.core && (
               <>

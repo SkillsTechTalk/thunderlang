@@ -1,5 +1,6 @@
 "use client";
 
+import { ThunderEditor } from "@/components/ThunderEditor";
 import { useState, useMemo, useEffect, useRef } from "react";
 
 type DecisionRun = {
@@ -333,19 +334,18 @@ export function RuntimeClient() {
         {/* Left: the intent + controls */}
         <div className="flex flex-col gap-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-haze-300">Intent</label>
-            <textarea
-              value={source}
-              onChange={(e) => setSource(e.target.value)}
+            <label htmlFor="runtime-source" className="mb-1.5 block text-xs font-medium text-haze-300">Intent</label>
+            <div
+              className="rounded-xl border border-white/10 bg-ink-900/80 focus-within:border-gold-300/40"
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   e.preventDefault();
                   void run();
                 }
               }}
-              spellCheck={false}
-              className="h-72 w-full resize-none rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[12.5px] leading-relaxed text-haze-100 outline-none focus:border-gold-300/40"
-            />
+            >
+              <ThunderEditor id="runtime-source" value={source} onChange={setSource} minRows={12} maxRows={12} />
+            </div>
           </div>
 
           {inputNames.length > 0 && (

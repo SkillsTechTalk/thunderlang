@@ -1,3 +1,4 @@
+import { HighlightedReading } from "@/lib/reading";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -73,7 +74,7 @@ export default function GalleryEntryPage({ params }: Props) {
 
         <details className="mt-6 rounded-2xl border border-white/10 p-5">
           <summary className="cursor-pointer text-sm font-medium text-haze-200">The same reading as Thunder Text, built with this page</summary>
-          <pre className="mt-3 overflow-x-auto font-mono text-[13px] leading-relaxed text-haze-200">{r.text}</pre>
+          <pre className="mt-3 overflow-x-auto font-mono text-[13px] leading-relaxed text-haze-200"><HighlightedReading text={r.text} /></pre>
         </details>
 
         <section aria-labelledby="credit" className="mt-6 rounded-2xl border border-white/10 bg-white/[0.02] p-5 text-sm text-haze-300">

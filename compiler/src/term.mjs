@@ -90,6 +90,8 @@ export function paintHelp(text, on = useColor()) {
 
 // ── Thunder Core in the terminal: the same roles as the editor and the site ─────────────────────────────────────
 const CORE_LEADS = new Set(['Set', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
+// Words that open a line of a rule or mission (decision, rule, when, return, ...): the set the editors color.
+const CONTRACT_LEADS = new Set(['mission', 'goal', 'why', 'because', 'decision', 'inputs', 'input', 'outputs', 'output', 'rule', 'when', 'return', 'default', 'otherwise', 'examples', 'case', 'scenario', 'given', 'expect', 'test', 'verify', 'guarantees', 'guarantee', 'never', 'requires', 'constraints', 'assumptions', 'risks', 'target', 'style', 'owner', 'ownership', 'contract', 'purpose', 'note', 'service', 'event', 'api', 'database', 'lifecycle', 'state', 'transition']);
 const CORE_JOIN = new Set(['to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
 const CORE_VALUES = new Set(['yes', 'no', 'nothing', 'true', 'false']);
 const CORE_KINDS = new Set(['text', 'money', 'number', 'whole', 'date', 'optional', 'list', 'map']);
@@ -111,11 +113,13 @@ export function paintThunderLine(line, on = useColor()) {
     if (str) { out += ansi('32', t.replace(/\{[^{}"]+\}/g, (h) => `\x1b[1;33m${h}\x1b[0;32m`), on); leading = false; continue; }
     if (comment) { out += ansi('2', t, on); continue; }
     if (num) { out += ansi('33', t, on); leading = false; continue; }
+    if (!word && /[<>=!]/.test(t)) { out += ansi('95', t, on); leading = false; continue; }
     if (!word) { if (t === ':') { beforeColon = false; inName = false; } out += t; leading = false; continue; }
     let code = null;
     if (beforeColon) code = '36';
     else if (kindLine && first) code = '36';
     else if (kindLine && (CORE_KINDS.has(t) || CORE_VALUES.has(t))) code = '36;1';
+    else if (leading && CONTRACT_LEADS.has(t)) code = '1;35';
     else if (leading && CORE_LEADS.has(t)) { code = '1;35'; inName = fnDef && t === 'To'; }
     else if (inName) code = '34';
     else if (CORE_VALUES.has(t)) code = '33';

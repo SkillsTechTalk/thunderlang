@@ -1,5 +1,6 @@
 // Review in Thunder, shown on a small sample: every sentence here is computed by the compiler (thunderReview) from the
 // code before and after the change, at build time. Nothing is written by hand; nothing runs in the browser.
+import { HighlightedReading } from "@/lib/reading";
 import { thunderReview } from "../../../compiler/src/review.mjs";
 import type { ReviewItem } from "../../../compiler/src/review.d.mts";
 
@@ -26,7 +27,7 @@ function Evidence({ item }: { item: ReviewItem }) {
         {(["before", "after"] as const).map((side) => (
           <div key={side}>
             <p className="text-xs font-semibold uppercase tracking-wider text-haze-400">{side === "before" ? "Before" : "After"}</p>
-            <pre className="mt-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-xs text-haze-200">{ev[side]?.length ? ev[side]!.join("\n") : "(nothing)"}</pre>
+            <pre className="mt-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-xs text-haze-200">{ev[side]?.length ? <HighlightedReading text={ev[side]!.map((l) => `  ${l}`).join("\n")} /> : "(nothing)"}</pre>
           </div>
         ))}
       </div>

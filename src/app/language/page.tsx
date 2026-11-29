@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHero, Section, SectionHeading, Card, CTAButtons } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
 import { HighlightedCode } from "@/lib/highlight";
+import { HighlightedReading } from "@/lib/reading";
 import { OPENTHUNDER_URL } from "@/lib/site";
 import { StepsView, type Step } from "@/app/try/StepsView";
 import { PlainRuleCard } from "@/app/try/PlainRuleCard";
@@ -231,11 +232,11 @@ export default function LanguagePage() {
         <div className="mt-8 grid gap-6 lg:grid-cols-2">
           <div>
             <p className="mb-2 text-sm font-medium text-haze-300">Thunder Text: the endpoint</p>
-            <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code>{endpointText}</code></pre>
+            <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code><HighlightedReading text={endpointText} /></code></pre>
           </div>
           <div>
             <p className="mb-2 text-sm font-medium text-haze-300">Thunder Text: the rule</p>
-            <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code>{decisionText}</code></pre>
+            <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-black/30 p-4 font-mono text-[13px] leading-relaxed text-haze-100"><code><HighlightedReading text={decisionText} /></code></pre>
           </div>
         </div>
       </Section>
