@@ -19,7 +19,7 @@
 import { thunderModel } from './model.mjs';
 import { serviceFacts, segsMatch, GENERIC_PATHS } from './system.mjs';
 import { sha256 } from './hash.mjs';
-import { packagesIn, settingsIn, tablesIn, isManifest, LOCAL_VERSION, isGenericSetting, DEFINES } from './trace-data.mjs';
+import { packagesIn, settingsIn, tablesIn, isManifest, LOCAL_VERSION, isGenericSetting, DEFINES, sameTable } from './trace-data.mjs';
 import { byText } from './text-order.mjs';
 
 export const TRACE_SCHEMA = 'thunder-trace-v1';
@@ -171,10 +171,10 @@ export function linkRepos(read) {
   const creators = new Map();
   for (const repo of read) for (const t of tb(repo)) if (t.access === 'creates') (creators.get(t.table) ?? creators.set(t.table, []).get(t.table)).push({ repo, t });
   for (const repo of read) {
-    const own = new Set(tb(repo).filter((t) => t.access === 'creates').map((t) => t.table));
+    const own = tb(repo).filter((t) => t.access === 'creates');
     for (const t of tb(repo)) {
-      if (DEFINES.has(t.access) || own.has(t.table)) continue;
-      const owners = [...new Map((creators.get(t.table) ?? []).filter((x) => x.repo !== repo).map((x) => [x.repo.name, x])).values()];
+      if (DEFINES.has(t.access) || own.some((o) => sameTable(o, t))) continue;
+      const owners = [...new Map((creators.get(t.table) ?? []).filter((x) => x.repo !== repo && sameTable(x.t, t)).map((x) => [x.repo.name, x])).values()];
       if (owners.length === 1) links.push({ kind: 'data', table: t.table, access: t.access, from: end(repo, t), to: end(owners[0].repo, owners[0].t) });
       else if (owners.length > 1) notLinked.push({ kind: 'data', call: `table ${t.name}`, from: end(repo, t), why: `${owners.length} repositories create a table named ${t.table} (${owners.map((x) => x.repo.name).join(', ')}), so none is chosen` });
     }
@@ -237,7 +237,7 @@ export function traceImpact(trace, changes) {
   const touched = [];
   const packagesDone = new Set();
   // Every place outside `repo` that reads or writes `table` (for a dropped or removed table, linked or not).
-  const usesElsewhere = (repo, table) => trace.repos.filter((o) => o.name !== repo.name).flatMap((o) => (o.tables ?? []).filter((t) => t.table === table && !DEFINES.has(t.access)).map((t) => ({ ...end(o, t), how: `${t.access} ${t.name}` })));
+  const usesElsewhere = (repo, t0) => trace.repos.filter((o) => o.name !== repo.name).flatMap((o) => (o.tables ?? []).filter((t) => sameTable(t, t0) && !DEFINES.has(t.access)).map((t) => ({ ...end(o, t), how: `${t.access} ${t.name}` })));
   for (const c of changes) {
     const repo = byName.get(c.repo);
     if (!repo) continue;
@@ -276,7 +276,7 @@ export function traceImpact(trace, changes) {
       findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-changed', says: users.length ? `the ${t.name} table's ${t.access === 'creates' ? 'definition' : 'ALTER TABLE'} changed, and ${count(users.length, 'place')} in other repositories ${users.length === 1 ? 'uses' : 'use'} the table` : `the ${t.name} table's ${t.access === 'creates' ? 'definition' : 'ALTER TABLE'} changed; no traced repository uses the table`, at: end(repo, t), dependents: users.map((l) => ({ ...l.from, how: `${l.access} ${t.table}` })) });
     }
     for (const t of tablesHere.filter((x) => x.access === 'drops')) {
-      const users = usesElsewhere(repo, t.table);
+      const users = usesElsewhere(repo, t);
       findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-dropped', says: users.length ? `DROP TABLE ${t.name}, but ${count(users.length, 'place')} in other repositories still ${users.length === 1 ? 'uses' : 'use'} it` : `DROP TABLE ${t.name}; no traced repository uses it`, at: end(repo, t), dependents: users });
     }
     for (const t of tablesHere.filter((x) => !DEFINES.has(x.access))) {
@@ -325,7 +325,7 @@ export function traceImpact(trace, changes) {
       const createsNow = new Set((repo.tables ?? []).filter((t) => t.access === 'creates').map((t) => t.table));
       for (const t of (c.before.tables || []).filter((x) => x.access === 'creates')) {
         if (createsNow.has(t.table)) continue;
-        const users = usesElsewhere(repo, t.table);
+        const users = usesElsewhere(repo, t);
         findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-removed', says: users.length ? `the ${t.name} table is no longer created here, but ${count(users.length, 'place')} in other repositories still ${users.length === 1 ? 'uses' : 'use'} it` : `the ${t.name} table is no longer created here; no traced repository uses it`, at: { repo: repo.name, file: c.file, line: t.line, label: t.file, cite: `${cite(repo, t)} (before the change)` }, dependents: users });
       }
     }

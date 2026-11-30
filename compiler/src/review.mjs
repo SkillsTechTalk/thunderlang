@@ -637,6 +637,7 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
 function coreKind(c) {
   if (c.change === 'not-compiled') return 'unreadable';
   if (c.kind === 'test' && c.severity === 'risk' && c.change !== 'removed') return 'test-fails';
+  if (c.kind === 'endpoint' && c.change === 'renamed' && c.severity === 'risk') return 'address';
   if (c.change === 'added' || c.change === 'removed' || c.change === 'renamed') return c.kind === 'never' && c.change === 'removed' ? 'stop-removed' : c.change;
   if (c.kind === 'keep') return 'rule-limit';
   if (c.kind === 'function' && c.behaviour?.changed) return 'rule-answer';

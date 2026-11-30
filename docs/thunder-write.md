@@ -139,19 +139,26 @@ it. A line an earlier edit rewrote cannot be found again, and the edit is refuse
 2. **`--test "<cmd>"`** runs your command on the changed code, and the change is saved with `--apply` only if it
    passes.
 3. **`--behaviour`** (Python) runs each edited function before and after the change on inputs made from its own code,
-   and lists the inputs whose answer changed. You see what the change *does*, not only what it says:
+   and lists the inputs whose answer changed. You see what the change *does*, not only what it says (here the limit
+   `100` became `99`; the first answers are shown):
 
    ```text
-   behaviour  refund.py#can_refund: 10 of 328 inputs give a different answer
+   behaviour  refund.py#can_refund: 5 of 235 inputs give a different answer
               amount 100, days 29, refunded False: before 'approve', after 'review'
               amount 100, days 30, refunded False: before 'approve', after 'review'
-              (tested on these inputs only; not a proof)
+              (Tested: on these inputs only, not every input)
    ```
 
-   The inputs: every number in the function and one either side (`100` gives 99, 100, 101), its text, yes and no
-   for an input used as a yes/no, and the usual edges (0, -1, nothing, empty), in every combination when there are
-   few and a fixed sample otherwise; then each input once with an odd value. The same code always gets the same
-   inputs. What is printed and every error count as part of the answer; each call has one second.
+   The inputs: the numbers and texts that changed first, then the function's others (up to ten numbers and eight
+   texts), each number with one either side (`100` gives 99, 100, 101), yes and no for an input used as a yes/no, and
+   the usual edges (0, -1, nothing, a text and a list, each empty and with something in it), in every combination when
+   there are few and a fixed sample otherwise; then each input once with an odd value. The same code always gets the
+   same inputs. What is printed, every error, and what is left in a list it was given count as part of the answer;
+   each call has one second.
+
+   **The same** is said only when an input reached the changed code and gave an answer. Inputs that failed the same way
+   both times are counted apart, and when every input failed (a function whose inputs are objects, say), or the answers
+   cannot be compared (a function that gives back a function), it says *not checked*. So it does for a method.
 
    **It runs your code**: the file's top level (its imports included) and the function, in your own Python. That is
    why it is opt-in. A changed file that no longer loads is reported, and is not saved with `--apply`. It is

@@ -18,7 +18,7 @@ export interface CoreBehaviourGroup {
 }
 
 /** Both versions run on the same inputs: tested evidence on those inputs, not a proof. */
-export type CoreBehaviour = { why: string } | { tried: number; unknown: number; stopped: boolean; changed: number; groups: CoreBehaviourGroup[] };
+export type CoreBehaviour = { why: string } | { tried: number; unknown: number; stopped: boolean; failed?: number; untried?: number; changed: number; groups: CoreBehaviourGroup[] };
 
 export interface CoreChange {
   /** A stable name from what the rule is: "function:decide refund", "keep:review limit", "endpoint:POST /orders". */

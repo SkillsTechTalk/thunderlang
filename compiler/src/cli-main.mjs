@@ -981,18 +981,22 @@ function main() {
       const r = thunderWrite(files, edits, options);
       // --test: run the command on the changed code (written to the files for the run, then put back unless --apply).
       if (r.status === 'written' && args.test) {
+        // Ctrl-C while the tests run stops them, not this command: the files are put back first, then it ends.
+        const stop = (signal) => process.exit(signal === 'SIGINT' ? 130 : 143);
+        for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, stop);
         writeAll(r.files);
         const t0 = Date.now();
         let run;
         try { run = spawnSync(args.test, { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { putBack(); throw e; }
         r.proof.run = { command: args.test, passed: run.status === 0, exit: run.status, seconds: Math.round((Date.now() - t0) / 100) / 10, output: `${run.stdout ?? ''}${run.stderr ?? ''}`.split('\n').slice(-20).join('\n') };
         if (!args.apply) putBack();
+        setTimeout(() => {}, 50); // a Ctrl-C that came while the tests ran is answered before the command ends
       }
       // --behaviour: run each edited Python function before and after on inputs made from its code (it runs the code).
       if (r.status === 'written' && args.behaviour) {
         const originals = new Map(files.map((f) => [f.path, f.source]));
         const edited = (r.proof.edited.checks ?? []).filter((c) => c.file && r.files[c.file] != null);
-        r.proof.behaviour = edited.map((c) => behaviourCheck({ path: c.file, name: c.member, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
+        r.proof.behaviour = edited.map((c) => behaviourCheck({ path: c.file, name: c.member, line: c.line ?? null, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
         if (!edited.length) r.proof.behaviour = [{ status: 'not-run', says: 'Behaviour not checked: this edit names no function to run.' }];
       }
       const broken = (r.proof?.behaviour ?? []).some((b) => b.status === 'broken');
@@ -1022,9 +1026,9 @@ function main() {
       if (r.proof.run) console.log(`  run        ${r.proof.run.command}: ${r.proof.run.passed ? 'Tested: passed' : `Violated: failed (exit ${r.proof.run.exit})`}`);
       if (r.proof.run && !r.proof.run.passed) console.log(r.proof.run.output);
       for (const b of r.proof.behaviour ?? []) {
-        console.log(`  behaviour  ${b.function ?? ''}${b.function ? ': ' : ''}${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? `all ${b.inputs} inputs give the same answer` : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not checked (${b.reason ?? b.says})`}`);
+        console.log(`  behaviour  ${b.function ?? ''}${b.function ? ': ' : ''}${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? (b.compared === b.inputs ? `all ${b.inputs} inputs give the same answer` : `${b.compared} of ${b.inputs} inputs gave an answer, the same both times`) : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not checked (${b.reason ?? b.says})`}`);
         for (const ex of b.examples ?? []) console.log(`             ${ex}`);
-        if (b.status === 'same' || b.status === 'changed') console.log('             (Tested: on these inputs only, not every input)');
+        if (b.status === 'same' || b.status === 'changed') console.log(`             (Tested: on these inputs only, not every input${b.note ? `; ${b.note}` : ''})`);
       }
       console.log(`\n${r.says}`);
       console.log(applied ? `\nSaved ${Object.keys(r.files).join(', ')}.` : broken ? '\nNot saved: the changed file does not load.' : r.proof?.run && !r.proof.run.passed ? '\nNot saved: the test command failed.' : '\nDry run; nothing was saved. Add --apply to save the change.');

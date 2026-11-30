@@ -273,18 +273,18 @@ function exprFrom(input, language, what = 'expression') {
   if (typeof input !== 'string') return literalOf(input, language);
   let said = null;
   const words = () => (said ??= thunderTree(input, language, wordsSource, wordsScope));
-  if (looksThunder(input) && words().tree) return words().tree;
+  if (looksThunder(input) && words().tree) return known(words().tree, language);
   for (const l of PARSE_ORDER(language)) {
     const t = parseExpr(input, l);
     if (t && t.kind !== 'code' && !misreadIs(t)) return known(adapt(t, language), language);
   }
-  if (words().tree) return words().tree;
+  if (words().tree) return known(words().tree, language);
   if (said?.unknown) refuse(`The ${what} "${input}" could not be read: ${said.error}`);
   refuse(`The ${what} "${input}" could not be read${said?.error ? ` (${said.error})` : ''}. Write it in Thunder's words, for example "days is more than 10 and not member's vip", or as code.`);
 }
 /** A tree written as code, refused when it uses a name the code does not have (it would fail when run). */
-function known(tree, language) {
-  const word = unknownName(tree, language, wordsSource, wordsScope);
+function known(tree, language, adding = null) {
+  const word = unknownName(tree, language, wordsSource, wordsScope, adding);
   if (word) refuse(`It cannot be written: ${unknownNameReason(word, wordsScope)}`);
   return tree;
 }
@@ -301,18 +301,25 @@ function adapt(tree, language) {
   return t;
 }
 /** A statement a person wrote, as a tree for this file. */
-function statementFrom(input, language) {
+function statementFrom(input, language, adding = null) {
   if (input && typeof input === 'object' && input.kind) return input;
   if (typeof input !== 'string' || !input.trim()) refuse('Say the new step as code, for example notify(order.customer).');
   const said = thunderStep(input, language, wordsSource, wordsScope);
-  if (said?.tree) return said.tree;
+  if (said?.tree) return known(said.tree, language, adding);
+  if (said?.local) {
+    // A name the code does not have yet: the step makes it, as the language makes a new name.
+    const value = renderExpr(said.value, language);
+    const t = parseStatement(language === 'go' ? `${said.local} := ${value}` : `let ${said.local} = ${value};`, language);
+    if (t && t.kind !== 'code') return t;
+    refuse(`The step "${input}" could not be written in ${langName(language)}. Write it as code.`);
+  }
   if (said?.error) refuse(`The step "${input}" could not be read: ${said.error}`);
   for (const l of PARSE_ORDER(language)) {
     const t = parseStatement(input, l);
     if (t && t.kind !== 'code') {
       const a = adapt(t, language);
       try { renderStatement(a, language); } catch { continue; /* try the next reading */ }
-      return known(a, language);
+      return known(a, language, adding);
     }
   }
   refuse(`The step "${input}" could not be read as one statement.`);
@@ -588,7 +595,7 @@ function stopTree(ctx, error, message) {
     // Neither imported: "errors" is added to the file's imports (shown in the patch).
     if (!pkg) ctx.goImport = 'errors';
     const msg = pkg === 'fmt.Errorf' ? literalOf(message.replace(/%/g, '%%'), language).raw : text;
-    return statementFrom(`return ${[...zeros, `${pkg ?? 'errors.New'}(${msg})`].join(', ')}`, language);
+    return statementFrom(`return ${[...zeros, `${pkg ?? 'errors.New'}(${msg})`].join(', ')}`, language, ctx.goImport);
   }
   needsAi(`Stops are written for TypeScript, JavaScript, Python, and Go; this file is ${langName(language)}.`);
 }
@@ -990,7 +997,9 @@ function docstringBefore(L, a) {
   for (let i = a - 2; i >= 0; i--) {
     const t = L[i].trim();
     if (!t || t.startsWith('#')) continue;
-    return /['"]$/.test(t);
+    // The def line itself is not a docstring, whatever its comment or a default ends with.
+    const code = t.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|#.*$/g, (x, q) => q ?? '').trim();
+    return !code.endsWith(':') && /['"]$/.test(t);
   }
   return false;
 }
@@ -1526,7 +1535,7 @@ export function proveChange(before, after, plans) {
     const inputsOk = !mm.inputs || (Array.isArray(mm.inputs) ? JSON.stringify(gotInputs) === JSON.stringify(mm.inputs) : gotInputs.includes(mm.inputs.added) && JSON.stringify(gotInputs.filter((x) => x !== mm.inputs.added)) === JSON.stringify(mm.inputs.was));
     if (!inputsOk) problems.push(`${mm.name} takes ${it.item.inputs.map((x) => x.name).join(', ')} after the change, not ${Array.isArray(mm.inputs) ? mm.inputs.join(', ') : [...mm.inputs.was, mm.inputs.added].join(', ')}.`);
     if (mm.returns && String(it.item.returns ?? '').replace(/\s+/g, '') !== String(mm.returns).replace(/\s+/g, '') && !String(it.item.returns ?? '').includes(String(mm.returns).replace(/^\(|\)$/g, ''))) problems.push(`${mm.name} gives back ${it.item.returns ?? 'nothing declared'} after the change, not ${mm.returns}.`);
-    edited.checks.push({ member: mm.name, file: mm.path, result: d ? 'different' : 'exact', steps: mm.shape.length });
+    edited.checks.push({ member: mm.name, file: mm.path, line: it.item.line, result: d ? 'different' : 'exact', steps: mm.shape.length });
     const rb = readOf(before, mm.path);
     const old = !rb.error && memberKeys(rb.reading).find((x) => x.key === mm.key);
     if (old) {
@@ -1822,6 +1831,11 @@ export function followLine(before, after, n, { start = false } = {}) {
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
   let q = 0;
   while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+  // Lines equal to their neighbours can be lined up in more than one way (the same step added beside itself): when the
+  // two ways put this line in different places, it cannot be told which one it is.
+  let back = 0;
+  while (back < a.length && back < b.length && a[a.length - 1 - back] === b[b.length - 1 - back]) back++;
+  if (a.length !== b.length && n <= p && n > a.length - back) return null;
   if (n <= p) return n;
   // Where something starts (a function's first line) stays put when everything above it is unchanged, even if the
   // line itself was rewritten (an input added to its signature).
