@@ -1120,7 +1120,53 @@ def _save_stores():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".saving", "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+    for path, text in texts:
         os.replace(path + ".saving", path)
+
+
+def _stores_now():
+    """What stored lists hold now: the lists, and everything in them. Gives back a function that puts it all back as it
+    was (a request that does not finish well changes nothing)."""
+    was, todo = {}, [store[-1] for store in _STORES]
+    while todo:
+        v = todo.pop()
+        if id(v) in was:
+            continue
+        if isinstance(v, list):
+            was[id(v)] = (v, list(v))
+            todo.extend(v)
+        elif isinstance(v, dict):
+            was[id(v)] = (v, dict(v))
+            todo.extend(v.values())
+        elif isinstance(v, tuple):
+            todo.extend(v)
+        elif is_dataclass(v) and not isinstance(v, type):
+            was[id(v)] = (v, dict(vars(v)))
+            todo.extend(vars(v).values())
+
+    def back():
+        for v, old in was.values():
+            if isinstance(v, list):
+                v[:] = old
+            else:
+                held = v if isinstance(v, dict) else vars(v)  # (a record's rules are not checked again)
+                held.clear()
+                held.update(old)
+    return back
+
+
+def calling(endpoint, *args):
+    """calling POST /habits: an endpoint called directly. When it does not finish well, stored lists are put back, as
+    the server does."""
+    back = _stores_now()
+    sys.setrecursionlimit(sys.getrecursionlimit() + 1)  # this function's own frame is not counted
+    try:
+        return endpoint(*args)
+    except BaseException:
+        back()
+        raise
+    finally:
+        sys.setrecursionlimit(sys.getrecursionlimit() - 1)
 
 
 # ── HTTP (When someone calls GET /habits: and the answer from GET "…"): data in the stored-list format ──────────
@@ -1460,21 +1506,19 @@ def _serve(routes):
             except ThunderError as error:
                 return self.answer(400, {"problem": explain(error)})
             _ANSWER_STATUS[0] = None
+            # A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
+            back = _stores_now()
             try:
-                value = handler(**args)
-            except Stop as error:
-                return self.answer(getattr(error, "status", 400), {"problem": explain(error)})
-            except RuleBroken as error:
-                return self.answer(422, {"problem": explain(error)})
-            except Exception as error:  # noqa: BLE001 - reported in Thunder words, the server keeps answering
-                return self.failed(error)
-            status = _ANSWER_STATUS[0] or 200
-            try:
+                data = data_json(handler(**args))
                 _save_stores()
-                data = data_json(value)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 - reported in Thunder words, the server keeps answering
+                back()
+                if isinstance(error, Stop):
+                    return self.answer(getattr(error, "status", 400), {"problem": explain(error)})
+                if isinstance(error, RuleBroken):
+                    return self.answer(422, {"problem": explain(error)})
                 return self.failed(error)
-            self.send_json(status, data)
+            self.send_json(_ANSWER_STATUS[0] or 200, data)
 
         def failed(self, error):
             print(describe_error(error), file=sys.stderr, flush=True)

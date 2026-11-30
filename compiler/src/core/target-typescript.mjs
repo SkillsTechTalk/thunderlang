@@ -503,7 +503,7 @@ export class Gen {
         const name = id(r.py ?? e.name.replace(/ /g, '_'));
         return e.maybeUnset ? `T.wasSet(${name}, ${js(r.py)})` : name;
       }
-      case 'call': return `${id(e.py)}(${e.args.map(sub).join(', ')})`;
+      case 'call': return e.method ? `T.calling(${[id(e.py), ...e.args.map(sub)].join(', ')})` : `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into an npm package, through the runtime's boundary (runtime-npm.mjs).
       case 'dot': return e.args ? `T.callLibrary(${sub(e.obj)}, ${js(e.attr)}, [${e.args.map(sub).join(', ')}])` : `T.getLibrary(${sub(e.obj)}, ${js(e.attr)})`;
       case 'new': return `T.newRecord(${id(e.py)}, [${e.fields.map((f) => `[${js(f.py)}, ${sub(f.e)}]`).join(', ')}])`;

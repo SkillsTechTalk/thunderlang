@@ -170,6 +170,30 @@ function writeData(v) {
 }
 export const dataJson = (v) => writeData(v);
 
+/**
+ * What stored lists hold now: the lists, and everything in them. Gives back a function that puts it all back as it was
+ * (a request that does not finish well changes nothing). Rules are not checked again: these values were kept before.
+ */
+export function storesNow(lists) {
+  const was = new Map();
+  const todo = [...lists];
+  while (todo.length) {
+    const v = todo.pop();
+    if (v === null || typeof v !== 'object' || was.has(v)) continue;
+    if (Array.isArray(v)) { was.set(v, [...v]); for (const x of v) todo.push(x); }
+    else if (v instanceof RecordVal) { was.set(v, new Map(v.f)); for (const x of v.f.values()) todo.push(x); }
+    else if (v instanceof PyDict) { was.set(v, new Map([...v.m].map(([k, pair]) => [k, [...pair]]))); for (const [, x] of v.m.values()) todo.push(x); }
+    else if (v instanceof Tuple) { for (const x of v.items) todo.push(x); }
+  }
+  return () => {
+    for (const [v, old] of was) {
+      if (Array.isArray(v)) { v.length = 0; for (const x of old) v.push(x); }
+      else if (v instanceof RecordVal) v.f = old;
+      else v.m = old;
+    }
+  };
+}
+
 // ── Requests: how an address is read, a path matched, and an endpoint's inputs found (the engine and TypeScript) ──
 
 const decodedParts = (path) => { try { return path.split('/').filter(Boolean).map((p) => decodeURIComponent(p)); } catch { return null; } };

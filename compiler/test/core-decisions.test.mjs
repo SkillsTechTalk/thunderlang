@@ -105,7 +105,10 @@ async function serving(src, way, fn, files = {}) {
   mkdirSync(join(dir, 'data'));
   for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, 'data', f), text);
   const port = await freePort();
-  const child = spawn(process.execPath, [CLI, 'run', 'main.thunder', ...way, '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+  // A process group of its own, so the server a command started is always stopped with it.
+  const child = spawn(process.execPath, [CLI, 'run', 'main.thunder', ...way, '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' }, detached: true });
+  const end = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* it has ended */ } };
+  process.on('exit', end);
   let log = '';
   child.stdout.on('data', (d) => { log += d; });
   child.stderr.on('data', (d) => { log += d; });
@@ -113,7 +116,7 @@ async function serving(src, way, fn, files = {}) {
     for (let i = 0; i < 600 && !log.includes('Thunder is answering') && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
     assert.match(log, /Thunder is answering/, `${way.join(' ')} did not start:\n${log}`);
     return await fn({ port, dir, log: () => log, child });
-  } finally { await stopChild(child); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await stopChild(child); end(); process.off('exit', end); child.stdout.destroy(); child.stderr.destroy(); rmSync(dir, { recursive: true, force: true }); }
 }
 
 /** One request written by hand, so any bytes can be sent: 'status body'. Fails when there is no answer in 20 seconds. */
@@ -305,6 +308,80 @@ test('CORE2-19: stored lists are empty at the start of each Test, on every targe
   const tests = { ...compileCore(two.replace('Test "stops":\n  Expect start with "a" to be 1\n  Expect 1 to be 2\n', '').replace('  Expect habits to be empty\n', ''), { file: 'tests/t.thunder', imported: [main], srcModules: ['main'] }), module: 't', kind: 'test' };
   assert.deepEqual(tests.diagnostics, []);
   assert.match(storeTests([main, tests]).out, /3 tests: 3 passed, 0 failed$/);
+});
+
+const ROLLBACK = `A Habit has:
+  Name is text
+  Streak is whole number
+  Never allow streak to be more than 100
+A Mark has:
+  N is whole number
+Store habits as a list of Habit
+Store marks as a list of Mark
+When someone calls GET /habits:
+  Give habits
+When someone calls GET /marks:
+  Give marks
+When someone calls POST /good:
+  Receive name as text
+  Add a Habit with name name and streak 0 to habits
+  Give the count of habits with status 201
+When someone calls POST /half:
+  Receive how as text
+  Set h to habits at 1
+  Set h's streak to h's streak + 1
+  Set h's name to "changed"
+  Remove (habits at 2) from habits
+  Add a Habit with name "half" and streak 5 to habits
+  Sort habits by streak descending
+  Add a Mark with n 1 to marks
+  When how is "stop":
+    Stop with "halfway" and status 409
+  When how is "rule":
+    Set h's streak to 101
+  When how is "fail":
+    Give 1 / (the count of marks - 1)
+  When how is "deep":
+    Add (nothing) to habits
+  When how is "answer":
+    Set m to an empty map
+    Set m at 5 to 1
+    Give m
+  Give "done"
+`;
+
+test('CORE2-09: a request that does not finish well puts stored lists and their records back, and saves nothing', { timeout: 180000 }, async () => {
+  const start = [{ name: 'a', streak: 1 }, { name: 'b', streak: 2 }];
+  const all = '200 [{"name":"a","streak":1},{"name":"b","streak":2}]';
+  const bad = [['stop', /^409 .*halfway/], ['rule', /^422 .*Never allow streak/], ['fail', /^500 .*divided by zero/], ['answer', /^500 .*keys are text/], ['deep', /^500 .*habits\.json, item \d/]];
+  const requests = bad.flatMap(([how]) => [['POST', '/half', JSON.stringify({ how })], ['GET', '/habits'], ['GET', '/marks']]);
+  for (const r of [await answers(ROLLBACK, requests, { 'habits.json': json(start) })]) {
+    bad.forEach(([how, want], i) => {
+      assert.match(r.out[i * 3], want, how);
+      assert.deepEqual(r.out.slice(i * 3 + 1, i * 3 + 3), [all, '200 []'], how);
+    });
+    assert.deepEqual(JSON.parse(r.saved), start);
+  }
+  // One that finishes well keeps its changes, also after one that did not.
+  const ok = await answers(ROLLBACK, [['POST', '/half', '{"how":"stop"}'], ['POST', '/half', '{"how":"well"}'], ['POST', '/good', '{"name":"c"}'], ['POST', '/good', '{"n":1}'], ['POST', '/half', '{"how":"rule"}'], ['GET', '/marks']], { 'habits.json': json(start) });
+  assert.deepEqual(ok.out.map((x) => x.slice(0, 3)), ['409', '200', '201', '400', '422', '200']);
+  assert.equal(ok.out[5], '200 [{"n":1}]');
+  assert.deepEqual(JSON.parse(ok.saved), [{ name: 'half', streak: 5 }, { name: 'changed', streak: 2 }, { name: 'c', streak: 0 }]);
+});
+
+test('CORE2-09: calling an endpoint in a test puts stored lists back the same way', () => {
+  const r = tested(`${ROLLBACK}Test "put back":
+  Expect calling POST /good with name "a" to be 1
+  Expect calling POST /good with name "b" to be 2
+  Expect calling POST /half with how "stop" to fail with "halfway"
+  Expect the count of habits to be 2
+  Expect marks to be empty
+  Set first to habits at 1
+  Expect first's name to be "a"
+  Expect calling POST /half with how "well" to be "done"
+  Expect the count of marks to be 1
+`);
+  assert.equal(r.status, 0, r.out);
 });
 
 csharpAgrees(test);

@@ -18,7 +18,7 @@ import {
   attrErr, strMethod, splitLines, pySplit, pyStrip, jsonParse, jsonText, isInt, isNumber,
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
-import { storeFromText, storeToText, storeFile, recordFrom, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
+import { storeFromText, storeToText, storeFile, recordFrom, storesNow, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
 import { shownText, copyValue, typedNumber, problemText } from './screen-values.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { firstLine } from './target-typescript.mjs';
@@ -506,7 +506,13 @@ class Engine {
         if (r.kind === 'elem') return ctx.item;
         return this.lookup(env, r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'call': { const fn = this.lookup(env, e.py); return this.call(fn, e.args.map(sub2)); }
+      case 'call': {
+        const fn = this.lookup(env, e.py), args = e.args.map(sub2);
+        if (!e.method) return this.call(fn, args);
+        // calling POST /habits: a request that does not finish well puts stored lists back, as the server does.
+        const back = storesNow((env.mod.stores ?? []).map((st) => st.list));
+        try { return this.call(fn, args); } catch (err) { back(); throw err; }
+      }
       case 'new': {
         const cls = this.lookup(env, e.py);
         const given = new Map();
@@ -635,7 +641,8 @@ class Engine {
     if (!this.dataFiles) return;
     // Every list is written as text first, so one that can't be saved stops the save before any file is changed.
     const texts = (mod.stores ?? []).map((st) => this.withFrame({ file: mod.file, line: st.s.line }, () => storeToText(st.list, st.cls, storeFile(st.s))));
-    (mod.stores ?? []).forEach((st, i) => this.dataFiles.save(storeFile(st.s), texts[i]));
+    const files = (mod.stores ?? []).map((st, i) => [storeFile(st.s), texts[i]]);
+    if (this.dataFiles.saveAll) this.dataFiles.saveAll(files); else for (const [file, text] of files) this.dataFiles.save(file, text);
   }
 
   /** One Test block. Stored lists are empty when it starts, whatever the ones before it stored. */

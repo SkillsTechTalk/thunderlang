@@ -26,6 +26,9 @@ nothing.** Each line says who would notice.
   `total` changed a name of yours called `new total`.
 - **Stored lists are empty at the start of each `Test`**, on every target. Noticed by: test files whose later `Test`
   blocks rely on what earlier ones stored; put the steps they need in the block.
+- **A request that does not finish well puts stored lists back as they were before it**, with the fields of their
+  records, and saves nothing (`calling …` in a test too). Its changes stayed in memory, and the next good request saved
+  them. Noticed by: programs that change a stored list and then Stop on purpose, such as counting failed sign-ins.
 
 # 2.1.2
 

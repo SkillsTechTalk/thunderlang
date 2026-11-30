@@ -573,7 +573,9 @@ answers one request at a time until you press Ctrl+C, and logs each one (`POST /
 - **Saying no:** `Stop with "…" and status 404` answers that status (400 to 599) with `{"problem": "…"}`. A Stop with
   no status is 400. A broken Never rule is 422. Any other failure is 500, and the program keeps answering. A path
   nothing answers is 404, and a method a path doesn't take is 405, each with a sentence.
-- **Saved data** (stored lists) is saved after each request that finishes well.
+- **Saved data** (stored lists) is saved after each request that finishes well. A request that doesn't (a Stop, a
+  broken Never rule, or any other failure) changes nothing: the lists and the fields of their records are put back as
+  they were before it, and nothing is saved. `calling …` in a test does the same.
 - **Tests never open a port:** `calling GET /habits/walk` (with `with name "run" and …` for the other inputs) calls
   the endpoint directly. It gives what the endpoint gives, or fails with its message.
 

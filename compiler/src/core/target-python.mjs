@@ -443,7 +443,7 @@ class Gen {
         if (r.kind === 'elem') return A(ctx.item);
         return A(r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'call': return A(`${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
+      case 'call': return A(e.method ? `${this.R('calling')}(${[e.py, ...e.args.map((a) => sub(a).c)].join(', ')})` : `${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
       case 'new': return A(`${e.py}(${e.fields.map((f) => `${f.py}=${sub(f.e).c}`).join(', ')})`);
       case 'field': return e.static ? A(`${wrap(sub(e.obj), P.atom)}.${e.py}`) : A(`${this.R('get_field')}(${sub(e.obj).c}, ${py(e.text)})`);
       case 'at': {

@@ -103,12 +103,18 @@ function fillStores() {
 function saveStores() {
   // Every list is written as text first, so one that can't be saved stops the save before any file is changed.
   const texts = STORES.map((st) => withFrame({ file: st.file, line: st.line }, () => storeToText(st.items, st.kinds, \`data/\${st.name}.json\`)));
-  for (const [i, st] of STORES.entries()) {
+  const paths = STORES.map((st, i) => {
     const path = nodeResolve(process.cwd(), \`data/\${st.name}.json\`);
     nodeMkdir(nodeDirname(path), { recursive: true });
     nodeWriteFile(\`\${path}.saving\`, texts[i]);
-    nodeRename(\`\${path}.saving\`, path);
-  }
+    return path;
+  });
+  for (const path of paths) nodeRename(\`\${path}.saving\`, path);
+}
+/** calling POST /habits: an endpoint called directly. When it does not finish well, stored lists are put back, as the server does. */
+export function calling(f, ...args) {
+  const back = storesNow(STORES.map((st) => st.items));
+  try { return f(...args); } catch (e) { back(); throw e; }
 }
 // ── HTTP (When someone calls GET /habits: and the answer from GET "…"): data in the stored-list format ──────────
 let answeredStatus = null;
@@ -146,16 +152,12 @@ function serve(routes) {
   const table = routes.map((r) => ({ ...r, parts: pathParts(r.path) }));
   const told = (e0) => { try { const e = asPyErr(e0); return { e, text: explain(e), full: describeError(e) }; } catch { return { text: \`The program failed: \${e0?.message ?? e0}\`, full: e0?.stack ?? String(e0) }; } };
   const handle = (req, res, bytes) => {
-    const send = (status, value, plain) => {
-      // A problem the server words itself is plain JSON; a value the program gave is written by its kind.
-      let data;
-      if (plain) data = JSON.stringify(value);
-      else { try { data = dataJson(value); } catch (e) { status = 500; data = JSON.stringify({ problem: told(e).text }); } }
+    const send = (status, data) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
       res.end(data);
       process.stdout.write(\`\${req.method} \${req.url} -> \${status}\n\`);
     };
-    const problem = (status, text) => send(status, { problem: text }, true);
+    const problem = (status, text) => send(status, JSON.stringify({ problem: text }));
     const failed = (e0) => { const t = told(e0); process.stderr.write(\`\${t.full}\n\`); return problem(500, t.text); };
     try {
       const target = requestTarget(req.url);
@@ -165,16 +167,20 @@ function serve(routes) {
       try { given = requestInputs(r, found, target.query, bytes, undefined); } catch (e) { return problem(400, explain(asPyErr(e))); }
       if (given.problem) return problem(400, given.problem);
       answeredStatus = null;
-      let value;
-      try { value = r.handler(...given.args); } catch (e0) {
+      // A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
+      const back = storesNow(STORES.map((st) => st.items));
+      let data;
+      try {
+        data = dataJson(r.handler(...given.args)); // an answer that can't be written is reported with its line
+        saveStores();
+      } catch (e0) {
+        back();
         const { e } = told(e0);
         if (e?.pyType === 'Stop') return problem(e.status ?? 400, explain(e));
         if (e?.pyType === 'RuleBroken') return problem(422, explain(e));
         return failed(e0);
       }
-      saveStores();
-      dataJson(value); // an answer that can't be written is reported with its line
-      return send(answeredStatus ?? 200, value);
+      return send(answeredStatus ?? 200, data);
     } catch (e) { return failed(e); }
   };
   const server = nodeCreateServer((req, res) => {
@@ -212,7 +218,7 @@ export function runTests(modules) {
 }
 `;
 
-const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
+const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
 
 const HEADER = `// thunder_runtime.mjs: written by the Thunder compiler next to compiled TypeScript. Standard library only.
 // The values and rules here are the Thunder engine's own (engine-values.mjs), so compiled TypeScript, the Thunder

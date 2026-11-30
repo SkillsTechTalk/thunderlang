@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 import { resolve as resolvePath, dirname } from 'node:path';
 import { ENGINES, pythonModulesUsed, refusalText, runInProcess as runCore, testInProcess as testCore, recordedRun as recordCore, engineForServing, ThunderErr, PyErr } from './engine-core.mjs';
 import { asPyErr, explain, NOT_GIVEN } from './engine-values.mjs';
-import { dataJson, FETCH_SCRIPT, pathParts, requestTarget, routeFor, requestInputs, listenProblem } from './store-format.mjs';
+import { dataJson, storesNow, FETCH_SCRIPT, pathParts, requestTarget, routeFor, requestInputs, listenProblem } from './store-format.mjs';
 
 export { ENGINES, pythonModulesUsed, refusalText, ThunderErr, PyErr };
 
@@ -34,6 +34,16 @@ export function nodeStore(cwd) {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(`${path}.saving`, text);
       renameSync(`${path}.saving`, path);
+    },
+    /** Several files at once: each is written in full before any takes the old one's place. */
+    saveAll(files) {
+      const paths = files.map(([file, text]) => {
+        const path = resolvePath(cwd, file);
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(`${path}.saving`, text);
+        return path;
+      });
+      for (const path of paths) renameSync(`${path}.saving`, path);
     },
   };
 }
@@ -158,16 +168,13 @@ export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped)
   const flush = () => { if (eng.out.length) { process.stdout.write(eng.out.join('')); eng.out = []; } };
   const told = (e0) => { let e = e0; try { e = asPyErr(e0); } catch { return { text: `The Thunder engine failed: ${e0?.message ?? e0}`, full: e0?.stack ?? String(e0) }; } return { e, text: explain(e), full: eng.describeError(e) }; };
   const handle = (req, res, bytes) => {
-    const send = (status, value, plain = false) => {
-      let data;
-      if (plain) data = JSON.stringify(value);
-      else { try { data = dataJson(value); } catch (e) { status = 500; data = JSON.stringify({ problem: told(e).text }); } }
+    const send = (status, data) => {
       flush();
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
       res.end(data);
       process.stdout.write(`${req.method} ${req.url} -> ${status}\n`);
     };
-    const problem = (status, text) => send(status, { problem: text }, true);
+    const problem = (status, text) => send(status, JSON.stringify({ problem: text }));
     const failed = (e0) => { const t = told(e0); flush(); process.stderr.write(`${t.full}\n`); return problem(500, t.text); };
     eng.frames = [];
     try {
@@ -177,15 +184,21 @@ export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped)
       let given;
       try { given = requestInputs(r, found, target.query, bytes, NOT_GIVEN); } catch (e) { return problem(400, explain(asPyErr(e))); }
       if (given.problem) return problem(400, given.problem);
-      let answer;
-      try { answer = eng.answer(mod, r.f, given.args); } catch (e0) {
+      // A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
+      const back = storesNow((mod.stores ?? []).map((st) => st.list));
+      let answer, data;
+      try {
+        answer = eng.answer(mod, r.f, given.args);
+        data = dataJson(answer.value);
+        eng.saveStores(mod);
+      } catch (e0) {
+        back();
         const { e } = told(e0);
         if (e?.pyType === 'Stop') return problem(e.status ?? 400, explain(e));
         if (e?.pyType === 'RuleBroken') return problem(422, explain(e));
         return failed(e0);
       }
-      eng.saveStores(mod);
-      return send(answer.status, answer.value);
+      return send(answer.status, data);
     } catch (e) { return failed(e); }
   };
   const server = createServer((req, res) => {
