@@ -1749,7 +1749,14 @@ export function classifyStatement(raw, opts) {
   // Rust `unsafe { f(x) }` (and `return unsafe { … }`) with one expression inside is that expression.
   const un = LANG === 'rust' ? String(raw).trim().match(/^(return\s+)?unsafe\s*\{\s*([^{};]+?)\s*;?\s*\}\s*;?$/s) : null;
   if (un) { const r = classifyStatement(`${un[1] ?? ''}${un[2]}`, opts); return { ...r, code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90) }; }
+  // Rust 2015 `try!(f(x))` is `f(x)?`: it stops here, passing on the error, when that fails.
+  if (LANG === 'rust' && /(?<![\w#])try!\s*\(/.test(String(raw))) {
+    const t = String(raw), at = t.search(/(?<![\w#])try!\s*\(/), o = t.indexOf('(', at), c = closeOf(t, o);
+    if (c > 0) { const r = classifyStatement(`${t.slice(0, at)}${t.slice(o + 1, c)}?${t.slice(c + 1)}`, opts); const code = clip(t.replace(/\s+/g, ' ').trim(), 90); return r.kind === 'set' && !/stops here/.test(r.says) ? { kind: 'other', says: clip(code, 70), code } : { ...r, code, expr: codeExpr(t) }; }
+  }
   let r = classifyWords(raw, opts);
+  // Rust `f(x)?;` stops here when f fails.
+  if (LANG === 'rust' && r.kind === 'call' && /\?\s*;?\s*$/.test(String(raw)) && !r.says.includes('stops here')) r = { ...r, says: `${r.says}, and stops here if that fails` };
   const nc = r.kind === 'call' && String(r.says || '').match(NOT_CALLED);
   if (nc && new RegExp(`^(?:#\\w+\\s+)?${nc[1]}\\b(?![.(?!])`).test(String(raw).trim().replace(/^#.*\n\s*/, ''))) r = { kind: 'other', says: clip(String(raw).trim(), 70), code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90) };
   // Rust `let y = f(x)?;`: what `f(x)` would be, and the `?` said: it stops here (passing on the error) if that fails.
@@ -1865,6 +1872,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // Swift marks a call that can fail with `try` (and one that waits with `await`): the step is the call itself.
   if (LANG === 'swift' && !/^do\b/.test(head)) head = head.replace(/^(return\s+)?(?:(?:try[?!]?|await)\s+)+/, '$1').replace(/(\w|\))\?(?=\()/g, '$1');
   if (LANG === 'swift' && /^self\.init\s*\(/.test(head)) return { kind: 'call', says: 'Sets up the way another init does', code };
+  // Go, Rust, Swift: `if c == 'a' { return x }` on one line: the condition ends where the block opens.
+  if (/^(?:go|rust|swift)$/.test(LANG) && /^(?:(?:else\s+)?if|while)\b/.test(head) && !/\{\s*$/.test(head)) { const b = blockBrace(head); if (b > 0 && /\s/.test(head[b - 1])) head = head.slice(0, b + 1); }
   let declType = null;
   const cdecl = C_FAMILY.has(LANG) ? cDeclaration(head) : null;
   if (cdecl) {
@@ -1884,6 +1893,10 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // The old JavaScript `with (a) { … }`: names inside may mean a's own, so nothing in it is put into words.
   if ((LANG === 'javascript' || LANG === 'typescript') && /^with\s*\(/.test(head)) return { kind: 'other', says: clip(head, 70), code };
   if (LANG === 'javascript' || LANG === 'typescript') head = head.replace(/^for\s+await\s*\(/, 'for (');
+  // Rust `bail!(…)` and `ensure!(…)` can end the function; what they do is written in a macro, so it is not said.
+  if (LANG === 'rust' && /^(?:bail|ensure|try_opt)!/.test(head)) return { kind: 'other', says: clip(head, 70), code };
+  // Go `switch x := f(); x {` runs f first.
+  if (LANG === 'go' && (m = head.match(/^switch\s+(.+?)\s*\{$/)) && /;/.test(m[1])) return { kind: 'branch', says: `Chooses by ${asCodeWords(m[1])}`, code };
   const native = sayNativeShape(head, text, innerNote);
   if (native) return { ...native, code };
   // Python `match`: `case _:` is what is left; a value, or values with `|`, is said. A guard (`if x > y`), a name that
@@ -1943,7 +1956,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((m = head.match(/^case\s+(.+?)\s*(?::|->)\s*(.*)$/))) return { kind: 'check', says: `When it is ${/^[A-Z][A-Z0-9_]+$/.test(m[1].replace(/^[A-Z]\w*\./, '')) ? words(m[1].replace(/^[A-Z]\w*\./, '')) : sayCodeCondition(plainEnums(m[1]))}`, code, caseLabel: true };
   if (/^default\s*(?::|->)/.test(head)) return { kind: 'check', says: 'Otherwise', code, caseLabel: true };
   // Failures
-  if ((m = head.match(/^(?:throw|raise)\s+(?:new\s+)?([A-Za-z_][\w.]*(?:::[A-Za-z_]\w*)*)?/)) || /^panic!?\s*\(/.test(head)) {
+  if ((m = head.match(/^(?:throw|raise)\s+(?:new\s+)?([A-Za-z_][\w.]*(?:::[A-Za-z_]\w*)*)?/)) || /^(?:panic!?|unreachable!|todo!|unimplemented!)\s*\(/.test(head)) {
     const name = m?.[1] ? m[1].split(/\.|::/).pop() : null;
     // C++ error types are often lowercase (std::runtime_error): still a type, said in words.
     if (name && C_FAMILY.has(LANG) && /^[a-z]/.test(name)) {
@@ -2084,6 +2097,14 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((m = head.match(/^for\b\s*\(?\s*(?:const|let|var|val|final|auto|[\w<>\[\],? ]+?\s)?\s*\(?([\w$, _]+?)\)?\s+(?:of|in|:)\s+(.+?)\)?\s*(?:\{|:|do)?\s*$/))) {
     return { kind: 'loop', says: `For each ${words(m[1].split(',').pop().trim())} in ${words(stripTail(m[2]).split('.').pop().replace(/\(\)$/, ''))}${innerNote}`, code };
   }
+  // Go 1.22 `for i := range 10` counts; it goes through no items. 1.23 `range s` with a function takes what s gives.
+  if (LANG === 'go' && (m = head.match(/^for\s+(?:[\w, _]+\s*:?=\s*)?range\s+(.+?)\s*\{?$/))) {
+    const over = stripTail(m[1]), given = FN_CONTEXT?.params?.find((p) => p.name === over)?.type ?? '';
+    const bare = !/^for\s+[\w, _]+\s*:?=/.test(head);
+    if (bare && /^\d+$/.test(over)) return { kind: 'loop', says: `Repeats ${over} times${innerNote}`, code };
+    if (bare && FN_CONTEXT?.numbers?.has(over)) return { kind: 'loop', says: `Repeats ${words(over)} times${innerNote}`, code };
+    if (bare || /^\d|[-+*/%()<>]/.test(over.replace(/^\[\][\w.*]+\{.*\}$/, '')) || FN_CONTEXT?.numbers?.has(over) || /^func\b|^iter\.Seq/.test(given)) return { kind: 'loop', says: `Repeats: ${asCodeWords(head.replace(/\s*\{$/, ''))}`, code };
+  }
   if ((m = head.match(/^for\s+[\w, _]+\s*:=\s*range\s+(.+?)\s*\{?$/))) return { kind: 'loop', says: `For each item in ${/^[A-Za-z_][\w.]*$/.test(stripTail(m[1])) ? targetWords(stripTail(m[1])) : words(stripTail(m[1]).split('.').pop())}${innerNote}`, code };
   if ((m = head.match(/^(?:await\s+)?foreach\s*\(\s*(?:var\s+|\w+\s+)?(\$?\w+)\s+in\s+(.+?)\)\s*\{?$/))) return { kind: 'loop', says: `For each ${words(m[1])} in ${words(m[2].split('.').pop())}${innerNote}`, code };
   if ((m = head.match(/^foreach\s*\(\s*(.+?)\s+as\s+(?:&?(\w+)\s*=>\s*)?&?(\w+)\s*\)\s*\{?$/))) return { kind: 'loop', says: `For each ${m[2] ? `${words(m[2])} and ` : ''}${words(m[3])} in ${words(m[1].split('.').pop())}${innerNote}`, code };
@@ -2210,6 +2231,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   }
   // Assignment (not comparisons)
   if ((m = head.replace(/^(?:final\s+)?(?!return\b|throw\b|yield\b|await\b|new\b)[A-Z][\w.]*(?:<[^=;]*?>)?(?:\[\])*\??\s+(?=[a-z_]\w*\s*=[^=])/, '').match(/^(?:(?:const|let|var|val|final|auto|my|local)\s+)?(?:mut\s+)?([@A-Za-z_$#][\w$#.@]*(?:\[[^\]=]*\][\w$#.@]*)*(?:\s*,\s*[@A-Za-z_$#][\w$#.@]*)*)(?:\s*:\s*[\w<>\[\]?, .|]+)?\s*(:=|\+=|-=|\*=|\/=|\|\|=|\?\?=|\.=|%=|&&=|=)(?!=)\s*(.*)$/)) && !/^(?:if|for|while|return)\b/.test(head)) {
+    // Go `_ = f()`: f runs, and what it gives back is not kept.
+    if (LANG === 'go' && /^_(?:\s*,\s*_)*$/.test(m[1])) return callee(stripTail(m[3])) ? { ...classifyWords(stripTail(m[3])), code } : { kind: 'other', says: clip(head, 70), code };
     const target = m[1].split(/\s*,\s*/).filter((t) => t !== '_').map(targetWords).join(', ') || targetWords(m[1]);
     let value = stripTail(m[3]);
     // `a = b = x`: both names get x.
@@ -2696,7 +2719,8 @@ function groupCases(kids) {
   let cur = null;
   for (const k of kids) {
     if (k.caseLabel && !k.children?.length) {
-      if (cur && !cur.children.length && !cur.closed) {
+      // (In Go an empty case does nothing: it never shares the next one's steps.)
+      if (cur && !cur.children.length && !cur.closed && LANG !== 'go') {
         const a = cur.says, b = k.says;
         cur.says = /^When it is /.test(a) && /^When it is /.test(b) ? `${a} or ${b.slice(11)}` : b === 'Otherwise' ? 'Otherwise' : `${a}, or ${b.replace(/^When /, '')}`;
         cur.span = { ...cur.span, endLine: k.span?.endLine ?? cur.span?.endLine };
@@ -2714,7 +2738,8 @@ function groupCases(kids) {
     if (k.caseLabel) { cur = null; out.push(k); continue; }
     if (!cur) return kids;
     if (cur.closed) continue; // after a break, nothing in this case runs
-    if (k.jump === 'break') { cur.closed = true; continue; }
+    // (`break outer` leaves the loop around the switch: it is a step, not only the end of the case.)
+    if (k.jump === 'break' && !/^break\s+[A-Za-z_]/.test(String(k.code ?? ''))) { cur.closed = true; continue; }
     cur.children.push(k);
   }
   // JavaScript, TypeScript, Java, PHP, and Dart: a case whose steps do not end carries on into the next case's steps.

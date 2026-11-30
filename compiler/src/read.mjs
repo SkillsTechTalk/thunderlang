@@ -201,7 +201,7 @@ const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:
 function parseParams(raw, language) {
   raw = String(raw).replace(/#\[[^\]]*\]\s*/g, ''); // #[SensitiveParameter]
   // C# [FromBody] attributes (in Swift `[Character]` is an array type, not an attribute).
-  if (language !== 'swift') raw = raw.replace(/\[\w+(?:\([^)]*\))?\]\s*/g, '');
+  if (language === 'csharp') raw = raw.replace(/\[\w+(?:\([^)]*\))?\]\s*/g, '');
   const parts = [];
   let depth = 0, cur = '';
   for (const ch of raw) {
@@ -418,8 +418,7 @@ function findFunctions(src, language) {
       /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\(/g,
       /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\s*\(/gm,
     ],
-    go: [/func\s+(?:\([^)]*\)\s*)?(\w+)\s*(?:\[[^\]]*\])?\s*\(/g],
-    rust: [/(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\s*\(/g],
+    go: [], rust: [], // (found by headFunctions)
     java: [/(?:(?:public|private|protected|static|final|synchronized|abstract)\s+)*(?:<[^>]+>\s+)?[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g],
     kotlin: [/\bfun\s+(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?(?:(?:[\w.]*\w|\([^()]*\))\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\??\.)?(\w+|`[^`\n]+`)\s*\(/g],
     php: [/\bfunction\s+&?(\w+)\s*\(/g],
@@ -620,11 +619,69 @@ function findFunctions(src, language) {
     }
   }
   if (language === 'typescript' || language === 'javascript') { jsMembers(src, fns); jsMoreFunctions(src, fns); }
+  if (language === 'go' || language === 'rust') headFunctions(src, language, fns);
   if (language === 'csharp') csharpMembers(src, fns);
   if (language === 'java') javaMembers(src, fns);
   if (language === 'kotlin') kotlinMembers(src, fns);
   annotateRoutes(fns, src);
   return fns.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * Go and Rust functions: `func name[T any](…) result {`, `fn name<T: Into<X>>(…) -> result where … {`. The type parameters,
+ * parameters and result are read with their brackets balanced, so one inside another never hides the function, and a
+ * `{` that belongs to a type (`interface{ … }`, `Foo<{ N }>`) is never taken for the body.
+ */
+function headFunctions(src, language, fns) {
+  const masked = blankTexts(src);
+  const go = language === 'go';
+  const re = go ? /(?:^|[\n;])[ \t]*func\s+(?:\([^()]*\)\s*)?([A-Za-z_]\w*)\s*/g : /(?<![\w$])fn\s+(?:r#)?([A-Za-z_]\w*)\s*/g;
+  const spaces = (i) => { while (/\s/.test(masked[i] || '')) i++; return i; };
+  // The end of a `<…>` group (`->` and `=>` inside it are not its end), or -1.
+  const angle = (i) => { for (let d = 0; i < masked.length; i++) { const c = masked[i]; if (c === '<') d++; else if (c === '>' && masked[i - 1] !== '-' && masked[i - 1] !== '=' && --d === 0) return i; } return -1; };
+  let m;
+  while ((m = re.exec(masked))) {
+    const name = m[1];
+    let i = m.index + m[0].length;
+    if (go ? masked[i] === '[' : masked[i] === '<') { const e = go ? closeIn(masked, i) : angle(i); if (e < 0) continue; i = spaces(e + 1); }
+    if (masked[i] !== '(') continue;
+    const open = i, close = closeIn(masked, open);
+    if (close < 0) continue;
+    i = close + 1;
+    let bo = -1, stop = i;
+    if (go) {
+      for (; i < masked.length; i++) {
+        const c = masked[i];
+        if (c === '\n' || c === ';') break;
+        if (c === '(' || c === '[') { const e = closeIn(masked, i); if (e < 0) break; i = e; continue; }
+        if (c === '{') {
+          if (/\b(?:interface|struct)\s*$/.test(masked.slice(Math.max(close, i - 14), i))) { const e = closeIn(masked, i); if (e < 0) break; i = e; continue; }
+          bo = i; break;
+        }
+      }
+      stop = i;
+    } else {
+      let where = -1;
+      for (; i < masked.length; i++) {
+        const c = masked[i];
+        if (c === ';' || c === '}') break;
+        if (c === '(' || c === '[') { const e = closeIn(masked, i); if (e < 0) break; i = e; continue; }
+        if (c === '<') { const e = angle(i); if (e < 0) break; i = e; continue; }
+        if (where < 0 && c === 'w' && /^where\b/.test(masked.slice(i, i + 6)) && /\s/.test(masked[i - 1])) where = i;
+        if (c === '{') { bo = i; break; }
+      }
+      stop = where < 0 ? i : where;
+    }
+    if (bo < 0) continue;
+    const bc = closeIn(masked, bo);
+    if (bc < 0) continue;
+    const nameAt = m.index + m[0].lastIndexOf(name);
+    const result = src.slice(close + 1, stop).trim();
+    const returns = (go ? result : result.replace(/^->\s*/, '')).replace(/\s+/g, ' ').trim() || null;
+    fns.push({ key: `${name}@${m.index}`, name, line: lineAt(src, nameAt), params: parseParams(src.slice(open + 1, close), language), returns, bodyStart: bo + 1, body: src.slice(bo + 1, bc) });
+    // (A function written inside this one is found on its own.)
+    re.lastIndex = bo;
+  }
 }
 
 /**
@@ -838,6 +895,7 @@ function blankTexts(src) {
     const c = clean[i];
     if (c !== '"' && c !== "'" && c !== '`') continue;
     const e = Math.min(skipString(clean, i), clean.length - 1);
+    if (e <= i) continue; // a lifetime
     out += clean.slice(last, i + 1) + clean.slice(i + 1, e).replace(/[^\n]/g, ' ');
     last = e; i = e;
   }
@@ -3091,6 +3149,13 @@ function goResultNames(returns) {
  * A constructor whose parameters are also members (TypeScript `constructor(private k: number)`, PHP 8 `private int $k`)
  * keeps each of them before its own steps run.
  */
+/** Names in a Go function that are certainly whole numbers: its int parameters, and names set to a number or a length. */
+function goNumbers(fn) {
+  const out = new Set((fn.params || []).filter((p) => p.type === 'number').map((p) => p.name));
+  for (const m of String(fn.body ?? '').matchAll(/\b([A-Za-z_]\w*)\s*:=\s*(?:-?\d+\b(?!\.)|(?:len|cap|int|int64)\()|\b(?:var|const)\s+([A-Za-z_]\w*)\s+u?int\d*\b|\bconst\s+([A-Za-z_]\w*)\s*=\s*\d+\b(?!\.)/g)) out.add(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
 function functionSteps(fn, lang, code, names, srcLines = []) {
   const st = bodySteps(fn, lang, code, names, srcLines);
   if (!fn.keeps?.length && !fn.before) return st;
@@ -3137,7 +3202,7 @@ function bodySteps(fn, lang, code, names, srcLines = []) {
       else if (!/^(?:let|for|while|loop|return|break|continue|const|static|use|fn|impl|struct|enum)\b|^[\w.\[\]*]+\s*(?:[-+*/%|&^]|<<|>>)?=(?!=)|!\s*\(|^[a-z_][\w:]*!/.test(String(last.text).trim()) || /^(?:vec|format|matches)!/.test(String(last.text).trim())) stmts[stmts.length - 1] = { ...last, implicitReturn: true };
     }
   }
-  const r = withLanguage(lang, () => withFunctionContext({ params: fn.params || [], language: lang, route: !!fn.route }, () => {
+  const r = withLanguage(lang, () => withFunctionContext({ params: fn.params || [], language: lang, route: !!fn.route, ...(lang === 'go' ? { numbers: goNumbers(fn) } : {}) }, () => {
     const out = stepsFrom(stmts);
     settleResponses(out.steps);
     // Rust: a `match` / `if` that ends the function gives back what each arm or side ends with.
