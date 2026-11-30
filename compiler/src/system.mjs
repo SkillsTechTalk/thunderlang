@@ -140,8 +140,8 @@ function pythonImports(src, file, ctx, out) {
 }
 
 function goImports(src, file, ctx, out) {
-  const block = [...src.matchAll(/^\s*import\s*\(([\s\S]*?)\)/gm)].map((m) => ({ text: m[1], at: m.index }));
-  const singles = [...src.matchAll(/^\s*import\s+((?:[\w.]+\s+)?"[^"]+")/gm)].map((m) => ({ text: m[1], at: m.index }));
+  const block = [...src.matchAll(/^[^\S\n]*import\s*\(([\s\S]*?)\)/gm)].map((m) => ({ text: m[1], at: m.index }));
+  const singles = [...src.matchAll(/^[^\S\n]*import\s+((?:[\w.]+\s+)?"[^"]+")/gm)].map((m) => ({ text: m[1], at: m.index }));
   for (const b of [...block, ...singles]) {
     for (const m of b.text.matchAll(/(?:^|\n)\s*([\w.]+\s+)?"([^"]+)"/g)) {
       const alias = m[1]?.trim();
@@ -156,7 +156,7 @@ function goImports(src, file, ctx, out) {
 }
 
 function jvmImports(src, file, ctx, out, language) {
-  for (const m of src.matchAll(/^\s*import\s+(static\s+)?([\w.]+)(\.\*)?\s*(?:as\s+(\w+))?\s*;?\s*$/gm)) {
+  for (const m of src.matchAll(/^[^\S\n]*import\s+(static\s+)?([\w.]+)(\.\*)?\s*(?:as\s+(\w+))?\s*;?\s*$/gm)) {
     const line = lineAt(src, m.index);
     const parts = m[2].split('.');
     if (m[3]) { out.packages.push(m[2]); continue; }
@@ -177,14 +177,14 @@ function jvmImports(src, file, ctx, out, language) {
 }
 
 function csharpImports(src, file, ctx, out) {
-  for (const m of src.matchAll(/^\s*(?:global\s+)?using\s+(?:static\s+)?(?:(\w+)\s*=\s*)?([\w.]+)\s*;/gm)) {
+  for (const m of src.matchAll(/^[^\S\n]*(?:global\s+)?using\s+(?:static\s+)?(?:(\w+)\s*=\s*)?([\w.]+)\s*;/gm)) {
     if (m[1]) { const parts = m[2].split('.'); const t = ctx.classIn(parts.slice(0, -1).join('.'), parts.at(-1), 'csharp'); if (t.thing) out.bindings.set(m[1], bind([t.thing.file], parts.at(-1), { thing: t.thing, line: lineAt(src, m.index) })); continue; }
     out.packages.push(m[2]);
   }
 }
 
 function phpImports(src, file, ctx, out) {
-  for (const m of src.matchAll(/^\s*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;/gm)) {
+  for (const m of src.matchAll(/^[^\S\n]*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;/gm)) {
     const parts = m[1].replace(/^\\/, '').split('\\');
     const t = ctx.classIn(parts.slice(0, -1).join('\\'), parts.at(-1), 'php');
     if (t.thing) out.bindings.set(m[2] || parts.at(-1), bind([t.thing.file], parts.at(-1), { thing: t.thing, line: lineAt(src, m.index) }));
@@ -193,7 +193,7 @@ function phpImports(src, file, ctx, out) {
 }
 
 function rustImports(src, file, ctx, out) {
-  for (const m of src.matchAll(/^\s*(?:pub\s+)?use\s+((?:crate|super|self)(?:::\w+)*)(?:::\{([^}]*)\}|::(\w+)(?:\s+as\s+(\w+))?)?\s*;/gm)) {
+  for (const m of src.matchAll(/^[^\S\n]*(?:pub\s+)?use\s+((?:crate|super|self)(?:::\w+)*)(?:::\{([^}]*)\}|::(\w+)(?:\s+as\s+(\w+))?)?\s*;/gm)) {
     const line = lineAt(src, m.index);
     const names = m[2] ? m[2].split(',').map((x) => x.trim().match(/^(\w+)(?:\s+as\s+(\w+))?$/)).filter(Boolean).map((x) => [x[1], x[2] || x[1]]) : m[3] ? [[m[3], m[4] || m[3]]] : [];
     for (const [name, local] of names) {
@@ -228,7 +228,7 @@ function typesOf(src, language, inMember = false) {
   } else if (language === 'python') {
     each(/\bself\.(\w+)\s*(?::\s*\w+\s*)?=\s*([A-Z]\w*)\(/g, 1, 2);
     each(/\b(\w+)\s*:\s*([A-Z]\w*)\s*(?=[,)=\n])/g, 1, 2);
-    each(/^\s*(\w+)\s*=\s*((?:\w+\.)*[A-Z]\w*)\(/gm, 1, 2);
+    each(/^[^\S\n]*(\w+)\s*=\s*((?:\w+\.)*[A-Z]\w*)\(/gm, 1, 2);
   } else if (language === 'java' || language === 'csharp') {
     for (const m of code.matchAll(/\b([A-Z]\w*)(?:<[^<>;()]*>)?\s+(\w+)\s*(?=[;=,)])/g)) if (!/^(return|new|throw|else|case)$/.test(m[2])) put(m[2], m[1]);
   } else if (language === 'kotlin') {
@@ -424,7 +424,7 @@ export function linkSystem(model, files) {
   // jsconfig.json (path aliases). They are what make a non-relative import this repo's own, not a guess.
   const manifests = files.filter((f) => /(^|\/)(go\.mod|package\.json|[tj]sconfig\.json)$/.test(f.path) && f.source);
   const json = (text) => { try { return JSON.parse(String(text).replace(/\/\*[\s\S]*?\*\/|(^|[^:"])\/\/.*$/gm, '$1').replace(/,(\s*[}\]])/g, '$1')); } catch { return null; } };
-  const goModules = manifests.filter((f) => /(^|\/)go\.mod$/.test(f.path)).map((f) => ({ dir: dirOf(f.path), module: (f.source.match(/^\s*module\s+(\S+)/m) || [])[1] })).filter((x) => x.module);
+  const goModules = manifests.filter((f) => /(^|\/)go\.mod$/.test(f.path)).map((f) => ({ dir: dirOf(f.path), module: (f.source.match(/^[^\S\n]*module\s+(\S+)/m) || [])[1] })).filter((x) => x.module);
   const jsPackages = new Map();
   const aliases = [];
   for (const f of manifests) {
@@ -498,7 +498,7 @@ export function linkSystem(model, files) {
 
   const goDirs = new Map();
   for (const f of model.files) if (f.language === 'go') { const d = dirOf(f.path); (goDirs.get(d) ?? goDirs.set(d, []).get(d)).push(f.path); }
-  const goPkgName = (fs) => (sources.get(fs.find((f) => !/_test\.go$/.test(f)) ?? fs[0])?.match(/^\s*package\s+(\w+)/m) || [])[1];
+  const goPkgName = (fs) => (sources.get(fs.find((f) => !/_test\.go$/.test(f)) ?? fs[0])?.match(/^[^\S\n]*package\s+(\w+)/m) || [])[1];
   const goPackage = (imp) => {
     let best = null;
     const mod = goModules.filter((g) => imp === g.module || imp.startsWith(g.module + '/')).sort((a, b) => b.module.length - a.module.length)[0];
@@ -519,9 +519,9 @@ export function linkSystem(model, files) {
   const pkgOf = new Map();
   for (const f of model.files) {
     const s = sources.get(f.path) || '';
-    if (JVM.has(f.language)) pkgOf.set(f.path, [(s.match(/^\s*package\s+([\w.]+)/m) || [])[1] ?? '']);
-    else if (f.language === 'csharp') pkgOf.set(f.path, [...s.matchAll(/^\s*namespace\s+([\w.]+)/gm)].map((m) => m[1]).concat(s.match(/^\s*namespace\s/m) ? [] : ['']));
-    else if (f.language === 'php') pkgOf.set(f.path, [(s.match(/^\s*namespace\s+([\w\\]+)\s*;/m) || [])[1] ?? '']);
+    if (JVM.has(f.language)) pkgOf.set(f.path, [(s.match(/^[^\S\n]*package\s+([\w.]+)/m) || [])[1] ?? '']);
+    else if (f.language === 'csharp') pkgOf.set(f.path, [...s.matchAll(/^[^\S\n]*namespace\s+([\w.]+)/gm)].map((m) => m[1]).concat(s.match(/^[^\S\n]*namespace\s/m) ? [] : ['']));
+    else if (f.language === 'php') pkgOf.set(f.path, [(s.match(/^[^\S\n]*namespace\s+([\w\\]+)\s*;/m) || [])[1] ?? '']);
   }
   const family = (l) => (JVM.has(l) ? 'jvm' : l);
   const classesNamed = new Map();

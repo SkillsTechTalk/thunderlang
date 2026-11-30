@@ -37,7 +37,7 @@ export const EXAMPLES_SCHEMA = 'thunder-examples-v1';
  */
 export const EXAMPLE = null;
 
-const COMPARISON = { '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than' };
+const COMPARISON = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than' };
 
 /**
  * An Expect line in its parts, as written: { what, verb: 'be' | 'fail' | 'contain', tail } ("Expect <what> to be

@@ -2,7 +2,7 @@ import { runTests } from './testing.mjs';
 import { combineEvidence, evidenceWord } from './evidence-words.mjs';
 
 /** The intent-proof-v1 claim status for an obligation status: one table for the CLI, MCP, and the website. */
-export const CLAIM_STATUS = { verified: 'verified', failed: 'failed', declared: 'planned', unverified: 'needs_verification' };
+export const CLAIM_STATUS = { __proto__: null, verified: 'verified', failed: 'failed', declared: 'planned', unverified: 'needs_verification' };
 export const claimStatus = (status) => CLAIM_STATUS[status] ?? 'needs_verification';
 
 /**

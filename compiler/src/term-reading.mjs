@@ -5,7 +5,7 @@
 import { useColor, paint } from './term.mjs';
 import { thunderTokens } from './visual.mjs';
 
-const CODE = { structure: '1;35', question: '1;34', fact: '33', comparison: '95', amount: '93', outcome: '1;36', name: '32', failure: '1;33', unread: '2' };
+const CODE = { __proto__: null, structure: '1;35', question: '1;34', fact: '33', comparison: '95', amount: '93', outcome: '1;36', name: '32', failure: '1;33', unread: '2' };
 const ansi = (code, s) => `\x1b[${code}m${s}\x1b[0m`;
 const tokens = (line) => thunderTokens(line).map((t) => (t.role && t.text.trim() ? ansi(CODE[t.role] ?? '0', t.text) : t.text)).join('');
 /** The colored tokens of `lead + text`, without the lead: exactly the words of `text`, however the line was understood. */
@@ -13,7 +13,7 @@ const after = (lead, text) => {
   let skip = lead.length;
   return thunderTokens(lead + text).map((t) => { const cut = Math.min(skip, t.text.length); skip -= cut; const rest = t.text.slice(cut); return rest && t.role && rest.trim() ? ansi(CODE[t.role] ?? '0', rest) : rest; }).join('');
 };
-const MARKS = { '◆': '1;33', '■': '1;36', '▶': '1;36', '·': '2', '↻': '1;35', '→': '2' };
+const MARKS = { __proto__: null, '◆': '1;33', '■': '1;36', '▶': '1;36', '·': '2', '↻': '1;35', '→': '2' };
 
 /** A paragraph of reading ("If …, the answer is A. Otherwise, the answer is B."), one sentence at a time. */
 export const paintSentences = (text, on = useColor()) => (on

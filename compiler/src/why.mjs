@@ -159,7 +159,7 @@ function messagesOf(a, which) {
 //   method    the HTTP request method          operation  the database operation
 //   name      the tool's name: every word counts, and the most serious one wins (get_and_delete deletes)
 export const EFFECT_KINDS = ['money', 'delete', 'send', 'create', 'change', 'read'];
-const VERBS = {
+const VERBS = { __proto__: null,
   money: 'charge pay payment refund transfer payout withdraw deposit purchase buy checkout bill',
   delete: 'delete remove drop purge destroy erase truncate wipe unlink rm del',
   send: 'send email mail notify message sms text tweet reply publish broadcast page post dm alert',
@@ -189,7 +189,7 @@ function effectOf(s, tools) {
   if (s.kind === 'retrieve') return { effect: 'read', basis: 'kind' };
   if (s.kind === 'http') {
     const m = String(s.method).toUpperCase();
-    const kind = { GET: 'read', HEAD: 'read', OPTIONS: 'read', POST: 'change', PUT: 'change', PATCH: 'change', DELETE: 'delete' }[m];
+    const kind = { __proto__: null, GET: 'read', HEAD: 'read', OPTIONS: 'read', POST: 'change', PUT: 'change', PATCH: 'change', DELETE: 'delete' }[m];
     return { effect: kind ?? 'unknown', basis: 'method' };
   }
   if (s.kind === 'db') {
@@ -541,10 +541,10 @@ function detailsOf(s) {
 // ── Printing ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 const at = (ms) => (ms == null ? '' : `+${(ms / 1000).toFixed(1)}s`);
-const basisNote = { name: 'guessed from its name', declared: 'the tool says so', method: 'from the request method', operation: 'from the database operation' };
+const basisNote = { __proto__: null, name: 'guessed from its name', declared: 'the tool says so', method: 'from the request method', operation: 'from the database operation' };
 // What each kind of effect is called, as a past action and as an attempt.
-const DID = { money: 'Moved money', delete: 'Deleted something', send: 'Sent something', create: 'Created something', change: 'Changed something', read: 'Read' };
-const TRIED = { money: 'Tried to move money', delete: 'Tried to delete something', send: 'Tried to send something', create: 'Tried to create something', change: 'Tried to change something', read: 'Tried to read' };
+const DID = { __proto__: null, money: 'Moved money', delete: 'Deleted something', send: 'Sent something', create: 'Created something', change: 'Changed something', read: 'Read' };
+const TRIED = { __proto__: null, money: 'Tried to move money', delete: 'Tried to delete something', send: 'Tried to send something', create: 'Tried to create something', change: 'Tried to change something', read: 'Tried to read' };
 const effectName = (e) => (/^[A-Z]+ /.test(e.name) ? e.name : `"${e.name}"`);
 const effectLine = (e) => `${e.worked ? DID[e.kind] : TRIED[e.kind]} with ${effectName(e)}${e.basis === 'name' || e.basis === 'declared' ? ` (${basisNote[e.basis]})` : ''}.${e.worked ? '' : ' It did not go through, but may have partly happened.'}`;
 const andList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs.join(''));

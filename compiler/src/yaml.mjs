@@ -62,7 +62,7 @@ function quoteEnd(s, at) {
   return -1;
 }
 
-const ESC = { n: '\n', t: '\t', r: '\r', '0': '\0', '"': '"', '\\': '\\', '/': '/', ' ': ' ', e: '\x1b', b: '\b', f: '\f', a: '\x07', v: '\v', N: '\u0085', _: ' ' };
+const ESC = { __proto__: null, n: '\n', t: '\t', r: '\r', '0': '\0', '"': '"', '\\': '\\', '/': '/', ' ': ' ', e: '\x1b', b: '\b', f: '\f', a: '\x07', v: '\v', N: '\u0085', _: ' ' };
 function unquote(s) {
   if (s[0] === "'") return s.slice(1, -1).replace(/''/g, "'");
   let out = '';

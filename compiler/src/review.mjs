@@ -31,7 +31,7 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const lc = (s) => (s && !/^[A-Z]{2}|^[A-Z]\w*[A-Z_]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 const answerWords = (r) => (/^true$/i.test(r) ? 'Yes' : /^false$/i.test(r) ? 'No' : cap(words(r)));
 const stemKey = (path) => nameKey(String(path).replace(/\.[^./]+$/, '').replace(/\\/g, '/'));
-const KIND_WORD = { action: 'action', rule: 'rule', steps: 'function', setup: 'setup', 'not-read': 'function' };
+const KIND_WORD = { __proto__: null, action: 'action', rule: 'rule', steps: 'function', setup: 'setup', 'not-read': 'function' };
 
 const DECLARE = new Set(['const', 'let', 'var', 'val', 'def', 'fn', 'func', 'function', 'auto', 'my', 'local', 'for', 'as']);
 
@@ -646,7 +646,7 @@ function coreKind(c) {
   if (c.kind === 'main') return 'outside';
   return 'steps';
 }
-const CORE_SUBJECT = { keep: (c) => `${c.subject} (kept value)`, main: (c) => c.subject };
+const CORE_SUBJECT = { __proto__: null, keep: (c) => `${c.subject} (kept value)`, main: (c) => c.subject };
 
 /** Thunder Core changes as review items. Gives the paths it read, so they are not listed as "not read". */
 function coreReview(coreChanges, oldFiles, newFiles, context, items) {

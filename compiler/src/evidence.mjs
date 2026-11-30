@@ -19,7 +19,7 @@ import { combineEvidence } from './evidence-words.mjs';
 // The evidence word for a claim (docs/evidence-words.md). evidenceType 'tool_verified' names the layer (a deterministic
 // tool made the event), not how strong the evidence is: that is `evidence`, one of proven / tested / partial /
 // unverified / violated. A claim whose named test passed is tested; a planned one (named, not run) is unverified.
-const CLAIM_EVIDENCE = { verified: 'tested', failed: 'violated', planned: 'unverified', needs_verification: 'unverified' };
+const CLAIM_EVIDENCE = { __proto__: null, verified: 'tested', failed: 'violated', planned: 'unverified', needs_verification: 'unverified' };
 
 const COUNTED_STATUSES = ['verified', 'failed', 'planned', 'needs_verification'];
 const stripHash = (h) => String(h || '').replace(/^sha256:/, '');

@@ -25,7 +25,7 @@ import { fileKind } from './core/kind.mjs';
 const isTestPath = (p) => /(^|\/)tests\//.test(p);
 const projectOf = (p) => { const m = /^(.*?)(?:^|\/)(?:src|tests)\//.exec(p); return m ? m[1] : ''; };
 const isCore = (f) => /\.thunder$/i.test(f.path) && fileKind(f.source).kind === 'program';
-const KIND_WORDS = { function: 'function', type: 'data type', alternative: 'alternative', value: 'value', local: 'value', input: 'input' };
+const KIND_WORDS = { __proto__: null, function: 'function', type: 'data type', alternative: 'alternative', value: 'value', local: 'value', input: 'input' };
 
 // ------------------------------------------------------------------ spans
 

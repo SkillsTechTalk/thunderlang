@@ -28,8 +28,8 @@ function lastLine(n) {
 
 // ── When it runs ───────────────────────────────────────────────────────────────────────────────────────
 
-const PR_TYPES = { opened: 'opened', synchronize: 'updated', reopened: 'reopened', closed: 'closed', edited: 'edited', labeled: 'labeled', unlabeled: 'unlabeled', ready_for_review: 'marked ready for review', review_requested: 'given a reviewer', assigned: 'assigned', converted_to_draft: 'turned into a draft' };
-const OTHER_EVENTS = {
+const PR_TYPES = { __proto__: null, opened: 'opened', synchronize: 'updated', reopened: 'reopened', closed: 'closed', edited: 'edited', labeled: 'labeled', unlabeled: 'unlabeled', ready_for_review: 'marked ready for review', review_requested: 'given a reviewer', assigned: 'assigned', converted_to_draft: 'turned into a draft' };
+const OTHER_EVENTS = { __proto__: null,
   workflow_dispatch: 'someone starts it by hand', workflow_call: 'another workflow calls it', issue_comment: 'someone comments on an issue or pull request',
   issues: 'something happens to an issue', merge_group: 'a pull request joins the merge queue', repository_dispatch: 'another system asks it to run',
   pull_request_review: 'someone reviews a pull request', pull_request_review_comment: 'someone comments on a pull request review', create: 'a branch or tag is made',
@@ -95,7 +95,7 @@ export function triggerWords(onNode) {
 
 // ── Permissions ───────────────────────────────────────────────────────────────────────────────────────
 
-const SCOPES = {
+const SCOPES = { __proto__: null,
   contents: 'the code', packages: 'packages', 'pull-requests': 'pull requests', issues: 'issues', actions: 'workflow runs', checks: 'checks',
   deployments: 'deployments', statuses: 'commit statuses', 'security-events': 'security alerts', pages: 'GitHub Pages', attestations: 'attestations',
   discussions: 'discussions', 'repository-projects': 'projects', models: 'GitHub Models',
@@ -128,7 +128,7 @@ const ver = (v) => {
   if (hasExpression(v)) { const x = expressionsIn(v); return x.length === 1 ? ` (${valueWords(x[0].expr) ?? 'its version is worked out when it runs'})` : ' (its version is worked out when it runs)'; }
   return ` ${v}`;
 };
-const SETUP = { 'setup-node': 'Node', 'setup-python': 'Python', 'setup-java': 'Java', 'setup-go': 'Go', 'setup-dotnet': '.NET', 'setup-ruby': 'Ruby' };
+const SETUP = { __proto__: null, 'setup-node': 'Node', 'setup-python': 'Python', 'setup-java': 'Java', 'setup-go': 'Go', 'setup-dotnet': '.NET', 'setup-ruby': 'Ruby' };
 
 function actionWords(uses, w) {
   const u = String(uses).trim();
@@ -157,7 +157,7 @@ function actionWords(uses, w) {
     if (w.cache) s += ', reusing saved downloads';
     return s;
   }
-  const known = {
+  const known = { __proto__: null,
     'pnpm/action-setup': () => `Sets up pnpm${ver(w.version)}`, 'oven-sh/setup-bun': () => `Sets up Bun${ver(w['bun-version'])}`, 'denoland/setup-deno': () => 'Sets up Deno',
     'hashicorp/setup-terraform': () => 'Sets up Terraform', 'azure/setup-kubectl': () => 'Sets up kubectl', 'azure/setup-helm': () => 'Sets up Helm', 'astral-sh/setup-uv': () => 'Sets up uv',
     'dtolnay/rust-toolchain': () => `Sets up Rust${u.includes('@') && !/^[0-9a-f]{40}$/.test(u.split('@')[1]) ? ` ${u.split('@')[1]}` : ''}`,

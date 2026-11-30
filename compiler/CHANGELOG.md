@@ -32,6 +32,19 @@ nothing.** Each line says who would notice.
 - **Fields in a stored file that the record does not have are kept in the file**, after the record's own; they were
   dropped at the next save. Noticed by: nobody in the program, only in the file.
 
+**Reading, in every language:**
+
+- **Reading time follows the size of the code.** Long stretches of spaces or blank lines, comments, long names, many ifs,
+  and long sums made it grow much faster: 6,000 spaces in a C# or Java file took 38 seconds. C# reads more than twice as
+  fast.
+- **A name that every JavaScript object has (`constructor`, `valueOf`) is a name like any other.** In shell, R,
+  PowerShell, Terraform, Bicep, GitHub Actions, and others it read as "function Object()" or stopped the reading.
+- **Windows line ends change no reading.** In Kotlin, Ruby, shell, and others some steps read differently, or a shell
+  line that carries on lost its first half.
+- **A reading is the same whatever was read before it.**
+- **Code nested too deeply is refused in words**, in Thunder Core too (TC105), and a condition with thousands of parts is
+  read without its rule.
+
 # 2.1.2
 
 **Saved data and older Pythons work again, and Thunder reads every version of a language.** Upgrade from 2.0.0 if a

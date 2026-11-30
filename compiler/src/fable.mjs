@@ -18,7 +18,7 @@ export const RISK_CATEGORIES = [
 ];
 
 // Diagnostic area -> risk category. Deterministic; every catalog area is mapped.
-const AREA_RISK = {
+const AREA_RISK = { __proto__: null,
   product: 'Product risk', evidence: 'Intent risk', graph: 'Intent risk', experience: 'UX risk',
   conflict: 'Intent risk', governance: 'Organizational-policy risk', privacy: 'Privacy risk',
   outcome: 'Product risk', decision: 'Implementation risk', distributed: 'Reliability risk',
@@ -28,7 +28,7 @@ const AREA_RISK = {
 };
 
 // Remediation + suggested-verification guidance per area (a finding says how to fix it).
-const AREA_REMEDIATION = {
+const AREA_REMEDIATION = { __proto__: null,
   security: 'Remove the secret from the surface, or gate it behind an auth requirement; add a never-rule and a scan test.',
   privacy: 'State the purpose, retention, and lawful basis for the data; restrict exposure.',
   core: 'Make the intent complete: state the goal, and attach a `verify` to each guarantee/never-rule.',

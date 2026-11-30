@@ -22,7 +22,7 @@ export function parseLastJsonObject(stdout) {
 // Cached toolchain-availability smoke tests. Each actually exercises the exact invocation the
 // adapter uses (single-file `java`, or scaffold + `dotnet run`) so a target is only reported
 // runnable when it can genuinely compile and run, not merely because a binary is on PATH.
-const _cache = {};
+const _cache = { __proto__: null };
 export function cachedSmoke(key, fn) {
   if (key in _cache) return _cache[key];
   let ok = false;

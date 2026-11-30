@@ -91,9 +91,9 @@ function standsAlone(outDir) {
   for (let dir = dirname(resolve(outDir)); ; dir = dirname(dir)) {
     let text = '';
     try { text = readFileSync(join(dir, 'Cargo.toml'), 'utf8'); } catch { /* none here */ }
-    if (/^\s*\[workspace\]/m.test(text)) {
+    if (/^[^\S\n]*\[workspace\]/m.test(text)) {
       const rel = relative(dir, resolve(outDir)).split('\\').join('/');
-      const members = /^\s*members\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1].match(/"[^"]*"/g) ?? [];
+      const members = /^[^\S\n]*members\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1].match(/"[^"]*"/g) ?? [];
       const lists = (glob) => new RegExp(`^${glob.slice(1, -1).replace(/^\.\//, '').replace(/\/$/, '').replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*').replace(/\?/g, '.')}$`).test(rel);
       return !members.some(lists);
     }

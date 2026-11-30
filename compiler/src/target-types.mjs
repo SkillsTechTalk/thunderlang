@@ -49,7 +49,7 @@ export function declaredInputType(raw) {
 // which is an enum value), or as a yes/no. Two inputs compared with each other have one type.
 function usageTypes(dec, names) {
   const out = {}, pairs = [];
-  const RANK = { number: 3, string: 2, bool: 1 };
+  const RANK = { __proto__: null, number: 3, string: 2, bool: 1 };
   const use = (n, type) => { if (n?.k === 'ref' && names.includes(n.path) && !(RANK[out[n.path]] >= RANK[type])) out[n.path] = type; };
   // The type a part has by itself; null for an input, which is what is being worked out.
   const own = (n) => {

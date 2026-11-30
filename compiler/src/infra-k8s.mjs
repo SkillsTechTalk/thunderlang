@@ -14,7 +14,7 @@ import { parseImage, imageShort, imageWords, imageNotPinned, cpuWords, memWords,
 const STARTS = 'worked out when it starts';
 
 /** Kinds in words, for labels and steps. Kinds Thunder does not know keep their name. */
-const KIND_WORDS = {
+const KIND_WORDS = { __proto__: null,
   Deployment: 'deployment', StatefulSet: 'stateful set', DaemonSet: 'daemon set', ReplicaSet: 'replica set', ReplicationController: 'replication controller',
   Job: 'job', CronJob: 'scheduled job', Pod: 'pod', Service: 'service', Ingress: 'ingress', ConfigMap: 'ConfigMap', Secret: 'Secret',
   PersistentVolumeClaim: 'storage claim', PersistentVolume: 'storage volume', StorageClass: 'storage class', ServiceAccount: 'service account',
@@ -38,7 +38,7 @@ export const sameNamespace = (a, b) => (a || 'default') === (b || 'default');
 export function isHelmTemplate(src) {
   const s = String(src ?? '');
   if (!s.includes('{{')) return false;
-  return /\{\{-?\s*(?:\.Values|\.Release|\.Chart|\.Capabilities|\.Files|include\s|template\s|toYaml\b|tpl\s)/.test(s) || /^\s*\{\{-?\s*(?:if|end|range|with|define|else)\b/m.test(s);
+  return /\{\{-?\s*(?:\.Values|\.Release|\.Chart|\.Capabilities|\.Files|include\s|template\s|toYaml\b|tpl\s)/.test(s) || /^[^\S\n]*\{\{-?\s*(?:if|end|range|with|define|else)\b/m.test(s);
 }
 
 const str = (n) => { const v = scalar(n); return v == null ? undefined : String(v); };
@@ -84,8 +84,8 @@ function probeWords(p, verb = 'succeeds') {
   return `${how} ${verb}${extra.length ? ` (${extra.join(', ')})` : ''}`;
 }
 
-const ACCESS = { ReadWriteOnce: 'read and written by one node at a time', ReadOnlyMany: 'read by many nodes', ReadWriteMany: 'read and written by many nodes', ReadWriteOncePod: 'read and written by one pod at a time' };
-const VERB_WORDS = { get: 'read', list: 'list', watch: 'watch', create: 'create', update: 'change', patch: 'change', delete: 'delete', deletecollection: 'delete', impersonate: 'act as', bind: 'give out', escalate: 'raise', use: 'use', approve: 'approve', sign: 'sign' };
+const ACCESS = { __proto__: null, ReadWriteOnce: 'read and written by one node at a time', ReadOnlyMany: 'read by many nodes', ReadWriteMany: 'read and written by many nodes', ReadWriteOncePod: 'read and written by one pod at a time' };
+const VERB_WORDS = { __proto__: null, get: 'read', list: 'list', watch: 'watch', create: 'create', update: 'change', patch: 'change', delete: 'delete', deletecollection: 'delete', impersonate: 'act as', bind: 'give out', escalate: 'raise', use: 'use', approve: 'approve', sign: 'sign' };
 /** RBAC verbs in words: get/list/watch -> "read (get, list, watch)"; "*" -> "do anything to". */
 function verbsWords(verbs) {
   if (verbs.includes('*')) return 'do anything to';
@@ -93,7 +93,7 @@ function verbsWords(verbs) {
   if (verbs.every((v) => read.includes(v))) return `read (${listWords(verbs)})`;
   return listWords([...new Set(verbs.map((v) => VERB_WORDS[v] ?? v))]);
 }
-const BUILTIN_ROLES = {
+const BUILTIN_ROLES = { __proto__: null,
   'cluster-admin': 'do anything (cluster-admin)', admin: 'do almost anything, including give others access (admin)',
   edit: 'read and change most things, but not roles or access (edit)', view: 'read most things, but not Secrets (view)',
 };
@@ -202,7 +202,7 @@ export function readKubernetes(src, file = 'k8s.yaml') {
       }
     } else if (kind === 'Secret') {
       const type = str(get(r.n, 'type')) ?? 'Opaque';
-      know('Holds', { 'kubernetes.io/tls': 'a TLS certificate and its key', 'kubernetes.io/dockerconfigjson': 'a sign-in for a container registry', 'kubernetes.io/dockercfg': 'a sign-in for a container registry', 'kubernetes.io/service-account-token': 'a service account token', 'kubernetes.io/basic-auth': 'a user name and password', 'kubernetes.io/ssh-auth': 'an SSH key' }[type] ?? `secret values (${type})`, lineOf(r.n, 'type'));
+      know('Holds', { __proto__: null, 'kubernetes.io/tls': 'a TLS certificate and its key', 'kubernetes.io/dockerconfigjson': 'a sign-in for a container registry', 'kubernetes.io/dockercfg': 'a sign-in for a container registry', 'kubernetes.io/service-account-token': 'a service account token', 'kubernetes.io/basic-auth': 'a user name and password', 'kubernetes.io/ssh-auth': 'an SSH key' }[type] ?? `secret values (${type})`, lineOf(r.n, 'type'));
       let written = null;
       for (const key of ['data', 'stringData']) for (const e of get(r.n, key)?.entries ?? []) {
         know(e.key, 'a secret value (only its name is shown)', e.line, { setting: true, secret: true });
@@ -225,7 +225,7 @@ export function readKubernetes(src, file = 'k8s.yaml') {
       const hp = str(at(spec, 'hostPath', 'path'));
       if (hp) know('Kept in', `the node's own folder ${hp}`, lineOf(spec, 'hostPath'));
       const policy = str(get(spec, 'persistentVolumeReclaimPolicy'));
-      if (policy) know('When released', { Retain: 'kept until someone removes it', Delete: 'deleted', Recycle: 'emptied and reused' }[policy] ?? policy, lineOf(spec, 'persistentVolumeReclaimPolicy'));
+      if (policy) know('When released', { __proto__: null, Retain: 'kept until someone removes it', Delete: 'deleted', Recycle: 'emptied and reused' }[policy] ?? policy, lineOf(spec, 'persistentVolumeReclaimPolicy'));
     } else if (kind === 'ServiceAccount') {
       const auto = bool(get(r.n, 'automountServiceAccountToken'));
       know('Its token', auto === false ? 'not handed to its pods unless they ask' : 'handed to every pod that runs as it (the default)', lineOf(r.n, 'automountServiceAccountToken'));
@@ -386,7 +386,7 @@ function readWorkload(c) {
     know('When', w ? (tz ? w.replace(/ UTC$/, ` (${tz} time)`) : w.replace(/ UTC$/, " (the cluster's time zone)")) : `on the schedule ${sched ?? '?'} (cron)`, lineOf(spec, 'schedule'));
     if (bool(get(spec, 'suspend'))) know('Paused', 'yes: it does not run until someone turns it back on', lineOf(spec, 'suspend'));
     const cp = str(get(spec, 'concurrencyPolicy'));
-    if (cp) know('If the last run is still going', { Allow: 'runs again anyway', Forbid: 'skips this run', Replace: 'stops the last run and starts again' }[cp] ?? cp, lineOf(spec, 'concurrencyPolicy'));
+    if (cp) know('If the last run is still going', { __proto__: null, Allow: 'runs again anyway', Forbid: 'skips this run', Replace: 'stops the last run and starts again' }[cp] ?? cp, lineOf(spec, 'concurrencyPolicy'));
   } else if (kind === 'Job') {
     const back = num(get(spec, 'backoffLimit'));
     const comp = num(get(spec, 'completions'));
@@ -411,7 +411,7 @@ function readWorkload(c) {
   const sa = str(get(podSpec, 'serviceAccountName')) ?? str(get(podSpec, 'serviceAccount'));
   if (sa) { know('Runs as the identity', `the service account ${sa}`, lineOf(podSpec, sa === str(get(podSpec, 'serviceAccountName')) ? 'serviceAccountName' : 'serviceAccount')); link(address, addr('ServiceAccount', sa), 'uses', lineOf(podSpec, 'serviceAccountName', lineOf(podSpec, 'serviceAccount'))); }
   for (const h of ['hostNetwork', 'hostPID', 'hostIPC']) if (bool(get(podSpec, h))) {
-    const what = { hostNetwork: "the node's own network", hostPID: "every process on the node", hostIPC: "the node's shared memory" }[h];
+    const what = { __proto__: null, hostNetwork: "the node's own network", hostPID: "every process on the node", hostIPC: "the node's shared memory" }[h];
     know('Shares', what, lineOf(podSpec, h));
     fact('privileged-container', `${where} shares ${what} (${h}: true), so it can see or reach far more than its own containers.`, lineOf(podSpec, h));
   }

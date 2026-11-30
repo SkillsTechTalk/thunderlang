@@ -34,7 +34,7 @@ export function findFocus(model, name) {
   return { error: `Nothing here is called "${name}".${near.length ? ` Did you mean: ${near.map((x) => `"${x.label}"`).join(', ')}?` : ''}` };
 }
 
-const MARK = { start: '▶', decision: '◆', stop: '✗', end: '■', loop: '↻', step: '•' };
+const MARK = { __proto__: null, start: '▶', decision: '◆', stop: '✗', end: '■', loop: '↻', step: '•' };
 
 /** A flow as an indented tree: questions with their yes and no branches, repeats, error handlers, and "always". */
 function flowLines(flow) {

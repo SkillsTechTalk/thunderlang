@@ -132,7 +132,7 @@ export function intentBrief(focus) {
   const seed = nodes.find((n) => n.focusReason === 'selected' && n.type === 'Mission')
     || nodes.find((n) => n.type === 'Mission') || nodes[0] || null;
   const of = (types) => nodes.filter((n) => types.includes(n.type)).map((n) => n.title);
-  const rank = { Confirmed: 5, Observed: 4, Derived: 3, Inferred: 2, Speculative: 1, Conflicted: 0 };
+  const rank = { __proto__: null, Confirmed: 5, Observed: 4, Derived: 3, Inferred: 2, Speculative: 1, Conflicted: 0 };
   const confidences = nodes.map((n) => n.confidence).filter(Boolean);
   const weakest = confidences.length ? confidences.reduce((a, b) => (rank[b] < rank[a] ? b : a)) : null;
   return {

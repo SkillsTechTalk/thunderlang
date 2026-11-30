@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { exprToCSharp } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const CS_TYPE = { number: 'double', bool: 'bool', string: 'string', money: 'decimal' };
+const CS_TYPE = { __proto__: null, number: 'double', bool: 'bool', string: 'string', money: 'decimal' };
 const CS_RUN = { translate: exprToCSharp, target: 'C#', dialect: 'csharp' };
 const CS_RUNTIME = /Unhandled exception/i;
 

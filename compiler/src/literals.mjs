@@ -11,22 +11,32 @@ export const isStandIn = (c) => c >= '\ue100' && c <= '\ue17f';
 /** A text with every stand-in put back as it was written. */
 export const unmaskText = (t) => (/[\ue100-\ue17f]/.test(t) ? t.replace(STAND_IN, (c) => String.fromCharCode(c.charCodeAt(0) - BASE)) : t);
 
-/** Every text in a reading put back as it was written (in place). */
-export function unmask(value, seen = new Set()) {
+/**
+ * A reading with every text put back as it was written. A part that changes is copied, never changed where it is: the
+ * trees in a reading are remembered (meaning.mjs), and a changed one made the next reading of the same code differ.
+ */
+export function unmask(value, done = new Map()) {
   if (typeof value === 'string') return unmaskText(value);
-  if (!value || typeof value !== 'object' || seen.has(value)) return value;
-  seen.add(value);
+  if (!value || typeof value !== 'object') return value;
+  if (done.has(value)) return done.get(value);
+  done.set(value, value);
+  let out = value;
   for (const k of Object.keys(value)) {
     const v = value[k];
-    if (typeof v === 'string') { const u = unmaskText(v); if (u !== v) value[k] = u; } else if (v && typeof v === 'object') unmask(v, seen);
+    if (typeof v !== 'string' && (!v || typeof v !== 'object')) continue;
+    const u = unmask(v, done);
+    if (u === v) continue;
+    if (out === value) out = Array.isArray(value) ? [...value] : Object.defineProperties(Object.create(Object.getPrototypeOf(value)), Object.getOwnPropertyDescriptors(value));
+    out[k] = u;
   }
-  return value;
+  done.set(value, out);
+  return out;
 }
 
 const QUOTES = /["'`]/;
 const bracketsBalance = (t) => {
   const st = [];
-  const pair = { ')': '(', ']': '[', '}': '{' };
+  const pair = { __proto__: null, ')': '(', ']': '[', '}': '{' };
   for (const c of t) { if ('([{'.includes(c)) st.push(c); else if (pair[c] && st.pop() !== pair[c]) return false; }
   return !st.length;
 };

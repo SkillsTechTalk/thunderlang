@@ -169,7 +169,7 @@ function parseDecision(name, node) {
     const k = firstWord(c.text); const a = rest(c.text);
     if (k === 'inputs') dec.inputs.push(...leafItems(c));
     else if (k === 'rule') {
-      const kv = {};
+      const kv = { __proto__: null };
       for (const ch of c.children.filter((x) => !isNote(x))) kv[firstWord(ch.text)] = rest(ch.text);
       dec.rules.push({ name: a || null, when: kv.when || null, result: kv.return || null, priority: kv.priority || null, line: c.line });
     } else if (k === 'default') {
@@ -241,7 +241,7 @@ function parseLifecycle(name, node) {
     const k = firstWord(c.text); const a = rest(c.text);
     if (k === 'state') lc.states.push(a);
     else if (k === 'transition') {
-      const kv = {};
+      const kv = { __proto__: null };
       for (const ch of c.children.filter((x) => !isNote(x))) kv[firstWord(ch.text)] = rest(ch.text);
       lc.transitions.push({ name: a || null, from: kv.from || null, to: kv.to || null, within: kv.within || null });
     } else if (k === 'terminal') lc.terminals.push(...a.split(',').map((s) => s.trim()).filter(Boolean));
@@ -742,7 +742,7 @@ export function parseIntent(source) {
           else if (k === 'before') c.before = rest(ch.text) || null;
           else if (k === 'resolution') {
             // A human's recorded choice (Studio Conflict Workspace write-back).
-            const kv = {};
+            const kv = { __proto__: null };
             for (const g of ch.children.filter((x) => !isNote(x))) kv[firstWord(g.text)] = rest(g.text);
             c.resolution = { chosen: kv.choose || rest(ch.text) || null, by: kv.by || null, at: kv.at || null, decision: kv.decision || null };
           }

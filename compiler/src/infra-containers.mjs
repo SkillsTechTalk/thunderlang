@@ -54,7 +54,7 @@ export function cpuWords(q) {
   return `${n} CPU${n > 1 ? 's' : ''}`;
 }
 
-const MEM = { Ki: 'KiB', Mi: 'MiB', Gi: 'GiB', Ti: 'TiB', K: 'KB', k: 'KB', M: 'MB', G: 'GB', T: 'TB', m: 'MB', g: 'GB', b: 'bytes', kb: 'KB', mb: 'MB', gb: 'GB' };
+const MEM = { __proto__: null, Ki: 'KiB', Mi: 'MiB', Gi: 'GiB', Ti: 'TiB', K: 'KB', k: 'KB', M: 'MB', G: 'GB', T: 'TB', m: 'MB', g: 'GB', b: 'bytes', kb: 'KB', mb: 'MB', gb: 'GB' };
 /** Memory or storage in words: '64Mi' -> '64 MiB', '1G' -> '1 GB', '512m' (Compose) -> '512 MB'. */
 export function memWords(q) {
   const s = String(q ?? '').trim();

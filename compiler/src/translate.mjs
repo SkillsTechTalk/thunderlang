@@ -23,7 +23,7 @@ function typesFor(ast, dec) {
   const types = inferInputTypes(ast, dec);
   const hasExample = (n) => (ast.tests || []).some((t) => t.name === dec.name && (t.cases || []).some((c) => (c.given || {})[n] != null));
   // A declared type (`amount: number`, as the reader and typed contracts emit) wins outright.
-  const declared = {};
+  const declared = { __proto__: null };
   for (const raw of dec.inputs || []) {
     const m = String(raw).match(/^\s*(\w+)\s*:\s*(number|boolean|bool|string)\s*$/);
     if (m) declared[m[1]] = m[2] === 'boolean' ? 'bool' : m[2];
@@ -46,7 +46,7 @@ function typesFor(ast, dec) {
   return types;
 }
 
-const LANGS = {
+const LANGS = { __proto__: null,
   typescript: {
     label: 'TypeScript', translate: exprToJs,
     types: { number: 'number', bool: 'boolean', string: 'string', money: 'bigint' },

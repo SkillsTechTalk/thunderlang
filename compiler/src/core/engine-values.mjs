@@ -522,7 +522,7 @@ export function eq(a, b) {
   return false;
 }
 
-const FLIP = { '<': '>', '>': '<', '<=': '>=', '>=': '<=' };
+const FLIP = { __proto__: null, '<': '>', '>': '<', '<=': '>=', '>=': '<=' };
 const holds = (op, c) => (op === '<' ? c < 0 : op === '>' ? c > 0 : op === '<=' ? c <= 0 : c >= 0);
 
 /** Python <, >, <=, >= (and == / != through eq). */
@@ -625,7 +625,7 @@ export function jsonParse(text) {
       if (ch !== '\\') { out += ch; i++; continue; }
       if (i + 1 >= n) throw new JsonError('Unterminated string starting at', begin);
       const esc = s[i + 1];
-      const simple = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }[esc];
+      const simple = { __proto__: null, '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }[esc];
       if (simple !== undefined) { out += simple; i += 2; continue; }
       if (esc !== 'u') throw new JsonError('Invalid \\escape', i);
       const hex = s.slice(i + 2, i + 6);
@@ -987,7 +987,7 @@ export const newMap = () => new PyDict();
 
 // ── conversions and text helpers (thunder_runtime.py) ──────────────────────────────────────────────────────────
 
-export const CHECKS = {
+export const CHECKS = { __proto__: null,
   is: (a, b) => eq(a, b),
   'is not': (a, b) => !eq(a, b),
   'at least': (a, b) => compare('>=', a, b),

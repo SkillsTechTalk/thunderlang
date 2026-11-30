@@ -477,7 +477,7 @@ class Checker {
   stmt(s, sc, ctx) {
     const line = s.line;
     if (ctx.inPress && (s.k === 'say' || s.k === 'give' || s.k === 'expect')) {
-      const word = { say: 'Say', give: 'Give', expect: 'Expect' }[s.k];
+      const word = { __proto__: null, say: 'Say', give: 'Give', expect: 'Expect' }[s.k];
       this.err('TC407', line, `"${word}" can't run when a button is pressed.`, s.k === 'say' ? 'A screen shows things instead: Remember a value, set it here, and Show it on the screen.' : s.k === 'give' ? 'A button gives nothing back. Set a remembered value instead.' : 'Expect lines go in a "Test" block.');
       return;
     }
@@ -1222,7 +1222,7 @@ class Checker {
   }
 
   arith(op, l, r, line) {
-    const sym = { '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide', mod: 'take the remainder of' }[op];
+    const sym = { __proto__: null, '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide', mod: 'take the remainder of' }[op];
     if (!known(l) || !known(r)) {
       if ((l.k === 'text' || r.k === 'text') && op !== '+') this.err('TC305', line, `Text can't be used to ${sym}.`);
       return op === '/' ? (l.k === 'money' || r.k === 'money' ? UNKNOWN : UNKNOWN) : (l.k === 'text' || r.k === 'text') && op === '+' ? T('text') : UNKNOWN;

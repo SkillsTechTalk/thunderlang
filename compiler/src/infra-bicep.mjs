@@ -14,8 +14,8 @@ import {
 } from './infra-cloud.mjs';
 import { listWords, cap } from './infra-words.mjs';
 
-const SCOPES = { resourceGroup: 'a resource group', subscription: 'a subscription', managementGroup: 'a management group', tenant: 'the whole tenant' };
-const FN_WORDS = { resourceGroup: "the resource group's", subscription: "the subscription's", deployment: "the deployment's", tenant: "the tenant's", managementGroup: "the management group's", environment: "the Azure cloud's", deployer: "whoever deploys it's" };
+const SCOPES = { __proto__: null, resourceGroup: 'a resource group', subscription: 'a subscription', managementGroup: 'a management group', tenant: 'the whole tenant' };
+const FN_WORDS = { __proto__: null, resourceGroup: "the resource group's", subscription: "the subscription's", deployment: "the deployment's", tenant: "the tenant's", managementGroup: "the management group's", environment: "the Azure cloud's", deployer: "whoever deploys it's" };
 
 /** The object a resource or module is written as, and the `for` or `if` around it. */
 function unwrap(v) {

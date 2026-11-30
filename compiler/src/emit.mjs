@@ -363,7 +363,7 @@ export function semanticDiagnostics(ast) {
   }
 
   // ── Distributed + failure semantics (Gap 3) , static failure-policy checks ──
-  const DIST_WHY = {
+  const DIST_WHY = { __proto__: null,
     'IL-DIST-001': 'Retrying a non-idempotent command duplicates work (double charges, duplicate records).',
     'IL-DIST-002': 'A retried or remote command with no timeout can hang forever and exhaust resources.',
     'IL-DIST-003': 'At-least-once delivery WILL redeliver; without duplicate handling the effect happens twice.',
@@ -400,7 +400,7 @@ export function semanticDiagnostics(ast) {
   }
 
   // ── Data purpose + privacy (Gap 6) , purpose limitation on declared data elements ──
-  const PRIVACY_WHY = {
+  const PRIVACY_WHY = { __proto__: null,
     'IL-DATA-001': 'Personal data with no stated purpose cannot be limited to that purpose; purpose limitation is the core privacy duty.',
     'IL-DATA-002': 'Personal data with no retention rule is kept indefinitely, which is a storage-limitation violation.',
     'IL-DATA-003': 'Holding personal data requires a lawful basis (consent, contract, legitimate interest, ...).',
@@ -419,7 +419,7 @@ export function semanticDiagnostics(ast) {
   }
 
   // ── Outcome contracts , the commitment must be evaluable ──
-  const OUTCOME_WHY = {
+  const OUTCOME_WHY = { __proto__: null,
     'IL-OC-001': 'A contract with no target is a wish; give a target so the outcome can be judged met or missed.',
     'IL-OC-002': 'Without a metric there is nothing to measure the outcome against.',
     'IL-OC-003': 'A commitment with no measurement window cannot be evaluated after release.',
@@ -436,7 +436,7 @@ export function semanticDiagnostics(ast) {
   }
 
   // ── Style intent , canonical token space + accessibility as a proposed claim ──
-  const STYLE_WHY = {
+  const STYLE_WHY = { __proto__: null,
     'IL-STYLE-001': 'Tokens address a canonical, lockable namespace so themes stay portable; an off-namespace path forks the design system.',
     'IL-STYLE-002': 'The accessibility target must be a recognized standard so tools and OT agree on what is being claimed.',
     'IL-STYLE-003': 'State the accessibility goal as a proposed claim; leaving it implicit lets "accessible" go unverified.',
@@ -454,7 +454,7 @@ export function semanticDiagnostics(ast) {
   }
 
   // ── Security + type , secrets on the bus, sensitive unauthenticated output, mistyped fields ──
-  const SECURITY_WHY = {
+  const SECURITY_WHY = { __proto__: null,
     'IL-SEC-001': 'Event payloads fan out to every consumer and are often logged/persisted; a secret in one is a broad leak.',
     'IL-SEC-002': 'Returning a secret with no auth requirement hands it to any caller; gate it behind an auth requirement.',
     'IL-TYPE-001': 'An unrecognized lowercase type is almost always a typo, so the field silently loses its intended shape.',

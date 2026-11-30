@@ -23,7 +23,7 @@ export function blocksProduction(status, { approvalRequired = false } = {}) {
 }
 
 // ── Comment prefixes for managed-region markers ─────────────────────────────
-export const COMMENT_PREFIX = {
+export const COMMENT_PREFIX = { __proto__: null,
   typescript: '//', javascript: '//', tsx: '//', jsx: '//',
   csharp: '//', java: '//', go: '//', rust: '//',
   python: '#', ruby: '#', perl: '#', shell: '#',

@@ -23,7 +23,7 @@ import { npmRefusals, dotnetRefusals } from './target-typescript.mjs';
 /** The languages a Thunder Core project can be compiled to. */
 export const TARGETS = ['python', 'typescript', 'csharp', 'rust', 'go', 'java', 'react'];
 /** How a target is named to people. */
-export const TARGET_NAMES = { python: 'Python', typescript: 'TypeScript', csharp: 'C#', rust: 'Rust', go: 'Go', java: 'Java', react: 'React' };
+export const TARGET_NAMES = { __proto__: null, python: 'Python', typescript: 'TypeScript', csharp: 'C#', rust: 'Rust', go: 'Go', java: 'Java', react: 'React' };
 
 import { PROJECT_FILE, findProjectRoot, parseToml, projectLanguage } from './project-root.mjs';
 

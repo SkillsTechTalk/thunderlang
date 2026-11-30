@@ -56,7 +56,7 @@ function evidence(ev, maxLines) {
   return out;
 }
 
-const HEADINGS = {
+const HEADINGS = { __proto__: null,
   risk: ['Needs a careful look', 'A Stop removed or under new conditions, a new address, something that now reaches outside the program, or code Thunder cannot check.'],
   meaning: ['Changes in meaning', 'Anything else that changes what the code does.'],
   form: ['Only the form changed', 'Shown, not guessed: the same code apart from spacing, comments, or names it declares itself, or a rule with the same answer on every edge case.'],

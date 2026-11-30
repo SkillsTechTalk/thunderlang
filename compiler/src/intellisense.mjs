@@ -11,7 +11,7 @@ export const SEMANTIC_TYPES = [
 ];
 
 // Hover text for semantic types. Types not listed get a generic explanation.
-const TYPE_INFO = {
+const TYPE_INFO = { __proto__: null,
   Email: { description: 'A validated email address. Prefer this over a raw string so tools can reason about PII and format.', examples: ['user@company.com'] },
   Money: { description: 'A monetary amount with a currency, for example Money(USD). Avoids float rounding bugs and ambiguous units.', examples: ['Money(USD) 100.00'] },
   'Money(USD)': { description: 'A monetary amount in US dollars. Prefer a typed money value over a number to avoid rounding and currency bugs.', examples: ['100.00'] },
@@ -25,7 +25,7 @@ const TYPE_INFO = {
   CorrelationId: { description: 'An identifier that correlates related requests or events.', examples: [] },
 };
 
-const LENS_INFO = {
+const LENS_INFO = { __proto__: null,
   pm: 'Business meaning for product and non-technical stakeholders.',
   beginner: 'Plain-English explanation for someone new to programming.',
   qa: 'How to test or verify this behavior.',
@@ -156,7 +156,7 @@ export function getHover(source, position = {}) {
 // Provably-safe header normalizations only. Aliases are limited to words that are
 // NOT valid canonical keywords in any context (so, e.g., `inputs` is intentionally
 // absent: it is the canonical sub-block of a decision and must not be touched).
-const HEADER_ALIASES = { goals: 'goal', nevers: 'never' };
+const HEADER_ALIASES = { __proto__: null, goals: 'goal', nevers: 'never' };
 const TOP_HEADERS = new Set([
   'goal', 'why', 'requires', 'input', 'output', 'guarantees', 'never', 'constraints',
   'assumptions', 'risks', 'target', 'style', 'verify', 'errors', 'examples',

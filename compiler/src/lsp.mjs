@@ -59,9 +59,9 @@ function toCoreDiagnostic(d, lines) {
 }
 
 // LSP CompletionItemKind numbers for the kinds IntelliSense returns.
-const COMPLETION_KIND = { keyword: 14, semantic_type: 7, field: 5, snippet: 15, value: 12, block: 14 };
+const COMPLETION_KIND = { __proto__: null, keyword: 14, semantic_type: 7, field: 5, snippet: 15, value: 12, block: 14 };
 // LSP DiagnosticSeverity: 1 error, 2 warning, 3 info, 4 hint.
-const SEVERITY = { error: 1, warning: 2, info: 3 };
+const SEVERITY = { __proto__: null, error: 1, warning: 2, info: 3 };
 
 // Diagnostics don't carry a source span, so anchor them best-effort: to the line containing
 // the quoted subject in the message, else the mission line, else line 0.

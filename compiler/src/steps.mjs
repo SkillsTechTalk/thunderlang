@@ -304,9 +304,9 @@ function sayAtomWords(cond) {
 }
 
 // `typeof x === 'string'` -> "x is text": what a reader means by each JavaScript type name.
-const TYPEOF_WORDS = { string: 'text', number: 'a number', boolean: 'a true/false value', function: 'a function', object: 'an object', undefined: 'undefined', bigint: 'a big number', symbol: 'a symbol' };
+const TYPEOF_WORDS = { __proto__: null, string: 'text', number: 'a number', boolean: 'a true/false value', function: 'a function', object: 'an object', undefined: 'undefined', bigint: 'a big number', symbol: 'a symbol' };
 // PHP's type checks: is_string($x) -> "x is text".
-const PHP_IS = { is_string: 'text', is_array: 'an array', is_int: 'a whole number', is_integer: 'a whole number', is_float: 'a decimal number', is_numeric: 'a number', is_bool: 'a true/false value', is_object: 'an object', is_callable: 'callable', is_resource: 'a resource', is_iterable: 'iterable', is_scalar: 'a single value' };
+const PHP_IS = { __proto__: null, is_string: 'text', is_array: 'an array', is_int: 'a whole number', is_integer: 'a whole number', is_float: 'a decimal number', is_numeric: 'a number', is_bool: 'a true/false value', is_object: 'an object', is_callable: 'callable', is_resource: 'a resource', is_iterable: 'iterable', is_scalar: 'a single value' };
 
 function sayCodeConditionInner(cond) {
   let ty0;
@@ -372,7 +372,7 @@ function sayCodeConditionInner(cond) {
     const w = words(call[2]);
     // "not: " is kept for `unless` (it flips the whole question); a negated call says its own "not".
     if (!call[1]) return w;
-    return w.replace(/^(is|was|are|should|has|can|does) /, (m0, v) => ({ has: 'does not have ', can: 'cannot ', does: 'does not ' }[v] ?? `${v} not `));
+    return w.replace(/^(is|was|are|should|has|can|does) /, (m0, v) => ({ __proto__: null, has: 'does not have ', can: 'cannot ', does: 'does not ' }[v] ?? `${v} not `));
   }
   // A plain name or property path used as a yes/no: `if proxy` -> "proxy is set"; `not url.host` -> "the url's host is not set".
   const bare = c.match(/^(not\s+|!)?(?:self\.|this\.)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)$/);
@@ -619,7 +619,7 @@ function sayArithmetic(expr) {
   const ar = String(expr).trim().match(/^([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)\s*([-+*/])\s*([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)$/);
   if (!ar || (ar[2] === '+' && !/^\d/.test(ar[1]) && !/^\d/.test(ar[3]))) return null;
   const side = (x) => (/^\d/.test(x) ? x : possessiveWords(x));
-  return `${side(ar[1])} ${{ '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by' }[ar[2]]} ${side(ar[3])}`;
+  return `${side(ar[1])} ${{ __proto__: null, '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by' }[ar[2]]} ${side(ar[3])}`;
 }
 
 /** Python comprehensions and the builtins that summarize a collection, said as what they produce. */
@@ -710,7 +710,7 @@ function sayCommon(value) {
     let mm;
     // A class called like a function makes a new object: `FontDict()` is a new FontDict.
     if ((mm = e.match(/^([A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*)\(\s*\)$/))) return `a new ${mm[1]}`;
-    if ((mm = e.match(/^(list|tuple|set|frozenset|sorted|reversed)\(\s*([^(),]+?)\s*\)$/)) && plain(mm[2])) return { list: `${plain(mm[2])}, as a list`, tuple: `${plain(mm[2])}, as a tuple`, set: `the different values in ${plain(mm[2])}`, frozenset: `the different values in ${plain(mm[2])}`, sorted: `${plain(mm[2])}, sorted`, reversed: `${plain(mm[2])}, in reverse order` }[mm[1]];
+    if ((mm = e.match(/^(list|tuple|set|frozenset|sorted|reversed)\(\s*([^(),]+?)\s*\)$/)) && plain(mm[2])) return { __proto__: null, list: `${plain(mm[2])}, as a list`, tuple: `${plain(mm[2])}, as a tuple`, set: `the different values in ${plain(mm[2])}`, frozenset: `the different values in ${plain(mm[2])}`, sorted: `${plain(mm[2])}, sorted`, reversed: `${plain(mm[2])}, in reverse order` }[mm[1]];
     if ((mm = e.match(/^([\w.]+)\.index\(\s*([^(),]+?)\s*\)$/)) && plain(mm[1]) && plain(mm[2])) return `the position of ${plain(mm[2])} in ${plain(mm[1])}`;
   }
   // Everyday JavaScript and TypeScript calls, said by what they give back (only when what they are given is a name).
@@ -730,7 +730,7 @@ function sayCommon(value) {
       const xs = splitTopArgs(m[2]).map(plain);
       if (xs.length >= 2 && xs.every(Boolean)) return `the ${m[1] === 'max' ? 'largest' : 'smallest'} of ${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
     }
-    if ((m = e.match(/^Math\.(round|floor|ceil|abs|trunc)\(\s*([^(),]+?)\s*\)$/)) && plain(m[2])) return { round: `${plain(m[2])} rounded`, floor: `${plain(m[2])} rounded down`, ceil: `${plain(m[2])} rounded up`, abs: `the absolute value of ${plain(m[2])}`, trunc: `${plain(m[2])} without its fraction` }[m[1]];
+    if ((m = e.match(/^Math\.(round|floor|ceil|abs|trunc)\(\s*([^(),]+?)\s*\)$/)) && plain(m[2])) return { __proto__: null, round: `${plain(m[2])} rounded`, floor: `${plain(m[2])} rounded down`, ceil: `${plain(m[2])} rounded up`, abs: `the absolute value of ${plain(m[2])}`, trunc: `${plain(m[2])} without its fraction` }[m[1]];
   }
   const wholeCall = (() => { const c = e.match(/^(?:new\s+)?[\w$.]+(?:<[^()]*?>)?\s*\(/); return !!c && closeOf(e, c[0].length - 1) === e.length - 1; })();
   if (/["'`]\s*\+|\+\s*["'`]/.test(e) && !/[<>=!&|]/.test(e) && !wholeCall) return 'text built from its parts';
@@ -934,7 +934,7 @@ function chainOnly(value) {
   return out;
 }
 
-const HTTP_STATUS = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
+const HTTP_STATUS = { __proto__: null, 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
 
 /**
  * An HTTP error response, returned or sent: Fastify `reply.code(400).send(...)`, Express `res.status(404).json(...)`,
@@ -945,14 +945,14 @@ function httpErrorOf(head) {
   const expr = head.replace(/^return\s+/, '').replace(/^await\s+/, '').replace(/;\s*$/, '').trim();
   const named = /^return\b/.test(head) && expr.match(/^(NotFound|BadRequest|Unauthorized|Forbid|Conflict|UnprocessableEntity|ValidationProblem|Problem)\s*\((.*)\)$/);
   if (named && callIsWhole(expr)) {
-    const status = { NotFound: 404, BadRequest: 400, Unauthorized: 401, Forbid: 403, Conflict: 409, UnprocessableEntity: 422, ValidationProblem: 400, Problem: 500 }[named[1]];
+    const status = { __proto__: null, NotFound: 404, BadRequest: 400, Unauthorized: 401, Forbid: 403, Conflict: 409, UnprocessableEntity: 422, ValidationProblem: 400, Problem: 500 }[named[1]];
     const msg = firstText(named[2], 80);
     return { kind: 'fail', says: `Fails with ${status} ${HTTP_STATUS[status]}${msg ? `: "${msg}"` : ''}`, error: `${status} ${HTTP_STATUS[status]}`, ...(msg ? { message: msg } : {}), status };
   }
   let m = expr.match(/^(?:reply|res|response|resp|ctx\.response)\s*\.\s*(?:code|status|statusCode)\s*\(\s*([45]\d\d)\s*\)/)
     || expr.match(/^(?:res|response)\s*\.\s*sendStatus\s*\(\s*([45]\d\d)\s*\)/)
     || expr.match(/^c\s*\.\s*(?:JSON|String|AbortWithStatusJSON|AbortWithStatus)\s*\(\s*(?:http\.Status\w+?|([45]\d\d))\b/) && (() => { const g = expr.match(/^c\s*\.\s*\w+\s*\(\s*([^,)]+)/); const st = g && statusOf(g[1]); return st && st >= 400 ? [null, String(st)] : null; })()
-    || expr.match(/^ResponseEntity\s*\.\s*(?:status\s*\(\s*(?:HttpStatus\.)?(\w+)\s*\)|(notFound|badRequest|unprocessableEntity)\s*\(\s*\))/) && (() => { const g = expr.match(/ResponseEntity\s*\.\s*(?:status\s*\(\s*([^)]+)\)|(notFound|badRequest|unprocessableEntity))/); const st = g[2] ? { notFound: 404, badRequest: 400, unprocessableEntity: 422 }[g[2]] : statusOf(g[1]); return st && st >= 400 ? [null, String(st)] : null; })()
+    || expr.match(/^ResponseEntity\s*\.\s*(?:status\s*\(\s*(?:HttpStatus\.)?(\w+)\s*\)|(notFound|badRequest|unprocessableEntity)\s*\(\s*\))/) && (() => { const g = expr.match(/ResponseEntity\s*\.\s*(?:status\s*\(\s*([^)]+)\)|(notFound|badRequest|unprocessableEntity))/); const st = g[2] ? { __proto__: null, notFound: 404, badRequest: 400, unprocessableEntity: 422 }[g[2]] : statusOf(g[1]); return st && st >= 400 ? [null, String(st)] : null; })()
     || responseStatus(expr)
     || (/^return\b/.test(head) ? expr.match(/^.+,\s*([45]\d\d)\s*$/) : null);
   if (!m) return null;
@@ -1134,7 +1134,7 @@ const sameType = (c, type) => !!type && !/^(?:auto|var)$/.test(type) && String(c
 const makesType = (c) => (LANG === 'swift' || LANG === 'cpp') && /^(?:[A-Z]\w*\.)*[A-Z]\w*$/.test(String(c || '')) && !/^[A-Z][A-Z0-9_]+$/.test(String(c).split('.').pop()) && !C_STYLE_FUNCTION.test(String(c).split('.').pop());
 
 /** Vapor's HTTP status names (`Abort(.notFound)`) and their numbers. */
-export const VAPOR_STATUS = { badRequest: 400, unauthorized: 401, paymentRequired: 402, forbidden: 403, notFound: 404, methodNotAllowed: 405, conflict: 409, gone: 410, payloadTooLarge: 413, unsupportedMediaType: 415, unprocessableEntity: 422, tooManyRequests: 429, internalServerError: 500, notImplemented: 501, badGateway: 502, serviceUnavailable: 503 };
+export const VAPOR_STATUS = { __proto__: null, badRequest: 400, unauthorized: 401, paymentRequired: 402, forbidden: 403, notFound: 404, methodNotAllowed: 405, conflict: 409, gone: 410, payloadTooLarge: 413, unsupportedMediaType: 415, unprocessableEntity: 422, tooManyRequests: 429, internalServerError: 500, notImplemented: 501, badGateway: 502, serviceUnavailable: 503 };
 
 /** A Swift condition list (`let user = user, user.isActive, count > 0`) in words: "user is set and …". */
 function swiftCondition(cond) {
@@ -1258,7 +1258,7 @@ const STATUS_NAMES = (() => {
   // The other names these go by (Go, Spring, .NET, Python).
   return Object.assign(out, { proxyauthrequired: 407, requestentitytoolarge: 413, requesturitoolong: 414, requestedrangenotsatisfiable: 416, iamateapot: 418, imateapot: 418, unprocessableentity: 422, httpversionnotsupported: 505 });
 })();
-const SUCCESS_WORDS = { 200: '', 201: '201 Created', 202: '202 Accepted', 204: '204 No Content' };
+const SUCCESS_WORDS = { __proto__: null, 200: '', 201: '201 Created', 202: '202 Accepted', 204: '204 No Content' };
 /** A status written as a number, http.StatusCreated, HttpStatus.CREATED, status.HTTP_201_CREATED, or StatusCodes.Status201Created. */
 function statusOf(text) {
   const t = String(text || '').trim();
@@ -1331,12 +1331,12 @@ function responseOf(head) {
   // (Rust's `Ok(x)` is a result that worked, not an HTTP answer.)
   if (/^return\b/.test(head) && LANG !== 'rust' && (m = expr.match(/^(Ok|Accepted|Created|CreatedAtAction|CreatedAtRoute|NoContent|Json)\s*\((.*)\)$/))) {
     const args = callArgs(m[2]);
-    const status = { Ok: null, Json: null, Accepted: 202, Created: 201, CreatedAtAction: 201, CreatedAtRoute: 201, NoContent: 204 }[m[1]];
+    const status = { __proto__: null, Ok: null, Json: null, Accepted: 202, Created: 201, CreatedAtAction: 201, CreatedAtRoute: 201, NoContent: 204 }[m[1]];
     return sentStep(payloadWords(args.at(-1)), status);
   }
   // Spring: ResponseEntity.ok(x), ResponseEntity.status(HttpStatus.CREATED).body(x), ResponseEntity.noContent().build()
   if ((m = expr.match(/^ResponseEntity\s*\.\s*(ok|accepted|created|noContent|status)\s*\(([^)]*)\)(?:\s*\.\s*(?:body|build)\s*\((.*)\))?$/))) {
-    const status = m[1] === 'status' ? statusOf(m[2]) ?? m[2].trim() : { ok: null, accepted: 202, created: 201, noContent: 204 }[m[1]];
+    const status = m[1] === 'status' ? statusOf(m[2]) ?? m[2].trim() : { __proto__: null, ok: null, accepted: 202, created: 201, noContent: 204 }[m[1]];
     if (status && status >= 300) return null;
     return sentStep(payloadWords(m[1] === 'ok' ? m[2] || m[3] : m[3]), status);
   }
@@ -2107,7 +2107,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     const r = !pair && rangeWords(it);
     if (r && m[1] !== '_') return { kind: 'loop', says: `Counts ${who} ${r.says}${innerNote}`, code };
     if ((k = it.match(/^([A-Za-z_][\w.]*?)(?:\.(?:iter|iter_mut|into_iter)\(\s*\))?$/)) && m[1] !== '_') return { kind: 'loop', says: `For each ${who} in ${possessiveWords(k[1])}${innerNote}`, code };
-    if ((k = it.match(/^([A-Za-z_][\w.]*)\.(chars|lines|bytes|keys|values)\(\s*\)$/)) && m[1] !== '_') return { kind: 'loop', says: `For each ${who} in the ${{ chars: 'characters', lines: 'lines', bytes: 'bytes', keys: 'keys', values: 'values' }[k[2]]} of ${possessiveWords(k[1])}${innerNote}`, code };
+    if ((k = it.match(/^([A-Za-z_][\w.]*)\.(chars|lines|bytes|keys|values)\(\s*\)$/)) && m[1] !== '_') return { kind: 'loop', says: `For each ${who} in the ${{ __proto__: null, chars: 'characters', lines: 'lines', bytes: 'bytes', keys: 'keys', values: 'values' }[k[2]]} of ${possessiveWords(k[1])}${innerNote}`, code };
   }
   // Python counting loops: `for i in range(n)`, `range(a, b)`, `range(len(xs))`, and `for i, x in enumerate(xs)`.
   if (LANG === 'python' && (m = head.match(/^for\s+(\w+)\s+in\s+range\((.*)\)\s*:$/))) { const r = pythonRangeWords(m[1], m[2]); if (r) return { kind: 'loop', says: `${r}${innerNote}`, code }; }
@@ -2172,7 +2172,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // Go: `if err := open(); err != nil` -> "If open fails"; `if v, ok := m[k]; ok` -> "If k is in m".
   if ((m = head.match(/^(?:if|else\s+if)\s+(?:[\w]+\s*,\s*)?err\s*:?=\s*(.+?)(?:\.Error)?;\s*err\s*!=\s*nil\s*\{?\s*$/))) {
     const lib = sayLibraryCall(m[1]);
-    const BASE = { Finds: 'find', Saves: 'save', Sends: 'send', Removes: 'remove', Changes: 'change', Reads: 'read', Turns: 'turn', Makes: 'make', Checks: 'check', Keeps: 'keep', Creates: 'create', Adds: 'add', Counts: 'count', Writes: 'write', Starts: 'start' };
+    const BASE = { __proto__: null, Finds: 'find', Saves: 'save', Sends: 'send', Removes: 'remove', Changes: 'change', Reads: 'read', Turns: 'turn', Makes: 'make', Checks: 'check', Keeps: 'keep', Creates: 'create', Adds: 'add', Counts: 'count', Writes: 'write', Starts: 'start' };
     if (lib && BASE[lib.says.split(' ')[0]]) return { kind: 'branch', says: `If it cannot ${BASE[lib.says.split(' ')[0]]} ${lib.says.split(' ').slice(1).join(' ')}${innerNote}`, code };
     const fn = (m[1].match(/^([\w.]+)\s*\(/) || [])[1];
     if (fn) return { kind: 'branch', says: `If ${lastWords(fn)} fails${innerNote}`, code };
@@ -3542,11 +3542,13 @@ function groupClassicCases(kids, split) {
 /** Top-level statements for an indentation body (Python) or depth body (Ruby). */
 /** A Ruby pattern (`/\(/`, `%r{…}`), list (`%w[…]`), or character (`?(`) that starts at `i`: its last index, or -1. */
 function rubyLiteralEnd(t, i) {
-  const before = t.slice(0, i);
-  const starts = /(?:^|[(,=~!|&{[;:?<>+*%-])\s*$|\b(?:if|unless|when|and|or|not|return|while|until|elsif|then|in|puts|yield)\s+$/.test(before);
+  if (t[i] !== '/' && t[i] !== '%' && t[i] !== '?') return -1;
+  let b = i; // (where the spaces before it start)
+  while (b > 0 && /\s/.test(t[b - 1])) b--;
+  const starts = b === 0 || /[(,=~!|&{[;:?<>+*%-]/.test(t[b - 1]) || (b < i && /\b(?:if|unless|when|and|or|not|return|while|until|elsif|then|in|puts|yield)$/.test(t.slice(Math.max(0, b - 12), b)));
   if (t[i] === '/') {
     // (`split /x/`: a space before it and none after, following a name, is a pattern; `a / b` divides.)
-    if (!starts && !(/[\w)\]]\s+$/.test(before) && /\S/.test(t[i + 1] || '') && t[i + 1] !== '=')) return -1;
+    if (!starts && !((b < i && b > 0 && /[\w)\]]/.test(t[b - 1])) && /\S/.test(t[i + 1] || '') && t[i + 1] !== '=')) return -1;
     let set = false;
     for (let j = i + 1; j < t.length; j++) {
       if (t[j] === '\\') { j++; continue; }
@@ -3557,7 +3559,7 @@ function rubyLiteralEnd(t, i) {
   }
   let m;
   if (t[i] === '%' && starts && (m = /^%[rwWiIqQxs]?([([{<|!/])/.exec(t.slice(i)))) {
-    const o = m[1], c = { '(': ')', '[': ']', '{': '}', '<': '>' }[o] || o;
+    const o = m[1], c = { __proto__: null, '(': ')', '[': ']', '{': '}', '<': '>' }[o] || o;
     let d = 1;
     for (let j = i + m[0].length; j < t.length; j++) {
       if (t[j] === '\\') { j++; continue; }

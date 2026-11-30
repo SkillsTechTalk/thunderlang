@@ -128,7 +128,7 @@ export function compileHumanContract(source) {
 }
 
 const words = s => s.replace(/([a-z0-9])([A-Z])/g, (_m, a, b) => `${a} ${b.toLowerCase()}`).replace(/_/g, ' ');
-const operators = { '>=': 'is at least', '<=': 'is at most', '>': 'is greater than', '<': 'is less than', '==': 'equals', '=': 'equals', '!=': 'does not equal', '&&': 'and', '||': 'or', '!': 'not' };
+const operators = { __proto__: null, '>=': 'is at least', '<=': 'is at most', '>': 'is greater than', '<': 'is less than', '==': 'equals', '=': 'equals', '!=': 'does not equal', '&&': 'and', '||': 'or', '!': 'not' };
 function readCondition(expression) {
   try { return tokenize(expression).map(t => t.t === 'str' ? JSON.stringify(t.v) : t.t === 'id' ? words(t.v) : operators[t.v] ?? String(t.v)).join(' '); }
   catch { return expression; } // keep unsupported text visible, never fabricate a translation

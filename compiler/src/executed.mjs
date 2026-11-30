@@ -32,7 +32,7 @@ export const PY_TRACER = join(HERE, 'runners', 'thunder_trace.py');
 export const JS_TRACER = join(HERE, 'runners', 'thunder-trace.cjs');
 const JS_GENERATE = join(HERE, 'runners', 'thunder-generate.mjs');
 const TEST_PATH = /(^|\/)(test|tests|testing|__tests__|spec|specs|fixtures?)\/|(^|\/)test_[^/]*\.py$|_test\.py$|(^|\/)conftest\.py$|\.(test|spec)\.[cm]?[jt]sx?$/;
-const LANGS = { python: ['python'], js: ['javascript', 'typescript'] };
+const LANGS = { __proto__: null, python: ['python'], js: ['javascript', 'typescript'] };
 
 // ── Reading the flow ─────────────────────────────────────────────────────────────────────────────────────
 

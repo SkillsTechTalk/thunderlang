@@ -3,7 +3,7 @@
 // elements, attributes (single/double quoted), text, self-closing tags, comments, the XML
 // declaration, and entity decoding. Namespaces are kept in the raw name; match by localName.
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const ENTITIES = { __proto__: null, amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 export const decodeEntities = (s) =>
   String(s).replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (_, e) =>
     e[0] === '#' ? String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENTITIES[e]);

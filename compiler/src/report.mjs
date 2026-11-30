@@ -21,7 +21,7 @@ const pct = (n, d) => (d > 0 ? Math.round((n / d) * 100) : null);
 export function buildReport(files) {
   const bySeverity = { blocker: 0, error: 0, warning: 0, info: 0 };
   const byArea = {};
-  const byCode = {};
+  const byCode = { __proto__: null };
   const perFile = [];
   let missions = 0;
   let guarantees = 0; let guaranteesVerified = 0;
@@ -41,7 +41,7 @@ export function buildReport(files) {
     outcomes += (ast.outcomes || []).length;
     outcomeContracts += (ast.outcomeContracts || []).length;
 
-    const counts = { blocker: 0, error: 0, warning: 0, info: 0 };
+    const counts = { __proto__: null, blocker: 0, error: 0, warning: 0, info: 0 };
     for (const d of diags) {
       const sev = d.severity === 'blocker' ? 'blocker' : (d.level || 'info');
       if (bySeverity[sev] === undefined) bySeverity[sev] = 0;

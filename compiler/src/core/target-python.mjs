@@ -356,7 +356,7 @@ class Gen {
     if (s.mode === 'cmp') { this.emit(`${this.R('expect_value')}(${actual}, "contains", ${this.x(s.want).c}, ${text})`, L); return; }
     let c = s.check, neg = '';
     if (c.k === 'not') { neg = 'not '; c = c.e; }
-    const OPS = { '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
+    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
     let op, want = 'None';
     if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r).c; }
     else if (c.k === 'adj') op = c.adj;
@@ -454,7 +454,7 @@ class Gen {
       }
       case 'conv': {
         if (e.to === 'list') return A(`list(${sub(e.e).c})`);
-        const fn = { number: 'to_number', whole: 'to_whole', money: 'to_money', text: 'to_text', bool: 'to_yes_no', date: 'to_date' }[e.to];
+        const fn = { __proto__: null, number: 'to_number', whole: 'to_whole', money: 'to_money', text: 'to_text', bool: 'to_yes_no', date: 'to_date' }[e.to];
         return A(`${this.R(fn)}(${sub(e.e).c})`);
       }
       case 'where': {
@@ -531,7 +531,7 @@ class Gen {
       case 'adj': {
         const v = sub(e.e);
         if (e.adj === 'empty') return { c: `len(${v.c}) == 0`, p: P.cmp };
-        return { c: `${wrap(v, P.cmp + 1)} ${{ positive: '>', negative: '<', zero: '==' }[e.adj]} 0`, p: P.cmp };
+        return { c: `${wrap(v, P.cmp + 1)} ${{ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj]} 0`, p: P.cmp };
       }
       case 'isNothing': return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
       case 'hole': return A('None');

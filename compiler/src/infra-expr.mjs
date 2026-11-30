@@ -137,7 +137,7 @@ export function tokenize(src, dialect, from = 0, to = src.length, lineAt = lineI
   return { toks, comments };
 }
 
-const BIN = { '??': 1, '||': 2, '&&': 3, '==': 4, '!=': 4, '=~': 4, '!~': 4, '<': 5, '>': 5, '<=': 5, '>=': 5, '+': 6, '-': 6, '*': 7, '/': 7, '%': 7 };
+const BIN = { __proto__: null, '??': 1, '||': 2, '&&': 3, '==': 4, '!=': 4, '=~': 4, '!~': 4, '<': 5, '>': 5, '<=': 5, '>=': 5, '+': 6, '-': 6, '*': 7, '/': 7, '%': 7 };
 
 /** A parser over tokens. `hooks.objectKey(parser, tok)` may read a keyword inside an object (Bicep's nested resources). */
 export class Parser {
@@ -421,7 +421,7 @@ export class Parser {
         const n = src[i + 1];
         if (n === 'u' && hcl) { lit += String.fromCharCode(parseInt(src.slice(i + 2, i + 6), 16) || 0); i += 6; continue; }
         if (n === 'u' && src[i + 2] === '{') { const close = src.indexOf('}', i); lit += String.fromCodePoint(parseInt(src.slice(i + 3, close), 16) || 0); i = close + 1; continue; }
-        lit += { n: '\n', t: '\t', r: '\r' }[n] ?? n; i += 2; continue;
+        lit += { __proto__: null, n: '\n', t: '\t', r: '\r' }[n] ?? n; i += 2; continue;
       }
       if (hcl && (c === '$' || c === '%') && src[i + 1] === c && src[i + 2] === '{') { lit += `${c}{`; i += 3; continue; }
       if ((c === '$' || (hcl && c === '%')) && src[i + 1] === '{') {

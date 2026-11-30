@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { exprToJava } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const JAVA_TYPE = { number: 'double', bool: 'boolean', string: 'String', money: 'java.math.BigDecimal' };
+const JAVA_TYPE = { __proto__: null, number: 'double', bool: 'boolean', string: 'String', money: 'java.math.BigDecimal' };
 const JAVA_RUN = { translate: exprToJava, target: 'Java', dialect: 'java' };
 const JAVA_RUNTIME = /Exception in thread|\n\s+at ThunderTarget\./;
 

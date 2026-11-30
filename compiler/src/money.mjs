@@ -111,7 +111,7 @@ export function moneyLiteral(dialect, text, minorUnits = MONEY_DEFAULT_MINOR_UNI
 }
 
 /** Exact Money type per target dialect (null when the target has none wired up). */
-export const MONEY_TYPES = {
+export const MONEY_TYPES = { __proto__: null,
   js: 'bigint', python: 'Decimal', csharp: 'decimal', java: 'java.math.BigDecimal', go: 'int64', rust: 'i64',
 };
 

@@ -22,7 +22,7 @@ export const EXPR_SCHEMA = 'thunder-expr-v1';
 
 // ── Languages ────────────────────────────────────────────────────────────────────────────────────────────────
 
-const FAMILY = {
+const FAMILY = { __proto__: null,
   typescript: 'c', javascript: 'c', java: 'c', csharp: 'c', php: 'c', kotlin: 'c', scala: 'c', swift: 'c', dart: 'c', c: 'c', cpp: 'c',
   python: 'py', ruby: 'rb', go: 'go', rust: 'rs',
 };
@@ -37,7 +37,7 @@ const fail = (why) => { throw new Fail(why); };
 
 const OPS_ALL = ['>>>=', '...', '===', '!==', '**=', '&.', '<<=', '>>=', '>>>', '&&=', '||=', '??=', '//=', '..=', '&^=', '?.', '??', '?:', '=>', '->', '::', ':=', '==', '!=', '<>', '<=', '>=', '&&', '||', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '**', '//', '<<', '>>', '&^', '<-', '..', '!!', '.=',
   '+', '-', '*', '/', '%', '=', '<', '>', '!', '&', '|', '^', '~', '?', ':', '.', ',', ';', '(', ')', '[', ']', '{', '}', '@', '#', '\\'];
-const OPS_BY_FAMILY = {};
+const OPS_BY_FAMILY = { __proto__: null };
 for (const f of ['c', 'py', 'rb', 'go', 'rs', 'kt', 'php']) {
   OPS_BY_FAMILY[f] = OPS_ALL.filter((o) => {
     if (o === '//' || o === '//=') return f === 'py';
@@ -58,7 +58,7 @@ for (const f of ['c', 'py', 'rb', 'go', 'rs', 'kt', 'php']) {
   });
 }
 // Operators by their first character, longest first, so the lexer tries only the few that can match.
-const OPS_BY_CHAR = {};
+const OPS_BY_CHAR = { __proto__: null };
 for (const [f, list] of Object.entries(OPS_BY_FAMILY)) {
   const m = new Map();
   for (const o of list) { if (!m.has(o[0])) m.set(o[0], []); m.get(o[0]).push(o); }
@@ -286,7 +286,7 @@ export function blockEnd(src, open, lang) {
 
 // ── Literals ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const ESC = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', a: '\x07', e: '\x1b', '\\': '\\', "'": "'", '"': '"', '`': '`', $: '$', '\n': '' };
+const ESC = { __proto__: null, n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0', a: '\x07', e: '\x1b', '\\': '\\', "'": "'", '"': '"', '`': '`', $: '$', '\n': '' };
 function unescape(body) {
   if (!body.includes('\\')) return body;
   return body.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|U[0-9a-fA-F]{8}|[0-7]{1,3}|[^])/g, (m, e) => {
@@ -325,12 +325,12 @@ function numberValue(raw) {
   return { kind: 'literal', type: 'number', value: Number.isFinite(v) ? v : null, raw };
 }
 const NULLS = { null: 'null', nil: 'nil', None: 'None', undefined: 'undefined', NULL: 'NULL' };
-const BOOLS = { true: true, false: false, True: true, False: false };
+const BOOLS = { __proto__: null, true: true, false: false, True: true, False: false };
 
 // ── Parser ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 // Binding powers for infix operators, per family. Higher binds tighter.
-const BP = {
+const BP = { __proto__: null,
   c: { '??': 4, '||': 5, '&&': 6, '|': 7, '^': 8, '&': 9, '==': 10, '!=': 10, '===': 10, '!==': 10, '<>': 10, '<': 11, '>': 11, '<=': 11, '>=': 11, instanceof: 11, in: 11, is: 11, as: 11, satisfies: 11, '<<': 12, '>>': 12, '>>>': 12, '+': 13, '-': 13, '*': 14, '/': 14, '%': 14, '**': 15, '.': 13 },
   kt: { '||': 5, '&&': 6, '==': 10, '!=': 10, '===': 10, '!==': 10, '<': 11, '>': 11, '<=': 11, '>=': 11, in: 11.5, '!in': 11.5, is: 11.5, '!is': 11.5, '?:': 12, '..': 13.5, '..<': 13.5, '+': 14, '-': 14, '*': 15, '/': 15, '%': 15, as: 16, 'as?': 16 },
   py: { or: 5, and: 6, '==': 8, '!=': 8, '<': 8, '>': 8, '<=': 8, '>=': 8, in: 8, 'not in': 8, is: 8, 'is not': 8, '|': 9, '^': 10, '&': 11, '<<': 12, '>>': 12, '+': 13, '-': 13, '*': 14, '/': 14, '//': 14, '%': 14, '@': 14, '**': 16 },
@@ -339,16 +339,16 @@ const BP = {
   rs: { '..': 3, '..=': 3, '||': 5, '&&': 6, '==': 8, '!=': 8, '<': 8, '>': 8, '<=': 8, '>=': 8, '|': 9, '^': 10, '&': 11, '<<': 12, '>>': 12, '+': 13, '-': 13, '*': 14, '/': 14, '%': 14, as: 15 },
 };
 // Words that cannot be a value where one is expected (a statement keyword): the reader gives up rather than guess.
-const HARD = {
+const HARD = { __proto__: null,
   c: /^(?:if|for|while|switch|try|class|return|throw|else|do|case|var|let|const|catch|finally|break|continue|import|export|default)$/,
   py: /^(?:if|for|while|try|class|def|return|raise|else|elif|import|from|with|pass|del|global|nonlocal|assert|except|finally|break|continue|in|is|and|or)$/,
   rb: /^(?:if|unless|while|until|for|case|when|def|class|module|return|else|elsif|begin|rescue|ensure|end|then|do|and|or)$/,
   go: /^(?:if|for|switch|select|case|default|return|go|defer|var|const|type|struct|interface|chan|range|else|fallthrough|break|continue|goto|package|import)$/,
   rs: /^(?:if|for|while|loop|match|fn|let|return|impl|struct|enum|trait|else|use|mod|break|continue)$/,
 };
-const PREFIX_BP = { c: 17, kt: 17, py: 15, rb: 15, go: 11, rs: 16 };
+const PREFIX_BP = { __proto__: null, c: 17, kt: 17, py: 15, rb: 15, go: 11, rs: 16 };
 const COMPARE = new Set(['==', '!=', '===', '!==', '<>', '<', '>', '<=', '>=', 'in', 'not in', 'is', 'is not', 'instanceof', '!in', '!is', '=~']);
-const LOGIC = { '||': 'or', '&&': 'and', or: 'or', and: 'and' };
+const LOGIC = { __proto__: null, '||': 'or', '&&': 'and', or: 'or', and: 'and' };
 const ASSIGN_OPS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '**=', '//=', '&=', '|=', '^=', '<<=', '>>=', '>>>=', '&&=', '||=', '??=', ':=', '.=', '&^=']);
 
 function bpTable(lang) { const f = opFamily(lang); return f === 'kt' ? BP.kt : f === 'php' ? BP.c : BP[famOf(lang)] || BP.c; }
@@ -2105,10 +2105,10 @@ export function sameExpr(a, b) { return JSON.stringify(normalizeExpr(a)) === JSO
 
 // ── Every detail in plain, neutral form ──────────────────────────────────────────────────────────────────────
 
-const PREC = { conditional: 1, logicor: 2, logicand: 3, not: 4, compare: 5, '??': 1.5, '|': 6, '^': 6, '&': 6, '<<': 7, '>>': 7, '>>>': 7, '+': 8, '-': 8, '.': 8, '*': 9, '/': 9, '//': 9, '%': 9, '@': 9, '&^': 9, '**': 10, '..': 5.5, '..=': 5.5, '..<': 5.5, '...': 5.5, '<=>': 5 };
+const PREC = { __proto__: null, conditional: 1, logicor: 2, logicand: 3, not: 4, compare: 5, '??': 1.5, '|': 6, '^': 6, '&': 6, '<<': 7, '>>': 7, '>>>': 7, '+': 8, '-': 8, '.': 8, '*': 9, '/': 9, '//': 9, '%': 9, '@': 9, '&^': 9, '**': 10, '..': 5.5, '..=': 5.5, '..<': 5.5, '...': 5.5, '<=>': 5 };
 const precOf = (n) => (n.kind === 'conditional' || n.kind === 'lambda' || n.kind === 'assign' ? 1 : n.kind === 'logic' ? (n.op === 'or' ? 2 : 3) : n.kind === 'not' ? 4 : n.kind === 'compare' || n.kind === 'chain' ? 5 : n.kind === 'binary' ? PREC[n.op] ?? 8 : n.kind === 'cast' ? 9.5 : n.kind === 'unary' && !n.postfix ? 11 : 12);
 const lit = (n) => (n.type === 'text' ? JSON.stringify(n.value) : n.type === 'char' ? n.raw : n.type === 'symbol' ? `:${n.value}` : n.type === 'null' ? (n.raw || 'null') : n.type === 'bool' ? String(n.value) : n.raw ?? String(n.value));
-const NEUTRAL_OP = { '===': '===', '!==': '!==', '==': '==', '!=': '!=', '<>': '!=', 'not in': 'not in', 'is not': 'is not', '!in': 'not in', '!is': 'is not', instanceof: 'is a' };
+const NEUTRAL_OP = { __proto__: null, '===': '===', '!==': '!==', '==': '==', '!=': '!=', '<>': '!=', 'not in': 'not in', 'is not': 'is not', '!in': 'not in', '!is': 'is not', instanceof: 'is a' };
 
 /**
  * Every detail of a tree as one line of neutral, readable code: calls with every argument, values with every key, logic
@@ -2314,7 +2314,7 @@ export function wordsAgree(step) {
 
 export const RENDER_LANGUAGES = ['typescript', 'javascript', 'python', 'go'];
 
-const RP = {
+const RP = { __proto__: null,
   // Binding strength in each target, for brackets: higher binds tighter.
   c: { assign: 1, conditional: 2, '??': 3, or: 4, and: 5, '|': 6, '^': 7, '&': 8, eq: 9, rel: 10, '<<': 11, '>>': 11, '>>>': 11, '+': 12, '-': 12, '*': 13, '/': 13, '%': 13, '**': 14, unary: 15, postfix: 16 },
   py: { assign: 0.5, lambda: 1, conditional: 2, or: 3, and: 4, not: 5, eq: 6, rel: 6, '|': 7, '^': 8, '&': 9, '<<': 10, '>>': 10, '+': 11, '-': 11, '*': 12, '/': 12, '//': 12, '%': 12, '@': 12, unary: 13, '**': 14, await: 15, postfix: 16 },

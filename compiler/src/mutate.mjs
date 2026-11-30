@@ -4,7 +4,7 @@
 // system, exactly the failure mode of AI-authored tests.
 import { runTests } from './testing.mjs';
 
-const FLIP = { '>=': '<', '<=': '>', '>': '<=', '<': '>=', '==': '!=', '!=': '==' };
+const FLIP = { __proto__: null, '>=': '<', '<=': '>', '>': '<=', '<': '>=', '==': '!=', '!=': '==' };
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const withDecisions = (ast, decisions) => ({ ...ast, decisions });
 const passingSet = (ast) => new Set(runTests(ast).results.filter((x) => x.pass).map((x) => `${x.target}/${x.case}`));

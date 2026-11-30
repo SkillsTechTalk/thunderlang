@@ -118,7 +118,7 @@ function bpmnToIntent(xml, warn = NOOP_WARN) {
     const taskEls = (proc.children || []).filter((c) => /task$/i.test(localName(c.name)) || localName(c.name) === 'subProcess');
     const startIds = new Set(findAll(proc, 'startEvent').map((e) => e.attrs.id));
     const endIds = new Set(findAll(proc, 'endEvent').map((e) => e.attrs.id));
-    const nameById = {};
+    const nameById = { __proto__: null };
     for (const t of taskEls) nameById[t.attrs.id] = idish(t.attrs.name || t.attrs.id, 'State').replace(/\s+/g, '');
 
     // Constructs a state machine cannot represent.

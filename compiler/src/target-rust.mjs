@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { exprToRust } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const RUST_TYPE = { number: 'f64', bool: 'bool', string: '&str', money: 'i64' };
+const RUST_TYPE = { __proto__: null, number: 'f64', bool: 'bool', string: '&str', money: 'i64' };
 const RUST_RUN = { translate: exprToRust, target: 'Rust', dialect: 'rust' };
 // f64 params reject bare integer literals, so numeric args carry an explicit f64 suffix.
 const rustLit = (type, v) => (type === 'number' ? `${v == null ? 0 : v}f64` : litFor(type, v));

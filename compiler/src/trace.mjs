@@ -331,7 +331,7 @@ export function traceImpact(trace, changes) {
     }
     if (findings.length > found || routes.length || listeners.length || requests.length || publishes.length || c.before) touched.push({ repo: c.repo, file: c.file, status: c.status });
   }
-  const rank = { high: 0, medium: 1, low: 2 };
+  const rank = { __proto__: null, high: 0, medium: 1, low: 2 };
   findings.sort((a, b) => rank[a.risk] - rank[b.risk] || byText(a.at.cite, b.at.cite));
   return { schema: TRACE_IMPACT_SCHEMA, traceFingerprint: trace.fingerprint, findings, changed: touched, stopsAt: 1, note: 'Stops at the first hop: callers of the callers are not listed. Links are facts read from code (no code was run); a call whose address is worked out when it runs is not linked.' };
 }
@@ -378,7 +378,7 @@ export function traceImpactOf(trace, term) {
   const r = traceImpact(trace, changes);
   if (asked) {
     // A table, setting, or package asks about that one thing, not whatever else sits on the same lines.
-    const kinds = { table: /^(table-|query-)/, setting: /^setting-/, package: /^package-/ }[asked.kind];
+    const kinds = { __proto__: null, table: /^(table-|query-)/, setting: /^setting-/, package: /^package-/ }[asked.kind];
     r.findings = r.findings.filter((f) => kinds.test(f.kind));
   } else if (!http && !(place && byNameOf(trace, place[1]))) {
     // An event name asks about that event only, not the route whose handler happens to publish it.

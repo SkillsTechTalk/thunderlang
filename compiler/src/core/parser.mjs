@@ -18,7 +18,7 @@ export const RESERVED = new Set(['is', 'are', 'and', 'or', 'not', 'to', 'at', 'o
   'sorted', 'descending', 'ascending', 'equals', 'contains', 'between', 'yes/no', 'joined', 'split', 'replacing', 'starts', 'ends']);
 
 // Built-in operations written "the <op> of <value>".
-export const OPS = {
+export const OPS = { __proto__: null,
   sum: 'sum', total: 'sum', average: 'average', mean: 'average', count: 'count', number: 'count',
   min: 'min', minimum: 'min', smallest: 'min', lowest: 'min', max: 'max', maximum: 'max', largest: 'max', highest: 'max',
   length: 'length', words: 'words', lines: 'lines', lowercase: 'lowercase', uppercase: 'uppercase', trimmed: 'trimmed',
@@ -278,7 +278,7 @@ export class ExprParser {
     const line = s.line;
     if (t?.t === 'sym' && ['=', '==', '!=', '<', '<=', '>', '>='].includes(t.text)) {
       s.next();
-      const op = { '=': '==', '==': '==' }[t.text] ?? t.text;
+      const op = { __proto__: null, '=': '==', '==': '==' }[t.text] ?? t.text;
       return { k: 'cmp', op, l, r: this.add(s, o), line };
     }
     if (s.word('equals')) return { k: 'cmp', op: '==', l, r: this.add(s, o), line };
@@ -439,7 +439,7 @@ export class ExprParser {
     if (w === 'yes' && s.word('or') && s.word('no')) return { k: 'bool' };
     if (w === 'list') { if (s.word('of')) return { k: 'list', of: this.typeRef(s) }; return { k: 'list', of: { k: 'unknown' } }; }
     if (w === 'map') { if (s.word('of')) { const key = this.typeRef(s); if (!s.word('to')) s.fail('"map of" needs "to": map of text to number.', null, 'TC306'); return { k: 'map', key, of: this.typeRef(s) }; } return { k: 'map', key: { k: 'unknown' }, of: { k: 'unknown' } }; }
-    const simple = { number: 'number', numbers: 'number', text: 'text', texts: 'text', 'yes/no': 'bool', money: 'money', date: 'date', integer: 'whole' }[w];
+    const simple = { __proto__: null, number: 'number', numbers: 'number', text: 'text', texts: 'text', 'yes/no': 'bool', money: 'money', date: 'date', integer: 'whole' }[w];
     if (simple) return { k: simple };
     const run = [t, ...this.wordRun(s)];
     const k = this.longest(run, (key) => this.names.records.has(key)) || this.longest(run, (key) => this.names.records.has(key.replace(/s$/, '')));
@@ -1098,7 +1098,7 @@ function parseNever(ts, line, ep) {
   if (!isWord(ts[1], 'allow')) throw new CoreError(diag('TC108', line, 'Write "Never allow …", for example: Never allow a negative quantity.'));
   let r = ts.slice(2);
   const text = `Never allow ${r.map(show).join(' ')}`;
-  const ADJ = { negative: 'negative', zero: 'zero', empty: 'empty', missing: 'nothing' };
+  const ADJ = { __proto__: null, negative: 'negative', zero: 'zero', empty: 'empty', missing: 'nothing' };
   const r2 = stripArticle(r);
   if (r2[0]?.t === 'word' && ADJ[r2[0].lower] && allWords(r2.slice(1)) && r2.length > 1) {
     const subj = { k: 'name', name: keyOf(r2.slice(1)), text: r2.slice(1).map((x) => x.text).join(' '), line };

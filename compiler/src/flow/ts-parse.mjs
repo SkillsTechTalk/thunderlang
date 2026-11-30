@@ -148,7 +148,7 @@ export function parse(src) {
   // Skips balanced brackets starting at an opener.
   const skipBalanced = () => {
     const open = next().v;
-    const close = { '(': ')', '[': ']', '{': '}', '<': '>' }[open];
+    const close = { __proto__: null, '(': ')', '[': ']', '{': '}', '<': '>' }[open];
     let depth = 1;
     while (depth && peek().t !== 'eof') {
       const t = next();
@@ -570,7 +570,7 @@ export function parse(src) {
     return { type: 'Cond', test, cons, alt, line };
   };
 
-  const PREC = {
+  const PREC = { __proto__: null,
     '??': 1, '||': 2, '&&': 3, '|': 4, '^': 5, '&': 6, '==': 7, '!=': 7, '===': 7, '!==': 7,
     '<': 8, '>': 8, '<=': 8, '>=': 8, instanceof: 8, in: 8, '<<': 9, '>>': 9, '>>>': 9, '+': 10, '-': 10, '*': 11, '/': 11, '%': 11, '**': 12,
   };

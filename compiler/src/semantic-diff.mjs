@@ -43,8 +43,8 @@ export function diffGraphs(before, after) {
   // Which approvals does this change invalidate? An approval is invalidated when its
   // mission's contract (requires / constrained_by / targets / measured_by nodes) changed.
   const changedIds = new Set([...addedNodes.map((n) => n.id), ...removedNodes.map((n) => n.id), ...changedNodes.map((c) => c.id)]);
-  const missionContract = {};
-  const missionApprovals = {};
+  const missionContract = { __proto__: null };
+  const missionApprovals = { __proto__: null };
   for (const r of after.relationships || []) {
     if (!r.from.startsWith('mission.')) continue;
     if (CONTRACT_RELS.has(r.type)) (missionContract[r.from] ||= new Set()).add(r.to);

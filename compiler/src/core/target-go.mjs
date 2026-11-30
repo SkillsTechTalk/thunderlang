@@ -443,7 +443,7 @@ class Gen {
     if (s.mode === 'cmp') { this.line(L, `T.ExpectValue(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text})`); return; }
     let c = s.check, negate = false;
     if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
+    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
     let op, want = 'nil';
     if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
     else if (c.k === 'adj') op = c.adj;
@@ -504,7 +504,7 @@ class Gen {
         return `${fn}(${sub(e.obj)}, ${sub(e.key)}${e.dflt ? `, ${sub(e.dflt)}` : ''})`;
       }
       case 'conv': {
-        const fn = { list: 'T.PyList', number: 'T.ToNumber', whole: 'T.ToWhole', money: 'T.ToMoney', text: 'T.Shown', bool: 'T.ToYesNo', date: 'T.ToDate' }[e.to];
+        const fn = { __proto__: null, list: 'T.PyList', number: 'T.ToNumber', whole: 'T.ToWhole', money: 'T.ToMoney', text: 'T.Shown', bool: 'T.ToYesNo', date: 'T.ToDate' }[e.to];
         return fn ? `${fn}(${sub(e.e)})` : sub(e.e);
       }
       case 'where': {
@@ -531,7 +531,7 @@ class Gen {
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { '+': 'T.Add', '-': 'T.Sub', '*': 'T.Mul', '/': 'T.Divide' }[e.op]
+        const fn = { __proto__: null, '+': 'T.Add', '-': 'T.Sub', '*': 'T.Mul', '/': 'T.Divide' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.IntMod' : 'T.Modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'nil';
       }
@@ -548,7 +548,7 @@ class Gen {
       case 'replacing': return `T.Replacing(${sub(e.text)}, ${sub(e.from)}, ${sub(e.to)})`;
       case 'adj': {
         if (e.adj === 'empty') return `T.Eq(T.PyLen(${sub(e.e)}), T.I(0))`;
-        return `T.Compare(${goStr({ positive: '>', negative: '<', zero: '==' }[e.adj])}, ${sub(e.e)}, T.I(0))`;
+        return `T.Compare(${goStr({ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj])}, ${sub(e.e)}, T.I(0))`;
       }
       case 'isNothing': return `${e.neg ? '!' : ''}T.IsNothing(${sub(e.e)})`;
       default: return `nil /* not generated: ${e.k} */`;

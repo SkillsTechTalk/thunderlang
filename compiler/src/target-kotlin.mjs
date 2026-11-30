@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { exprToKotlin } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const KOTLIN_TYPE = { number: 'Double', bool: 'Boolean', string: 'String' };
+const KOTLIN_TYPE = { __proto__: null, number: 'Double', bool: 'Boolean', string: 'String' };
 const KOTLIN_RUN = { translate: exprToKotlin, target: 'Kotlin', dialect: 'kotlin' };
 const KOTLIN_RUNTIME = /Exception in thread|\n\s+at [\w.$]+\(/;
 // Double params reject bare integer literals, so numeric args carry an explicit decimal.

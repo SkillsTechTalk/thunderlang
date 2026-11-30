@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { exprToGo } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const GO_TYPE = { number: 'float64', bool: 'bool', string: 'string', money: 'int64' };
+const GO_TYPE = { __proto__: null, number: 'float64', bool: 'bool', string: 'string', money: 'int64' };
 const GO_RUN = { translate: exprToGo, target: 'Go', dialect: 'go' };
 const GO_RUNTIME = /panic:|^exit status/m;
 
