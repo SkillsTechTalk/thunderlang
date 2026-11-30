@@ -340,4 +340,21 @@ test('F261: Sort and Reverse do not change a screen\'s input', () => {
   assert.deepEqual(screen('Sort own'), []);
 });
 
+// ── Type declarations ──
+
+test('F065, F265, F266: the type declarations name what the modules really export', async () => {
+  const text = (f) => readFileSync(join(HERE, '..', 'src', f), 'utf8');
+  for (const [module, declared] of [['core.mjs', 'core.d.ts'], ['program.mjs', 'program.d.mts']]) {
+    const d = text(declared).replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const names = Object.keys(await import(`../src/${module}`));
+    assert.deepEqual(names.filter((k) => !new RegExp(`\\b${k}\\b`).test(d)), [], declared);
+  }
+  const { autocorrectSource } = await import('../src/core.mjs');
+  assert.deepEqual(Object.keys(autocorrectSource('x')).sort(), ['changes', 'fixed']);
+  assert.match(text('core.d.ts'), /autocorrectSource\(source: string\): \{ fixed: string;/);
+  assert.match(text('program.d.mts'), /formatCore\([^)]*\): string;/);
+  assert.match(text('program.d.mts'), /recordedRun\([^)]*\): Recording;/);
+  assert.match(text('program.d.mts'), /testInProcess\([^)]*\): RunOutput;/);
+});
+
 csharpAgrees(test);

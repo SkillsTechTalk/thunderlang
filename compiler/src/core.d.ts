@@ -5,8 +5,8 @@
 // is not actually in the universal build.
 
 // The canonical hash (byte-identical to node:crypto).
-export { sha256, sha256hex } from './index';
-export { runTests, TEST_SCHEMA, TestReport, resolveObligations, ObligationResolution } from './index';
+export { sha256, sha256hex } from './index.js';
+export { runTests, TEST_SCHEMA, TestReport, resolveObligations, ObligationResolution } from './index.js';
 export { HumanContractPreview, compileHumanContract, previewHumanContract, renderHumanContract, renderExampleTable } from './human-contract.mjs';
 export { ANCHOR_SCHEMA, spanRange, spanText, replaceSpan, editStep, anchorReport } from './anchor.mjs';
 export { WRITE_SCHEMA, writeRule, changedCases, ruleParts, joinRuleParts, COMPARISON_CHOICES } from './write.mjs';
@@ -60,7 +60,7 @@ export { plainFromReading } from './plain-contract.mjs';
 export function conditionText(model: unknown, condition: unknown): string;
 export function getCompletions(source: string, position: { line: number; column: number }): unknown;
 export function getHover(source: string, position: { line: number; column: number }): unknown;
-export function autocorrectSource(source: string): { source: string; changes: unknown[] };
+export function autocorrectSource(source: string): { fixed: string; changes: Array<{ line: number; from: string; to: string; rule: string; safety: string }> };
 export function getCodeActions(source: string, diagnostics?: unknown[]): unknown[];
 export const SEMANTIC_TYPES: string[];
 export { PLAIN_SCHEMA, PlainModel, PlainPreview, PlainExplanation, parsePlainContract, renderPlainContract, plainToThunder, compilePlainContract, previewPlainContract, explainPlain } from './plain-contract.mjs';
@@ -71,59 +71,59 @@ export {
   INTENT_GRAPH_SCHEMA, IntentGraph, IntentGraphNode, buildIntentGraph,
   compileSource, renderMarkdown, renderMermaid, renderTestplan,
   semanticDiagnostics, buildContractGraph, buildArchitectureGraph, buildImplementationPlan, buildProof,
-} from './index';
+} from './index.js';
 
 // IntentLift: code -> inferred candidate intent (OT orchestrates this in-process).
 export {
   liftSource, liftAll, liftRepo, languageForFile, inferIntent, renderLiftedIntent, SUPPORTED_LANGUAGES,
   IntentSeed, SEED_SCHEMA, normalizeSeeds,
-} from './index';
+} from './index.js';
 
 // Intent Scanner + Fable.
 export {
   SCAN_SCHEMA, ScanResult, scanIntent, scanProject,
   FABLE_SCHEMA, RISK_CATEGORIES, Finding, toFinding, fableRuleFor, universalPack,
-} from './index';
+} from './index.js';
 
 // Focused scan query views.
 export {
   VIEW_SCHEMA, VIEWS, risksView, gapsView, unverifiedView, coverageView, unknownsView, contradictionsView,
-} from './index';
+} from './index.js';
 
 // Intent Atlas + navigation.
 export { buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode, REVIEW_ATLAS_SCHEMA, ReviewFile, ReviewStatus, ReviewAtlasRow, ReviewAtlas } from './review-atlas.mjs';
 export {
   ATLAS_SCHEMA, IntentAtlas, buildAtlas, atlasNode, expandNode, searchAtlas,
-} from './index';
+} from './index.js';
 
 // Intent Lens , Intent Scope + Focus Graph + Intent Brief.
 export {
   FOCUS_SCHEMA, SCOPE_TYPES, FOCUS_REASONS, IntentScope, FocusNode, FocusGraph, IntentBrief,
   makeScope, buildFocusGraph, intentBrief,
-} from './index';
+} from './index.js';
 
 // Comprehension Contract , the C0..C7 understanding level.
 export {
   COMPREHENSION_SCHEMA, COMPREHENSION_LEVELS, ComprehensionResult, ComprehensionSignal,
   comprehensionLevel, comprehensionReport,
-} from './index';
+} from './index.js';
 
 // Code generation , deterministic scaffolds from intent.
-export { CODEGEN_SCHEMA, GENERATORS, toTypeScript, toCSharp, toJava, toPython, generateWithDiagnostics, subjectName, intentRefId, skillRefId } from './index';
-export { GEN_UNTRANSLATED, ERROR_KINDS, isCaseResult, untranslatedMessage, parseMoney, formatMoney, roundHalfUp, minorUnitsFor, moneyTypeMinorUnits, MoneyError, MONEY_DEFAULT_MINOR_UNITS } from './index';
-export type { CaseResult, TargetRun, TargetErrorKind, GenerationDiagnostic } from './index';
+export { CODEGEN_SCHEMA, GENERATORS, toTypeScript, toCSharp, toJava, toPython, generateWithDiagnostics, subjectName, intentRefId, skillRefId } from './index.js';
+export { GEN_UNTRANSLATED, ERROR_KINDS, isCaseResult, untranslatedMessage, parseMoney, formatMoney, roundHalfUp, minorUnitsFor, moneyTypeMinorUnits, MoneyError, MONEY_DEFAULT_MINOR_UNITS } from './index.js';
+export type { CaseResult, TargetRun, TargetErrorKind, GenerationDiagnostic } from './index.js';
 
 // 12-Factor Agents conformance lens (twelve-factor-v1).
-export { TWELVE_FACTOR_SCHEMA, TwelveFactorResult, twelveFactorReport, twelveFactorSummary } from './index';
+export { TWELVE_FACTOR_SCHEMA, TwelveFactorResult, twelveFactorReport, twelveFactorSummary } from './index.js';
 
 // Change Lens , what a branch/PR changed by meaning.
-export { CHANGES_SCHEMA, ChangeReport, changeReport } from './index';
+export { CHANGES_SCHEMA, ChangeReport, changeReport } from './index.js';
 
 // Change Lens , semantic diff + 3-way merge + graph->source round-trip.
 export {
   IntentDiff, IntentMerge, diffGraphs, mergeGraphs,
   GRAPH_SOURCE_SCHEMA, graphToSource,
-} from './index';
+} from './index.js';
 
 // Shared Intent IR (intent-ir-v1) + classification model.
 export {
@@ -132,7 +132,7 @@ export {
   SENSITIVITY, RETENTION, REVIEW_STATUS, APPROVAL_STATUS, NODE_FIELDS,
   IntentIR, IntentIRNode, validateIR, graphToIR,
   CLASSIFICATIONS, CONFIDENCE, UNSETTLED, BLOCKABLE_PHASES,
-} from './index';
+} from './index.js';
 
 // Canonical schema constants + proof envelope.
 export {
@@ -140,24 +140,24 @@ export {
   DIAGNOSTIC_RULES, CORE_DIAGNOSTICS, ALL_DIAGNOSTICS,
   RULE_PHASES, RULE_OWNERS, RULE_NAMESPACES, VERIFICATION_RULES, ruleNamespace,
   PROOF_SCHEMA, CLAIM_STATUSES, PROOF_STATUSES, intentProofJsonSchema, validateProof,
-} from './index';
+} from './index.js';
 
 // The pure Intent Runtime + guard + prompt->intent draft + expression engine.
 export {
   evaluateDecision, simulateLifecycle, checkDecisionCases, RUNTIME_SCHEMA,
   buildGuard, compileGuard, guardSummary, GUARD_SCHEMA,
   draftIntent, DRAFT_SCHEMA,
-} from './index';
+} from './index.js';
 
 // Human <-> Structured <-> ThunderLang sync + comment-preserving structural editing.
 export {
   parseToStructured, proposeIntent, SYNC_SCHEMA, applyEdits, PATCH_SCHEMA,
-} from './index';
+} from './index.js';
 
 // Style intent , canonical token address space + accessibility vocabulary.
 export {
   analyzeStyle, styleDiagnostics, toDesignTokens, toCss, STYLE_SCHEMA, DESIGN_TOKENS_SCHEMA,
-} from './index';
+} from './index.js';
 
 // Decisions -> readable typed source in six languages.
 export { translateDecisions, translateDecisionsWithDiagnostics, TRANSLATE_LANGUAGES } from './translate.mjs';
@@ -204,3 +204,18 @@ export function writeAcrossEvidence(result: WriteAcrossResult | { ok: false }): 
 // What a reading shows and in what order (src/reading-layout.mjs).
 export { READING_LAYOUT_SCHEMA, READING_LABELS, readingLayout, thingCard, dataCard, ioBoxes, detailsLayout, flowEdgeLabel, memberSymbolId } from './reading-layout.mjs';
 export type { ReadingLayout, ThingCardLayout, DataCardLayout, IOBoxesLayout, MemberEntryLayout, DetailsLayout, When, KnowsLine, ThunderSymbolId } from './reading-layout.d.mts';
+
+// The rest of what core.mjs exports: the AI implementation vocabulary, classifications, expressions, and style tokens.
+export {
+  IMPLEMENTATION_STATES, RISK_LEVELS, HIGH_RISK, blocksProduction, COMMENT_PREFIX, INTENT_AI_EVENTS, makeEvent, PROOF_CHECK_KEYS,
+  classify, isFactual, NODE_STATUSES, compileExpr, evalExpr, ExprError,
+  TOKEN_PATHS, BRAND_PATHS, STYLE_ADDRESS_SPACE, ACCESSIBILITY_TARGETS, MODE_VALUES, ACCESSIBILITY_CLASSIFICATION,
+} from './index.js';
+export { FORMS, ZOOM, LINES, STEP_MARKS, ELEMENTS, BEGINNER, LANGUAGES as VISUAL_LANGUAGES } from './visual.mjs';
+export { stepShape } from './write-steps.mjs';
+/** "a" or "an" and the word: an order, a user. */
+export function withArticle(word: string): string;
+/** A mission's notes for one kind of reader, as Markdown. */
+export function renderLensDoc(ast: import('./index.js').IntentAst, lens: string): string;
+/** A decision read from code as the contract it would become, or why it can't be one. */
+export function recoverModel(item: unknown, options?: { extraConditions?: unknown[] }): { ok: boolean; reason?: string; [k: string]: unknown };

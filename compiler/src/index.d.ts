@@ -162,6 +162,8 @@ export interface IntentSeed {
   };
 }
 export function liftSource(source: string, opts?: { language?: string; file?: string; seeds?: IntentSeed[] }): Record<string, unknown>;
+/** Every function in a source, each as its own candidate intent. */
+export function liftAll(source: string, opts?: { language?: string; file?: string; publicOnly?: boolean }): Record<string, unknown>;
 export function liftRepo(files: Array<{ file: string; source: string }>, opts?: { language?: string }): Record<string, unknown>;
 export function languageForFile(file: string): string;
 export function inferIntent(facts: unknown, opts?: unknown): Record<string, unknown>;
