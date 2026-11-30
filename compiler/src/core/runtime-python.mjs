@@ -573,6 +573,8 @@ def set_field(obj, key, value):
         return
     for k in _field_names(key):
         if hasattr(obj, k):
+            if k == "which" and hasattr(type(obj), "__thunder_alts__"):
+                raise KindMismatch("Which alternative a %s is can't be changed." % type(obj).__name__)
             setattr(obj, k, value)
             return
     raise MissingValue('%s has no field "%s".' % (_describe(obj), key))

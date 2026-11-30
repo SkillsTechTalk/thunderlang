@@ -126,7 +126,7 @@ test('affectedBy: functions, endpoints, tests, examples, and what they rely on, 
   assert.deepEqual(r.functions.map((x) => [x.subject, x.line]), [['decide refund', 32]]);
   assert.deepEqual(r.endpoints.map((x) => [x.subject, x.via]), [['POST /orders/{number}/refunds', ['review limit', 'decide refund']]]);
   assert.deepEqual(r.tests.map((x) => x.subject), ['test "the refund rule"', 'test "an order takes stock, and a refund is decided"']);
-  assert.deepEqual(r.examples.map((x) => x.line), [5, 6, 8, 14, 15]);
+  assert.deepEqual(r.examples.map((x) => x.line), [5, 6, 8, 14, 15, 17, 18]);
   assert.deepEqual(r.rules, []); // the Product rules are used only by a test here, which checks and does not run the app
   assert.deepEqual(r.stored.map((x) => [x.subject, x.usedBy]), [['stored list refunds', 'POST /orders/{number}/refunds']]);
   const product = affectedBy(desk, ['Product', 'nope']);

@@ -16,6 +16,7 @@ import { PY, GO, TS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, c
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
 const trim = (r) => ({ out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim(), status: r.status });
+const thunder = (args, cwd, env = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, NO_COLOR: '1', ...env } });
 
 const compiled = (src) => {
   const r = compileCore(src, { file: 'main.thunder' });
@@ -367,6 +368,22 @@ test('CORE2-11, 12, 13, 26: services are called, followed, and read the same way
     assert.match(r.out, /\/nope answered 404: no such thing/);
     assert.ok(!/localhost|broadcasthost/.test(r.out));
   });
+});
+
+// ── The rest of the language, on every target ────────────────────────────────────────────────────────────────────
+
+const PAYMENT = 'A Payment is one of:\n  Paid with amount as money\n  Open\n';
+
+test('CORE2-16: which alternative a value is can\'t be changed, even through an input of no kind', () => {
+  const r = runBoth(`${PAYMENT}A Box has:\n  Which is text\nTo f:\n  Receive p\n  Set p's which to "open"\n  Give p\nsay f with a Box with which "a"\nsay f with a paid Payment with amount $1\n`);
+  assert.equal(r.out, 'Box(which: open)');
+  assert.match(r.err, /line 8 .*Which alternative a Payment is can't be changed\.  \[TC506\]/);
+});
+
+test('CORE2-20: the Refund Desk refuses a refund of nothing or less', () => {
+  const r = thunder(['test', '--engine', 'thunder'], join(HERE, '..', '..', 'examples', 'apps', 'refund-desk'));
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(readFileSync(join(HERE, '..', '..', 'examples', 'apps', 'refund-desk', 'tests', 'desk-tests.thunder'), 'utf8'), /amount -\$50 to fail with "Refund more than \$0\."/);
 });
 
 csharpAgrees(test);

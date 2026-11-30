@@ -830,7 +830,11 @@ export function getField(obj, key) {
 export function setFieldWith(setAttr, obj, key, value) {
   if (obj instanceof PyDict) { obj.set(key, value); return; }
   const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_')];
-  for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) { setAttr(obj, k, value); return; }
+  for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) {
+    if (k === 'which' && obj.cls.alts) throw KindMismatch(`Which alternative a ${obj.cls.py} is can't be changed.`);
+    setAttr(obj, k, value);
+    return;
+  }
   throw MissingValue(`${describe(obj)} has no field "${key}".`);
 }
 

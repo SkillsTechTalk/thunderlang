@@ -1305,7 +1305,12 @@ public class ThunderRuntime {
   }
   public static void setField(Object obj, String key, Object value) {
     if (obj instanceof PyDict) { ((PyDict) obj).set(key, value); return; }
-    for (String k : fieldNames(key)) if (obj instanceof RecordVal && ((RecordVal) obj).f.containsKey(k)) { setAttr(obj, k, value); return; }
+    for (String k : fieldNames(key)) if (obj instanceof RecordVal && ((RecordVal) obj).f.containsKey(k)) {
+      RecordKind cls = ((RecordVal) obj).cls;
+      for (Field f : cls.fields) if (f.py.equals(k) && f.kind.equals("alternative")) throw KindMismatch("Which alternative a " + cls.py + " is can't be changed.");
+      setAttr(obj, k, value);
+      return;
+    }
     throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
   }
   /** A record: the fields it is given, the others defaulted; each set through setAttr (its Never rules). */

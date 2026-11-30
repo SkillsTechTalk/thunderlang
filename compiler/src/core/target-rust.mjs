@@ -143,7 +143,7 @@ class Gen {
   slot(py) { return `KEPT_${py.toUpperCase()}`; }
 
   record(r) {
-    const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(f.type?.k ?? 'any')})`).join(', ');
+    const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(r.alts && f.py === 'which' ? 'alternative' : f.type?.k ?? 'any')})`).join(', ');
     const rules = r.rulesToCheck ?? [];
     const bySubject = new Map();
     for (const rule of rules) { const f = r.fieldMap.get(rule.subject); (bySubject.get(f.py) ?? bySubject.set(f.py, []).get(f.py)).push(rule); }

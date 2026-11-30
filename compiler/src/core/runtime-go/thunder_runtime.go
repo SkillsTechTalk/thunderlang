@@ -2294,6 +2294,9 @@ func SetField(obj V, key string, value V) {
 	for _, k := range fieldNames(key) {
 		if r, ok := obj.(*Record); ok {
 			if _, has := r.F[k]; has {
+				if k == "which" && r.Cls.Alts != nil {
+					panic(KindMismatch("Which alternative a " + r.Cls.Py + " is can't be changed."))
+				}
 				SetAttr(obj, k, value)
 				return
 			}

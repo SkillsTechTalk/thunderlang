@@ -1314,8 +1314,9 @@ pub fn set_field(obj: Value, key: &str, value: Value) {
     if let Map(m) = &obj { m.borrow_mut().set(text(key), value); return; }
     for k in field_names(key) {
         if let Record(r) = &obj {
-            let field = { let rb = r.borrow(); rb.kind.fields.iter().find(|(f, _)| *f == k).map(|(f, _)| *f) };
-            if let Some(f) = field { if r.borrow().has(f) { set_attr(obj.clone(), f, value); return; } }
+            let (field, py) = { let rb = r.borrow(); (rb.kind.fields.iter().find(|(f, _)| *f == k).copied(), rb.kind.py) };
+            if let Some((_, "alternative")) = field { kind_mismatch(format!("Which alternative a {} is can't be changed.", py)) }
+            if let Some((f, _)) = field { if r.borrow().has(f) { set_attr(obj.clone(), f, value); return; } }
         }
     }
     missing_value(format!("{} has no field \"{}\".", describe(&obj), key))

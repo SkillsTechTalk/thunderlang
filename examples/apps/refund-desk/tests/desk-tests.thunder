@@ -14,3 +14,6 @@ Test "an order takes stock, and a refund is decided":
   Expect calling POST /orders/1/refunds with amount $10 to be an approved Refund with order number 1 and amount $10
   Expect calling POST /orders/1/refunds with amount $25 to be a refused Refund with order number 1 and reason "Only $20.00 of order 1 can still be refunded."
   Expect calling GET /orders/9 to fail with "There is no order 9."
+  Expect calling POST /orders/1/refunds with amount -$50 to fail with "Refund more than $0."
+  Expect calling POST /orders/1/refunds with amount $0 to fail with "Refund more than $0."
+  Expect calling GET /orders/1 to be an Order with number 1 and code "MUG" and quantity 2 and total $30 and refunded $10

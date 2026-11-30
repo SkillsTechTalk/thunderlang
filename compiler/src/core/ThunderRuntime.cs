@@ -1071,7 +1071,12 @@ namespace Thunder
         public static void setField(object obj, string key, object value)
         {
             if (obj is PyDict d) { d.Set(key, value); return; }
-            foreach (var k in fieldNames(key)) if (obj is RecordVal r && r.f.ContainsKey(k)) { setAttr(obj, k, value); return; }
+            foreach (var k in fieldNames(key)) if (obj is RecordVal r && r.f.ContainsKey(k))
+                {
+                    foreach (var f in r.cls.fields) if (f.py == k && f.k == "alternative") throw KindMismatch("Which alternative a " + r.cls.py + " is can't be changed.");
+                    setAttr(obj, k, value);
+                    return;
+                }
             throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
         }
 
