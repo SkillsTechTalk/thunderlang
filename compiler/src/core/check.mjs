@@ -360,7 +360,10 @@ class Checker {
   /** calling GET /habits/walk with name "run": the endpoint that answers it, called directly with those inputs. */
   callEndpoint(e, sc, o) {
     const segs = e.path.split('/').filter(Boolean);
-    const f = this.info.endpointsAll?.find((x) => x.endpoint.method === e.method && x.endpoint.segments.length === segs.length && x.endpoint.segments.every((g, i) => g.param || g.lit === segs[i]));
+    const fit = (this.info.endpointsAll ?? []).filter((x) => x.endpoint.method === e.method && x.endpoint.segments.length === segs.length && x.endpoint.segments.every((g, i) => g.param || g.lit === segs[i]));
+    // Literal parts win over {parts}, then the first one written, as the servers choose (routeFor in store-format.mjs).
+    const literal = (x) => x.endpoint.segments.map((g) => (g.param ? 1 : 0)).join('');
+    const f = fit.reduce((best, x) => (best && literal(best) <= literal(x) ? best : x), null);
     if (!f) {
       const known = (this.info.endpointsAll ?? []).map((x) => `${x.endpoint.method} ${x.endpoint.path}`);
       this.err('TC207', e.line, `Nothing in this program answers ${e.method} ${e.path}.`, known.length ? `Endpoints: ${known.join(', ')}.` : 'Write one: When someone calls GET /habits:');

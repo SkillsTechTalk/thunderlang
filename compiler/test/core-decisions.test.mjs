@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
-import { runWithEngine } from '../src/core/engine.mjs';
+import { runWithEngine, testWithEngine } from '../src/core/engine.mjs';
 import { stopChild } from './servers.mjs';
 import { PY, GO, TS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
 
@@ -93,14 +93,17 @@ test('CORE2-02, 03: a value that is a hole, or already reported, is not reported
   assert.deepEqual(problems(`${PAYMENT}Depending on nobody:\n  Paid:\n    say "paid"\n  Open:\n    say "open"\n`), ['TC201 4']);
 });
 
-// (helpers for the programs that answer requests)
+// ── Answering requests (05, 09) ──────────────────────────────────────────────────────────────────────────────────
+
 const WAYS = [['--engine', 'thunder'], ['--core', '--target', 'typescript'], ...(PY.error ? [] : [['--core']])];
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
 /** A program answering requests in a folder of its own, stopped and removed afterwards whatever happens. */
-async function serving(src, way, fn) {
+async function serving(src, way, fn, files = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
   writeFileSync(join(dir, 'main.thunder'), src);
+  mkdirSync(join(dir, 'data'));
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, 'data', f), text);
   const port = await freePort();
   const child = spawn(process.execPath, [CLI, 'run', 'main.thunder', ...way, '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
   let log = '';
@@ -126,5 +129,41 @@ const asking = (port, method, path, body = null, headers = null) => new Promise(
   s.write(bytes);
 });
 
+/** The same requests on every way to serve: the answers, and data/habits.json, which must be the same. */
+async function answers(src, requests, files = {}) {
+  let first = null;
+  for (const way of WAYS) {
+    const got = await serving(src, way, async ({ port, dir }) => {
+      const out = [];
+      for (const q of requests) out.push(await asking(port, ...q));
+      const file = join(dir, 'data', 'habits.json');
+      return { out, saved: existsSync(file) ? readFileSync(file, 'utf8') : null };
+    }, files);
+    if (first) assert.deepEqual(got, first.got, `${way.join(' ')} and ${first.way.join(' ')} differ`);
+    else first = { way, got };
+  }
+  return first.got;
+}
+
+/** A program's tests on every target that runs them: what they print, the same everywhere. */
+const tested = (src) => {
+  const results = compiled(src).map((r) => ({ ...r, kind: 'src' }));
+  const ways = { engine: trim(testWithEngine({ results })), ...(TS.error ? {} : { typescript: runCompiledTypeScript(results, { tests: true }) }), ...(PY.error ? {} : { python: trim(runPython(results, { tests: true })) }) };
+  for (const [name, got] of Object.entries(ways)) assert.deepEqual(got, ways.engine, name);
+  return ways.engine;
+};
+
+test('CORE2-05: when two endpoints fit a request, literal parts win, then the first one written, in tests and servers', { timeout: 180000 }, async () => {
+  const one = (path, says) => `When someone calls GET ${path}:\n${[...path.matchAll(/\{(\w+)\}/g)].map((m) => `  Receive ${m[1]} as text\n`).join('')}  Give "${says}"\n`;
+  const ENDPOINTS = [one('/a/new', 'new'), one('/a/{x}', 'item {x}'), one('/{k}/new', '{k} new'), one('/b/{x}/c', 'b {x} c'), one('/b/c/{y}', 'b c {y}'), 'When someone calls POST /a/{x}:\n  Receive x as text\n  Give "post {x}"\n'];
+  const want = [['/a/new', 'new'], ['/a/1', 'item 1'], ['/z/new', 'z new'], ['/b/c/c', 'b c c'], ['/b/d/c', 'b d c']];
+  for (const order of [ENDPOINTS, [...ENDPOINTS].reverse()]) {
+    const src = order.join('');
+    const r = await answers(src, [...want.map(([p]) => ['GET', p]), ['POST', '/a/new']]);
+    assert.deepEqual(r.out, [...want.map(([, says]) => `200 "${says}"`), '200 "post new"']);
+    const t = tested(`${src}Test "the same":\n${want.map(([p, says]) => `  Expect calling GET ${p} to be "${says}"\n`).join('')}`);
+    assert.equal(t.status, 0, t.out);
+  }
+});
 
 csharpAgrees(test);

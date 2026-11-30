@@ -5,6 +5,9 @@ nothing.** Each line says who would notice.
 
 - **`Depending on x` and `If x is <alternative>` need a value whose kind is known** (TC305, with how to give it one).
   No case ever ran, and the answer was always no or an error. Noticed by: programs with one that was silently skipped.
+- **When two endpoints fit a request, literal parts win over `{parts}`, then the first one written**, in tests and in
+  every server. Tests chose the first and servers the last. Noticed by: servers with overlapping paths such as
+  `/a/new` and `/a/{x}` whose `{part}` endpoint is written last, and tests whose `{part}` endpoint is written first.
 
 # 2.1.2
 

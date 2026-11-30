@@ -560,7 +560,8 @@ Test "a new habit starts at 0":
 answers one request at a time until you press Ctrl+C, and logs each one (`POST /habits -> 201`).
 
 - **An endpoint** is `When someone calls <GET|POST|PUT|PATCH|DELETE> <path>:`, at the left edge. A `{part}` of the
-  path is received like any input (`Receive wanted as text`); every other input comes from the query
+  path is received like any input (`Receive wanted as text`). When two endpoints fit a request, literal parts win over
+  `{parts}` (`/habits/new` before `/habits/{wanted}`), then the first one written; tests choose the same one. Every other input comes from the query
   (`?name=walk`) or the JSON body (`{"name": "walk"}`). Each input is read by its kind, and an input with no kind is
   text. An input that is missing, or of the wrong kind, answers 400 and names it: `POST /habits needs name (text).`
 - **The answer** is what it gives, as JSON written by kind, the same as a stored list: whole numbers as numbers,

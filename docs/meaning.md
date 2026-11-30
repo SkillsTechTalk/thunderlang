@@ -157,7 +157,8 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   them. Only a program that finishes saves; one that stops with a problem saves nothing; tests start empty and never
   save. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
 - **HTTP** (`When someone calls …`, `the answer from GET "…"`) runs on Python, the Thunder engine, and TypeScript, with
-  the same answers on each; the other targets refuse it (TC411).
+  the same answers on each; the other targets refuse it (TC411). When two endpoints fit a request, literal parts win
+  over `{parts}` (the first part where they differ decides), then the first one written, in tests and servers.
 - Python modules (`Use`) run only on Python, and npm packages only on TypeScript; every other engine refuses them
   (TC405, TC408). These are the only intended differences between targets.
 
@@ -165,6 +166,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 |---|---|
 | `core-engine.test.mjs` | "the example programs and their tests (examples/core) agree on both engines" (reads a file); both engines agree: "dates" |
 | `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
+| `core-decisions.test.mjs` | "CORE2-05…" |
 | `core-http.test.mjs` | "tests call endpoints directly, the same on every engine"; "calling another service: … failures in words"; "every other target refuses endpoints and calls to other services (TC411)" |
 
 ## Not covered by a cross-target test yet

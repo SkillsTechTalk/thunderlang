@@ -192,16 +192,21 @@ export function matchPath(parts, got) {
   }
   return found;
 }
-/** The endpoint a request is for ({ r, found }) or { status, problem }. Each route has its method and parts. */
+/**
+ * The endpoint a request is for ({ r, found }) or { status, problem }. Each route has its method and parts. When two
+ * fit, literal parts win over {parts} (the first part where they differ decides), then the first one written.
+ */
 export function routeFor(routes, method, target) {
   if (!target.parts) return { status: 400, problem: `The address ${target.path} can't be read.` };
-  let chosen = null;
+  let chosen = null, rank = null;
   const methods = [];
   for (const r of routes) {
     const found = matchPath(r.parts, target.parts);
     if (!found) continue;
     methods.push(r.method);
-    if (r.method === method) chosen = { r, found };
+    if (r.method !== method) continue;
+    const literal = r.parts.map((p) => (p.param ? 1 : 0)).join('');
+    if (rank === null || literal < rank) { chosen = { r, found }; rank = literal; }
   }
   if (chosen) return chosen;
   return methods.length ? { status: 405, problem: `${target.path} answers only ${methods.join(', ')}.` } : { status: 404, problem: `Nothing here answers ${method} ${target.path}.` };

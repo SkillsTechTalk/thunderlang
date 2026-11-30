@@ -1415,14 +1415,17 @@ def _serve(routes):
             path_asked, request_parts, query = target(self.path)
             if request_parts is None:
                 return self.answer(400, {"problem": "The address %s can't be read." % path_asked})
-            chosen, methods = None, []
+            # When two endpoints fit, literal parts win over {parts}, then the first one written.
+            chosen, rank, methods = None, None, []
             for method, path, parts, handler, inputs in table:
                 found = match(parts, request_parts)
                 if found is None:
                     continue
                 methods.append(method)
                 if method == self.command:
-                    chosen = (method, path, handler, inputs, found)
+                    literal = [want.startswith("{") and want.endswith("}") for want, _ in parts]
+                    if rank is None or literal < rank:
+                        chosen, rank = (method, path, handler, inputs, found), literal
             if chosen is None:
                 if methods:
                     return self.answer(405, {"problem": "%s answers only %s." % (path_asked, ", ".join(methods))})

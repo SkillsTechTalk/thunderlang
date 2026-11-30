@@ -205,7 +205,8 @@ path         = "/" { path-part | "{" name "}" }        (the name between { } is 
 ```
 
 A program with screens is built for React (TC406). Endpoints and calls to other services run on Python, the Thunder
-engine, and TypeScript (TC411 elsewhere); stored lists on those and Go (TC410 elsewhere).
+engine, and TypeScript (TC411 elsewhere). A request is answered by the endpoint whose path fits; literal parts win
+over `{parts}`, then the first one written. Stored lists run on those and Go (TC410 elsewhere).
 
 ### 3.7 Missions
 
