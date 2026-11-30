@@ -18,6 +18,7 @@ import { toCSharp } from "../../compiler/src/core/target-csharp.mjs";
 import { toJava } from "../../compiler/src/core/target-java.mjs";
 import { toGo, goNamespaces } from "../../compiler/src/core/target-go.mjs";
 import { toRust } from "../../compiler/src/core/target-rust.mjs";
+import { targetRefusals } from "./core-targets.mjs";
 import { thunderModel, readLevel } from "../../compiler/src/model.mjs";
 
 /** Languages, by key: how people name them, and the file name the highlighter uses. */
@@ -127,6 +128,11 @@ export function convert(source, from, to) {
   const c = compileCore(core, { file: "main.thunder" });
   if (!c.ok) {
     result.problems.push(...c.diagnostics.map((d) => `Line ${d.line ?? "?"}: ${d.message}${d.code ? ` [${d.code}]` : ""}`));
+    return result;
+  }
+  const refused = targetRefusals(c, to);
+  if (refused.length) {
+    result.problems.push(...refused.map((d) => `Line ${d.line ?? "?"}: ${d.message}${d.code ? ` [${d.code}]` : ""}`));
     return result;
   }
   const opts = { source: "main.thunder" };

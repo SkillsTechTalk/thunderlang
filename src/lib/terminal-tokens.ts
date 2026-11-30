@@ -8,38 +8,56 @@ const span = (cls: string, s: string) => `<span class="${cls}">${esc(s)}</span>`
 const SHELL = new Set(["sh", "bash", "shell", "zsh", "console", "terminal"]);
 const OUTPUT = new Set(["text", "txt", "output"]);
 
-/** One shell line: `$ ` prompt, the command and its sub-command, --flags, "quoted text", and a trailing # comment. */
-function shellLine(line: string): string {
+/**
+ * One shell line: `$ ` prompt, the command and its sub-command, --flags, "quoted text", and a trailing # comment.
+ * `open` is the quote a line above left open (text over several lines); every character of the line is kept.
+ */
+function shellLine(line: string, open: string | null = null): { html: string; open: string | null } {
+  // Where the quote that starts at `from` (inside it) ends, or -1. In double quotes a backslash keeps the next quote.
+  const closes = (quote: string, from: number) => { for (let i = from; i < line.length; i++) { if (quote === '"' && line[i] === "\\") i++; else if (line[i] === quote) return i; } return -1; };
+  let lead = "";
+  let start = 0;
+  if (open) {
+    const end = closes(open, 0);
+    if (end < 0) return { html: span("tok-str", line), open };
+    lead = span("tok-str", line.slice(0, end + 1));
+    start = end + 1;
+  }
+  let left: string | null = null;
   // The comment starts at a " #" that is not inside quotes.
   let q: string | null = null, cut = -1;
-  for (let i = 0; i < line.length; i++) {
+  for (let i = start; i < line.length; i++) {
     const c = line[i];
+    if (c === "\\" && q !== "'") { i++; continue; }
     if (q) { if (c === q) q = null; continue; }
     if (c === '"' || c === "'") { q = c; continue; }
     if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) { cut = i; break; }
   }
-  const code = cut >= 0 ? line.slice(0, cut) : line;
+  const code = line.slice(start, cut >= 0 ? cut : undefined);
   const comment = cut >= 0 ? line.slice(cut) : "";
   let out = "";
-  const parts = code.match(/(\s+|"[^"]*"|'[^']*'|[^\s"']+)/g) ?? [];
-  let word = 0, first = "";
+  const parts = code.match(/\s+|"(?:\\[^]|[^"\\])*"|'[^']*'|["'][^]*$|(?:\\[^]|[^\s"'\\])+|\\/g) ?? [];
+  let word = open ? 1 : 0, first = "";
   for (const p of parts) {
     if (/^\s+$/.test(p)) { out += p; continue; }
     if (word === 0 && p === "$") { out += span("term-dim", p); continue; }
     word++;
     if (word === 1) first = p;
-    if (/^["']/.test(p)) out += span("tok-str", p);
+    if (/^["']/.test(p)) { out += span("tok-str", p); if (p.length < 2 || closedQuote(p) === false) left = p[0]; }
     else if (/^--?[A-Za-z]/.test(p)) out += span("term-flag", p);
     else if (word === 1) out += span(p === "thunder" ? "term-cmd" : "term-prog", p);
     else if (word === 2 && first === "thunder" && /^[a-z][a-z-]*$/.test(p)) out += span("term-sub", p);
     else out += esc(p);
   }
-  return out + (comment ? span("tok-comment", comment) : "");
+  return { html: lead + out + (comment ? span("tok-comment", comment) : ""), open: left };
 }
+
+/** Does a quoted part end with its own quote (one that no backslash keeps)? */
+const closedQuote = (p: string) => new RegExp(p[0] === '"' ? '^"(?:\\\\[^]|[^"\\\\])*"$' : "^'[^']*'$").test(p);
 
 /** One line of output: marks, labels, thunder commands, money and numbers, quoted text. */
 function outputLine(line: string): string {
-  if (/^\s*\$ /.test(line)) return shellLine(line);
+  if (/^\s*\$ /.test(line)) return shellLine(line).html;
   let m: RegExpMatchArray | null;
   // A leading mark.
   const lead = line.match(/^(\s*)([✓✗!◆■▶⏱⚡·→])(?=\s|$)/);
@@ -75,6 +93,12 @@ export function terminalCodeRenderer({ text, lang }: { text: string; lang?: stri
   const label = (lang || "").trim().toLowerCase();
   const kind = SHELL.has(label) ? "shell" : OUTPUT.has(label) ? "output" : null;
   if (!kind) return false;
-  const lines = text.replace(/\n$/, "").split("\n").map((l) => (kind === "shell" ? shellLine(l) : outputLine(l)));
+  let open: string | null = null;
+  const lines = text.replace(/\n$/, "").split("\n").map((l) => {
+    if (kind !== "shell") return outputLine(l);
+    const r = shellLine(l, open);
+    open = r.open;
+    return r.html;
+  });
   return `<pre class="terminal-code"><code>${lines.join("\n")}</code></pre>\n`;
 }

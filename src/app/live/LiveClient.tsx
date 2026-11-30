@@ -13,6 +13,7 @@ import { toCSharp } from "../../../compiler/src/core/target-csharp.mjs";
 import { toJava } from "../../../compiler/src/core/target-java.mjs";
 import { toGo, goNamespaces } from "../../../compiler/src/core/target-go.mjs";
 import { toRust } from "../../../compiler/src/core/target-rust.mjs";
+import { targetRefusals } from "@/lib/core-targets.mjs";
 
 // ── From your code to Thunder ───────────────────────────────────────────────────────────────────────────────
 const LANGS = [
@@ -139,14 +140,17 @@ function compileAll(source: string) {
   const r = compileCore(source, { file: "main.thunder" });
   if (!r.ok) return { ok: false as const, problems: r.diagnostics.map((d: { line?: number; message: string; code?: string }) => `Line ${d.line ?? "?"}: ${d.message}${d.code ? `  [${d.code}]` : ""}`) };
   const out: Partial<Record<TargetKey, string>> = {};
-  const safe = (f: () => string) => { try { return f(); } catch (e) { return `// This target cannot be written for this program yet: ${e instanceof Error ? e.message : e}`; } };
-  out.python = safe(() => toPython(r.program, r.info, { source: "main.thunder" }));
-  out.typescript = safe(() => toTypeScript(r.program, r.info, { source: "main.thunder" }));
-  out.csharp = safe(() => toCSharp(r.program, r.info, { source: "main.thunder" }));
-  out.java = safe(() => toJava(r.program, r.info, { source: "main.thunder" }));
-  out.go = safe(() => toGo(r.program, r.info, { source: "main.thunder", module: "main", ns: goNamespaces([{ ...r, module: "main", kind: "src" }]).get("main") }));
-  out.rust = safe(() => toRust(r.program, r.info, { source: "main.thunder" }));
-  return { ok: true as const, code: out };
+  // What a language does not have (a Python module, saved data, HTTP …) is refused with the reason, as thunder build does.
+  const refused: Partial<Record<TargetKey, string[]>> = {};
+  for (const t of TARGETS) { const d = targetRefusals(r, t.key); if (d.length) refused[t.key] = d.map((x) => `Line ${x.line ?? "?"}: ${x.message}  [${x.code}]`); }
+  const safe = (key: TargetKey, f: () => string) => { if (refused[key]) return ""; try { return f(); } catch (e) { return `// This target cannot be written for this program yet: ${e instanceof Error ? e.message : e}`; } };
+  out.python = safe("python", () => toPython(r.program, r.info, { source: "main.thunder" }));
+  out.typescript = safe("typescript", () => toTypeScript(r.program, r.info, { source: "main.thunder" }));
+  out.csharp = safe("csharp", () => toCSharp(r.program, r.info, { source: "main.thunder" }));
+  out.java = safe("java", () => toJava(r.program, r.info, { source: "main.thunder" }));
+  out.go = safe("go", () => toGo(r.program, r.info, { source: "main.thunder", module: "main", ns: goNamespaces([{ ...r, module: "main", kind: "src" }]).get("main") }));
+  out.rust = safe("rust", () => toRust(r.program, r.info, { source: "main.thunder" }));
+  return { ok: true as const, code: out, refused };
 }
 
 type RunResult = { status: number; stdout: string; stderr: string } | { stopped: true } | null;
@@ -180,8 +184,9 @@ export function LiveClient() {
   const deferredThunder = useDeferredValue(thunder);
   const reading = useMemo(() => readAsThunder(deferredCode, lang), [deferredCode, lang]);
   const compiled = useMemo(() => compileAll(deferredThunder), [deferredThunder]);
-  const lastGood = useRef<Partial<Record<TargetKey, string>>>({});
-  if (compiled.ok) lastGood.current = compiled.code;
+  const lastGood = useRef<{ code: Partial<Record<TargetKey, string>>; refused: Partial<Record<TargetKey, string[]>> }>({ code: {}, refused: {} });
+  if (compiled.ok) lastGood.current = compiled;
+  const refusedHere = lastGood.current.refused[target];
   const run = useEngineRun(deferredThunder, mode === "from-thunder" && compiled.ok);
 
   const chooseLang = (k: LangKey) => {
@@ -259,10 +264,16 @@ export function LiveClient() {
             <div role="tablist" aria-label="Your language" className="mb-2 flex flex-wrap gap-1">
               {TARGETS.map((t) => <button key={t.key} role="tab" aria-selected={target === t.key} className={tab(target === t.key)} onClick={() => setTarget(t.key)}>{t.label}</button>)}
             </div>
-            <pre className={`${panel} overflow-x-auto p-4 font-mono text-[13px] leading-6 ${compiled.ok ? "" : "opacity-60"}`}><code>
-              <HighlightedCode source={(lastGood.current[target] ?? "").trimEnd()} lang={TARGETS.find((t) => t.key === target)!.file} />
-            </code></pre>
-            <p className="mt-2 text-xs text-haze-400">The same program in every language gives the same output: each one passes the same {137} test programs. Lines end with a mark showing the Thunder line they came from.</p>
+            {refusedHere ? (
+              <div role="status" className={`${panel} p-4 text-sm text-amber-100`}>
+                <p className="font-medium">Thunder does not write this program in {TARGETS.find((t) => t.key === target)!.label}.</p>
+                <ul className="mt-1 list-disc pl-5">{refusedHere.slice(0, 4).map((p, i) => <li key={i}>{p}</li>)}</ul>
+                <p className="mt-2 text-haze-300">Choose another language above, or take those lines out.</p>
+              </div>
+            ) : <pre className={`${panel} overflow-x-auto p-4 font-mono text-[13px] leading-6 ${compiled.ok ? "" : "opacity-60"}`}><code>
+              <HighlightedCode source={(lastGood.current.code[target] ?? "").trimEnd()} lang={TARGETS.find((t) => t.key === target)!.file} />
+            </code></pre>}
+            <p className="mt-2 text-xs text-haze-400">The same program in every language that can hold it gives the same output: each one passes the same {137} test programs. Lines end with a mark showing the Thunder line they came from.</p>
           </div>
         </div>
       )}
