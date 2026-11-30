@@ -151,3 +151,60 @@ test('F205: --allow looks inside allowed steps', () => {
   assert.deepEqual(inside({ 'http.request.method': 'POST', 'url.full': 'https://x.example.com/a' }, ['send']), []);
   assert.deepEqual(inside({ 'http.request.method': 'GET', 'url.full': 'https://x.example.com/a' }, ['send']), []);
 });
+
+// ── passport ──
+import { after } from 'node:test';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { buildPassport, checkPassportOnDisk } from '../src/passport-fs.mjs';
+const TEMPS = [];
+after(() => { for (const d of TEMPS) rmSync(d, { recursive: true, force: true }); });
+const temp = (files = {}) => { const d = mkdtempSync(join(tmpdir(), 'thunder-findings-f-')); TEMPS.push(d); put(d, files); return d; };
+const put = (d, files) => { for (const [p, s] of Object.entries(files)) { mkdirSync(dirname(join(d, p)), { recursive: true }); writeFileSync(join(d, p), s); } };
+const git = (root, ...a) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+const repo = (files) => { const d = temp(files); git(d, 'init', '-q'); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'base'); return d; };
+const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
+const BUILT = '2026-11-26T12:00:00.000Z';
+
+test('F274: test evidence is stale when a package manifest changes', () => {
+  const root = temp({ 'app/a.py': 'def f():\n    return 1\n', 'app/package.json': '{"name":"app"}', 'app/requirements.txt': 'x==1\n', 'app/App.csproj': '<Project />', 'app/package-lock.json': '{}', 'app/pyproject.toml': '[project]\n' });
+  const p = buildPassport({ parts: [join(root, 'app')], run: ['app: echo ok'], relativeTo: root, builtAt: BUILT });
+  const fresh = () => checkPassportOnDisk(p, { baseDir: root }).items.find((x) => x.kind === 'test-run');
+  assert.equal(fresh().freshness, 'current');
+  for (const f of ['package.json', 'requirements.txt', 'App.csproj', 'package-lock.json', 'pyproject.toml']) {
+    const was = readFileSync(join(root, 'app', f), 'utf8');
+    put(root, { [`app/${f}`]: `${was} ` });
+    assert.equal(fresh().freshness, 'stale', f);
+    assert.deepEqual(fresh().changed.map((c) => c.file), [f]);
+    put(root, { [`app/${f}`]: was });
+  }
+});
+
+test('F275: the review of a change is stale when a file it removed is back', () => {
+  const root = repo({ 'app/a.ts': 'export function a() { return 1; }\n', 'app/b.ts': 'export function b() { return 2; }\n' });
+  rmSync(join(root, 'app/b.ts'));
+  const p = buildPassport({ parts: [join(root, 'app')], base: 'HEAD', relativeTo: root, builtAt: BUILT });
+  const review = () => checkPassportOnDisk(p, { baseDir: root }).items.find((x) => x.kind === 'review');
+  assert.equal(review().freshness, 'current');
+  put(root, { 'app/b.ts': 'export function b() { return 2; }\n' });
+  assert.equal(review().freshness, 'stale');
+  assert.deepEqual(review().changed, [{ part: 'app', file: 'b.ts', now: 'back' }]);
+});
+
+test('F276: an ownership claim is stale when a helper that decides it changes', () => {
+  const root = temp({
+    'api/routes.ts': "import { scope } from './scope';\nconst prisma = new PrismaClient();\nrouter.get('/i/:id', requireAuth, async (req, res) => {\n  const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, tenantId: scope(req.user) } });\n  res.json(inv);\n});\n",
+    'api/scope.ts': "import { pick } from './pick';\nexport function scope(user) { return pick(user); }\n",
+    'api/pick.ts': 'export const pick = (user) => user.tenantId;\n',
+    'api/other.ts': 'export const other = 1;\n',
+  });
+  const p = buildPassport({ parts: [join(root, 'api')], access: accessFlow, relativeTo: root, builtAt: BUILT });
+  const e = p.evidence.find((x) => x.kind === 'access-flow');
+  assert.equal(e.basis.verdict, 'guarded');
+  assert.deepEqual(e.inputs.map((i) => i.file).sort(), ['pick.ts', 'routes.ts', 'scope.ts']);
+  put(root, { 'api/pick.ts': 'export const pick = () => undefined;\n' });
+  assert.equal(checkPassportOnDisk(p, { baseDir: root }).items.find((x) => x.kind === 'access-flow').freshness, 'stale');
+});

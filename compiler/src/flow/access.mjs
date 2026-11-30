@@ -289,11 +289,13 @@ class Analyzer {
     this.work = 0;
     this.recCount = 0;
     this.moduleCache = new Map();
+    this.files = new Set(); // every file this route's verdict was read from
   }
 
   // A module-level name, resolved through imports. Returns a value.
   moduleValue(file, name, line, seen = new Set()) {
     const key = `${file}::${name}`;
+    this.files.add(file);
     if (this.moduleCache.has(key)) return this.moduleCache.get(key);
     if (seen.has(key)) return {};
     seen.add(key);
@@ -319,6 +321,7 @@ class Analyzer {
   exportValue(file, name, seen = new Set()) {
     const m = this.p.files.get(file);
     if (!m) return null;
+    this.files.add(file);
     const e = m.exports.get(name);
     if (e == null) {
       for (const [, x] of m.exports) if (x?.reexport && x.name === '*') { const t = this.p.resolveModule(file, x.reexport); const v = t && this.exportValue(t, name, seen); if (v) return v; }
@@ -962,6 +965,7 @@ class Analyzer {
       return out;
     }
     const node = fn.node;
+    this.files.add(fn.file);
     const frame = { returns: [] };
     const inner = cloneState(st);
     inner.scope = new Scope(fn.scope);
@@ -1520,6 +1524,7 @@ const RANK = { unguarded: 3, 'cannot tell': 2, guarded: 1 };
 /**
  * Access flow for the web routes in these files. Returns { schema, routes, summary, unread }.
  * Each route: { method, path, framework, file, line, verdict: 'guarded'|'unguarded'|'cannot tell'|null, why, paths }.
+ * `files` lists every file the verdict was read from (helpers included), for evidence that must know when it is stale.
  * A route with verdict null reads or changes no stored record chosen by the request.
  */
 export function accessFlow(files, { maxRoutes = 2000 } = {}) {
@@ -1569,6 +1574,7 @@ export function accessFlow(files, { maxRoutes = 2000 } = {}) {
       why: worst ? paths[0].why : 'it reads or changes no stored record chosen by the request',
       identity: identity ? { says: identity.says, file: identity.file, line: identity.line } : null,
       paths,
+      files: [...an.files.add(r.file)].sort(),
     });
   }
   const count = (v) => out.filter((x) => x.verdict === v).length;

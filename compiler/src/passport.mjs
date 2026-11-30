@@ -125,7 +125,9 @@ export function assemblePassport({ parts, change = null, runs = [], purpose = nu
     for (const p of parts) for (const c of p.changes ?? []) {
       if (c.old != null) oldFiles.push({ path: `${p.name}/${c.file}`, source: c.old });
       const now = p.files.find((f) => f.path === c.file);
-      if (now && c.status !== 'removed') { newFiles.push({ path: `${p.name}/${c.file}`, source: now.source }); changedInputs.push(inputOf(p.name, c.file)); }
+      // A removed file is part of what was reviewed: bringing it back makes the review stale.
+      if (c.status === 'removed') changedInputs.push({ part: p.name, file: c.file, sha256: null, absent: true });
+      if (now && !now.manifest && c.status !== 'removed') { newFiles.push({ path: `${p.name}/${c.file}`, source: now.source }); changedInputs.push(inputOf(p.name, c.file)); }
     }
     review = thunderReview(oldFiles, newFiles);
     add({
@@ -136,7 +138,7 @@ export function assemblePassport({ parts, change = null, runs = [], purpose = nu
       inputs: changedInputs,
     });
   }
-  for (const x of extra) add({ ...x, inputs: (x.inputs ?? []).map((i) => (i.sha256 ? i : inputOf(i.part, i.file))) });
+  for (const x of extra) add({ ...x, inputs: (x.inputs ?? []).map((i) => (i.sha256 || i.absent ? i : inputOf(i.part, i.file))) });
 
   // Unknowns: what Thunder could not read or link, the parts no test ran in, and what nothing here verified.
   const tested = new Set(runs.filter((r) => r.part).map((r) => r.part));
@@ -193,7 +195,8 @@ export function checkPassport(passport, { read }) {
     const changed = [];
     for (const i of e.inputs) {
       const h = now(i.part, i.file);
-      if (h == null) changed.push({ part: i.part, file: i.file, now: 'missing' });
+      if (i.absent) { if (h != null) changed.push({ part: i.part, file: i.file, now: 'back' }); }
+      else if (h == null) changed.push({ part: i.part, file: i.file, now: 'missing' });
       else if (h !== i.sha256) changed.push({ part: i.part, file: i.file, now: 'changed' });
     }
     return { id: e.id, kind: e.kind, claim: e.claim, freshness: changed.length ? 'stale' : 'current', changed };

@@ -39,7 +39,7 @@ export type AccessVerdict = 'guarded' | 'unguarded' | 'cannot tell';
 /** One path from the request to a response or a change, about one record (src/flow/access.mjs). */
 export interface AccessPath { verdict: AccessVerdict; why: string; steps: AccessStep[]; record: string | null; lines: number[] }
 /** One web route's ownership verdict; null when it reads or changes no stored record chosen by the request. */
-export interface AccessRoute { method: string; path: string; framework: string; file: string; line: number; verdict: AccessVerdict | null; why: string; identity: { says: string; file: string; line: number } | null; paths: AccessPath[] }
+export interface AccessRoute { method: string; path: string; framework: string; file: string; line: number; verdict: AccessVerdict | null; why: string; identity: { says: string; file: string; line: number } | null; paths: AccessPath[]; /** Every file the verdict was read from. */ files?: string[] }
 export interface AccessReport { schema: 'thunder-access-v1'; routes: AccessRoute[]; summary: { routes: number; guarded: number; unguarded: number; cannotTell: number; noLookup: number }; unread: Array<{ file: string; line: number | null; why: string }> }
 export const ACCESS_SCHEMA: 'thunder-access-v1';
 /** Does every path that hands back or changes a record chosen by the request limit it to the caller? TypeScript/JavaScript. */
