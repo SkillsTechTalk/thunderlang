@@ -38,11 +38,14 @@ Different meaning. 1 same, 1 different, 0 only in the old code, 0 only in the ne
   `delivery.py` pairs with `deliveryFee` in `delivery.ts`. When a file was renamed, a name that is unique on both
   sides still pairs.
 - **Rules are compared by running them.** Both versions answer every edge case either rule mentions (each limit,
-  one either side, and zero). Conditions written in a different order still count as the same. A changed limit is
+  a value between each two limits, one beyond each end, and each text). With too many to try all of them, the rule is
+  reported as *not checked*. Conditions written in a different order still count as the same. A changed limit is
   caught, with the exact inputs where the answers differ.
-- **Steps are compared in order**, by what they do.
+- **Steps are compared in order**, by what they do and by the code under the words. In one language, the code must be
+  the same apart from spacing and comments.
 - **Unread code is never counted as the same.** If Thunder cannot read a function on either side, it is reported
-  as *not checked*, and the verdict is *partly checked*, not *same*.
+  as *not checked*, and the verdict is *partly checked*, not *same*. So is code outside every function that is not the
+  same on both sides, and a code file in a language Thunder does not read that changed.
 - The command exits with `0` only when the meaning is the same, so a conversion can be gated in CI.
 
 ## What this does and does not prove

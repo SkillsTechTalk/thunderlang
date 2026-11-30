@@ -25,7 +25,7 @@ that change (it runs that code). Exit codes: 0 done (or planned), 1 refused or a
 export function isWriteAcross(argv) {
   const paths = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i].startsWith('--')) { if (!['--write', '--json', '-w', '--behaviour', '--behavior'].includes(argv[i])) i++; continue; }
+    if (argv[i].startsWith('-') && argv[i] !== '-') { if (!['--write', '--json', '-w', '--behaviour', '--behavior'].includes(argv[i])) i++; continue; }
     paths.push(argv[i]);
   }
   if (argv.includes('--edit')) return false;
@@ -75,12 +75,14 @@ export async function writeAcrossMain(argv) {
   if (r.ok && a.write) {
     const done = [];
     try {
-      for (const [k, src] of Object.entries(r.files)) { const path = dirOf(k); const old = readFileSync(path, 'utf8'); writeFileSync(path, src); done.push([path, old]); }
+      // (What to put back is kept before the write: a write that fails part way leaves a broken file behind.)
+      for (const [k, src] of Object.entries(r.files)) { const path = dirOf(k); const old = readFileSync(path); if (!Buffer.from(old.toString('utf8')).equals(old)) throw new Error(`${k} is not UTF-8 text`); done.push([path, old]); writeFileSync(path, src); }
       for (const [k, src] of Object.entries(r.files)) if (readFileSync(dirOf(k), 'utf8') !== src) throw new Error(`${k} does not hold what was written`);
       written = true;
     } catch (e) {
-      for (const [path, old] of done) writeFileSync(path, old);
-      console.error(`thunder write: could not write every file (${e.message}); the ones already written were put back.`);
+      const stuck = [];
+      for (const [path, old] of done) { try { if (!readFileSync(path).equals(old)) writeFileSync(path, old); } catch { stuck.push(path); } }
+      console.error(`thunder write: could not write every file (${e.message}); ${stuck.length ? `these could not be put back, so check them: ${stuck.join(', ')}` : 'the ones already written were put back'}.`);
       return 1;
     }
   }

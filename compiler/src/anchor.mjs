@@ -83,7 +83,8 @@ export function editStep({ source, language, file = '', functionName, line = nul
   const original = spanText(source, step.span);
   // Whole-line spans include a trailing # comment; keep it unless the replacement brings its own.
   const comment = step.span.exact !== 'offset' ? trailingComment(original, before.language) : '';
-  if (comment && !String(replacement).includes('#')) replacement = String(replacement).replace(/\s+$/, '') + comment;
+  const own = String(replacement).split('\n').some((l) => trailingComment(l, before.language));
+  if (comment && !own) replacement = String(replacement).replace(/\s+$/, '') + comment;
   const next = replaceSpan(source, step.span, replacement);
 
   // Verify: re-read, the function is still there, the edited step reads as the new code, others unchanged.

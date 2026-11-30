@@ -385,8 +385,10 @@ function reviewGit(base, head, paths = []) {
     try { git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`); } catch { throw new Error(`${ref} is not a commit in this repository (fetch it first, for example with fetch-depth: 0).`); }
   }
   const root = git('rev-parse', '--show-toplevel').trim();
-  // --paths: git pathspecs with glob magic, so `src/**` and `*.py` mean what they look like.
-  const spec = paths.map((p) => `:(glob)${p}`);
+  // --paths: git pathspecs with glob magic, so `src/**` means what it looks like; a pattern without a slash (`*.py`)
+  // matches the name in any folder, as in the GitHub action. They are written from the folder the command runs in.
+  const prefix = git('rev-parse', '--show-prefix').replace(/\r?\n$/, '');
+  const spec = paths.map((p) => p.replace(/^\.\//, '')).flatMap((p) => [`:(top,glob)${prefix}${p}`, ...(p.includes('/') ? [] : [`:(top,glob)${prefix}**/${p}`])]);
   const parts = git('diff', '--name-status', '-z', '-M', base, ...(head ? [head] : []), '--', ...spec).split('\0');
   const changes = [];
   for (let i = 0; i < parts.length && parts[i];) {
@@ -396,7 +398,7 @@ function reviewGit(base, head, paths = []) {
     else if (status === 'D') changes.push({ old: parts[i++], new: null });
     else { const p = parts[i++]; changes.push({ old: p, new: p }); }
   }
-  if (!head) for (const p of git('ls-files', '--others', '--exclude-standard', '-z', '--', ...spec).split('\0').filter(Boolean)) changes.push({ old: null, new: p });
+  if (!head) for (const p of git('ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ...(spec.length ? spec : [':(top)'])).split('\0').filter(Boolean)) changes.push({ old: null, new: p });
   const text = (s) => (s == null || s.includes('\0') ? null : s); // binary files are not read
   const at = (ref, p) => { try { return text(git('show', `${ref}:${p}`)); } catch { return null; } };
   const disk = (p) => { try { return text(readFileSync(join(root, p), 'utf8')); } catch { return null; } };
@@ -416,8 +418,8 @@ function reviewGit(base, head, paths = []) {
   const list = (args) => { try { return git(...args).split('\0').filter((p) => p.endsWith('.thunder')); } catch { return []; } };
   for (const root of roots) {
     const where = root ? [root] : ['.'];
-    const before = list(['ls-tree', '-r', '-z', '--name-only', base, '--', ...where]);
-    const after = head ? list(['ls-tree', '-r', '-z', '--name-only', head, '--', ...where]) : list(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...where]);
+    const before = list(['ls-tree', '-r', '-z', '--full-tree', '--name-only', base, '--', ...where]);
+    const after = head ? list(['ls-tree', '-r', '-z', '--full-tree', '--name-only', head, '--', ...where]) : list(['ls-files', '-z', '--full-name', '--cached', '--others', '--exclude-standard', '--', ...(root ? [`:(top)${root}`] : [':(top)'])]);
     for (const p of before.filter((x) => !changed.has(x)).slice(0, 300)) { const s = at(base, p); if (s != null) context.old.push({ path: p, source: s }); }
     for (const p of after.filter((x) => !changed.has(x)).slice(0, 300)) { const s = head ? at(head, p) : disk(p); if (s != null) context.new.push({ path: p, source: s }); }
   }
@@ -502,6 +504,7 @@ function parseArgs(argv) {
     else if (a === '--mode') args.mode = argv[++i];
     else if (a === '--role') args.role = argv[++i];
     else if (a === '--note') args.note = argv[++i];
+    else if (a === '--max-files') args.maxFiles = argv[++i];
     else if (a === '--search') args.search = argv[++i];
     else if (a === '--level') args.level = argv[++i] ?? '';
     else if (a === '--focus') args.focus = argv[++i];
@@ -871,9 +874,9 @@ function main() {
         const isDir = statSync(file).isDirectory();
         const files = isDir ? collectReadableFiles(file, { maxFiles: 20000 }).filter((f) => f.source) : [{ path: basename(file), source: readFileSync(file, 'utf8') }];
         const report = accessFlow(files);
+        if (report.summary.unguarded) process.exitCode = 1;
         if (args.json) { console.log(JSON.stringify(report, null, 2)); return; }
         console.log(paint(accessText(report)));
-        if (report.summary.unguarded) process.exitCode = 1;
         return;
       }
       if (statSync(file).isDirectory()) { readFolder(file, args); return; }
@@ -940,19 +943,24 @@ function main() {
     try {
       if (!file) throw new Error('Use thunder write <file> --edit \'{"op":"setValue","member":"name","step":"line:12","to":10}\' [--apply] [--test "<cmd>"].');
       const paths = [file, ...(args.also || [])];
-      const files = paths.map((p) => ({ path: p, source: readFileSync(p, 'utf8') }));
+      const raw = new Map(paths.map((p) => [p, readFileSync(p)]));
+      for (const [p, b] of raw) if (!Buffer.from(b.toString('utf8')).equals(b)) throw new Error(`${p} is not UTF-8 text; changing it would damage other characters in it.`);
+      const files = paths.map((p) => ({ path: p, source: raw.get(p).toString('utf8') }));
+      // Every file is written, or none: a write that fails part way puts every file back as it was.
+      const putBack = () => { for (const [p, b] of raw) if (!readFileSync(p).equals(b)) writeFileSync(p, b); };
+      const writeAll = (changed) => { try { for (const [p, src] of Object.entries(changed)) writeFileSync(p, src); } catch (e) { putBack(); throw e; } };
       let edits;
       try { edits = args.edit.flatMap((e) => { const j = JSON.parse(e); return Array.isArray(j) ? j : [j]; }); } catch (e) { throw new Error(`--edit must be JSON: ${e.message}`); }
       const options = args.candidate ? { candidate: { [file]: readFileSync(args.candidate, 'utf8') } } : {};
       const r = thunderWrite(files, edits, options);
       // --test: run the command on the changed code (written to the files for the run, then put back unless --apply).
       if (r.status === 'written' && args.test) {
-        const originals = new Map(files.map((f) => [f.path, f.source]));
-        for (const [p, src] of Object.entries(r.files)) writeFileSync(p, src);
+        writeAll(r.files);
         const t0 = Date.now();
-        const run = spawnSync(args.test, { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+        let run;
+        try { run = spawnSync(args.test, { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { putBack(); throw e; }
         r.proof.run = { command: args.test, passed: run.status === 0, exit: run.status, seconds: Math.round((Date.now() - t0) / 100) / 10, output: `${run.stdout ?? ''}${run.stderr ?? ''}`.split('\n').slice(-20).join('\n') };
-        if (!args.apply) for (const [p] of Object.entries(r.files)) writeFileSync(p, originals.get(p));
+        if (!args.apply) putBack();
       }
       // --behaviour: run each edited Python function before and after on inputs made from its code (it runs the code).
       if (r.status === 'written' && args.behaviour) {
@@ -962,11 +970,13 @@ function main() {
         if (!edited.length) r.proof.behaviour = [{ status: 'not-run', says: 'Behaviour not checked: this edit names no function to run.' }];
       }
       const broken = (r.proof?.behaviour ?? []).some((b) => b.status === 'broken');
-      if (broken && args.apply) for (const f of files) writeFileSync(f.path, f.source);
+      if (broken && args.apply) putBack();
       const applied = r.status === 'written' && args.apply && !broken && (!r.proof?.run || r.proof.run.passed);
-      if (applied && !args.test) for (const [p, src] of Object.entries(r.files)) writeFileSync(p, src);
-      if (r.status === 'written' && args.apply && r.proof?.run && !r.proof.run.passed) for (const f of files) writeFileSync(f.path, f.source);
-      if (args.json) { const { files: _f, ...rest } = r; console.log(JSON.stringify({ ...rest, applied }, null, 2)); if (r.status !== 'written') process.exitCode = 1; return; }
+      if (applied && !args.test) writeAll(r.files);
+      if (r.status === 'written' && args.apply && r.proof?.run && !r.proof.run.passed) putBack();
+      // (A failing test command, or a file that does not load, fails the run in either output.)
+      if (r.status !== 'written' || (r.proof?.run && !r.proof.run.passed) || broken) process.exitCode = 1;
+      if (args.json) { const { files: _f, ...rest } = r; console.log(JSON.stringify({ ...rest, applied }, null, 2)); return; }
       if (r.status === 'refused') { console.error(`Not changed. ${r.says}`); process.exitCode = 1; return; }
       if (r.status === 'needs-ai') {
         console.log(r.says);
@@ -992,14 +1002,14 @@ function main() {
       }
       console.log(`\n${r.says}`);
       console.log(applied ? `\nSaved ${Object.keys(r.files).join(', ')}.` : broken ? '\nNot saved: the changed file does not load.' : r.proof?.run && !r.proof.run.passed ? '\nNot saved: the test command failed.' : '\nDry run; nothing was saved. Add --apply to save the change.');
-      if ((r.proof?.run && !r.proof.run.passed) || broken) process.exitCode = 1;
     } catch (e) { console.error(`thunder write: ${e.message}`); process.exitCode = 2; }
     return;
   }
   if (cmd === 'write') {
     try {
       if (!file || !args.decision || !args.rule || (args.when == null && args.answer == null)) throw new Error('Use thunder write <file> --decision <name> --rule <n|otherwise> --when "<condition>" | --answer <Outcome> [--write].');
-      const source = readFileSync(file, 'utf8');
+      const bytes = readFileSync(file), source = bytes.toString('utf8');
+      if (args.write && !Buffer.from(source).equals(bytes)) throw new Error(`${file} is not UTF-8 text; changing it would damage other characters in it.`);
       const r = writeRule({ source, language: args.from, file: basename(file), decision: args.decision, rule: args.rule === 'otherwise' ? 'otherwise' : Number(args.rule), when: args.when ?? null, answer: args.answer ?? null });
       if (r.ok && args.write) writeFileSync(file, r.source);
       if (args.json) { const { source: _s, ...rest } = r; console.log(JSON.stringify({ ...rest, written: !!(r.ok && args.write) }, null, 2)); if (!r.ok) process.exitCode = 1; return; }
@@ -1039,6 +1049,7 @@ function main() {
   if (cmd === 'repo') {
     try {
       if (!file) throw new Error('Use thunder repo <owner/repo | https://github.com/owner/repo | folder> [--json].');
+      if (args.maxFiles != null && !(Number.isInteger(Number(args.maxFiles)) && Number(args.maxFiles) > 0)) throw new Error('--max-files needs a whole number above 0, such as --max-files 500.');
       const report = thunderRepo(file, { maxFiles: args.maxFiles ? Number(args.maxFiles) : undefined });
       console.log(args.json ? JSON.stringify(report, null, 2) : renderThunderRepo(report));
       process.exitCode = report.errors.length ? 1 : 0;
@@ -1053,8 +1064,10 @@ function main() {
       const gh = !existsSync(file) && parseGitHub(file);
       if (gh) { const c = cloneGitHub(gh); root = c.root; cleanup = c.cleanup; name = `${gh.owner}/${gh.repo}`; }
       else if (!existsSync(file) || !statSync(file).isDirectory()) throw new Error(`${file} is not a folder or a GitHub repository.`);
-      const app = thunderizeFiles(collectReadableFiles(root), { name });
-      if (args.out) {
+      // (Files in no language Thunder reads come too, so they are listed under "Not read".)
+      const app = thunderizeFiles(collectReadableFiles(root, { unsupported: true }), { name });
+      // Nothing is written unless a folder is named: --out has a default that other commands use.
+      if (args.outExplicit) {
         for (const f of app.files) { const dest = join(args.out, f.out); mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, f.text); }
         mkdirSync(args.out, { recursive: true });
         writeFileSync(join(args.out, `APP${THUNDER_TEXT_EXT}`), app.index);
@@ -1062,7 +1075,7 @@ function main() {
       if (args.json) console.log(JSON.stringify(app, null, 2));
       else {
         process.stdout.write(app.index);
-        if (args.out) console.log(`\nWrote ${app.files.length + 1} Thunder Text files to ${args.out} (start with APP${THUNDER_TEXT_EXT}).`);
+        if (args.outExplicit) console.log(`\nWrote ${app.files.length + 1} Thunder Text files to ${args.out} (start with APP${THUNDER_TEXT_EXT}).`);
         else console.log(`\nAdd --out <dir> to write every file's Thunder Text.`);
       }
     } catch (e) { console.error(`thunder thunderize: ${e.message}`); process.exitCode = 2; }
@@ -1135,7 +1148,12 @@ function main() {
       if (!a || !b) throw new Error('Use thunder same <old> <new> [--json]. Each can be a file or a folder, in any language Thunder reads.');
       const load = (p) => {
         if (!existsSync(p)) throw new Error(`${p} does not exist.`);
-        return statSync(p).isDirectory() ? collectReadableFiles(p) : [{ path: basename(p), source: readFileSync(p, 'utf8') }];
+        if (statSync(p).isDirectory()) {
+          const files = collectReadableFiles(p, { unsupported: true });
+          if (files.more) throw new Error(`${p} has more than 5000 files Thunder reads; compare smaller folders.`);
+          return files;
+        }
+        return [{ path: basename(p), source: readFileSync(p, 'utf8') }];
       };
       const r = sameMeaning(load(a), load(b));
       console.log(args.json ? JSON.stringify(r, null, 2) : renderSame(r).trimEnd());

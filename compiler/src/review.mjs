@@ -9,11 +9,13 @@
 // Thunder's words read the same but the code differs, that is said too ("changed, check"), because Thunder's words
 // leave some details out. Pure and browser-safe: takes [{ path, source }] for each side; the CLI does the git work.
 import { thunderModel, readLevel, modelText } from './model.mjs';
+import { codeTokens, sameTokens, headValues, bodyEnd, IMPORT_LINE, FRAME_LINE } from './code-tokens.mjs';
 import { comparePlainRules, nameKey } from './same.mjs';
 import { readableLanguage } from './read-repo.mjs';
 import { byText } from './text-order.mjs';
 import { isCoreProgram } from './core/kind.mjs';
 
+export { codeTokens };
 export const REVIEW_SCHEMA = 'thunder-review-v1';
 export const REVIEW_MARKER = '<!-- thunder-review -->';
 
@@ -31,62 +33,18 @@ const answerWords = (r) => (/^true$/i.test(r) ? 'Yes' : /^false$/i.test(r) ? 'No
 const stemKey = (path) => nameKey(String(path).replace(/\.[^./]+$/, '').replace(/\\/g, '/'));
 const KIND_WORD = { action: 'action', rule: 'rule', steps: 'function', setup: 'setup', 'not-read': 'function' };
 
-// ── Tokens: the code without spacing and comments, so "only the form changed" can be shown, not guessed ──────────
-
-const HASH_COMMENTS = new Set(['python', 'ruby', 'php']);
-const SLASH_COMMENTS = new Set(['typescript', 'javascript', 'go', 'rust', 'csharp', 'java', 'kotlin', 'php']);
 const DECLARE = new Set(['const', 'let', 'var', 'val', 'def', 'fn', 'func', 'function', 'auto', 'my', 'local', 'for', 'as']);
 
-/** The code as tokens ({ t, k }: k is id, str, num, op, nl, indent, dedent). Spacing and comments are not tokens. */
-export function codeTokens(src, language) {
-  const out = [];
-  const s = String(src ?? '');
-  const py = language === 'python';
-  const stack = [0];
-  let depth = 0, lineStart = true;
-  const push = (t, k) => out.push({ t, k });
-  const nl = () => { if (out.length && out.at(-1).k !== 'nl' && out.at(-1).k !== 'indent' && out.at(-1).k !== 'dedent') push('\n', 'nl'); };
-  for (let i = 0; i < s.length;) {
-    const c = s[i];
-    if (lineStart && py && depth === 0) {
-      // Python: indentation is meaning, so it is kept as indent / dedent tokens (blank and comment lines skipped).
-      let j = i, w = 0;
-      while (s[j] === ' ' || s[j] === '\t') { w += s[j] === '\t' ? 8 : 1; j++; }
-      if (s[j] !== '\n' && s[j] !== '\r' && s[j] !== '#' && j < s.length) {
-        if (w > stack.at(-1)) { stack.push(w); push('', 'indent'); }
-        while (w < stack.at(-1)) { stack.pop(); push('', 'dedent'); }
-      }
-      lineStart = false; i = j; continue;
-    }
-    if (c === '\n') { if (depth === 0) nl(); lineStart = true; i++; continue; }
-    if (/\s/.test(c)) { i++; continue; }
-    if (SLASH_COMMENTS.has(language) && c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; continue; }
-    if (SLASH_COMMENTS.has(language) && c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 2; continue; }
-    if (HASH_COMMENTS.has(language) && c === '#' && !(language === 'php' && s[i + 1] === '[')) { while (i < s.length && s[i] !== '\n') i++; continue; }
-    if (language === 'sql' && c === '-' && s[i + 1] === '-') { while (i < s.length && s[i] !== '\n') i++; continue; }
-    if (language === 'sql' && c === '/' && s[i + 1] === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 2; continue; }
-    if (c === '"' || c === "'" || c === '`') {
-      const triple = py && s.slice(i, i + 3) === c.repeat(3);
-      const q = triple ? c.repeat(3) : c;
-      let j = i + q.length;
-      while (j < s.length && s.slice(j, j + q.length) !== q) j += s[j] === '\\' ? 2 : 1;
-      push(s.slice(i, j + q.length), 'str'); i = j + q.length; continue;
-    }
-    const num = s.slice(i).match(/^\d[\w.]*/);
-    if (num) { push(num[0], 'num'); i += num[0].length; continue; }
-    const id = s.slice(i).match(/^[A-Za-z_$@][\w$]*/);
-    if (id) { push(id[0], 'id'); i += id[0].length; continue; }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth = Math.max(0, depth - 1);
-    push(c, 'op'); i++;
-  }
-  nl();
-  // A Python string standing alone on its line is a docstring: a note for people, not something the code does.
-  if (py) return out.filter((tk, i) => !(tk.k === 'str' && (i === 0 || ['nl', 'indent', 'dedent'].includes(out[i - 1].k)) && (!out[i + 1] || out[i + 1].k === 'nl')));
-  return out;
+/** For each token, the index of the bracket it sits in (-1: none), and where each bracket closes. */
+function brackets(a) {
+  const open = [], inner = [], close = new Map();
+  a.forEach((x, i) => {
+    if (x.k === 'op' && ')]}'.includes(x.t)) { const at = open.pop(); if (at != null) close.set(at, i); }
+    inner.push(open.at(-1) ?? -1);
+    if (x.k === 'op' && '([{'.includes(x.t)) open.push(i);
+  });
+  return { inner, close };
 }
-
-const sameTokens = (a, b) => a.length === b.length && a.every((x, i) => x.t === b[i].t);
 
 /**
  * Two token lists that differ only by a consistent renaming of names the code itself declares (inputs, local
@@ -94,19 +52,22 @@ const sameTokens = (a, b) => a.length === b.length && a.every((x, i) => x.t === 
  * named argument is not accepted, because renaming those changes what the code does.
  */
 export function localRenames(a, b, language, allowed = []) {
-  if (a.length !== b.length) return null;
+  if (a.length !== b.length || a.exact != null || b.exact != null) return null;
   const fwd = new Map(), back = new Map();
   for (let i = 0; i < a.length; i++) {
+    if (!a[i].gap !== !b[i].gap) return null;
     if (a[i].t === b[i].t) { if (a[i].k === 'id' && (fwd.has(a[i].t) || back.has(b[i].t)) && fwd.get(a[i].t) !== b[i].t) return null; continue; }
     if (a[i].k !== 'id' || b[i].k !== 'id') return null;
     if ((fwd.has(a[i].t) && fwd.get(a[i].t) !== b[i].t) || (back.has(b[i].t) && back.get(b[i].t) !== a[i].t)) return null;
     fwd.set(a[i].t, b[i].t); back.set(b[i].t, a[i].t);
   }
   // A name kept as-is somewhere and renamed elsewhere is not a consistent rename.
-  for (let i = 0; i < a.length; i++) if (a[i].k === 'id' && a[i].t === b[i].t && fwd.has(a[i].t) && fwd.get(a[i].t) !== a[i].t) return null;
-  const firstNl = a.findIndex((x) => x.k === 'nl');
-  const head = firstNl < 0 ? a.length : firstNl;
-  const js = language === 'typescript' || language === 'javascript';
+  // (Nor is one renamed to a name the code already uses for something else.)
+  for (let i = 0; i < a.length; i++) if (a[i].k === 'id' && a[i].t === b[i].t && (fwd.has(a[i].t) && fwd.get(a[i].t) !== a[i].t || back.has(a[i].t) && back.get(a[i].t) !== a[i].t)) return null;
+  const { inner, close } = brackets(a);
+  // The head: the list of inputs, up to its closing parenthesis (`x => …` has none).
+  const opens = a.findIndex((x) => x.t === '('), arrow = a.findIndex((x) => x.t === '=>');
+  const head = opens < 0 || (arrow >= 0 && arrow < opens) ? Math.max(0, arrow) : close.get(opens) ?? a.length;
   const localAssign = (language === 'python' || language === 'ruby') && !a.some((x) => x.t === 'global' || x.t === 'nonlocal' || x.t === '$');
   for (const name of fwd.keys()) {
     if (allowed.includes(name)) continue;
@@ -114,13 +75,17 @@ export function localRenames(a, b, language, allowed = []) {
     for (let i = 0; i < a.length; i++) {
       if (a[i].t !== name || a[i].k !== 'id') continue;
       const prev = a[i - 1]?.t, next = a[i + 1]?.t;
-      if (prev === '.' || prev === '->' || prev === ':' && a[i - 2]?.t === ':') return null; // a field or a path
-      if (i >= head && next === ':' && language !== 'python' && language !== 'go') return null; // an object key
-      if (i >= head && next === '=' && a[i + 2]?.t !== '=' && (prev === '(' || prev === ',') && language === 'python') return null; // a named argument
-      if (js && (prev === '{' || prev === ',') && (next === '}' || next === ',') && i >= head) return null; // { name } shorthand
-      if (DECLARE.has(prev) || (i < head && (prev === '(' || prev === ',' || prev === '*'))) declared = true;
+      if (['.', '?.', '!.', '->', '?->', '::'].includes(prev)) return null; // a field or a path
+      if (i >= head && next === ':' && language !== 'python' && language !== 'go' && prev !== '?' && !DECLARE.has(prev)) return null; // an object key
+      if (i >= head && next === '=' && (prev === '(' || prev === ',') && inner[i] >= 0 && a[inner[i]].t === '(') return null; // a named argument
+      if (language !== 'python' && inner[i] >= 0 && a[inner[i]].t === '{' && (prev === '{' || prev === ',')) {
+        // { name } and { name: x }, which name a key, also where an input or a value is taken apart.
+        if (next === '}' || next === ',' || (next === ':' && language !== 'go')) return null;
+        if (next === '=' && ['=', ')', ',', 'of', '=>'].includes(a[(close.get(inner[i]) ?? a.length) + 1]?.t)) return null; // { name = 1 } = …
+      }
+      if (DECLARE.has(prev) || (i < head && (prev === '(' || prev === ',' || prev === '*' || prev === '**'))) declared = true;
       // Python and Ruby: a name assigned at the start of a statement is local to the function (unless declared global).
-      if (localAssign && (i === 0 || ['nl', 'indent', 'dedent'].includes(a[i - 1].k)) && next === '=' && a[i + 2]?.t !== '=') declared = true;
+      if (localAssign && (i === 0 || ['nl', 'indent', 'dedent'].includes(a[i - 1].k)) && next === '=') declared = true;
     }
     if (!declared) return null;
   }
@@ -155,47 +120,6 @@ export function lineChanges(oldLines, newLines, max = 1500) {
     return out;
   };
   return { before: pick(a, keepA), after: pick(b, keepB) };
-}
-
-/**
- * Where a function's body ends, from the code itself: the matching close brace, or (Python) the last line indented
- * under it. Null when it cannot tell. The model's own range can stop early; the review must see the whole body.
- */
-function bodyEnd(lines, start, language) {
-  if (language === 'python') {
-    const indent = (l) => l.match(/^[ \t]*/)[0].length;
-    let i = start - 1;
-    // The header may span lines: it ends at the line ending with ':' outside brackets.
-    let depth = 0;
-    for (; i < lines.length; i++) {
-      for (const c of lines[i].replace(/#.*$/, '')) depth += '([{'.includes(c) ? 1 : ')]}'.includes(c) ? -1 : 0;
-      if (depth <= 0 && /:\s*(#.*)?$/.test(lines[i])) break;
-    }
-    const base = indent(lines[start - 1]);
-    let last = i + 1;
-    for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim()) continue;
-      if (indent(lines[j]) <= base) break;
-      last = j + 1;
-    }
-    return last;
-  }
-  if (language === 'ruby' || language === 'sql') return null;
-  const text = lines.slice(start - 1).join('\n');
-  const toks = codeTokens(text, language);
-  // Count lines as we go: tokens do not carry lines, so walk the text and the brace depth together.
-  let depth = 0, line = start, opened = false, q = null;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '\n') { line++; continue; }
-    if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
-    if (c === '"' || c === "'" || c === '`') { q = c; continue; }
-    if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i + 1] !== '\n') i++; continue; }
-    if (c === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); if (e < 0) return null; line += text.slice(i, e).split('\n').length - 1; i = e + 1; continue; }
-    if (c === '{') { depth++; opened = true; } else if (c === '}') { depth--; if (opened && depth === 0) return line; }
-    if (!opened && c === ';' && depth === 0) return line; // a declaration with no body
-  }
-  return toks.length ? null : null;
 }
 
 // ── Reading one side ─────────────────────────────────────────────────────────────────────────────────────────
@@ -308,6 +232,13 @@ function ruleChanges(o, n, r, items) {
   }
 }
 
+function compareInputs(o, n, items) {
+  const subject = subjectOf(n);
+  const gi = new Set(o.m.youGive), gn = new Set(n.m.youGive);
+  for (const x of n.m.youGive) if (!gi.has(x)) items.push(item('input-added', 'meaning', subject, whereOf(n), `Now also takes ${x}.`));
+  for (const x of o.m.youGive) if (!gn.has(x)) items.push(item('input-removed', 'meaning', subject, whereOf(n), `No longer takes ${x}.`));
+}
+
 function compareFacets(o, n, items) {
   const subject = subjectOf(n);
   const dO = details(o), dN = details(n);
@@ -315,10 +246,7 @@ function compareFacets(o, n, items) {
   if ((o.m.route || '') !== (n.m.route || '')) {
     items.push(item('address', 'risk', subject, whereOf(n), `The address changed: ${o.m.route || 'none'} is now ${n.m.route || 'none'}. Anything calling the old address must change too.`));
   }
-  // Inputs
-  const gi = new Set(o.m.youGive), gn = new Set(n.m.youGive);
-  for (const x of n.m.youGive) if (!gi.has(x)) items.push(item('input-added', 'meaning', subject, whereOf(n), `Now also takes ${x}.`));
-  for (const x of o.m.youGive) if (!gn.has(x)) items.push(item('input-removed', 'meaning', subject, whereOf(n), `No longer takes ${x}.`));
+  compareInputs(o, n, items);
   // Stops: paired by their error, in order.
   const added = [], removed = [];
   const stopPairs = pairBy(dO.stops || [], dN.stops || [], (s) => s.error);
@@ -400,6 +328,7 @@ function compareMember(o, n, items, { extracted = false } = {}) {
   const renames = localRenames(o.tokens, n.tokens, n.m.language, [o.m.name]);
   if (renames) {
     const list = renames.filter(([a]) => a !== o.m.name).map(([a, b]) => `${a} is now ${b}`);
+    if (!list.length && sameCode) { formOnly('spacing, line breaks, or comments; the code is otherwise identical.'); return 'form'; }
     if (!list.length) { formOnly('the code is the same apart from its name.'); return 'form'; }
     formOnly(`only names it declares itself changed (${list.join(', ')}); the code is otherwise identical.`);
     return 'form';
@@ -412,10 +341,15 @@ function compareMember(o, n, items, { extracted = false } = {}) {
   if (o.m.rule && n.m.rule && !o.m.rule.partial && !n.m.rule.partial) {
     const r = comparePlainRules(o.m.rule, n.m.rule);
     if (r.same) {
+      if (o.m.language === n.m.language && headValues(o.tokens) !== headValues(n.tokens)) {
+        noteMove();
+        items.push(item('hidden', 'meaning', subject, whereOf(n), `Changed, check: the answers are the same, but the values its inputs start with changed${valueChanges(o, n)}.`, lineChanges(o.code, n.code)));
+        return 'changed';
+      }
       // Not "only the form": the code changed and the answers matched where they were tried. That is Tested evidence
       // (docs/evidence-words.md), so it says how many cases, and that other inputs were not tried.
       items.push(item(renamedOrMoved.length ? moveKind : 'form', 'form', subject, whereOf(n),
-        `${renamedOrMoved.length ? `${cap(renamedOrMoved.join(' and '))}. ` : ''}The code changed, but the answers are the same: Tested on ${r.capped ? `the first ${r.tried} of ${r.total}` : `all ${r.tried}`} edge cases, run on both versions (not every input).`));
+        `${renamedOrMoved.length ? `${cap(renamedOrMoved.join(' and '))}. ` : ''}The code changed, but the answers are the same: Tested on all ${r.tried} edge cases, run on both versions (not every input).`));
       return 'form';
     }
     noteMove();
@@ -487,8 +421,6 @@ const INFRA = [/\.tf$/i, /\.tfvars$/i, /\.bicep$/i, /(^|\/)Dockerfile[^/]*$/i, /
   /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i, /(^|\/)\.gitlab-ci\.ya?ml$/i, /azure-pipelines[^/]*\.ya?ml$/i, /(^|\/)(k8s|kubernetes|helm|charts|deploy|infra|manifests)\/.+\.ya?ml$/i,
   /(^|\/)serverless\.ya?ml$/i, /(^|\/)template\.ya?ml$/i, /\.cfn\.(json|ya?ml)$/i];
 const isInfra = (p) => INFRA.some((re) => re.test(p));
-// A line that only brings in something from another file (import, require, use, using, package).
-const IMPORT_LINE = /^\s*(import\b|from\s+\S+\s+import\b|export\s+(\*|\{[^}]*\})\s+from\b|(const|let|var)\s+[\w${}\s,:]+=\s*require\(|require(_relative)?\s*\(?['"]|use\s+[\w:\\]+|using\s+[\w.]+\s*;|package\s+[\w.]+)/;
 
 /** Code outside every action and rule (settings, imports, top-level values), as tokens: changes there change meaning. */
 function outsideTokens(S, path) {
@@ -501,6 +433,21 @@ function outsideTokens(S, path) {
   const at = all.map((_, i) => i + 1).filter((l) => !covered.has(l));
   const lines = at.map((l) => all[l - 1]);
   return { lines, at, all, tokens: codeTokens(lines.join('\n'), lang) };
+}
+
+/**
+ * What a whole new or removed file does outside its functions: { line, lines, key }, or null when there is nothing
+ * (imports, class headings, brackets, notes, and Things, which are listed on their own).
+ */
+function topLevelCode(S, path) {
+  const o = outsideTokens(S, path);
+  if (!o) return null;
+  const things = new Set();
+  for (const t of S.model.things) if (t.file === path) for (let l = t.lines[0]; l <= t.lines[1]; l++) things.add(l);
+  const keep = o.at.map((l, i) => ({ l, text: o.lines[i] })).filter(({ l, text }) => !things.has(l) && !IMPORT_LINE.test(text) && !FRAME_LINE.test(text) && !/^[\s{}()[\],;]*$/.test(text));
+  const tokens = codeTokens(keep.map((x) => x.text).join('\n'), readableLanguage(path)).filter((t) => t.k !== 'nl' && t.k !== 'indent' && t.k !== 'dedent');
+  if (!tokens.some((t) => t.k !== 'op')) return null;
+  return { line: keep.find((x) => x.text.trim() && !/^\s*(#|\/\/|\/\*|\*)/.test(x.text))?.l ?? keep[0].l, lines: keep.map((x) => x.text).filter((t) => t.trim()), key: o.tokens.map((t) => t.t).join(' ') };
 }
 
 /** The name of the function a line sits in, from the nearest declaration above it (any common language). */
@@ -590,6 +537,8 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
     if (!into) { if (compareMember(o, n, items) === 'unchanged') unchanged++; continue; }
     const now = n.text.slice(1).map((l) => l.trim()).filter(Boolean);
     items.push(item('moved-into', 'meaning', subjectOf(n), whereOf(n), `Its steps moved to ${subjectOf(into)}, a new function it now runs; what changed in them is listed under ${subjectOf(into)}.`, { before: null, after: now }));
+    // The function itself keeps its own name and callers: what it takes is compared with what it took.
+    compareInputs(o, n, items);
     compareMember(o, into, items, { extracted: true });
   }
   for (const o of leftA()) items.push(item('removed', 'meaning', subjectOf(o), whereOf(o), `Removed ${KIND_WORD[o.m.kind] ?? 'function'}: ${subjectOf(o)}.`, { before: o.text, after: null }));
@@ -616,7 +565,16 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
     }
     const why = B.model.unknowns.find((u) => u.file === p && /^Could not read this file/.test(u.why));
     if (why) { items.push(item('unreadable', 'risk', p, { file: p, line: 1 }, `Thunder could not read this file, so its changes are not described here: check it yourself. (${why.why})`)); continue; }
-    if (before == null || after == null) continue; // a whole new or removed file: its members are listed
+    if (before == null || after == null) {
+      // A whole new or removed file: its members and Things are listed; what it does outside them is said here.
+      const code = topLevelCode(before == null ? B : A, p);
+      const other = before == null ? A : B;
+      // A moved file with the same code outside its functions is not new code.
+      const moved = code && [...other.sources.keys()].some((q) => q !== p && !(before == null ? B : A).sources.has(q) && topLevelCode(other, q)?.key === code.key);
+      if (code && !moved) items.push(item('outside', 'meaning', p, { file: p, line: code.line }, `${before == null ? 'New' : 'Removed'} code outside any function, which runs when this file is used: check it.`,
+        before == null ? { before: null, after: code.lines } : { before: code.lines, after: null }));
+      continue;
+    }
     const oa = outsideTokens(A, p), ob = outsideTokens(B, p);
     if (oa && ob && !sameTokens(oa.tokens, ob.tokens)) {
       const diff = lineChanges(oa.lines, ob.lines);
