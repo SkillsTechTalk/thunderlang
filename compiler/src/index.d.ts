@@ -611,7 +611,7 @@ export interface MessageStreams { readable?: { on(event: 'data', listener: (chun
 export function startLspServer(opts?: MessageStreams): void;
 export function startMcpServer(opts?: MessageStreams): void;
 export const MCP_TOOLS: string[];
-export function autocorrectSource(source: string): { source: string; changes: unknown[] };
+export function autocorrectSource(source: string): { fixed: string; changes: Array<{ line: number; from: string; to: string; rule: string; safety: string }> };
 export function getCodeActions(source: string, diagnostics?: unknown[]): unknown[];
 export function renderLensDoc(ast: IntentAst, lens: string): string;
 export function liftAll(source: string, opts?: { language?: string; file?: string; publicOnly?: boolean }): unknown[];
