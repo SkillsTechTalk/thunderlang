@@ -23,8 +23,8 @@ after 2.0.
 
 - `thunder test <file> --contracts` and `thunder prove`: each guarantee and prohibition, with the test that checked
   it. `thunder prove` writes the evidence record (`*.thunder-proof.json`).
-- `thunder same`: Tested when rules were run on edge cases (with the count; when there are more cases than the limit,
-  it says how many of how many were tried), Partially checked when steps were compared only by reading.
+- `thunder same`: Tested when rules were run on edge cases (with the count; when there are more cases than it can
+  try, it says how many of how many were tried and does not say *same*), Partially checked when steps were compared only by reading.
 - `thunder review`: a rule whose code changed but whose answers match on every edge case tried is marked Tested;
   "Only the form changed" is kept for code that is identical apart from spacing, comments, or its own names.
 - `thunder write`: Proven for the code's shape, Tested for `--test` and `--behaviour` runs, Violated when either fails.

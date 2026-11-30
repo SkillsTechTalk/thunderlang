@@ -2,14 +2,15 @@
 // functions by name, and compares their Thunder. Rules are compared by RUNNING both on the same inputs (every edge
 // value either rule mentions), not by comparing text, so a rewritten condition that gives the same answers counts as
 // the same, and a changed limit is caught with a counterexample. Browser-safe: takes [{ path, source }].
+import { codeTokens, sameTokens, headValues, bodyEnd, IMPORT_LINE, FRAME_LINE } from './code-tokens.mjs';
 import { combineEvidence, evidenceWord } from './evidence-words.mjs';
 import { readCode } from './read.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
-import { plainFromReading, explainPlain } from './plain-contract.mjs';
+import { plainFromReading } from './plain-contract.mjs';
 import { visualFor } from './visual.mjs';
 
 export const SAME_SCHEMA = 'thunder-same-v1';
-const MAX_CASES = 4096;
+const MAX_CASES = 50000;
 
 /** Names written in any convention compare equal: delivery_fee, deliveryFee, DeliveryFee. */
 export const nameKey = (name) => String(name).replace(/[_\s-]/g, '').toLowerCase();
@@ -19,34 +20,69 @@ const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 // __init__), written in any convention: app/delivery.py#delivery_fee pairs with app/delivery.ts#deliveryFee.
 const stemKey = (path) => nameKey(String(path).replace(/\.[^./]+$/, '').replace(/\\/g, '/'));
 
+// Files that are not code: they are not compared and do not count as unread code.
+const NOT_CODE = /\.(md|mdx|markdown|txt|rst|adoc|png|jpe?g|gif|svg|ico|webp|avif|pdf|woff2?|ttf|otf|eot|mp[34]|mov|lock|map|csv|tsv)$|(^|\/)(LICENSE|LICENCE|NOTICE|README|CHANGELOG|AUTHORS|CODEOWNERS|package-lock\.json|pnpm-lock\.yaml|go\.sum)[^/]*$/i;
+
 // Only what compareItems needs is kept, so comparing a whole app does not hold every reading in memory: rules keep
 // their item (their answers are run), lists of steps keep only their flattened signatures and text.
-function compact(it, key, file, language) {
-  const base = { key, file, language, name: it.name, kind: it.kind, line: it.line, route: it.route, element: visualFor(it).element };
-  return it.kind === 'decision' ? { ...it, ...base } : { ...base, flat: flatSteps(it.steps) };
+function compact(it, key, file, language, tokens, code) {
+  const base = { key, file, language, name: it.name, kind: it.kind, line: it.line, route: it.route, element: visualFor(it).element, tokens,
+    inputNames: (it.inputs || []).filter((p) => !p.plumbing && !/^(self|this|cls)$/.test(p.name)).map((p) => p.name) };
+  if (it.kind === 'decision') return { ...it, ...base, answers: answerForms(it, code) };
+  return { ...base, flat: flatSteps(it.steps, language), covered: !it.anchor || it.anchor.coverage >= 1 };
+}
+
+// How a rule's answers are written: the text "Active", Status.Active, and Other.Active are different values that
+// read as one answer.
+function answerForms(it, code) {
+  const forms = new Set();
+  for (const r of [...(it.rules || []), it.otherwise]) {
+    const name = String(r?.result ?? '').replace(/^"|"$/g, '');
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const m of code.matchAll(new RegExp(`["'\`]${esc}["'\`]|(?<![\\w"'\`.:])(?:[A-Za-z_]\\w*(?:\\.|::))*${esc}(?![\\w"'\`])`, 'g'))) forms.add(m[0].replace(/["'`]/g, '"'));
+  }
+  return [...forms].sort().join(' ');
 }
 
 function readAll(files) {
-  const items = new Map(), byName = new Map(), unreadable = [];
+  const items = new Map(), byName = new Map(), unreadable = [], outside = new Map();
+  const sources = new Map(files.map((f) => [f.path, f.source]));
   for (const f of files) {
     const language = readableLanguage(f.path, f.source);
-    if (!language || !f.source) continue;
+    if (!language) { if (!NOT_CODE.test(f.path)) unreadable.push({ path: f.path, reason: 'not a language Thunder reads yet' }); continue; }
+    if (!f.source) { if (f.size || f.source == null) unreadable.push({ path: f.path, reason: f.size ? 'too large to read' : 'no code was given' }); continue; }
     let reading;
     try { reading = readingOf(f, language); } catch (e) { unreadable.push({ path: f.path, reason: e.message }); continue; }
-    const seen = new Map();
+    if (reading.skipped) { unreadable.push({ path: f.path, reason: reading.skipped }); continue; }
+    const seen = new Map(), lines = f.source.split('\n'), inside = new Set();
     for (const it of reading.items) {
       if (it.kind !== 'decision' && it.kind !== 'function') continue;
       const n = nameKey(it.name);
       const nth = (seen.get(n) || 0) + 1; seen.set(n, nth);
       const key = `${stemKey(f.path)}#${n}${nth > 1 ? `#${nth}` : ''}`;
-      items.set(key, compact(it, key, f.path, language));
+      const end = Math.max(it.line, bodyEnd(lines, it.line, language) ?? 0, it.anchor?.bodyLines?.[1] ?? 0);
+      for (let l = it.line; l <= end; l++) inside.add(l);
+      const code = lines.slice(it.line - 1, end).join('\n');
+      items.set(key, compact(it, key, f.path, language, codeTokens(code, language), code));
       byName.set(n, byName.has(n) ? null : key); // null marks a name used more than once
     }
+    outside.set(f.path, outsideOf(lines, inside, language));
   }
-  return { items, byName, unreadable };
+  return { items, byName, unreadable, outside, sources };
 }
 
-/** Every value worth trying for each input: each limit either rule uses, one either side of it, and 0. */
+/** What a file holds outside its functions and rules: all of it as tokens, and whether any of it is code that runs. */
+function outsideOf(lines, inside, language) {
+  const rest = lines.filter((_, i) => !inside.has(i + 1));
+  const kept = rest.filter((l) => !IMPORT_LINE.test(l) && !FRAME_LINE.test(l) && !/^[\s{}()[\],;]*$/.test(l));
+  return { language, tokens: codeTokens(rest.join('\n'), language), code: codeTokens(kept.join('\n'), language).some((t) => /^(id|str|num)$/.test(t.k)) };
+}
+
+/**
+ * Every value worth trying for each input. A rule only compares a number with limits, so its answer can change only
+ * at a limit or between two: each limit, a value between each two, and one beyond each end are all the cases there
+ * are. A text is compared with fixed texts: each of them, the empty text, and one that is none of them.
+ */
 function caseValues(models) {
   const byInput = new Map();
   for (const m of models) for (const input of m.inputs) {
@@ -56,18 +92,41 @@ function caseValues(models) {
   }
   for (const m of models) for (const r of m.rules) for (const c of r.conditions) {
     const slot = byInput.get(c.input);
-    if (!slot || slot.kind === 'yesno' || typeof c.value !== 'number') continue;
-    for (const v of [c.value - 1, c.value, c.value + 1, c.value - 0.01, c.value + 0.01]) slot.values.add(Math.round(v * 100) / 100);
+    if (slot && slot.kind !== 'yesno') slot.values.add(c.value);
   }
-  for (const slot of byInput.values()) if (slot.kind !== 'yesno') slot.values.add(0);
-  return [...byInput.entries()].map(([id, s]) => [id, [...s.values].sort((a, b) => (a > b ? 1 : a < b ? -1 : 0))]);
+  return [...byInput.entries()].map(([id, s]) => {
+    if (s.kind === 'yesno') return [id, [...s.values]];
+    if (s.kind === 'text') {
+      let other = 'another value';
+      while (s.values.has(other)) other += ' ';
+      return [id, [...s.values, ...(s.values.has('') ? [] : ['']), other]];
+    }
+    const at = [...s.values].sort((a, b) => a - b);
+    if (!at.length) return [id, [0]];
+    const values = [at[0] - 1];
+    at.forEach((v, i) => {
+      values.push(v);
+      const next = at[i + 1];
+      if (next == null) values.push(v + 1);
+      else values.push(Number.isInteger(v) && v + 1 < next ? v + 1 : v + (next - v) / 2);
+    });
+    if (!values.includes(0)) values.push(0);
+    return [id, values.sort((a, b) => a - b)];
+  });
 }
 
-function* product(axes, i = 0, acc = {}) {
-  if (i === axes.length) { yield { ...acc }; return; }
-  const [id, values] = axes[i];
-  for (const v of values) { acc[id] = v; yield* product(axes, i + 1, acc); }
-}
+const holds = (c, v) => {
+  if (c.op === 'is') return !!v === !!c.value;
+  if (c.op === '==') return v === c.value;
+  if (c.op === '!=') return v !== c.value;
+  if (c.op === '<') return v < c.value;
+  if (c.op === '<=') return v <= c.value;
+  if (c.op === '>') return v > c.value;
+  if (c.op === '>=') return v >= c.value;
+  throw new Error(`no such comparison: ${c.op}`);
+};
+/** What a rule answers: the first of its rules whose conditions hold, or its otherwise. */
+const answerOf = (m, values) => m.rules.find((r) => (r.join === 'any' ? r.conditions.some((c) => holds(c, values[c.input])) : r.conditions.every((c) => holds(c, values[c.input]))))?.outcome ?? m.otherwise;
 
 /** Compare two rules by running both on every edge case. Returns { same, tried, counterexample? }. */
 export function compareRules(oldItem, newItem) {
@@ -79,22 +138,34 @@ export function compareRules(oldItem, newItem) {
 
 /** compareRules for two rules already drawn as cards (plainFromReading), such as a model member's `rule`. */
 export function comparePlainRules(a, b) {
-  // Inputs are matched by meaning (their readable label), not by spelling: distance_km and distanceKm are one fact.
-  const key = (i) => `${nameKey(i.label)}:${i.kind}`;
+  // Inputs are matched by name in any convention, not by spelling: distance_km and distanceKm are one fact. A fact
+  // from the code's own state keeps its whole path: the order's status is not the invoice's.
+  const key = (i) => `${nameKey(String(i.id ?? i.label).replace(/^(?:self|this)_(?=.)/, ''))}:${i.kind}`;
+  const unsure = (why) => ({ same: false, tried: 0, unsure: true, reason: why });
+  if (a.partial || b.partial) return unsure('Part of one rule was not read, so its answers could not be compared.');
   const toA = new Map(a.inputs.map((i) => [key(i), i.id]));
   if (a.inputs.length !== b.inputs.length || !b.inputs.every((i) => toA.has(key(i)))) {
     return { same: false, tried: 0, reason: `They need different facts: ${a.inputs.map((i) => i.label).join(', ')} versus ${b.inputs.map((i) => i.label).join(', ')}.` };
   }
+  if (toA.size !== a.inputs.length || new Set(b.inputs.map(key)).size !== b.inputs.length) return unsure('Two facts have the same name, so the two rules could not be compared.');
+  // A number is compared as a JavaScript number: one it cannot hold exactly is not compared.
+  const inexact = (v) => typeof v === 'number' && (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER / 4 || String(v).replace(/e.*$/, '').replace(/\D/g, '').replace(/^0+/, '').length > 15);
+  if ([a, b].some((m) => m.rules.some((r) => r.conditions.some((c) => inexact(c.value))))) return unsure('A limit has more digits than can be compared exactly.');
   const bAsA = { ...b, inputs: b.inputs.map((i) => ({ ...i, id: toA.get(key(i)) })), rules: b.rules.map((r) => ({ ...r, conditions: r.conditions.map((c) => ({ ...c, input: toA.get(key(b.inputs.find((i) => i.id === c.input))) })) })) };
-  let tried = 0;
   const axes = caseValues([a, bAsA]);
   const total = axes.reduce((n, [, vs]) => n * Math.max(1, vs.length), 1);
-  for (const values of product(axes)) {
-    if (++tried > MAX_CASES) { tried--; break; }
-    const x = explainPlain(a, values).outcome, y = explainPlain(bAsA, values).outcome;
-    if (x !== y) return { same: false, tried, counterexample: { values: { ...values }, facts: a.inputs.map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : values[i.id]}`).join(', '), old: x, new: y } };
+  // Too many to try all of: those tried are spread over the whole range, and "same" is not said.
+  const capped = total > MAX_CASES;
+  const tries = capped ? MAX_CASES : total;
+  for (let k = 0; k < tries; k++) {
+    let at = capped ? Math.floor((k * total) / tries) + (k % 7) : k;
+    const values = {};
+    for (let i = axes.length - 1; i >= 0; i--) { const [id, vs] = axes[i]; values[id] = vs[at % vs.length]; at = Math.floor(at / vs.length); }
+    const x = answerOf(a, values), y = answerOf(bAsA, values);
+    if (x !== y) return { same: false, tried: k + 1, counterexample: { values: { ...values }, facts: a.inputs.map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : i.kind === 'text' ? JSON.stringify(values[i.id]) : values[i.id]}`).join(', '), old: x, new: y } };
   }
-  return { same: true, tried, total, ...(total > tried ? { capped: true } : {}) };
+  if (capped) return { same: false, tried: tries, total, capped: true, unsure: true, reason: `The same answer on the ${tries} cases tried, of ${total}; the rest were not tried, so they may differ.` };
+  return { same: true, tried: tries, total };
 }
 
 // Each step flattened in reading order: `sig` is what is compared (kind and wording, case- and punctuation-blind),
@@ -105,15 +176,53 @@ export function comparePlainRules(a, b) {
 // Control words are syntax here: the step's kind (a question, a repeat) already carries their meaning.
 const SYNTAX = new Set('const let var val final auto def fn func function return await async new public private protected static self this my local export mut ref out in of for foreach if elif elsif while do then end each as range'.split(' '));
 const OPS = { '&&': 'and', '||': 'or', '!': 'not', '===': '==', '!==': '!=', '<>': '!=', '**': '^', and: 'and', or: 'or', not: 'not', is: '==', None: 'null', nil: 'null', undefined: 'null', NULL: 'null', nullptr: 'null', True: 'true', False: 'false' };
-export function stepSignature(code) {
-  const t = String(code || '').replace(/(\/\/|#)[^\n]*$/gm, '');
-  const toks = t.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|-?\d+(?:\.\d+)?|[A-Za-z_$][\w$]*|===|!==|==|!=|<=|>=|&&|\|\||\*\*|<>|[-+*\/%<>=!]/g) || [];
-  return toks.filter((x) => !SYNTAX.has(x)).map((x) => OPS[x] ?? (/^["'`]/.test(x) ? `"${x.slice(1, -1)}"` : /^[A-Za-z_$]/.test(x) ? x.replace(/[_$]/g, '').toLowerCase() : x)).join(' ');
-}
-const flatSteps = (steps, depth = 0) => (steps || []).flatMap((s) => [
-  { sig: `${depth}:${s.restates ? 'code' : s.kind}:${s.restates || s.kind === 'other' ? '' : norm(s.says)}`, code: stepSignature(s.code), raw: String(s.code ?? ''), text: s.restates || s.kind === 'other' ? `\`${s.code ?? s.says}\`` : s.says },
-  ...flatSteps(s.children, depth + 1),
+const signature = (code, language) => {
+  let t = codeTokens(String(code || ''), language ?? 'typescript').filter((x) => !['nl', 'indent', 'dedent'].includes(x.k)).map((x) => (x.k === 'str' ? { ...x, t: `"${x.t.replace(/^(["'`]{3}|["'`])([\s\S]*)\1$/, '$2')}"` } : x));
+  const asked = /^(if|elif|while|for|foreach|switch|return|\})$/.test(t[0]?.t ?? '');
+  if (t[0]?.t === '}') t = t.slice(1);
+  while (t.length && [';', '{', ':'].includes(t.at(-1).t)) t = t.slice(0, -1);
+  t = t.filter((x) => !(x.k === 'id' && SYNTAX.has(x.t)));
+  // if (a) { … } and if a: … ask the same: parentheses around the whole question are spelling.
+  const wraps = () => { let d = 0; for (let i = 0; i < t.length; i++) { if (t[i].t === '(') d++; else if (t[i].t === ')' && --d === 0) return i === t.length - 1; } return false; };
+  while (asked && t[0]?.t === '(' && wraps()) t = t.slice(1, -1);
+  return t.map((x) => ({ raw: x.t, id: x.k === 'id', t: (x.k !== 'str' && OPS[x.t]) || (x.k === 'id' ? (/^(self|this)$/.test(x.t) ? 'this' : x.t.replace(/[_$]/g, '').toLowerCase()) : x.t) }));
+};
+export function stepSignature(code, language) { return signature(code, language).map((x) => x.t).join(' '); }
+const flatSteps = (steps, language, depth = 0, branch = '') => (steps || []).flatMap((s) => [
+  { sig: `${depth}${branch}:${s.restates ? 'code' : s.kind}:${s.restates || s.kind === 'other' ? '' : norm(s.says)}`, code: stepSignature(s.code, language), names: signature(s.code, language).filter((x) => x.id && !OPS[x.raw]).map((x) => (x.t === 'this' ? 'this' : x.raw)), raw: String(s.code ?? ''), text: s.restates || s.kind === 'other' ? `\`${s.code ?? s.says}\`` : s.says },
+  ...flatSteps(s.children, language, depth + 1),
+  ...flatSteps(s.otherwise, language, depth + 1, 'else'),
+  ...(s.handlers || []).flatMap((h) => [{ sig: `${depth}:handler:${norm(h.says)}`, code: '', names: [], raw: String(h.says ?? ''), text: h.says }, ...flatSteps(h.steps, language, depth + 1, 'handler')]),
+  ...flatSteps(s.always?.steps, language, depth + 1, 'always'),
 ]);
+
+// Two operators give different answers in different languages: / drops the fraction of whole numbers in some, and %
+// of a negative number differs.
+const DIVIDES = { python: 'fraction', typescript: 'fraction', javascript: 'fraction', php: 'fraction', r: 'fraction' };
+const REMAINDER = { python: 'floor', ruby: 'floor', r: 'floor' };
+const operatorDiffers = (o, n, codes) => codes.some((c) => (/(^| )\/=?( |$)/.test(c) && (DIVIDES[o.language] ?? 'whole') !== (DIVIDES[n.language] ?? 'whole')) || (/(^| )%=?( |$)/.test(c) && (REMAINDER[o.language] ?? 'trunc') !== (REMAINDER[n.language] ?? 'trunc')));
+
+/** Each name on one side stands for one name on the other, all through the function (order and Order stay apart). */
+function namesMatch(so, sn) {
+  const fwd = new Map(), back = new Map();
+  for (let i = 0; i < so.length; i++) {
+    if (so[i].names.length !== sn[i].names.length) return false;
+    for (let j = 0; j < so[i].names.length; j++) {
+      const a = so[i].names[j], b = sn[i].names[j];
+      if ((fwd.has(a) && fwd.get(a) !== b) || (back.has(b) && back.get(b) !== a)) return false;
+      fwd.set(a, b); back.set(b, a);
+    }
+  }
+  return true;
+}
+
+/** The same code apart from spacing and comments (and, for a function renamed by convention, its own name). */
+function identical(o, n) {
+  if (o.language !== n.language) return false;
+  if (o.name === n.name) return sameTokens(o.tokens, n.tokens);
+  const own = (x) => x.tokens.map((t) => (t.t === x.name ? { ...t, t: '(this function)' } : t));
+  return o.tokens.exact == null && n.tokens.exact == null && sameTokens(own(o), own(n));
+}
 
 function compareItems(o, n) {
 
@@ -123,10 +232,19 @@ function compareItems(o, n) {
   if ((o.route?.method || '') !== (n.route?.method || '') || (o.route?.path || '') !== (n.route?.path || '')) {
     return { status: 'different', reason: `The address changed: ${o.route ? `${o.route.method} ${o.route.path}` : 'none'} became ${n.route ? `${n.route.method} ${n.route.path}` : 'none'}.`, ...where };
   }
+  const sameCode = identical(o, n);
+  if (sameCode && o.kind !== 'decision') return { status: 'same', reason: `Same ${o.flat.length} steps.`, ...where };
+  const namesOf = (x) => x.inputNames.map(nameKey).join(', ');
+  const takes = namesOf(o) === namesOf(n) ? (o.language === n.language && headValues(o.tokens) !== headValues(n.tokens) ? 'The values an input starts with changed. Check what calls it.' : null) : `The inputs changed: ${o.inputNames.join(', ') || 'none'} became ${n.inputNames.join(', ') || 'none'}. Check what calls it.`;
   if (o.kind === 'decision') {
+    if (!sameCode && [o, n].some((x) => x.status === 'partial' || x.unread?.length || x.guards?.length)) return { status: 'cannot-check', reason: 'Part of one rule was not read, so its answers could not be compared.', ...where };
     const r = compareRules(o, n);
+    if (sameCode && (!r || r.unsure)) return { status: 'same', reason: 'The same code.', ...where };
     if (!r) return { status: 'cannot-check', reason: 'One rule could not be drawn as a card, so its answers could not be compared.', ...where };
-    if (r.same) return { status: 'same', reason: r.capped ? `Same answer on the first ${r.tried} of ${r.total} edge cases (the rest were not tried).` : `Same answer on all ${r.tried} edge cases.`, ...where };
+    if (r.unsure) return { status: 'cannot-check', reason: r.reason, ...where };
+    if (r.same && takes) return { status: 'cannot-check', reason: takes, ...where };
+    if (r.same && o.language === n.language && o.answers !== n.answers) return { status: 'cannot-check', reason: `The answers read the same but are written differently: ${o.answers} became ${n.answers}.`, ...where };
+    if (r.same) return { status: 'same', reason: `Same answer on all ${r.tried} edge cases.`, ...where };
     if (r.counterexample) {
       const facts = r.counterexample.facts;
       return { status: 'different', reason: `Different answer for ${facts}: ${r.counterexample.old} before, ${r.counterexample.new} after.`, counterexample: r.counterexample, ...where };
@@ -139,6 +257,11 @@ function compareItems(o, n) {
     // Same words is not proof: the code under them must say the same too (names, operators, values).
     const differs = so.findIndex((s, i) => s.code && sn[i].code && s.code !== sn[i].code);
     if (differs >= 0) return { status: 'cannot-check', reason: `Thunder reads these the same, but the code differs at step ${differs + 1}: \`${so[differs].raw.trim()}\` before, \`${sn[differs].raw.trim()}\` after. Check this step.`, ...where };
+    const unsure = o.language === n.language ? 'Thunder reads these the same, but the code differs in details its words leave out. Check it.'
+      : takes ?? (!o.covered || !n.covered || !so.length ? 'Some of the code is not tied to a step, so it could not be compared.'
+        : !namesMatch(so, sn) ? 'Two names on one side are one name on the other, so they could not be compared.'
+          : operatorDiffers(o, n, so.map((s) => s.code)) ? `Division or remainder can give different answers in ${o.language} and ${n.language}. Check it.` : null);
+    if (unsure) return { status: 'cannot-check', reason: unsure, ...where };
     return { status: 'same', reason: `Same ${so.length} steps.`, ...where };
   }
   const i = at === -1 ? Math.min(so.length, sn.length) : at;
@@ -149,9 +272,10 @@ function compareItems(o, n) {
  * Compare old and new code. Returns { verdict, counts, items } where each item is same, different, only-old,
  * only-new, or cannot-check. The verdict is 'same' only when nothing differs and nothing went unchecked.
  */
+const samePaths = (a, b) => a.length > 0 && a.length === b.length && a.every((f) => f.source && b.some((g) => g.path === f.path && g.source === f.source));
 export function sameMeaning(oldFiles, newFiles) {
   const A = readAll(oldFiles), B = readAll(newFiles);
-  const items = [], used = new Set();
+  const items = [], used = new Set(), pairedFile = new Map();
   // Pair by file and name first; if the file was renamed, fall back to a name that is unique on both sides.
   const partner = (key, o) => {
     if (B.items.has(key) && !used.has(key)) return key;
@@ -162,9 +286,25 @@ export function sameMeaning(oldFiles, newFiles) {
     const k = partner(key, o);
     if (k) used.add(k);
     const n = k && B.items.get(k);
+    if (n && !pairedFile.has(o.file)) pairedFile.set(o.file, n.file);
     items.push({ name: o.name, ...(n ? compareItems(o, n) : { status: 'only-old', reason: 'Not found in the new code.', old: { file: o.file, line: o.line, language: o.language } }) });
   }
   for (const [key, n] of B.items) if (!used.has(key)) items.push({ name: n.name, status: 'only-new', reason: 'New: not in the old code.', new: { file: n.file, line: n.line, language: n.language } });
+  // Code outside every function and rule, and files Thunder does not read: nothing there was compared by meaning, so
+  // it is the same only when it is the same text (apart from spacing and comments, for code Thunder reads).
+  const stems = new Map([...B.outside.keys()].map((p) => [stemKey(p), p]));
+  const seen = new Set();
+  const outsideItem = (a, b, reason) => items.push({ name: '(outside functions)', status: 'cannot-check', reason, ...(a ? { old: { file: a, line: 1, language: A.outside.get(a).language } } : {}), ...(b ? { new: { file: b, line: 1, language: B.outside.get(b).language } } : {}) });
+  for (const [p, o] of A.outside) {
+    const q = B.outside.has(p) ? p : stems.get(stemKey(p)) ?? pairedFile.get(p);
+    const n = q && !seen.has(q) ? B.outside.get(q) : null;
+    if (n) seen.add(q);
+    if (!n) { if (o.code) outsideItem(p, null, 'This file has code outside its functions, and no file to compare it with.'); continue; }
+    if (o.language === n.language ? !sameTokens(o.tokens, n.tokens) : o.code || n.code) outsideItem(p, q, o.language === n.language ? 'The code outside the functions changed. Check it.' : 'This file has code outside its functions, which is not compared. Check it.');
+  }
+  for (const [q, n] of B.outside) if (!seen.has(q) && n.code) outsideItem(null, q, 'This file has code outside its functions, and no file to compare it with.');
+  const alike = (f) => A.sources.get(f.path) && A.sources.get(f.path) === B.sources.get(f.path);
+  const unreadable = [...A.unreadable, ...B.unreadable].filter((f) => !alike(f));
   const counts = { same: 0, different: 0, 'only-old': 0, 'only-new': 0, 'cannot-check': 0 };
   for (const it of items) {
     counts[it.status]++;
@@ -172,9 +312,9 @@ export function sameMeaning(oldFiles, newFiles) {
     // wording and code match were not run, so only part of the claim is checked; a difference is Violated.
     it.evidence = it.status === 'same' ? (/edge cases/.test(it.reason) ? 'tested' : 'partial') : it.status === 'cannot-check' ? 'unverified' : 'violated';
   }
-  const verdict = counts.different || counts['only-old'] || counts['only-new'] ? 'different' : counts['cannot-check'] ? 'partly-checked' : 'same';
-  const evidence = combineEvidence(items.map((it) => it.evidence));
-  return { schema: SAME_SCHEMA, verdict, evidence, counts, items, unreadable: [...A.unreadable, ...B.unreadable] };
+  const verdict = counts.different || counts['only-old'] || counts['only-new'] ? 'different' : counts['cannot-check'] || unreadable.length || !items.length && !samePaths(oldFiles, newFiles) ? 'partly-checked' : 'same';
+  const evidence = combineEvidence([...items.map((it) => it.evidence), ...unreadable.map(() => 'unverified')]);
+  return { schema: SAME_SCHEMA, verdict, evidence, counts, items, unreadable };
 }
 
 export function renderSame(r) {
@@ -187,5 +327,6 @@ export function renderSame(r) {
     const loc = [it.old && `${it.old.file}:${it.old.line}`, it.new && `${it.new.file}:${it.new.line}`].filter(Boolean).join(' → ');
     lines.push(`  ${label[st].padEnd(11)} ${it.name}  (${loc})  ${it.reason}`);
   }
+  for (const f of r.unreadable ?? []) lines.push(`  not read    ${f.path}  ${f.reason}`);
   return `${lines.join('\n')}\n`;
 }
