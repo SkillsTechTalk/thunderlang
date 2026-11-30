@@ -301,3 +301,9 @@ test('F118: the accuracy gate fails for a configured folder nothing ran in', { s
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /repo: no member was proved by a run/);
 });
+
+test('F066: the performance test reports peak memory in real megabytes', () => {
+  const r = spawnSync(process.execPath, [join(dirname(CLI), '..', 'scripts', 'perf.mjs'), temp({ 'a.py': 'def f(n):\n    return n\n' }), '--json'], { encoding: 'utf8' });
+  const peak = JSON.parse(r.stdout).peakMemoryMB;
+  assert.ok(peak > 20 && peak < 4000, `${peak} MB`);
+});
