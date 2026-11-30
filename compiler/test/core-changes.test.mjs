@@ -123,7 +123,7 @@ test('running out of steps is never caught by Try or counted as the failure an E
 test('affectedBy: functions, endpoints, tests, examples, and what they rely on, each with how it is reached', () => {
   const r = affectedBy(desk, 'review limit');
   assert.deepEqual(r.of.map((x) => x.id), ['keep:review limit']);
-  assert.deepEqual(r.functions.map((x) => [x.subject, x.line]), [['decide refund', 32]]);
+  assert.deepEqual(r.functions.map((x) => [x.subject, x.line]), [['decide refund', desk[0].source.split('\n').findIndex((l) => l.startsWith('To decide refund')) + 1]]);
   assert.deepEqual(r.endpoints.map((x) => [x.subject, x.via]), [['POST /orders/{number}/refunds', ['review limit', 'decide refund']]]);
   assert.deepEqual(r.tests.map((x) => x.subject), ['test "the refund rule"', 'test "an order takes stock, and a refund is decided"']);
   assert.deepEqual(r.examples.map((x) => x.line), [5, 6, 8, 14, 15]);
@@ -133,7 +133,7 @@ test('affectedBy: functions, endpoints, tests, examples, and what they rely on, 
   assert.deepEqual(product.unknown, ['nope']);
   assert.deepEqual(product.rules.map((x) => x.subject), ['Product: Never allow a negative stock', 'Product: Never allow a negative price']);
   assert.match(renderAffected(product), /^No rule called "nope" in these files\./);
-  assert.match(renderAffected(r), /POST \/orders\/\{number\}\/refunds {2}src\/desk\.thunder:84 {2}\(through decide refund\)/);
+  assert.match(renderAffected(r), new RegExp(/POST \/orders\/\{number\}\/refunds {2}src\/desk\.thunder:LINE {2}\(through decide refund\)/.source.replace('LINE', desk[0].source.split('\n').findIndex((l) => l.startsWith('When someone calls POST /orders/{number}/refunds')) + 1)));
 });
 
 test('thunder review reads Thunder Core files instead of listing them as not read', () => {
