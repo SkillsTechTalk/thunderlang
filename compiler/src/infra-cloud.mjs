@@ -164,8 +164,64 @@ export function linkKind(key, { toLookup = false, fromType = '', secretValue = f
 // ── Values in words ──────────────────────────────────────────────────────────────────────────────────────
 
 const short = (s, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** What stands in for a secret's value wherever a value is shown. */
+export const HIDDEN = 'a secret written in the file (not shown)';
+const secretList = (key) => isSecretKey(key) || (/s$/i.test(String(key ?? '')) && isSecretKey(String(key).replace(/s$/i, '')));
+/** Text with any password, token or key it spells out left out: "Server=db;Password=x", "postgres://me:x@db", {"token": "x"}. */
+export function hideInText(text) {
+  const placeholder = (v) => /^["']?(?:\$|%|<|«|…)/.test(v);
+  return String(text)
+    .replace(/(:\/\/[^\s:/@]*:)([^\s@/]+)@/g, (m, k, v) => (placeholder(v) ? m : `${k}…@`))
+    .replace(/(\s(?:-u|--user)[\s=]["']?[^\s:"']+:)([^\s"']+)/g, (m, k, v) => (placeholder(v) ? m : `${k}…`))
+    .replace(/\b((?:Bearer|Basic) )([\w.~+/=-]{4,})/g, '$1…')
+    .replace(/(--?[\w-]+)(\s+)("[^"]*"|'[^']*'|[^\s;,&"'}|-][^\s;,&"'}|]*)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m))
+    .replace(/([\w.-]+)(["']?\s*(?:[!=]=|[:=])\s*)("[^"]*"|'[^']*'|[^\s;,&"'}|]+)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m));
+}
+const hidden = (n) => ({ t: 'str', s: n.s, e: n.e, line: n.line, v: HIDDEN, template: false, parts: [], hidden: true });
+/** Every literal string under a node, left out. */
+const hideAll = (n) => {
+  if (n?.t === 'str') return !n.template && n.v ? hidden(n) : n; // a template is never shown, only what it comes from
+  if (n?.t === 'list') return { ...n, items: n.items.map(hideAll) };
+  if (n?.t === 'obj') return { ...n, entries: n.entries.map((e) => (e.value ? { ...e, value: hideAll(e.value) } : e)) };
+  if (n?.t === 'call') return { ...n, args: n.args.map(hideAll) };
+  if (n?.t === 'cond') return { ...n, yes: hideAll(n.yes), no: hideAll(n.no) };
+  if (n?.t === 'for') return { ...n, value: hideAll(n.value) };
+  if (n?.t === 'if') return { ...n, body: hideAll(n.body) };
+  return n;
+};
+/** The name a { name, value } pair gives its value, when both are written out. */
+const pairName = (entries, get) => { const e = entries.find((x) => /^(name|key)$/i.test(get(x) ?? '') && x.value?.t === 'str' && !x.value.template); return e?.value.v; };
+/** True when the value under `key` is a secret: by its own name, or by the name its { name, value } pair gives it. */
+export const holdsSecret = (key, value, pair) => isSecretKey(key) || ((value?.t === 'list' || value?.t === 'obj' || value?.t === 'call') && secretList(key)) || (/^value$/i.test(key ?? '') && pair != null && isSecretKey(pair));
+/** A node with the secret values written in it left out, however deep they sit. `key` is the name it sits under. */
+export function hideSecrets(n, key = '', pair = null) {
+  if (!n) return n;
+  if (key && holdsSecret(key, n, pair)) return hideAll(n);
+  if (n.t === 'list') return { ...n, items: n.items.map((x) => hideSecrets(x)) };
+  if (n.t === 'obj') { const pn = pairName(n.entries, (e) => e.key); return { ...n, entries: n.entries.map((e) => (e.nested || !e.value ? e : { ...e, value: hideSecrets(e.value, e.key, pn) })) }; }
+  if (n.t === 'call') return { ...n, args: n.args.map((x) => hideSecrets(x)) };
+  if (n.t === 'cond') return { ...n, yes: hideSecrets(n.yes), no: hideSecrets(n.no) };
+  if (n.t === 'for') return { ...n, coll: hideSecrets(n.coll), value: hideSecrets(n.value) };
+  if (n.t === 'if') return { ...n, body: hideSecrets(n.body) };
+  return n;
+}
+/** The source a node was read from, with any secret written in it left out. */
+export function safeSource(src, n, key = '') {
+  const spans = [];
+  const walk = (a, b) => {
+    if (b !== a && b?.hidden) { spans.push([b.s, b.e]); return; }
+    const kids = (x) => (x?.t === 'list' ? x.items : x?.t === 'obj' ? x.entries.map((e) => e.value) : x?.t === 'call' ? x.args : x?.t === 'cond' ? [x.yes, x.no] : x?.t === 'for' ? [x.coll, x.value] : x?.t === 'if' ? [x.body] : []);
+    const ka = kids(a), kb = kids(b);
+    ka.forEach((x, i) => walk(x, kb[i]));
+  };
+  walk(n, hideSecrets(n, key));
+  let out = '', at = n.s;
+  for (const [s, e] of spans) { out += `${src.slice(at, s)}"…"`; at = e; }
+  return hideInText(out + src.slice(at, n.e));
+}
+
 const lit = (n) => {
-  if (n.t === 'str' && !n.template) return short(n.v.replace(/\s+/g, ' ').trim() || '(empty)');
+  if (n.t === 'str' && !n.template) return n.hidden ? HIDDEN : short(hideInText(n.v).replace(/\s+/g, ' ').trim() || '(empty)');
   if (n.t === 'num') return String(n.v);
   if (n.t === 'bool') return n.v ? 'yes' : 'no';
   if (n.t === 'null') return 'nothing (left to its default)';
@@ -179,6 +235,7 @@ const lit = (n) => {
  */
 export function valueText(n, refWords, depth = 0) {
   if (!n) return { text: 'nothing' };
+  if (!depth) n = hideSecrets(n);
   const l = lit(n);
   if (l != null) return { text: l };
   if (n.t === 'list' && isLiteral(n) && n.items.length && n.items.every((x) => x.t === 'obj')) return { text: `${n.items.length} entr${n.items.length === 1 ? 'y' : 'ies'}` };
@@ -201,7 +258,10 @@ export function valueText(n, refWords, depth = 0) {
 /** A condition in words, as a question: "Is the setting enabled on?", "Is the setting env prod?". */
 export function conditionWords(n, refWords) {
   const say = (x) => { const v = valueText(x, refWords); return v.computed ? (v.from?.length === 1 && x.t === 'ref' ? v.from[0] : v.text) : v.text; };
+  const secretSide = (x) => x?.t === 'ref' && isSecretKey(x.path.at(-1));
   const inner = (x) => {
+    if (x?.t === 'bin' && x.a?.t === 'ref' && secretSide(x.a) && x.b?.t === 'str') x = { ...x, b: hideAll(x.b) };
+    else if (x?.t === 'bin' && x.b?.t === 'ref' && secretSide(x.b) && x.a?.t === 'str') x = { ...x, a: hideAll(x.a) };
     if (!x) return 'it applies';
     if (x.paren) x = { ...x, paren: false };
     if (x.t === 'ref') return `${say(x)} is on`;
@@ -287,6 +347,7 @@ export function literalEntries(n, path = [], out = []) {
   if (!n) return out;
   if (n.t === 'obj') for (const e of n.entries) { if (e.nested) continue; out.push({ key: e.key, value: e.value, line: e.line, path }); literalEntries(e.value, [...path, e.key], out); }
   else if (n.t === 'list') for (const x of n.items) literalEntries(x, path, out);
+  else if (n.t === 'call' && /^(jsonencode|yamlencode|tomap|merge)$/.test(n.name)) for (const x of n.args) literalEntries(x, path, out);
   else if (n.t === 'if') literalEntries(n.body, path, out);
   else if (n.t === 'for') literalEntries(n.value, path, out);
   return out;

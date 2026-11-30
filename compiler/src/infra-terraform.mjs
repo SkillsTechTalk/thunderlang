@@ -9,7 +9,7 @@ import { parseHcl, attrOf, blocksOf } from './hcl.mjs';
 import { refsIn, isLiteral, toValue } from './infra-expr.mjs';
 import {
   APPLIED, words, typeWords, resourceLabel, providerWords, roleCan, roleIn, WIDE_ROLES, linkKind, valueText, conditionWords,
-  keyFacts, isSecretKey, literalEntries, fromAnywhere, portsOpen, topoOrder, addLink, question, leaves,
+  keyFacts, isSecretKey, hideSecrets, holdsSecret, safeSource, HIDDEN, literalEntries, fromAnywhere, portsOpen, topoOrder, addLink, question, leaves,
 } from './infra-cloud.mjs';
 import { listWords, cap } from './infra-words.mjs';
 
@@ -64,11 +64,22 @@ function walkAttrs(items, fn, path = []) {
   }
 }
 
+/** One attribute of a nested block in words, its value left out when it is a secret. */
+function blockValue(it, pair, refWords) {
+  if (!holdsSecret(it.name, it.value, pair)) return valueText(it.value, refWords).text;
+  if (it.value.t === 'str' && !it.value.template) return it.value.v ? HIDDEN : '(empty)';
+  const v = valueText(hideSecrets(it.value, it.name, pair), refWords);
+  return it.value.t === 'str' ? `a secret${v.from?.length ? ` from ${listWords(v.from)}` : ''} (not shown)` : v.text;
+}
+
 /** A nested block in a few words: "always on: yes; application stack: …; and 3 more". */
 function blockSummary(b, refWords, depth = 0) {
   const parts = [];
+  const named = b.body.find((x) => x.kind === 'attr' && /^(name|key)$/.test(x.name) && x.value.t === 'str' && !x.value.template)?.value.v;
+  // A block that is itself a secret ("secret { … }", "set_sensitive { … }") holds it in `value`.
+  const pair = /sensitive/.test(b.type) || isSecretKey(b.type) ? 'secret' : named ?? null;
   for (const it of b.body) {
-    if (it.kind === 'attr') parts.push(`${words(it.name)}: ${valueText(it.value, refWords).text}`);
+    if (it.kind === 'attr') parts.push(`${words(it.name)}: ${blockValue(it, pair, refWords)}`);
     else parts.push(depth < 1 ? `${words(it.type === 'dynamic' ? it.labels[0] : it.type)} (${blockSummary(it, refWords, depth + 1) || 'empty'})` : `${words(it.type)} (…)`);
   }
   if (!parts.length) return 'set, with nothing inside';
@@ -189,7 +200,7 @@ export function readTerraform(src, file = 'main.tf') {
         }
         if (it.name === 'provider') { know({ name: 'provider', label: 'Uses the provider', kind: it.value.t === 'ref' ? it.value.path.join('.') : valueText(it.value, refWords).text, line: it.line }); continue; }
         if (d.kind === 'module' && (it.name === 'source' || it.name === 'version' || it.name === 'providers')) continue;
-        const v = valueText(it.value, refWords);
+        const v = valueText(it.value.t === 'str' ? it.value : hideSecrets(it.value, it.name), refWords);
         const secret = isSecretKey(it.name) && (it.value.t === 'str' || v.computed);
         const isLit = it.value.t === 'str' && !it.value.template;
         know({ name: it.name, label: cap(words(it.name)), kind: secret ? (isLit ? 'a secret written in the file (its value is not shown)' : `a secret${v.from?.length ? ` from ${listWords(v.from)}` : ''} (its value is not shown)`) : v.text, line: it.line, ...(v.computed ? { computed: true } : {}), ...(secret ? { secret: true } : {}) });
@@ -217,7 +228,7 @@ export function readTerraform(src, file = 'main.tf') {
     // Facts from what the resource says about itself.
     walkAttrs(b.body, (a) => {
       keyFacts(a.name, a.value, (kind, says) => fact(kind, says, a.line), where);
-      if (a.value.t === 'obj') for (const e of literalEntries(a.value)) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), where);
+      for (const e of literalEntries(a.value)) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), where);
     });
     ingressFacts(d, fact);
     const perms = permissionsOf(d, ctx, file, refWords);
@@ -238,15 +249,17 @@ export function readTerraform(src, file = 'main.tf') {
       const secret = (sens?.t === 'bool' && sens.v) || isSecretKey(n);
       const def = attrOf(b.body, 'default'), desc = attrOf(b.body, 'description'), ty = attrOf(b.body, 'type');
       if (secret && def && def.value.t === 'str' && !def.value.template && def.value.v) fact('secret-in-plain-config', `The setting ${n} is a secret, but its default value is written in the file.`, def.line);
+      for (const e of def ? literalEntries(def.value) : []) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), `The setting ${n}`);
       settings.push({ name: n, source: 'parameter', secret: !!secret, file, line: b.line,
-        ...(def && !secret ? { default: valueText(def.value, refWords).text.replace(` (${APPLIED})`, '') } : {}), ...(ty ? { type: typeExprWords(ty.value, parsed.src) } : {}),
+        ...(def && !secret ? { default: valueText(hideSecrets(def.value, n), refWords).text.replace(` (${APPLIED})`, '') } : {}), ...(ty ? { type: typeExprWords(ty.value, parsed.src) } : {}),
         ...(desc?.value.t === 'str' && desc.value.v ? { doc: desc.value.v.trim() } : {}) });
     } else if (b.type === 'locals') {
       for (const a of b.body) if (a.kind === 'attr') {
         const lit = isLiteral(a.value);
         const secret = isSecretKey(a.name) && a.value.t === 'str';
         if (secret && lit && a.value.v) fact('secret-in-plain-config', `The value ${a.name} looks like a secret and is written in the file.`, a.line);
-        settings.push({ name: a.name, source: lit ? 'literal' : 'computed', secret, file, line: a.line, ...(lit ? {} : { computed: true }), ...(lit && !secret ? { default: valueText(a.value, refWords).text } : {}) });
+        for (const e of literalEntries(a.value)) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), `The value ${a.name}`);
+        settings.push({ name: a.name, source: lit ? 'literal' : 'computed', secret, file, line: a.line, ...(lit ? {} : { computed: true }), ...(lit && !secret ? { default: valueText(hideSecrets(a.value, a.name), refWords).text } : {}) });
       }
     } else if (b.type === 'output' && b.labels[0]) {
       const sens = attrOf(b.body, 'sensitive')?.value;
@@ -293,11 +306,11 @@ export function readTerraform(src, file = 'main.tf') {
     if (count) {
       const c = count.value;
       const cond = c.t === 'cond' ? c : null;
-      if (cond && isZero(cond.no)) step = { kind: 'branch', says: question(conditionWords(cond.test, refWords)), code: `count = ${parsed.src.slice(c.s, c.e)}`, line: count.line, children: [step] };
-      else if (cond && isZero(cond.yes)) step = { kind: 'branch', says: question(conditionWords({ t: 'unary', op: '!', x: cond.test }, refWords)), code: `count = ${parsed.src.slice(c.s, c.e)}`, line: count.line, children: [step] };
+      if (cond && isZero(cond.no)) step = { kind: 'branch', says: question(conditionWords(cond.test, refWords)), code: `count = ${safeSource(parsed.src, c)}`, line: count.line, children: [step] };
+      else if (cond && isZero(cond.yes)) step = { kind: 'branch', says: question(conditionWords({ t: 'unary', op: '!', x: cond.test }, refWords)), code: `count = ${safeSource(parsed.src, c)}`, line: count.line, children: [step] };
       else if (c.t === 'num') { if (c.v === 0) step.says += ' (none: count is 0)'; else if (c.v !== 1) step.says = `${verb} ${c.v} of ${what}${inWords}`; }
-      else step = { kind: 'loop', says: `As many times as ${valueText(c, refWords).text.replace(` (${APPLIED})`, '')}`, code: `count = ${parsed.src.slice(c.s, c.e)}`, line: count.line, children: [step] };
-    } else if (fe) step = { kind: 'loop', says: `For each ${forEachWords(fe.value, refWords).replace(/^one for each /, '')}`, code: `for_each = ${parsed.src.slice(fe.value.s, fe.value.e)}`, line: fe.line, children: [step] };
+      else step = { kind: 'loop', says: `As many times as ${valueText(c, refWords).text.replace(` (${APPLIED})`, '')}`, code: `count = ${safeSource(parsed.src, c)}`, line: count.line, children: [step] };
+    } else if (fe) step = { kind: 'loop', says: `For each ${forEachWords(fe.value, refWords).replace(/^one for each /, '')}`, code: `for_each = ${safeSource(parsed.src, fe.value)}`, line: fe.line, children: [step] };
     steps.push(step);
   }
   const base = file.slice(file.lastIndexOf('/') + 1);

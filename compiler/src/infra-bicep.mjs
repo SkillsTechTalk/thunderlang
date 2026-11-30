@@ -10,7 +10,7 @@ import { parseBicep } from './bicep.mjs';
 import { refsIn, isLiteral, entryOf } from './infra-expr.mjs';
 import {
   APPLIED, words, typeWords, resourceLabel, roleCan, roleIn, WIDE_ROLES, linkKind, valueText, conditionWords,
-  keyFacts, isSecretKey, literalEntries, fromAnywhere, portsOpen, topoOrder, addLink, question, leaves, normKey,
+  keyFacts, isSecretKey, hideSecrets, safeSource, literalEntries, fromAnywhere, portsOpen, topoOrder, addLink, question, leaves, normKey,
 } from './infra-cloud.mjs';
 import { listWords, cap } from './infra-words.mjs';
 
@@ -149,14 +149,16 @@ export function readBicep(src, file = 'main.bicep') {
       const secure = !!deco(d, 'secure');
       const secret = secure || (isSecretKey(d.name) && /^string\b/.test(d.typeRaw ?? ''));
       if (secret && d.value?.t === 'str' && !d.value.template && d.value.v) fact('secret-in-plain-config', `The setting ${d.name} is a secret, but its default value is written in the file.`, d.value.line);
+      for (const e of secure || !d.value ? [] : literalEntries(d.value)) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), `The setting ${d.name}`);
       const allowed = deco(d, 'allowed')?.args[0];
       settings.push({ name: d.name, source: 'parameter', secret, file, line: d.line, ...(d.typeRaw ? { type: d.typeRaw } : {}),
-        ...(d.value && !secret ? { default: valueText(d.value, refWords).text.replace(` (${APPLIED})`, '') } : {}), ...(allowed?.t === 'list' && isLiteral(allowed) ? { allowed: allowed.items.map((i) => String(i.v)) } : {}), ...doc });
+        ...(d.value && !secret ? { default: valueText(hideSecrets(d.value, d.name), refWords).text.replace(` (${APPLIED})`, '') } : {}), ...(allowed?.t === 'list' && isLiteral(allowed) ? { allowed: allowed.items.map((i) => String(i.v)) } : {}), ...doc });
     } else if (d.kind === 'var') {
       const lit = isLiteral(d.value);
       const secret = isSecretKey(d.name) && d.value?.t === 'str';
+      for (const e of literalEntries(d.value)) keyFacts(e.key, e.value, (kind, says) => fact(kind, says, e.line), `The value ${d.name}`);
       if (secret && lit && d.value.v) fact('secret-in-plain-config', `The value ${d.name} looks like a secret and is written in the file.`, d.line);
-      settings.push({ name: d.name, source: lit ? 'literal' : 'computed', secret, file, line: d.line, ...(lit ? {} : { computed: true }), ...(lit && !secret ? { default: valueText(d.value, refWords).text } : {}), ...doc });
+      settings.push({ name: d.name, source: lit ? 'literal' : 'computed', secret, file, line: d.line, ...(lit ? {} : { computed: true }), ...(lit && !secret ? { default: valueText(hideSecrets(d.value, d.name), refWords).text } : {}), ...doc });
     } else if (d.kind === 'output') {
       const from = valueText(d.value, refWords);
       settings.push({ name: d.name, source: 'computed', secret: !!deco(d, 'secure') || (isSecretKey(d.name) && /^string\b/.test(d.typeRaw ?? '')), computed: true, output: true, file, line: d.line, ...(from.from?.length ? { from: from.from.slice(0, 3) } : {}), ...doc });
@@ -176,8 +178,8 @@ export function readBicep(src, file = 'main.bicep') {
     const head = x.kind === 'module' ? `module ${name} '${d.path}'` : `resource ${name} '${d.type}${d.apiVersion ? `@${d.apiVersion}` : ''}'${x.existing ? ' existing' : ''}`;
     const says = x.kind === 'module' ? `Uses the module ${name} (${d.path})${inWords}` : x.existing ? `Looks up the existing ${typeWords(type)} ${name}${inWords}` : `Creates the ${typeWords(type)} ${name}${inWords}`;
     let step = { kind: 'call', says, code: head, line: d.line };
-    if (cond) step = { kind: 'branch', says: question(conditionWords(cond, refWords)), code: `if (${text.slice(cond.s, cond.e)})`, line: cond.line, children: [step] };
-    if (loop) step = { kind: 'loop', says: `For each ${valueText(loop.coll, refWords).from?.length === 1 ? `item in ${valueText(loop.coll, refWords).from[0]}` : 'item in a list'}`, code: `for ${loop.vars.join(', ')} in ${text.slice(loop.coll.s, loop.coll.e)}`, line: loop.line, children: [step] };
+    if (cond) step = { kind: 'branch', says: question(conditionWords(cond, refWords)), code: `if (${safeSource(text, cond)})`, line: cond.line, children: [step] };
+    if (loop) step = { kind: 'loop', says: `For each ${valueText(loop.coll, refWords).from?.length === 1 ? `item in ${valueText(loop.coll, refWords).from[0]}` : 'item in a list'}`, code: `for ${loop.vars.join(', ')} in ${safeSource(text, loop.coll)}`, line: loop.line, children: [step] };
     steps.push(step);
   }
   const base = file.slice(file.lastIndexOf('/') + 1);
@@ -198,7 +200,7 @@ export function readBicep(src, file = 'main.bicep') {
 
 /** One property as something a Resource knows. */
 function entryKnow(e, refWords, prefix = '') {
-  const v = e.value;
+  const v = e.value.t === 'str' ? e.value : hideSecrets(e.value, e.key);
   const secret = isSecretKey(e.key) && (v.t === 'str' || !isLiteral(v));
   if (v.t === 'obj' && !isLiteral(v)) {
     const parts = v.entries.filter((x) => !x.nested).map((x) => (x.spread ? `everything in ${valueText(x.value.x ?? x.value, refWords).text}` : `${words(x.key)}: ${isSecretKey(x.key) && !isLiteral(x.value) ? 'a secret (not shown)' : isSecretKey(x.key) && x.value.t === 'str' ? 'a secret written in the file (not shown)' : valueText(x.value, refWords).text}`));
