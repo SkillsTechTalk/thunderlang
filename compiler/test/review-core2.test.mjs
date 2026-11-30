@@ -410,4 +410,16 @@ test('CORE2-28: round to a negative number of places, or to something that is no
   assert.deepEqual(r.out.split('\n').slice(3), [why('a value (R)'), why('nothing'), why('the text "a"'), why('the number 1.5'), why('the number 1000000000'), '2.6']);
 });
 
+test('CORE2-32, 02: "Depending on" with no case to test builds and runs on every target', () => {
+  assert.equal(runBoth(`${PAYMENT}Set p to a paid Payment with amount $1\nDepending on p:\n  Otherwise:\n    say "o"\nTo f:\n  Receive p as Payment\n  Depending on p:\n    Otherwise:\n      Give "given"\nsay f with p\n`).out, 'o\ngiven');
+  // Of no known kind: which case to choose is not decided yet (decisions.md), but it must not crash the compiler.
+  const r = runBoth(`${PAYMENT}To f:\n  Receive p\n  Depending on p:\n    Paid:\n      say "paid"\n    Open:\n      say "open"\nf with a paid Payment with amount $4\nsay "end"\n`);
+  assert.deepEqual([r.err, r.status], ['', 0]);
+});
+
+test('CORE2-03: "is paid" on a value of no known kind is valid Python', { skip: !!PY.error }, () => {
+  const r = trim(runPython(compiled(`${PAYMENT}To f:\n  Receive p\n  If p is paid:\n    say "paid"\n  say "end"\nf with a paid Payment with amount $4\n`)));
+  assert.match(r.err, /line 6 .*needs a yes\/no value.*\[TC506\]/);
+});
+
 csharpAgrees(test);

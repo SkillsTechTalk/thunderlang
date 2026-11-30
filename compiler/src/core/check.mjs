@@ -194,7 +194,10 @@ class Checker {
     const bodies = () => { for (const c of s.cases) this.branch(() => this.block(c.body, sc, ctx)); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); };
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
-      bodies(); s.k = 'if'; s.branches = []; return;
+      bodies();
+      s.k = 'if';
+      this.onlyOtherwise(s);
+      return;
     }
     if (!['name', 'field'].includes(s.subject.k)) this.err('TC305', line, `"Depending on" reads its value once for each case, so give it a name first.`, `Set result to …, then write: Depending on result:`);
     const seen = new Set();
@@ -214,6 +217,12 @@ class Checker {
     }
     const cases = s.cases.filter((c) => r.altMap.has(c.alt));
     Object.assign(s, { k: 'if', branches: cases.map((c) => ({ cond: this.altTest(s.subject, r, c.alt, false, c.line), body: c.body, line: c.line })), otherwise: s.otherwise });
+    if (!s.branches.length) this.onlyOtherwise(s);
+  }
+  /** No case to test: what is under Otherwise (or nothing) is done, written as one branch so every target can run it. */
+  onlyOtherwise(s) {
+    const yes = !!s.otherwise;
+    Object.assign(s, { branches: [{ cond: { k: 'bool', v: yes, line: s.line, type: T('bool') }, body: s.otherwise ?? [], line: s.line }], otherwise: null });
   }
 
   checkAlternatives(r) {

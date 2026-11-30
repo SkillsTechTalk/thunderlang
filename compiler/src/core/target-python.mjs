@@ -513,6 +513,8 @@ class Gen {
       }
       case 'isNothing': return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
       case 'hole': return A('None');
+      // "is paid" on a value whose kind is not known (the checker could not say which data type): it stops here, in words.
+      case 'isAlt': return A(`${this.R('yes_no')}(None)`);
       default: return A(`None  # not generated: ${e.k}`);
     }
   }
