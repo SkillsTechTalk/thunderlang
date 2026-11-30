@@ -205,7 +205,7 @@ class Engine {
   lookup(env, py) {
     if (env.locals.has(py)) return env.locals.get(py);
     if (env.mod.globals.has(py)) return env.mod.globals.get(py);
-    throw new PyErr('NameError', `name '${py}' is not defined`);
+    throw V.UnsetName(py);
   }
 
   /** A name watched by a Never rule: the new value is checked before it is stored. */
@@ -256,9 +256,15 @@ class Engine {
     const container = CONTAINER_KINDS.has(s.k);
     const finish = (failed, gave) => {
       const nested = rec.steps.length > inner;
-      if (container && nested) { step.next = rec.steps[inner].line; if (failed) step.failed = true; return; }
+      if (container && nested) {
+        // Where it went next: the first step of its own (a condition may call a function, whose steps come first).
+        step.next = rec.steps.slice(inner).find((x) => x.depth === step.depth)?.line ?? null;
+        if (failed) step.failed = true;
+        return;
+      }
       if (container) step.next = null; // a choice or loop whose steps did not run (a condition that was false)
-      const said = nested ? '' : this.out.slice(outFrom).join(''); // (output from a call is on the call's own steps)
+      // (Output from a call is on the call's own steps; what this line says itself is the last of it.)
+      const said = !nested ? this.out.slice(outFrom).join('') : s.k === 'say' && !failed ? this.out.at(-1) : '';
       if (gave !== undefined) step.gives = view(gave);
       const changes = [];
       for (const [k, v] of names()) { const after = view(v); if (before.get(k) !== after) changes.push({ name: k.replace(/_/g, ' '), ...(before.has(k) ? { before: before.get(k) } : {}), after }); }
@@ -415,18 +421,18 @@ class Engine {
     if (s.mode === 'fail') {
       const msg = s.msg ? this.x(s.msg, env) : null;
       // A JavaScript stack overflow is not the program failing: let it reach the deeper-stack retry.
-      let outOfSteps = null; // running out of steps is not the failure the example expects
-      V.expectFailure(() => {
-        try { this.x(s.e, env); }
-        catch (e) {
-          if (e instanceof Return) return;
-          if (e instanceof NeedsDeeperStack) throw e;
-          if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
-          if (e instanceof OutOfSteps) outOfSteps = e;
-          throw e;
-        }
-      }, text, msg);
-      if (outOfSteps) throw outOfSteps;
+      let through = null; // running out of steps, or of stack, is not the failure the example expects
+      try {
+        V.expectFailure(() => {
+          try { this.x(s.e, env); }
+          catch (e) {
+            if (e instanceof Return) return;
+            if (e instanceof NeedsDeeperStack || e instanceof OutOfSteps) through = e;
+            else if (this.deeper && nativeOverflow(e)) through = new NeedsDeeperStack();
+            throw e;
+          }
+        }, text, msg);
+      } finally { if (through) throw through; }
       return;
     }
     const actual = this.x(s.e, env);
@@ -693,17 +699,18 @@ export function engineForServing({ entry, cwd, readText = null, store = null, ht
  * Run a program and keep a step-by-step recording of it (the Thunder Time Machine, `thunder run --record`).
  * Gives back { status, stdout, stderr, steps, truncated }. Like runInProcess, on the calling thread.
  */
-export function recordedRun({ entry, cwd, readText = null, store = null } = {}) {
+export function recordedRun({ entry, cwd, deeper = false, readText = null, store = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses, steps: [] };
-  const eng = new Engine({ cwd, readText, record: true, store });
+  const eng = new Engine({ cwd, deeper, readText, record: true, store });
   let stderr = '', status = 0;
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
   } catch (e) {
+    if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
     if (!(e instanceof Return)) { stderr = `${eng.describeError(asPyErr(e))}\n`; status = 1; }
   }
   return { status, stdout: eng.out.join(''), stderr, steps: eng.rec.steps, truncated: eng.rec.truncated };

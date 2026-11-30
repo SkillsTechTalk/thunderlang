@@ -115,6 +115,9 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   the program ends with status 1. `Stop with "…"` is TC507.
 - `If this fails:` protects the one statement before it. Under it, `error` is the problem in words, without the code.
   What happened before the failure is not undone.
+- **A name is read only after a line has set it.** When a `Set` line did not run (it is inside a `When` that was no),
+  reading the name stops with `"y" has no value here: the line that sets it has not run.` (TC503), never as nothing.
+- `Expect … to fail with "…"` checks the problem in words, the same words `error` has.
 - A function that calls itself more than 997 levels deep stops with "A function called itself too many times."
 - **Nothing is silently changed.** When code cannot do what it says, it fails with a message in words; Thunder never
   substitutes a different behaviour.
@@ -124,6 +127,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | `core-run.test.mjs` | "If this fails: the error message is in words"; "Stop with a message ends the program…"; "money and a plain number mixed at runtime…"; "Test blocks: passing and failing Expect lines…" |
 | `core-engine.test.mjs` | both engines agree: "Stop inside a function, reached from two levels up"; "If this fails catches Stop and keeps going"; "recursion past the limit stops at the same call"; "mixing kinds that the checker cannot see"; "a yes/no that is not one" |
 | `core-meaning.test.mjs` | "If this fails catches a failure; the statements before it have already happened" |
+| `findings-c-core.test.mjs` | "F216: a name whose Set line did not run stops the program on every target, with the same words"; "F169: Expect … to fail with…" |
 
 ## 8. Overflow, large numbers, and money
 

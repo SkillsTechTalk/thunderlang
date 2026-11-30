@@ -159,8 +159,9 @@ class Gen {
   func(f) {
     // A default: a fixed value in the signature; a kept value is filled in when the function is called (it may be
     // written further down the file, and a kept value never changes, so this means the same).
-    const late = f.params.filter((p) => p.dflt?.k === 'name');
-    this.emit(`def ${f.py}(${f.params.map((p) => (p.dflt ? `${p.py}=${p.dflt.k === 'name' ? `${this.R('NOT_GIVEN')}` : this.x(p.dflt).c}` : p.py)).join(', ')}):`, f.line);
+    const namesOne = (e) => !!e && (e.k === 'name' || namesOne(e.e)); // rate, or -rate
+    const late = f.params.filter((p) => namesOne(p.dflt));
+    this.emit(`def ${f.py}(${f.params.map((p) => (p.dflt ? `${p.py}=${namesOne(p.dflt) ? `${this.R('NOT_GIVEN')}` : this.x(p.dflt).c}` : p.py)).join(', ')}):`, f.line);
     for (const p of late) this.emit(`    if ${p.py} is ${this.R('NOT_GIVEN')}:\n        ${p.py} = ${this.x(p.dflt).c}`, p.line);
     this.ind++;
     for (const p of f.params) for (const rule of p.rules ?? []) this.emit(`${this.R('never')}(${this.x(rule.rule.cond, { subject: p.py }).c}, ${py(rule.text)}, rule=${rule.line}, value=${p.py})`, p.line);
@@ -277,7 +278,7 @@ class Gen {
         }
         if (s.targetKind === 'list') this.emit(s.k === 'add' ? `${target}.append(${v})` : `${this.R('remove_from')}(${target}, ${v})`, L);
         else if (s.targetKind === 'map') this.emit(`${this.R('remove_from')}(${target}, ${v})`, L);
-        else if (s.targetKind === 'number') { if (s.target.k === 'name' && s.rules?.length) { this.assign(s, target, `${target} ${s.k === 'add' ? '+' : '-'} ${v}`); return; } this.emit(`${target} ${s.k === 'add' ? '+' : '-'}= ${v}`, L); }
+        else if (s.targetKind === 'number') { if (s.target.k === 'name' && s.rules?.length) { this.assign(s, target, `${target} ${s.k === 'add' ? '+' : '-'} ${this.numv(s.e, { c: v, p: P.add }).c}`); return; } this.emit(`${target} ${s.k === 'add' ? '+' : '-'}= ${this.numv(s.e, { c: v, p: P.add }).c}`, L); }
         else if (s.k === 'add') { if (s.target.k === 'name') this.emit(`${target} = ${this.R('add_to')}(${target}, ${v})`, L); else this.store(s.target, `${this.R('add_to')}(${target}, ${v})`, L); }
         else this.emit(`${this.R('remove_from')}(${target}, ${v})`, L);
         if (s.target.k === 'name') this.rulesAfter(s, target);
@@ -285,8 +286,14 @@ class Gen {
       }
       case 'increase': case 'decrease': {
         const target = this.lv(s.target);
-        if (s.target.k === 'name' && s.rules?.length) { this.assign(s, target, `${target} ${s.k === 'increase' ? '+' : '-'} ${wrap(this.x(s.e), P.add + 1)}`); return; }
-        if (s.target.k === 'name') { this.emit(`${target} ${s.k === 'increase' ? '+' : '-'}= ${this.x(s.e).c}`, L); return; }
+        if (s.target.k === 'name' && s.rules?.length) { this.assign(s, target, `${target} ${s.k === 'increase' ? '+' : '-'} ${wrap(this.numv(s.e, this.x(s.e)), P.add + 1)}`); return; }
+        if (s.target.k === 'name') {
+          // A Python float that reaches Thunder is exact before it is added (rule 9): the target, and what is added.
+          const was = this.numv(s.target, { c: target, p: P.atom }).c;
+          const by = this.numv(s.e, this.x(s.e));
+          this.emit(was === target ? `${target} ${s.k === 'increase' ? '+' : '-'}= ${by.c}` : `${target} = ${was} ${s.k === 'increase' ? '+' : '-'} ${wrap(by, P.add + 1)}`, L);
+          return;
+        }
         // A field or an entry: read it, then store the new value (a dynamic field cannot be written with +=).
         this.store(s.target, `${wrap(this.numv(s.target, { c: target, p: P.atom }), P.add)} ${s.k === 'increase' ? '+' : '-'} ${wrap(this.numv(s.e, this.x(s.e)), P.add + 1)}`, L);
         return;
@@ -489,7 +496,7 @@ class Gen {
         if (e.r.k === 'bool' && (e.op === '==' || e.op === '!=')) return { c: `${wrap(this.yn(e.l, ctx), P.cmp + 1)} ${e.op === '==' ? 'is' : 'is not'} ${r.c}`, p: P.cmp };
         return { c: `${wrap(this.numv(e.l, l), P.cmp + 1)} ${e.op} ${wrap(this.numv(e.r, r), P.cmp + 1)}`, p: P.cmp };
       }
-      case 'between': return { c: `${wrap(sub(e.lo), P.cmp + 1)} <= ${wrap(sub(e.e), P.cmp + 1)} <= ${wrap(sub(e.hi), P.cmp + 1)}`, p: P.cmp };
+      case 'between': { const part = (k) => wrap(this.numv(k, sub(k)), P.cmp + 1); return { c: `${part(e.lo)} <= ${part(e.e)} <= ${part(e.hi)}`, p: P.cmp }; }
       case 'contains': return { c: `${wrap(sub(e.r), P.cmp + 1)} in ${wrap(sub(e.l), P.cmp + 1)}`, p: P.cmp };
       case 'affix': return A(`${this.R(e.end ? 'ends_with' : 'starts_with')}(${sub(e.l).c}, ${sub(e.r).c})`);
       case 'sortedValues': return A(`${this.R('sorted_values')}(${sub(e.list).c}${e.desc ? ', True' : ''})`);

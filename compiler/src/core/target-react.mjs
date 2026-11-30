@@ -11,6 +11,7 @@
 // is a function that runs the steps on copies of the remembered values and keeps them only if every step works.
 // "// thunder:N" (or {/* thunder:N */} inside the markup) marks the Thunder line each line came from.
 
+import { markUnset } from './unset.mjs';
 import { Gen, id } from './target-typescript.mjs';
 
 const js = (s) => JSON.stringify(s);
@@ -160,6 +161,7 @@ class ReactGen extends Gen {
     this.emit(`(F: any, openScreen: Opens${names.map((n) => `, ${n}: any`).join('')}) => {`);
     this.ind++;
     const locals = this.localsOf(el.press.body).map(id).filter((n) => !outer.has(n));
+    markUnset(el.press.body);
     if (locals.length) this.emit(`let ${locals.map((n) => `${n}: any`).join(', ')};`);
     this.block(el.press.body, true);
     if (el.opens?.py) this.line(el.line, `openScreen(${js(el.opens.py)});`);

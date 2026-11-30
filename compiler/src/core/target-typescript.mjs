@@ -9,6 +9,7 @@
 // from, so an error says which Thunder line failed, exactly as the other two do.
 
 import { percentDecimal } from './target-python.mjs';
+import { markUnset } from './unset.mjs';
 
 /** The Thunder line of the first generated line of a function, or null when that line carries no mark. */
 export function firstLine(f) {
@@ -227,6 +228,7 @@ export class Gen {
     this.emit('try {');
     this.ind++;
     const locals = [...this.localsOf(body)].filter((n) => !params.includes(n));
+    markUnset(body, params);
     if (locals.length) this.emit(`let ${locals.map((n) => `${id(n)}: any`).join(', ')};`);
     for (const [code, line] of pre) this.emit(code, line);
     this.block(body, isVoid);
@@ -365,7 +367,7 @@ export class Gen {
       case 'add': case 'remove': this.addRemove(s); return;
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? 'T.add' : 'T.sub';
-        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${id(py)}, ${this.x(s.e)})`); return; }
+        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${s.target.maybeUnset ? this.x(s.target) : id(py)}, ${this.x(s.e)})`); return; }
         const v = this.fresh('v');
         this.line(L, `{ const ${v} = ${op}(${this.x(s.target)}, ${this.x(s.e)}); ${this.storeCode(s.target, v)} }`);
         return;
@@ -493,7 +495,8 @@ export class Gen {
         if (r.kind === 'elemField') return `T.getAttr(${ctx.item}, ${js(r.py)})`;
         if (r.kind === 'elemKey') return `T.getField(${ctx.item}, ${js(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
-        return id(r.py ?? e.name.replace(/ /g, '_'));
+        const name = id(r.py ?? e.name.replace(/ /g, '_'));
+        return e.maybeUnset ? `T.wasSet(${name}, ${js(r.py)})` : name;
       }
       case 'call': return `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into an npm package, through the runtime's boundary (runtime-npm.mjs).

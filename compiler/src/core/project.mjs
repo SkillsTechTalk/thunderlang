@@ -187,6 +187,9 @@ export function runPython(python, outDir, script, cwd, { serving = false } = {})
 export function newProject(dir, { force = false } = {}) {
   const root = resolve(dir);
   if (existsSync(join(root, PROJECT_FILE)) && !force) throw new Error(`${join(dir, PROJECT_FILE)} already exists (use --force to overwrite).`);
+  // A folder that is not a project yet may hold someone's files: none is replaced without --force.
+  const there = [join('src', 'main.thunder'), join('tests', 'greet.thunder')].filter((f) => existsSync(join(root, f)));
+  if (there.length && !force) throw new Error(`${there.map((f) => join(dir, f)).join(' and ')} already exist${there.length === 1 ? 's' : ''}, so nothing was written (use --force to overwrite).`);
   const name = basename(root);
   mkdirSync(join(root, 'src'), { recursive: true });
   mkdirSync(join(root, 'tests'), { recursive: true });
@@ -216,7 +219,10 @@ say greet with "world"
 Test "greet says hello":
   Expect greet with "Ada" to be "Hello, Ada!"
 `);
-  writeFileSync(join(root, '.gitignore'), 'generated/\n');
+  // A .gitignore that is there keeps its lines; it only gains the one Thunder needs.
+  const ignore = join(root, '.gitignore');
+  const had = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
+  if (!/^\/?generated\/?\s*$/m.test(had)) writeFileSync(ignore, `${had}${had && !had.endsWith('\n') ? '\n' : ''}generated/\n`);
   return root;
 }
 

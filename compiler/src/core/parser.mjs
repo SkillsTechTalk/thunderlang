@@ -163,7 +163,7 @@ function collectNames(nodes, names) {
       add('record', words);
       const own = [];
       for (const c of n.children) {
-        const k = c.tokens.findIndex((t) => isWord(t, 'is'));
+        const k = c.tokens.findIndex((t) => isWord(t, 'is') || isWord(t, 'are'));
         if (k > 0 && !isWord(c.tokens[0], 'never')) { names.fields.add(keyOf(c.tokens.slice(0, k))); own.push(keyOf(c.tokens.slice(0, k))); }
       }
       names.recordFields.set(keyOf(words), own);
@@ -687,7 +687,13 @@ function fieldBlock(n, diagnostics = []) {
 
 /** Give the record (or the call) on the head line the values from its "name: value" lines. */
 function fillBlock(open, lines, n, ep, names) {
-  const target = open[open.length - 1];
+  // The last record or call on the line takes the lines under it, unless they can only be another's: in "Add a Row to
+  // rows at chosen:", "name: …" is the row's field, because "chosen" receives nothing called that.
+  const takes = (t) => {
+    const keys = t.k === 'new' ? names.recordFields.get(t.record) : names.funcInputs.get(t.name)?.map((p) => p.key);
+    return !!keys && lines.every((l) => keys.includes(l.key));
+  };
+  const target = [...open].reverse().find(takes) ?? open[open.length - 1];
   if (!target) {
     throw new CoreError(diag('TC117', n.line, `"${n.raw.trim()}" ends with ":", but there is no record or function call at its end to give the lines under it to.`,
       'Lines like "quantity: 10" give values to a record (Set trade to a Trade:) or to a function (Set profit to calculate profit:).'));

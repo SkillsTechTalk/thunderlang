@@ -554,6 +554,14 @@ type notGiven struct{}
 // NotGiven stands for an input a call left out.
 var NotGiven = &notGiven{}
 
+// WasSet gives a name's value, or the error for a name no line has set yet.
+func WasSet(v V, py string) V {
+	if v == NotGiven {
+		panic(MissingValue("\"" + strings.TrimSpace(strings.ReplaceAll(py, "_", " ")) + "\" has no value here: the line that sets it has not run."))
+	}
+	return v
+}
+
 type dictEntry struct {
 	k V
 	v V
@@ -2629,7 +2637,7 @@ func ExpectTrue(v V, text string) {
 
 func ExpectFailure(run func(), text string, msg V) {
 	if err := Try(run); err != nil {
-		if err.Thunder && msg != nil {
+		if msg != nil {
 			m, ok := msg.(string)
 			if !ok {
 				name := "object"
@@ -2638,8 +2646,8 @@ func ExpectFailure(run func(), text string, msg V) {
 				}
 				panic(TypeErr("'in <string>' requires string as left operand, not " + name))
 			}
-			if !strings.Contains(err.Message, m) {
-				panic(ExpectationFailed(text + ", but it failed with \"" + err.Message + "\"."))
+			if why := Explain(err); !strings.Contains(why, m) {
+				panic(ExpectationFailed(text + ", but it failed with \"" + why + "\"."))
 			}
 		}
 		return

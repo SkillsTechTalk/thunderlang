@@ -132,6 +132,9 @@ class Checker {
     // 4. Functions, then tests, then the main program.
     for (const s of top) if (s.k === 'func') this.checkFunc(s);
     for (const s of top) if (s.k === 'test') { s.py = `test_${pyName(s.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || 'unnamed')}`.replace(/_+$/, ''); this.uniqueTestName(s); const sc = new Scope(this.global, 'test'); this.block(s.body, sc, { inTest: true }); this.info.tests.push(s); }
+    // A screen's name in generated code (React) is never a record's, a function's, or a kept value's.
+    const taken = new Set([...this.global.vars.values(), ...this.records.values()].map((x) => x.py).concat('React', 'T', 'ThunderApp', 'FILE'));
+    for (const s of this.screens.values()) { while (taken.has(s.py)) s.py += 'Screen'; taken.add(s.py); }
     for (const s of this.screens.values()) this.checkScreen(s);
     this.info.screens = [...this.screens.values()];
     const first = this.info.screens[0];
@@ -490,6 +493,7 @@ class Checker {
       }
       case 'sort': case 'reverse': {
         const tt = this.ex(s.target, sc);
+        this.notAnInput(s.target, line);
         if (known(tt) && tt.k !== 'list') this.err('TC305', line, `Only a list can be ${s.k === 'sort' ? 'sorted' : 'reversed'}, but this is ${typeWords(tt)}.`);
         if (s.k === 'sort' && s.by) s.field = this.fieldOfElem(tt.of ?? UNKNOWN, s.by, s.text, line);
         return;
@@ -667,10 +671,16 @@ class Checker {
     }
     this.afterAssign(s, tgt, sc);
   }
-  lvalue(e, sc, line) {
+  /** A screen's input, or an item of a list it shows, can't be changed there (TC213). True when that was said. */
+  notAnInput(e, line) {
     let root = e;
-    while (root.k === 'field' || root.k === 'at') root = root.obj;
-    if (root.k === 'name' && (root.ref?.kind === 'input' || root.ref?.kind === 'item')) { this.inputChanged(root, root.ref, line); return; }
+    while (root.k === 'field' || root.k === 'at' || root.k === 'paren') root = root.obj ?? root.e;
+    if (root.k !== 'name' || (root.ref?.kind !== 'input' && root.ref?.kind !== 'item')) return false;
+    this.inputChanged(root, root.ref, line);
+    return true;
+  }
+  lvalue(e, sc, line) {
+    if (this.notAnInput(e, line)) return;
     if (e.k === 'name') {
       if (e.ref?.kind === 'const') this.err('TC205', line, `"${e.text}" is kept at a fixed value, so it can't be changed.`);
     } else if (e.k === 'field' || e.k === 'at') {
