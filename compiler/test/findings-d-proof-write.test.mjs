@@ -260,3 +260,34 @@ test('anchor: a # inside a text is not a comment, so the line keeps its own (F02
   const own = editStep({ source: 'def f(a):\n    x = a + 1  # keep\n    return x\n', language: 'python', functionName: 'f', path: [0], replacement: 'x = 1  # new' });
   assert.match(own.source, /x = 1  # new\n/);
 });
+
+// ── Meaning trees ────────────────────────────────────────────────────────────────────────────────────────────
+
+const round = (code, lang) => renderStatement(parseStatement(code, lang), lang);
+
+test('meaning: a loop that waits for each value stays one (F123)', () => {
+  assert.match(round('for await (const x of xs) {', 'javascript'), /^for await \(const x of xs\)/);
+  assert.match(round('async for x in xs:', 'python'), /^async for x in xs:/);
+});
+
+test('meaning: an empty argument is said in the details (F124)', () => {
+  const full = (arg) => { const s = readCode(`function f(x) {\n  save(${arg});\n}\n`, { language: 'javascript' }).items[0].steps[0]; return `${s.says} ${detailOf(s) ?? ''}`; };
+  const all = ['', 'null', '""', '[]', '{}'].map(full);
+  assert.equal(new Set(all).size, all.length, JSON.stringify(all));
+});
+
+test('meaning: a Go range loop that sets an existing variable keeps = (F125)', () => {
+  assert.match(round('for i = range xs {', 'go'), /^for i = range xs/);
+  assert.match(round('for i, j = range xs {', 'go'), /^for i, j = range xs/);
+  assert.match(round('for i := range xs {', 'go'), /^for i := range xs/);
+});
+
+test('meaning: brackets that end an optional chain are kept (F126)', () => {
+  for (const e of ['(a?.b).c', '(a?.b)()', '(a?.b)[0]', '(a?.b.c).d', 'a?.b.c']) assert.equal(round(`return ${e};`, 'javascript'), `return ${e};`);
+});
+
+test('meaning: two long statements with the same ends are not one (F127)', () => {
+  const long = (m) => `x = "${'a'.repeat(350)}${m}${'b'.repeat(350)}";`;
+  assert.notDeepEqual(parseStatement(long('111'), 'javascript'), parseStatement(long('222'), 'javascript'));
+});
+
