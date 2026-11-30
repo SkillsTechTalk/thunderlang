@@ -107,3 +107,61 @@ test('same: spacing around a minus is spacing (F114)', () => {
   assert.equal(same(steps('x = a-1'), steps('x = a - 1')).verdict, 'same');
   assert.equal(same('def f(a):\n    x = a-1\n    return x\n', 'function f(a) {\n  const x = a - 1;\n  return x;\n}\n', 'm.py', 'm.js').verdict, 'same');
 });
+
+// ── thunder review ───────────────────────────────────────────────────────────────────────────────────────────
+
+const review = (a, b, p = 'a.js') => thunderReview(a == null ? [] : [{ path: p, source: a }], b == null ? [] : [{ path: p, source: b }]);
+const js = (body) => `function f(x, y) {\n${body}\n}\n`;
+const formOnly = (r) => r.summary.meaning === 0 && r.summary.risk === 0;
+
+test('review: a new or removed file with only top-level code is not "no change" (F110, F146)', () => {
+  for (const [a, b, p, word] of [[null, 'deleteEverything();\n', 'a.js', 'New'], ['deleteEverything();\n', null, 'a.js', 'Removed'], [null, 'import os\nos.remove("x")\n', 'a.py', 'New']]) {
+    const r = review(a, b, p);
+    assert.equal(r.summary.meaning, 1);
+    assert.match(r.items[0].says, new RegExp(`^${word} code outside any function`));
+  }
+  assert.equal(review(null, '# only a note\nimport os\n', 'a.py').items.length, 0);
+  // A file that only moved is not new code.
+  const moved = thunderReview([{ path: 'a.js', source: 'go();\n' }], [{ path: 'b/a.js', source: 'go();\n' }]);
+  assert.ok(!moved.items.some((i) => i.kind === 'outside'));
+});
+
+test('review: renaming a value that is also an output key is not form-only (F111)', () => {
+  for (const ret of [(n) => `{ ${n} }`, (n) => `{ ${n}: ${n} }`, (n) => `{ a: 1, ${n} }`]) {
+    const body = (n) => js(`  const ${n} = calc(x);\n  return ${ret(n)};`);
+    assert.ok(!formOnly(review(body('total'), body('sum'))), ret('total'));
+  }
+  const taken = (n) => `function f({ ${n} }) {\n  return go(${n}) + 1;\n}\n`;
+  assert.ok(!formOnly(review(taken('a'), taken('b'))));
+  // A name the code already uses for something else is not a free name.
+  assert.ok(!formOnly(review(js('  b();\n  const a = calc(x);\n  return a + 1;'), js('  b();\n  const b = calc(x);\n  return b + 1;'))));
+  const plain = (n) => js(`  const ${n} = calc(x);\n  return ${n} + 1;`);
+  assert.ok(formOnly(review(plain('total'), plain('sum'))), 'a plain local rename is still form-only');
+});
+
+test('review: a line break after return changes what is given back (F112)', () => {
+  assert.ok(!formOnly(review(js('  return x + 1;'), js('  return\n  x + 1;'))));
+  assert.ok(!formOnly(review(js('  if (x) {\n    return go(x);\n  }'), js('  if (x) {\n    return\n    go(x);\n  }'))));
+  assert.ok(!formOnly(review('func f() int {\n\treturn g()\n}\n', 'func f() int {\n\treturn\n\tg()\n}\n', 'a.go')));
+  assert.ok(formOnly(review(js('  const a = go(x,1);\n  return a-1;'), js('  const a = go(x, 1);\n\n  return a - 1; // note'))));
+});
+
+test('review: spaces in a regex or JSX text, and where an operator ends, are not spacing (F147)', () => {
+  for (const [a, b] of [['return /a b/.test(x);', 'return /a  b/.test(x);'], ['if (x) /a b/.test(x);', 'if (x) /a  b/.test(x);'], ['return x + +y;', 'return x ++y;'], ['return x - -y;', 'return x--y;'], ['x\n++\ny', 'x++\ny'], ['return `${`a  b`}`;', 'return `${`a b`}`;']]) assert.ok(!formOnly(review(js(a), js(b))), `${a} and ${b}`);
+  assert.ok(!formOnly(review('function F() {\n  return <b>Don\'t {g("a  b")}</b>;\n}\n', 'function F() {\n  return <b>Don\'t {g("a b")}</b>;\n}\n', 'a.jsx')));
+  const rs = (s) => `fn f<'a>(x: &'a str) -> &'a str {\n    g("${s}");\n    x\n}\n`;
+  assert.ok(!formOnly(review(rs('a  b'), rs('a b'), 'a.rs')));
+  assert.ok(!formOnly(review('def f(x)\n  foo -1\nend\n', 'def f(x)\n  foo - 1\nend\n', 'a.rb')));
+});
+
+test('review: an input added while the steps move into a new function is said (F267)', () => {
+  const body = '  const a = load(x);\n  const b = price(a);\n  if (b > 100) { notify(a); }\n  save(b, a);\n  log(a, b);\n  return b;\n';
+  const r = review(`function run(x) {\n${body}}\n`, `function run(x, force) {\n  return inner(x);\n}\nfunction inner(x) {\n${body}}\n`);
+  assert.ok(r.items.some((i) => i.kind === 'moved-into'), 'the steps moved');
+  assert.ok(r.items.some((i) => i.kind === 'input-added' && /force/i.test(i.says)), JSON.stringify(r.items.map((i) => i.says)));
+});
+
+test('review: a rule whose default changed, or with too many cases to try, is not form-only', () => {
+  const py = (d) => `def f(x: float${d}) -> str:\n    if x >= 5:\n        return "A"\n    return "B"\n`;
+  assert.ok(!formOnly(review(py(' = 5'), py(' = 6'), 'a.py')));
+});
