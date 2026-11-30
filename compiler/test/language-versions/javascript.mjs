@@ -36,4 +36,6 @@ export default (row) => {
   ts('4.9', 'satisfies and casts', 'function f(a: E) {\n  const c = { a: 1 } satisfies R;\n  return <number>x;\n}\n', { fns: 'f', has: /`return <number>x;`/ });
   js('ES3', 'an else after an if with no braces', 'function el(x) {\n  if (x) return 1;\n  else if (x == 2) return 2;\n  else if (x == 3) { return 3; }\n  else return 4;\n}\n', { fns: 'el', has: [/Returns 2/, /Returns 3/, /Returns 4/] });
   js('ES3', 'while on one line', 'function w(x) {\n  while (true) { if (x) break; go(); }\n  while (i > 0) use(i);\n  return 1;\n}\n', { fns: 'w', not: /`true\)|`i > 0\)/, has: [/Calls go/, /Repeats while i is more than 0/] });
+  ts('any', 'a class with braces in its type parameters', 'export class A<T extends { a: string }> extends B<{ c: number }> implements I {\n  static async *g(): AsyncGenerator<{ a: 1 }> {\n    yield { a: 1 };\n  }\n  get z(): { a: number } {\n    return { a: 1 };\n  }\n  static {\n    go();\n  }\n}\n', { fns: ['g', 'z', 'static block'] });
+  js('ES6', 'methods of an object inside an object', 'export default {\n  methods: { m() { this.x = 1; } },\n  computed: {\n    get c() {\n      return 2;\n    },\n  },\n};\n', { fns: ['m', 'c'] });
 };

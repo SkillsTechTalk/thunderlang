@@ -787,7 +787,10 @@ function csharpMembers(src, fns) {
         const ix = /\bthis\s*\[([^]*)\]\s*$/.exec(trimmed);
         const name = ix ? 'this[]' : /([A-Za-z_]\w*)\s*$/.exec(trimmed)?.[1];
         const at = start + (ix ? ix.index : trimmed.lastIndexOf(name ?? ''));
-        if (name && end === '=>') value(name, at, ix ? parseParams(src.slice(at + ix[0].indexOf('[') + 1, start + trimmed.length - 1), 'csharp') : [], body + 2);
+        // (`public X Names => _names;` is the field under another name: it does nothing of its own.)
+        const field = end === '=>' && /^\s*(?:this\.)?_?([A-Za-z]\w*)\s*;/.exec(masked.slice(body + 2, body + 200));
+        if (field && !ix && field[1].toLowerCase() === String(name).toLowerCase()) { /* a field and its property are one thing */ }
+        else if (name && end === '=>') value(name, at, ix ? parseParams(src.slice(at + ix[0].indexOf('[') + 1, start + trimmed.length - 1), 'csharp') : [], body + 2);
         else if (name) { const e = closeIn(masked, body); if (e < 0) return; accessors(name, body + 1, e); }
       }
       if (end === '{') { const e = closeIn(masked, body); if (e < 0) return; i = e + 1; } else { i = body + 2; stop(); i++; }
@@ -981,15 +984,15 @@ function jsMembers(src, fns) {
       const c = masked[j];
       if (c === '<') d++;
       else if (c === '>' && masked[j - 1] !== '=') d--;
-      else if (c === '(' || c === '[') { const e = closeIn(masked, j); if (e < 0) break; j = e; }
-      else if (c === '{' && d <= 0) break;
+      else if (c === '(' || c === '[' || (c === '{' && d > 0)) { const e = closeIn(masked, j); if (e < 0) break; j = e; }
+      else if (c === '{') break;
       else if (c === ';' || c === '}') { j = masked.length; }
     }
     if (j >= masked.length || masked[j] !== '{') continue;
     const e = closeIn(masked, j);
     if (e > 0) members(j + 1, e, true);
   }
-  for (const m of masked.matchAll(/(?:=|\(|,|\[|\?|\breturn|=>\s*\(|\bdefault)\s*\{/g)) {
+  for (const m of masked.matchAll(/(?:=|\(|,|\[|\?|:|\breturn|=>\s*\(|\bdefault)\s*\{/g)) {
     if (/=>\s*\{$/.test(m[0]) || masked[m.index - 1] === '=' && m[0][0] === '>') continue;
     const j = m.index + m[0].length - 1;
     const e = closeIn(masked, j);
