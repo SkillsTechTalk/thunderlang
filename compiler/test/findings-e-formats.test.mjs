@@ -303,3 +303,10 @@ test('F106: R return() of a pipeline keeps the pipeline', () => {
 test('F154: httr::stop_for_status stops only a failed request', () => {
   assert.deepEqual(stepsOf('a.R', "f <- function(r) {\n  httr::stop_for_status(r)\n  stop_server(r)\n  abort_if(r)\n  stop('bad')\n}\n"), ['Checks the status of r (an HTTP error stops it)', 'Calls stop server', 'Calls abort if', 'Fails with an error: "bad"']);
 });
+
+test('F107: test && a || b is an if/else only when a cannot fail', () => {
+  const at = (line) => stepsOf('a.sh', `#!/bin/bash\nf() {\n  ${line}\n  return 0\n}\n`, 'f')[0];
+  for (const l of ['[ -n "$1" ] && printf \'%d\\n\' "$1" || echo no', 'test -f x && rm x || exit 1', '[ -n "$1" ] && echo hi > /x || echo no', '[ -n "$1" ] && a=$(foo) || a=2', '[ -n "$1" ] && printf "$fmt" || echo no']) assert.equal(at(l).replace(/^`|`$/g, ''), l);
+  assert.deepEqual(at('[ -n "$1" ] && printf \'yes %s\\n\' "$1" || a=2'), ['If the first input is set', ['Writes a message: "yes «$1»\\n"'], ['Sets a to 2']]);
+  assert.deepEqual(at('[ -n "$1" ] && echo a >&2 || a=2'), ['If the first input is set', ['Writes an error message: "a"'], ['Sets a to 2']]);
+});
