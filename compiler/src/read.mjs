@@ -36,7 +36,7 @@ export const INFRA_LANGUAGES = ['dockerfile', 'github-actions', 'terraform', 'bi
 const BARE_IF = new Set(['go', 'rust', 'swift']);
 /** Languages read by their own module (shell.mjs, powershell.mjs, rlang.mjs) into the same reading shape. */
 const SCRIPT_READERS = { shell: shellReading, powershell: powershellReading, r: rReading };
-const KEYWORDS_NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'using', 'lock', 'synchronized', 'foreach', 'match', 'loop', 'sizeof', 'typeof', 'nameof', 'try', 'throw', 'super', 'assert', 'do', 'fixed', 'checked', 'unchecked', 'stackalloc']);
+const KEYWORDS_NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'using', 'lock', 'synchronized', 'foreach', 'match', 'loop', 'sizeof', 'typeof', 'nameof', 'try', 'throw', 'super', 'assert', 'do', 'fixed', 'checked', 'unchecked', 'stackalloc', 'when']);
 
 /** Best-effort language guess for pasted code (a file name, when known, is more reliable). */
 export function detectLanguage(source, file = '') {
@@ -453,6 +453,8 @@ function findFunctions(src, language) {
         const word = /(\w+)$/.exec(type)?.[1];
         if (/^(?:new|return|throw|await|yield|else|in|is|as|case|typeof|when|and|or|not|instanceof)$/.test(word ?? '')) continue;
         if (!type && language === 'csharp') { typeNames ??= new Set([...src.matchAll(/\b(?:class|record|struct|enum|interface)\s+(?:struct\s+|class\s+)?(\w+)/g)].map((x) => x[1])); if (typeNames.size && !typeNames.has(name)) continue; }
+        // (`~A()` and `implicit operator int(A a)` are named by csharpMembers.)
+        if (language === 'csharp' && (word === 'operator' || src[m.index + m[0].lastIndexOf(name) - 1] === '~' || /(?:^|\s)operator\s*$/.test(type))) continue;
         if (language === 'csharp' && /^(?:class|struct|record|union|interface|enum|extension)$/.test(word ?? '')) continue;
       }
       // (A Java record's header names its parts; its compact constructor, `R { … }`, is found by recordConstructors.)
@@ -489,6 +491,9 @@ function findFunctions(src, language) {
         fns.push({ key: `${name}@${m.index}`, name, line: fnLine, params: parseParams(src.slice(open + 1, close), language), returns: (head[1] || '').trim() || null, bodyStart: markerAt + 1 + lead, body: `return ${rest.slice(lead, end).trim()}`, exprBody: rest.slice(lead, end).trim().length });
         continue;
       }
+      // C# `A(int x) : base(x) {`: what runs before the body, not a type given back.
+      const chained = language === 'csharp' && /^\s*:\s*((?:base|this)\s*\([^]*\))\s*$/.exec(head[1] ? `:${head[1]}` : '');
+      if (chained) head[1] = '';
       const key = `${name}@${m.index}`;
       // The function's line is where its name is, not where a multi-line match began.
       const fnLine = lineAt(src, m.nameAt ?? m.index + m[0].lastIndexOf(name));
@@ -514,11 +519,13 @@ function findFunctions(src, language) {
           // (Without semicolons, the next line's statement is not part of it.)
           const first = language === 'typescript' || language === 'javascript' ? splitStatements(upTo.slice(lead), 1)[0] : null;
           const expr = (first ? upTo.slice(lead, lead + first.end) : upTo).trim();
-          fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 2 + lead, body: `return ${expr};`, exprBody: expr.length });
+          // (C# `void Go() => db.Save();` and `A(int x) => y = x;` give nothing back.)
+          const nothing = language === 'csharp' && (/(?:^|\s)void\s+$/.test(m[0].slice(0, m[0].lastIndexOf(name))) || typeNames?.has(name));
+          fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 2 + lead, ...(nothing ? { body: expr } : { body: `return ${expr};`, exprBody: expr.length }) });
         }
       } else {
         const bc = matchClose(src, markerAt);
-        if (bc > 0) fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 1, body: src.slice(markerAt + 1, bc), ...(keeps?.length ? { keeps } : {}) });
+        if (bc > 0) fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 1, body: src.slice(markerAt + 1, bc), ...(keeps?.length ? { keeps } : {}), ...(chained ? { before: { text: `: ${chained[1].replace(/\s+/g, ' ')}`, line: lineAt(src, close + 1 + head[0].indexOf(':')) } } : {}) });
       }
     }
   }
@@ -613,10 +620,117 @@ function findFunctions(src, language) {
     }
   }
   if (language === 'typescript' || language === 'javascript') { jsMembers(src, fns); jsMoreFunctions(src, fns); }
+  if (language === 'csharp') csharpMembers(src, fns);
   if (language === 'java') javaMembers(src, fns);
   if (language === 'kotlin') kotlinMembers(src, fns);
   annotateRoutes(fns, src);
   return fns.sort((a, b) => a.line - b.line);
+}
+
+/**
+ * C# members the patterns above do not see: generic methods, tuple results, operators, conversions, finalizers,
+ * properties, indexers and events with code in them, explicit interface members, and members of an `extension` block.
+ */
+function csharpMembers(src, fns) {
+  const masked = maskCode(src);
+  const known = new Set(fns.map((f) => f.bodyStart));
+  const block = (name, at, params, bo, before = null) => {
+    const bc = closeIn(masked, bo);
+    if (bc < 0 || known.has(bo + 1)) return;
+    known.add(bo + 1);
+    fns.push({ key: `${name}@${at}`, name, line: lineAt(src, at), params, returns: null, bodyStart: bo + 1, body: src.slice(bo + 1, bc), ...(before ? { before } : {}) });
+  };
+  const value = (name, at, params, from, gives = true) => {
+    const lead = src.slice(from).match(/^\s*/)[0].length;
+    if (masked[from + lead] === '{') { block(name, at, params, from + lead); return; }
+    let end = from;
+    for (let d = 0; end < masked.length; end++) { const c = masked[end]; if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) { if (--d < 0) break; } else if (c === ';' && d === 0) break; }
+    const expr = src.slice(from + lead, end).trim();
+    if (!expr || known.has(from + lead)) return;
+    known.add(from + lead);
+    fns.push({ key: `${name}@${at}`, name, line: lineAt(src, at), params, returns: null, bodyStart: from + lead, ...(gives ? { body: `return ${expr};`, exprBody: expr.length } : { body: src.slice(from + lead, end) }) });
+  };
+  // `Get<K, V>` -> `Get`: the type parameters at the end of a method's header, with their brackets balanced.
+  const withoutTypeArgs = (head) => {
+    const h = head.trimEnd();
+    if (!h.endsWith('>')) return h;
+    let d = 0, k = h.length - 1;
+    for (; k >= 0; k--) { if (h[k] === '>') d++; else if (h[k] === '<' && --d === 0) break; }
+    return h.slice(0, Math.max(0, k));
+  };
+  const accessors = (name, from, to) => {
+    let i = from;
+    while (i < to) {
+      const m = /^[\s;]*(?:\[[^\]]*\]\s*)*(?:(?:public|private|protected|internal|readonly)\s+)*(get|set|init|add|remove)\b\s*/.exec(masked.slice(i, i + 300));
+      if (!m) return;
+      const at = i + m[0].lastIndexOf(m[1]);
+      i += m[0].length;
+      const params = m[1] === 'get' ? [] : [{ name: 'value', type: null }];
+      if (masked[i] === '{') { const e = closeIn(masked, i); if (e < 0) return; block(name, at, params, i); i = e + 1; }
+      else if (masked.startsWith('=>', i)) { value(name, at, params, i + 2, m[1] === 'get'); const e = masked.indexOf(';', i); if (e < 0) return; i = e + 1; }
+      else if (masked[i] === ';') i++;
+      else return;
+    }
+  };
+  const members = (from, to) => {
+    let i = from;
+    while (i < to) {
+      while (i < to && /[\s;]/.test(masked[i])) i++;
+      while (masked[i] === '[') { const e = closeIn(masked, i); if (e < 0) return; i = e + 1; while (/\s/.test(masked[i] || '')) i++; }
+      if (i >= to) return;
+      const start = i;
+      // The header: up to its `{`, `=>`, `=` or `;` (an operator's own sign is part of its name).
+      let end = null;
+      const op = /^[^;{}=()]*?\boperator\s*(?:checked\s*)?(?:[-+*/%&|^!~<>=]+|true|false|[A-Za-z_][\w.<>,[\]? ]*?)\s*(?=\()/.exec(masked.slice(i, i + 400));
+      if (op) i += op[0].length;
+      for (; i < to; i++) {
+        const c = masked[i];
+        if (c === '(' || c === '[') { const e = closeIn(masked, i); if (e < 0) return; i = e; continue; }
+        if (c === '{' || c === ';') { end = c; break; }
+        if (c === '=' ) { end = masked[i + 1] === '>' ? '=>' : '='; break; }
+      }
+      if (!end) return;
+      const header = masked.slice(start, i);
+      const stop = () => { let d = 0; for (; i < to; i++) { const c = masked[i]; if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--; else if (c === ';' && d === 0) return; } };
+      if (/^(?:(?:public|private|protected|internal|static|sealed|abstract|partial|readonly|ref|file|unsafe|new)\s+)*(?:class|struct|interface|enum|record|union|extension|namespace|delegate)\b/.test(header)) {
+        // A type inside this one is walked on its own.
+        if (end === '{') { const e = closeIn(masked, i); if (e < 0) return; i = e + 1; } else { stop(); i++; }
+        continue;
+      }
+      if (end === ';' ) { i++; continue; }
+      if (end === '=') { stop(); i++; continue; }
+      // Parameters: the last bracket group of the header, without its `: base(…)` and `where …`.
+      let h = header.replace(/\bwhere\s[^]*$/, '');
+      const chain = /\)\s*(:\s*(?:base|this)\s*\([^]*\))\s*$/.exec(h);
+      if (chain) h = h.slice(0, h.length - chain[0].length + 1);
+      const trimmed = h.trimEnd();
+      const body = i;
+      if (trimmed.endsWith(')')) {
+        let d = 0, o = trimmed.length - 1;
+        for (; o >= 0; o--) { if (trimmed[o] === ')') d++; else if (trimmed[o] === '(' && --d === 0) break; }
+        const head = trimmed.slice(0, o);
+        const nm = /(?:(implicit|explicit)\s+)?(operator\s*(?:checked\s*)?(?:[-+*/%&|^!~<>=]+|[A-Za-z_][\w.<>,[\]? ]*?))\s*$/.exec(head) ?? /(~?[A-Za-z_]\w*)\s*$/.exec(withoutTypeArgs(head));
+        if (nm) {
+          const name = (nm[2] ?? nm[1]).replace(/\s+/g, ' ').trim();
+          const at = start + head.indexOf(nm[2] ?? nm[1], nm.index);
+          const params = parseParams(src.slice(start + o + 1, start + trimmed.length - 1), 'csharp');
+          if (end === '{') block(name, at, params, body, chain ? { text: chain[1].replace(/\s+/g, ' '), line: lineAt(src, start + header.indexOf(chain[1])) } : null);
+          else value(name, at, params, body + 2, !/(?:^|\s)void\s+\S*$/.test(head.slice(0, nm.index + nm[0].length)));
+        }
+      } else {
+        const ix = /\bthis\s*\[([^]*)\]\s*$/.exec(trimmed);
+        const name = ix ? 'this[]' : /([A-Za-z_]\w*)\s*$/.exec(trimmed)?.[1];
+        const at = start + (ix ? ix.index : trimmed.lastIndexOf(name ?? ''));
+        if (name && end === '=>') value(name, at, ix ? parseParams(src.slice(at + ix[0].indexOf('[') + 1, start + trimmed.length - 1), 'csharp') : [], body + 2);
+        else if (name) { const e = closeIn(masked, body); if (e < 0) return; accessors(name, body + 1, e); }
+      }
+      if (end === '{') { const e = closeIn(masked, body); if (e < 0) return; i = e + 1; } else { i = body + 2; stop(); i++; }
+    }
+  };
+  for (const m of masked.matchAll(/(?:^|[\s;{}])(?:(?:class|struct|interface|record|union)\s+(?:(?:class|struct)\s+)?[A-Za-z_]\w*|extension\s*(?:<[^()]*>)?\s*\()[^;{}=]*\{/g)) {
+    const bo = m.index + m[0].length - 1, e = closeIn(masked, bo);
+    if (e > 0) members(bo + 1, e);
+  }
 }
 
 /** Java: a record's compact constructor (`R { … }`, given the record's parts) and `static { … }` blocks. */

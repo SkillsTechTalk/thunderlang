@@ -2179,7 +2179,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((m = head.match(/^(?:async\s+)?(?:function|def|fn|fun|func)\s+([A-Za-z_]\w*)/))) return { kind: 'set', says: `Defines a helper, ${words(m[1])}`, code };
   // Java/C# methods and local functions written inside a body: `public String translateName(Field f) {`,
   // `static bool IsBase64UrlChar(char c) =>`.
-  if ((m = head.match(/^(?:(?:public|private|protected|internal|static|final|abstract|override|virtual|sealed|async|unsafe|synchronized|open)\s+)*([A-Za-z_][\w.]*(?:<[^()]*>)?(?:\[\])*\??)\s+([A-Za-z_]\w*)\s*\([^()]*\)\s*(?:throws\s+[\w., ]+)?\s*(=>.*|\{|(?=$))\s*$/)) && (m[3] !== '' || /^[^\n]*\n\s*\{/.test(text)) && !/^(?:return|new|await|throw|yield|else|if|for|foreach|while|switch|catch|using|lock|case|when|function|def|fn|func|fun|class|do|try|go|defer|var|let|const|val|in|is|as|not|and|or)$/.test(m[1])) {
+  if ((m = head.match(/^(?:(?:public|private|protected|internal|static|final|abstract|override|virtual|sealed|async|unsafe|synchronized|open)\s+)*([A-Za-z_][\w.]*(?:<[^()]*>)?(?:\[\])*\??)\s+([A-Za-z_]\w*)\s*\([^()]*\)\s*(?:throws\s+[\w., ]+)?\s*(=>.*|\{|\{[^]*\}|(?=$))\s*$/)) && (m[3] !== '' || /^[^\n]*\n\s*\{/.test(text)) && !/^(?:return|new|await|throw|yield|else|if|for|foreach|while|switch|catch|using|lock|case|when|function|def|fn|func|fun|class|do|try|go|defer|var|let|const|val|in|is|as|not|and|or)$/.test(m[1])) {
     return { kind: 'set', says: `Defines a helper, ${words(m[2])}`, code };
   }
   if ((m = head.match(/^(?:const|let|var|val)\s+([A-Za-z_$]\w*)\s*(?::\s*[^=]+)?=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$]\w*)\s*(?::\s*[^=]+)?=>/))) return { kind: 'set', says: `Defines a helper, ${words(m[1])}`, code };
@@ -2421,6 +2421,14 @@ function attachClause(step, clause) {
     if (C_FAMILY.has(LANG) && (nm = clause.head.match(/^catch\s*\(\s*(?:const\s+)?(?:\w+::)*(\w+)(?:<[^>]*>)?\s*[&*]*\s*\w*\s*\)/))) native = /^[a-z]/.test(nm[1]) ? words(nm[1]) : nm[1];
     if (LANG === 'swift' && (nm = clause.head.match(/^catch\s+(?:(?:let|var)\s+\w+\s+as\s+|is\s+)([\w.]+)/))) native = nm[1].split('.').pop();
     if (LANG === 'swift' && (nm = clause.head.match(/^catch\s+([A-Z]\w*)\.(\w+)/))) native = `${nm[1]} (${words(nm[2])})`;
+    // C# `catch (X e) when (test)` and Swift `catch let e as X where test` handle the error only when the test holds.
+    const brace = blockBrace(clause.head), catchHead = (brace < 0 ? clause.head : clause.head.slice(0, brace)).trim();
+    const filter = LANG === 'csharp' ? catchHead.match(/^(catch\b\s*(?:\([^()]*\))?)\s*when\s*\(([^]*)\)\s*$/) : LANG === 'swift' ? catchHead.match(/^(catch\b.+?)\s+where\s+([^]+)$/) : null;
+    if (filter) {
+      const type = filter[1].match(/(?:\(\s*|\bas\s+|\bis\s+)([A-Z][\w.]*)/)?.[1];
+      (step.handlers ||= []).push({ says: `If ${type ? `${type.split('.').pop()} goes wrong and ` : 'something goes wrong and '}${asCodeWords(filter[2])}`, line: clause.line, steps: kids, expr: codeExpr(catchHead) });
+      return;
+    }
     // Python `except* E` handles the E errors in a group; `except socket.error` names its error in lowercase.
     if (LANG === 'python' && (nm = clause.head.match(/^except\s*(\*?)\s*\(?\s*([A-Za-z_][\w.]*(?:\s*,\s*[A-Za-z_][\w.]*)*)\s*,?\s*\)?(?:\s+as\s+\w+)?$/)) && (nm[1] || (!/,/.test(nm[2]) && /^[a-z_]/.test(nm[2].split('.').pop())))) native = nm[2].split(/\s*,\s*/).map((x) => (/\.[a-z]\w*$/.test(x) ? x : x.split('.').pop())).join(' or ');
     if (native) { (step.handlers ||= []).push({ says: `If ${native} goes wrong`, line: clause.line, steps: kids }); return; }
@@ -2611,6 +2619,8 @@ function armSays(pattern) {
   // Kotlin `else if x ->`: only when x holds. Java `case null, default ->`: everything left, null too.
   if (/^(?:else|default)\s+(?:if|when)\b/.test(p)) return asCodeWords(p);
   if (LANG === 'java' && /^null\s*,\s*default$/.test(p)) return 'Otherwise (null too)';
+  // (C# `string { Length: > 3 } s`, `[1, .., var y]`: a pattern that looks inside the value is shown as code.)
+  if (LANG === 'csharp' && /[{}[\]]/.test(p.replace(/"(?:\\.|[^"\\])*"/g, '""'))) return asCodeWords(p);
   let guard = null;
   const g = p.match(/^(.+?)\s+(?:if|when|where)\s+(.+)$/);
   if (g) { p = g[1]; guard = g[2]; }
