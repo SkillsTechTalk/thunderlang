@@ -257,3 +257,24 @@ test('F268: a call written as the value for GetOrAdd runs every time', () => {
   assert.match(lib('cache.GetOrAdd(key, k => ChargeCard())'), /made by charge card if it is missing/);
   assert.match(lib('cache.GetOrAdd(key, new Lazy<Task<T>>(() => Place(request)))'), /made by place if it is missing/);
 });
+
+const thingOf = (m, name) => { const t = m.things.find((x) => x.name === name); return t && [t.kind, t.knows.map((k) => k.name), m.members.filter((x) => x.owner === t.id).map((x) => x.name)]; };
+test('F075: a Go method in another file of the package belongs to its type', () => {
+  const m = model({ 'a/t.go': 'package a\ntype Acc struct {\n\tbalance int\n}\n', 'a/m.go': 'package a\nfunc (a *Acc) Add(n int) int {\n\treturn a.balance + n\n}\n', 'b/m.go': 'package b\nfunc (a *Acc) Other(n int) int {\n\treturn n\n}\n' });
+  assert.deepEqual(thingOf(m, 'Acc'), ['thing', ['balance'], ['Add']]);
+});
+
+test('F077: a brace in quoted text does not end a class early or late (PHP), or hide a field', () => {
+  const m = model({ 'a.php': "<?php\nclass A {\n  public string $f = '{x';\n  public int $n = 0;\n  public function f($x) {\n    $s = 'open } brace { {';\n    # it's {\n    return $x + 1;\n  }\n  public function g($x) { return $x; }\n}\nclass B {\n  public int $q = 1;\n  public function h() { return '} x'; }\n}\n" });
+  assert.deepEqual(thingOf(m, 'A'), ['thing', ['f', 'n'], ['f', 'g']]);
+  assert.deepEqual(thingOf(m, 'B'), ['thing', ['q'], ['h']]);
+  assert.deepEqual(thingOf(model({ 'A.java': 'class A {\n  String s = "{";\n  int n = 0;\n  int f(int x) { return x; }\n}\n' }), 'A'), ['thing', ['s', 'n'], ['f']]);
+});
+
+test('F103: a URL in a default value is not a comment (C++, Swift)', () => {
+  const m = model({ 'a.cpp': 'class A {\npublic:\n  std::string url = "https://x.com/a"; // see "y"\n  int n = 3;\n  int f(int x) { return x; }\n};\n', 'b.swift': 'class B {\n  var url = "https://x.com/a"\n  var n = 3\n  func f(x: Int) -> Int { return x }\n}\nstruct C { var u: String = "http://q"; var m: Int = 2 }\n' });
+  assert.deepEqual(thingOf(m, 'A'), ['thing', ['url', 'n'], ['f']]);
+  assert.deepEqual(thingOf(m, 'B'), ['thing', ['url', 'n'], ['f']]);
+  assert.deepEqual(thingOf(m, 'C'), ['record', ['u', 'm'], []]);
+  assert.deepEqual(m.things.find((t) => t.name === 'A').knows.map((k) => k.start), ['"https://x.com/a" at first', '3 at first']);
+});

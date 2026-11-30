@@ -637,6 +637,8 @@ function youGiveOf(item) {
   return given;
 }
 
+/** The type a Go method is written for, from its first line: `func (a *Acc) Add(` -> "Acc". */
+const goReceiver = (src, line) => (/^func\s*\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)/.exec(src.split('\n', line)[line - 1] ?? '') || [])[1] ?? null;
 const dirOf = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
 
 /**
@@ -739,7 +741,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
         ...(kind === 'rule' ? { yesNo: [...(item.rules || []).map((r) => r.result), item.otherwise?.result].every((r) => r == null || /^(true|false)$/i.test(r)) } : {}),
         // How sure: of the steps Thunder read, how many it put into words (the rest are shown as code, not explained).
         ...(item.totalSteps != null ? { explainedSteps: item.explainedSteps, totalSteps: item.totalSteps } : {}),
-        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}),
+        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}), ...(language === 'go' && !owner ? { _receiver: goReceiver(f.source, item.line) } : {}),
       };
       if (owner) owner.can.push(m.id);
       // How many values it takes (not shown; used to tell overloads apart when a call is linked across files).
@@ -796,8 +798,11 @@ export function thunderModel(files, { name = 'app' } = {}) {
   for (const t of things) if (t.kind !== 'choices') thingsNamed.set(t.name, [...(thingsNamed.get(t.name) || []), t]);
   for (const mem of members) {
     const q = mem._qualifier;
+    const r = mem._receiver;
     delete mem._qualifier;
-    const found = q && !mem.owner ? thingsNamed.get(q) : null;
+    delete mem._receiver;
+    // (A Go method may be in any file of its package: the same folder.)
+    const found = mem.owner ? null : q ? thingsNamed.get(q) : r ? (thingsNamed.get(r) ?? []).filter((t) => /\.go$/.test(t.file) && dirOf(t.file) === dirOf(mem.file)) : null;
     if (!found || found.length !== 1) continue;
     const t = found[0];
     mem.owner = t.id;

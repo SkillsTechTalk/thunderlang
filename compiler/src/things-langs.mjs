@@ -4,15 +4,28 @@
 // choices, memberRanges? }. `memberRanges` are extra line ranges whose functions belong to the Thing (Go methods
 // with a receiver, Rust impl blocks), because those languages write methods outside the type itself.
 
+/**
+ * Where a string or character that starts at i ends (its last character), or -1 when none starts there. `php`: a single
+ * quote starts a string of any length ('open {'); elsewhere it is one character ('{'), or a mark (Rust's 'a).
+ */
+function quoteEnd(src, i, php = false) {
+  const c = src[i];
+  if (c === '"' && src.startsWith('"""', i)) { const e = src.indexOf('"""', i + 3); return e < 0 ? src.length : e + 2; }
+  if (c === '"' || c === '`' || (php && c === "'")) { let j = i + 1; while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1; return Math.min(j, src.length); }
+  if (c === "'" && /^'(?:\\.|[^\\'])'/.test(src.slice(i, i + 4))) return src.indexOf("'", i + (src[i + 1] === '\\' ? 3 : 2));
+  return -1;
+}
+
 /** Index of the `}` that closes the `{` at `open`, skipping strings, chars, and comments. -1 if unclosed. */
-function braceEnd(src, open) {
+function braceEnd(src, open, php = false) {
   let depth = 0;
   for (let i = open; i < src.length; i++) {
     const c = src[i];
     if (c === '/' && src[i + 1] === '/') { const n = src.indexOf('\n', i); if (n < 0) return -1; i = n; continue; }
     if (c === '/' && src[i + 1] === '*') { const n = src.indexOf('*/', i + 2); if (n < 0) return -1; i = n + 1; continue; }
-    if (c === '"' || c === '`') { const q = c; for (i++; i < src.length && src[i] !== q; i++) if (src[i] === '\\') i++; continue; }
-    if (c === "'" && /^'(?:\\.|[^\\'])'/.test(src.slice(i, i + 4))) { i = src.indexOf("'", i + 1 + (src[i + 1] === '\\' ? 1 : 0)) ; continue; }
+    if (php && c === '#' && src[i + 1] !== '[') { const n = src.indexOf('\n', i); if (n < 0) return -1; i = n; continue; }
+    const q = quoteEnd(src, i, php);
+    if (q >= 0) { i = q; continue; }
     if (c === '{') depth++;
     else if (c === '}' && --depth === 0) return i;
   }
@@ -65,10 +78,13 @@ function cDocAbove(src, idx) {
 }
 
 /** The body of a brace block with nested blocks removed: the type's own declarations, not its methods' bodies. */
-function ownLevel(body) {
+function ownLevel(body, php = false) {
   let depth = 0, own = '', start = 0;
   for (let i = 0; i < body.length; i++) {
     const c = body[i];
+    // A brace in text or in a comment opens nothing.
+    const skip = c === '/' && body[i + 1] === '/' ? (body.indexOf('\n', i) < 0 ? body.length : body.indexOf('\n', i)) - 1 : c === '/' && body[i + 1] === '*' ? (body.indexOf('*/', i + 2) < 0 ? body.length : body.indexOf('*/', i + 2) + 1) : quoteEnd(body, i, php);
+    if (skip > i) { if (depth === 0) own += body.slice(i, skip + 1); i = skip; continue; }
     if (c === '{') { if (depth === 0) start = i; depth++; }
     if (depth === 0) own += c;
     if (c === '}') {
@@ -134,7 +150,7 @@ export function makeThingReaders({ words, kindWords, startValue }) {
       const isEnum = kindWord === 'enum' || (language === 'kotlin' && /\benum\s+class\b/.test(head));
       const isRecord = !isEnum && (/^record/.test(kindWord) || isData || (language === 'csharp' && kindWord === 'struct'));
       const open = head.trimEnd().endsWith('{') ? m.index + head.trimEnd().length - 1 : -1;
-      const close = open >= 0 ? braceEnd(src, open) : -1;
+      const close = open >= 0 ? braceEnd(src, open, language === 'php') : -1;
       if (open >= 0 && close < 0) continue;
       const body = open >= 0 ? src.slice(open + 1, close) : '';
       const thing = {
@@ -162,7 +178,7 @@ export function makeThingReaders({ words, kindWords, startValue }) {
         out.push(thing);
         continue;
       }
-      const own = ownLevel(body);
+      const own = ownLevel(body, language === 'php');
       for (const raw of own.split(/[;\n]/)) {
         const l = raw.trim().replace(/^(?:@\w+(?:\([^)]*\))?\s*)+/, '').replace(/^#\[[^\]]*\]\s*/, '');
         if (!l || /^(\/\/|\/\*|\*|import|package|use|return|case|default|enum\s|class\s|interface\s|fun\s|function\s|def\s|init\b|constructor|companion|object\s)/.test(l) || /\)\s*$/.test(l) && !/=/.test(l)) continue;
@@ -192,7 +208,7 @@ export function makeThingReaders({ words, kindWords, startValue }) {
           else params[pm[1]] = pm[2] ?? null;
         }
         const cOpen = body.indexOf('{', ctor.index + ctor[0].length - 1);
-        const cBody = body.slice(cOpen + 1, braceEnd(body, cOpen));
+        const cBody = body.slice(cOpen + 1, braceEnd(body, cOpen, language === 'php'));
         const assign = language === 'php' ? /\$this->(\w+)\s*=\s*([^;\n]+)/g : language === 'kotlin' ? /(?:this\.)?(\w+)\s*=\s*([^\n;]+)/g : /(?:this\.)?(\w+)\s*=\s*([^;\n]+);/g;
         for (const a of cBody.matchAll(assign)) {
           const k = thing.knows.find((x) => x.name === a[1] || x.name === `_${a[1]}` || x.name.replace(/^_/, '') === a[1]);
@@ -382,6 +398,8 @@ export function makeThingReaders({ words, kindWords, startValue }) {
     // Comments blanked once (same length), so a `;` or `{` in a comment is never read as code.
     const chars = raw.split('');
     for (let i = 0; i < chars.length; i++) {
+      const q = chars[i] === '"' || chars[i] === "'" ? quoteEnd(raw, i) : -1;
+      if (q >= 0) { i = q; continue; } // text is not a comment, even when it has // in it
       if (chars[i] === '/' && chars[i + 1] === '/') { while (i < chars.length && chars[i] !== '\n') chars[i++] = ' '; continue; }
       if (chars[i] === '/' && chars[i + 1] === '*') { chars[i] = chars[i + 1] = ' '; i += 2; while (i < chars.length && !(chars[i] === '*' && chars[i + 1] === '/')) { if (chars[i] !== '\n') chars[i] = ' '; i++; } if (i < chars.length) { chars[i] = ' '; if (i + 1 < chars.length) chars[i + 1] = ' '; i++; } }
     }
@@ -391,7 +409,8 @@ export function makeThingReaders({ words, kindWords, startValue }) {
     const emit = (end, block) => { const head = body.slice(from, end); if (head.trim() || block != null) out.push({ head: head.trim(), block, at: from + (head.length - head.trimStart().length) }); };
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
-      if (c === '"' || c === "'") { const q = c; for (i++; i < body.length && body[i] !== q && body[i] !== '\n'; i++) if (body[i] === '\\') i++; continue; }
+      const q = quoteEnd(body, i);
+      if (q >= 0) { i = q; continue; }
       if (c === '(' || c === '[') { depth++; continue; }
       if (c === ')' || c === ']') { depth--; continue; }
       if (depth) continue;
