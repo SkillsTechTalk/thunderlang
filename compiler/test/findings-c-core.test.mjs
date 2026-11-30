@@ -225,4 +225,119 @@ test('F244: a list that holds only nothing', { skip }, () => {
   assert.equal(runBoth('Set xs to [nothing]\nsay xs\nsay the count of xs\n').out, '[nothing]\n1');
 });
 
+test('F240: the lines under "Add a Row to m at base:" are the Row\'s, and formatting keeps the program', { skip }, () => {
+  const head = 'To base:\n  Give "b"\nA Row has:\n  N is number\n  K is number\n  J is number\n  L is number\nSet m to an empty map\nSet m at "b" to []\n';
+  const inline = `${head}Add a Row with n 1 and k 2 and j 3 and l 4 to m at base\nsay m\n`;
+  const block = formatCore(inline);
+  assert.match(block, /Add a Row to m at base:\n {2}n: 1\n/);
+  assert.equal(runBoth(inline).out, '{b: [Row(n: 1, k: 2, j: 3, l: 4)]}');
+  assert.equal(runBoth(block).out, '{b: [Row(n: 1, k: 2, j: 3, l: 4)]}');
+  // A block that names the call's inputs is still the call's.
+  assert.equal(runBoth('To place:\n  Receive name\n  Give name\nSet m to an empty map\nSet m at "b" to []\nAdd 1 to m at place:\n  name: "b"\nsay m\n').out, '{b: [1]}');
+  // When the call's inputs have the record's field names, the long line is left as it is.
+  const same = `To place:\n  Receive n, k, j, l\n  Give "b"\n${head.slice(head.indexOf('A Row'))}Set q to place with 1, 2, 3, 4\nAdd a Row with n 1 and k 2 and j 3 and l 4 to m at (place with 1 and 2 and 3 and 4)\nsay m\n`;
+  assert.match(formatCore(same), /Add a Row with n 1 and k 2 and j 3 and l 4 to m at/);
+});
+
+test('F241: a field declared with "are" can be given in a block', { skip }, () => {
+  assert.equal(runBoth('A Bag has:\n  Items are list of number\n  Name is text\nSet b to a Bag:\n  items: [1]\n  name: "x"\nsay b\n').out, 'Bag(items: [1], name: x)');
+});
+
+// ── Recording a run ──
+
+const record = (src) => { const d = folder(); writeFileSync(join(d, 'a.thunder'), src); const r = thunder(['run', '--core', 'a.thunder', '--record', 'r.json'], d); return { r, trace: JSON.parse(readFileSync(join(d, 'r.json'), 'utf8')), step: (k) => thunder(['replay', 'r.json', '--step', String(k)], d, { ...process.env, NO_COLOR: '1' }).stdout }; };
+
+test('F227: a choice whose condition calls a function says which branch ran', () => {
+  const x = record('To check:\n  Receive x\n  Give x is more than 5\nWhen check with 1:\n  say "big"\nOtherwise:\n  say "small"\nWhen check with 9:\n  say "big"\nWhen check with 2:\n  say "never"\n');
+  assert.equal(x.r.stdout, 'small\nbig\n');
+  const choices = x.trace.steps.filter((s) => s.kind === 'if');
+  assert.deepEqual(choices.map((s) => s.next), [7, 9, null]);
+  assert.match(x.step(choices[0].n), /no, so the Otherwise steps \(line 6\)/);
+  assert.match(x.step(choices[1].n), /→ yes/);
+});
+
+test('F228: a recording runs as deep as the program does', () => {
+  const x = record('To down:\n  Receive n\n  When n is 0:\n    Give 0\n  Otherwise:\n    When n is more than 0:\n      When n is more than 0:\n        When n is more than 0:\n          Give 1 + (down with n - 1)\nsay down with 900\n');
+  assert.equal(x.r.status, 0, x.r.stderr.slice(0, 300));
+  assert.equal(x.r.stdout, '900\n');
+  assert.equal(x.trace.steps.at(0).said, '900\n');
+});
+
+test('F229: what a say prints is on its own step when its value comes from a call', () => {
+  const x = record('To double it:\n  Receive x\n  say "in"\n  Give x * 2\nsay double it with 1\n');
+  assert.deepEqual(x.trace.steps.map((s) => s.said ?? null), ['2\n', 'in\n', null]);
+});
+
+// ── Builds ──
+
+const project = (files, toml = '') => {
+  const d = folder();
+  mkdirSync(join(d, 'src')); mkdirSync(join(d, 'tests'));
+  const entry = Object.keys(files)[0];
+  writeFileSync(join(d, 'thunder.toml'), `[project]\nname = "p"\n[build]\ntarget = "python"\nentry = "${entry}"\n${toml}`);
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(d, f), text);
+  return d;
+};
+const TARGET_HERE = { typescript: true, java: !JDK.error, go: !GO.error, rust: !RS.error, csharp: !CS.error };
+
+test('F214: a name two source files have is the last one\'s in a test, on every target', { skip }, () => {
+  const d = project({ 'src/main.thunder': 'To greet:\n  Give "one"\nA Box has:\n  N is number\nKeep limit at 1\nsay greet\n', 'src/other.thunder': 'To greet:\n  Give "two"\nA Box has:\n  N is number\nKeep limit at 2\nsay greet\n', 'tests/greet.thunder': 'Test "t":\n  Expect greet to be "two"\n  Expect limit to be 2\n  Expect the count of [a Box with n 1] to be 1\n' });
+  for (const t of ['python', 'typescript', 'java', 'go', 'rust', 'csharp']) {
+    if (TARGET_HERE[t] === false) continue;
+    const r = thunder(['test', '--target', t], d);
+    assert.match(r.stdout, /1 passed, 0 failed/, `${t}\n${r.stdout}${r.stderr}`);
+  }
+});
+
+test('F231, F232, F245: C# and Go build only the files this build wrote, under names that collide with nothing', { skip: !TARGET_HERE.csharp && !TARGET_HERE.go ? 'no C# or Go here' : skip }, () => {
+  const d = project({ 'src/program.thunder': 'To greet:\n  Give "hi"\nsay greet\n', 'src/gone.thunder': 'To old:\n  Give 1\nsay old\n', 'tests/greet.thunder': 'Test "t":\n  Expect greet to be "hi"\n' });
+  const targets = ['csharp', 'go'].filter((t) => TARGET_HERE[t]);
+  for (const t of targets) assert.match(thunder(['test', '--target', t], d).stdout, /1 passed/, t);
+  const mine = join(d, 'generated', targets[0], targets[0] === 'go' ? 'mine.go.txt' : 'mine.txt');
+  writeFileSync(mine, 'kept');
+  rmSync(join(d, 'src', 'gone.thunder')); rmSync(join(d, 'tests', 'greet.thunder'));
+  writeFileSync(join(d, 'src', 'program.thunder'), 'To hail:\n  Give "hi"\nsay hail\n');
+  for (const t of targets) { const r = thunder(['run', '--target', t], d); assert.equal(r.stdout, 'hi\n', `${t}\n${r.stderr}`); }
+  assert.equal(readFileSync(mine, 'utf8'), 'kept');
+});
+
+test('F242: Go builds files with names it would leave out', { skip: TARGET_HERE.go ? false : 'no Go here' }, () => {
+  for (const m of ['a_test', '_x', 'x_linux', 'x_windows_amd64', 'run_tests']) {
+    const d = project({ [`src/${m}.thunder`]: 'say "hi"\n' });
+    const r = thunder(['run', '--target', 'go'], d);
+    assert.equal(r.stdout, 'hi\n', `${m}\n${r.stderr}`);
+  }
+});
+
+test('F234: the generated Rust builds inside a Cargo workspace that does not list it, and inside one that does', { skip: TARGET_HERE.rust ? false : 'no Rust here' }, () => {
+  const d = project({ 'src/main.thunder': 'say "hi"\n' });
+  for (const members of ['', '"generated/*"']) {
+    writeFileSync(join(d, 'Cargo.toml'), `[workspace]\nmembers = [${members}]\n`);
+    const r = thunder(['run', '--target', 'rust'], d);
+    assert.equal(r.stdout, 'hi\n', `${members}\n${r.stderr}`);
+  }
+});
+
+// ── Screens ──
+
+test('F260, F262: the React app of main.thunder, and a screen named like a record', () => {
+  const d = folder();
+  writeFileSync(join(d, 'main.thunder'), 'A Home has:\n  N is number\n\nScreen Home:\n  Show "hi"\n  Show a button "Go" that opens Other\n\nScreen Other:\n  Show "there"\n  Show a button "Back" that opens Home\n');
+  const r = thunder(['build', '--core', 'main.thunder', '--target', 'react'], d);
+  assert.equal(r.status, 0, r.stderr);
+  const out = (f) => readFileSync(join(d, 'generated', 'react', f), 'utf8');
+  assert.match(out('main.tsx'), /export function ThunderApp/);
+  assert.match(out('start_app.tsx'), /import \{ ThunderApp \} from '\.\/main\.tsx'/);
+  assert.match(out('index.html'), /src="\.\/start_app\.tsx"/);
+  assert.equal(out('main.tsx').match(/export (const|function) Home\b/g).length, 1);
+  assert.match(out('main.tsx'), /export function HomeScreen/);
+});
+
+test('F261: Sort and Reverse do not change a screen\'s input', () => {
+  const screen = (step) => compileCore(`Screen Home:\n  Remember xs as a list of number, starting at [3, 1]\n  Show Child:\n    ys: xs\n\nScreen Child:\n  Receive ys as a list of number\n  Remember own as a list of number, starting at [2, 1]\n  Show a button "Go":\n    When pressed:\n      ${step}\n`).diagnostics.map((x) => x.code);
+  assert.deepEqual(screen('Sort ys'), ['TC213']);
+  assert.deepEqual(screen('Reverse ys'), ['TC213']);
+  assert.deepEqual(screen('Sort own'), []);
+});
+
 csharpAgrees(test);

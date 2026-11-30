@@ -13,17 +13,18 @@ import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from '
 import { resolve, relative, join, basename } from 'node:path';
 import { findProjectRoot, buildProject, findPython, runPython, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
 import { runTypeScript } from './typescript-run.mjs';
-import { runCSharp } from './csharp-run.mjs';
+import { runCSharp, csharpFile } from './csharp-run.mjs';
 import { runRust, rustModule } from './rust-run.mjs';
-import { runGo } from './go-run.mjs';
+import { runGo, goFile } from './go-run.mjs';
 import { runJava } from './java-run.mjs';
 import { javaClassName } from './target-java.mjs';
 import { formatDiagnostic } from './diagnostics.mjs';
 import { formatCore } from './format.mjs';
 import { paint, paintThunder, useColor } from '../term.mjs';
-import { runWithEngine, testWithEngine, serveWithEngine, ENGINES, nodeStore } from './engine.mjs';
-import { recordedRun, screenApp, screenOutline, runInProcess } from './engine-core.mjs';
+import { runWithEngine, testWithEngine, serveWithEngine, recordWithEngine, ENGINES } from './engine.mjs';
+import { screenApp, screenOutline, runInProcess } from './engine-core.mjs';
 import { hasScreens } from './target-react.mjs';
+import { reactStart } from './react-run.mjs';
 import { COMPILER_VERSION } from '../emit.mjs';
 import { fileKind } from './kind.mjs';
 
@@ -185,7 +186,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       const shown = build.results.filter((r) => r.kind !== 'test' && hasScreens(r.info));
       say(`thunder build: ${shown.length} file${shown.length === 1 ? '' : 's'} with screens -> ${out}/ (React)`);
       for (const r of shown) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.tsx`);
-      say(`  ${out}/main.tsx and index.html (the app starts on "${build.entry.info.screens[0].text}"), thunder_runtime.mjs (the small runtime it uses), thunder.css, package.json`);
+      say(`  ${out}/${reactStart(build.results)}.tsx and index.html (the app starts on "${build.entry.info.screens[0].text}"), thunder_runtime.mjs (the small runtime it uses), thunder.css, package.json`);
       say(`  run it: cd ${out} && npm install && npm run dev   (Node 18 or newer; check the types with: npm run typecheck)`);
       return 0;
     }
@@ -205,14 +206,14 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     }
     if (cmd === 'build' && build.target === 'csharp') {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (C#)`);
-      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.cs`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${csharpFile(r.module)}`);
       say(`  ${out}/ThunderRuntime.cs (the small runtime the generated code uses), Program.cs, and ThunderProgram.csproj`);
       say(`  run it without Thunder: dotnet run --project ${out}   (.NET 8 or newer; add -- test to run the tests)`);
       return 0;
     }
     if (cmd === 'build' && build.target === 'go') {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Go)`);
-      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.go`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${goFile(r.module)}`);
       say(`  ${out}/thunder/thunder_runtime.go (the small runtime the generated code uses), with go.mod`);
       say(`  run it without Thunder: cd ${out} && go run .   (Go 1.21 or newer; its tests: go run -tags thundertests .)`);
       return 0;
@@ -290,7 +291,7 @@ function runCompiledTypeScript(cmd, build, warn, say) {
 /** thunder run --record <file>: run on the Thunder engine and save a step-by-step recording (the Time Machine). */
 function recordRun(build, file, cwd, warn) {
   if (!build.entry) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
-  const r = recordedRun({ entry: build.entry, cwd: build.base, readText: (p, dir) => readFileSync(resolve(dir, p), 'utf8'), store: nodeStore(build.base) });
+  const r = recordWithEngine({ entry: build.entry, cwd: build.base });
   if (r.refused) { warn(`thunder run: ${r.stderr.trim()}`); return 2; }
   if (r.stdout) process.stdout.write(r.stdout);
   if (r.stderr) process.stderr.write(r.stderr);

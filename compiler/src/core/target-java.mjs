@@ -133,7 +133,8 @@ class Gen {
 
   module() {
     const own = (s) => !this.info.imported?.has(s);
-    const C = `${this.pkg}.${this.cls}`; // in full: a record with the file's own name would hide the short one
+    // A record with the file's own name would hide the class's short name.
+    const C = [...this.info.records, ...this.info.consts].some((x) => id(x.py) === this.cls) ? `${this.pkg}.${this.cls}` : this.cls;
     this.ind = 1;
     for (const r of this.info.records.filter(own)) { this.blank(); this.record(r); }
     const consts = this.info.consts.filter(own);

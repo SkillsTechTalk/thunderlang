@@ -140,6 +140,8 @@ function expandRecord(code, indent, ts, comment, names, width) {
     fields.push({ key: keyOf(ts.slice(k, k + fn)), text: ts.slice(k, k + fn).map((t) => t.text).join(' '), from: valueFrom, to: valueTo });
     k = valueTo + 1;
   }
+  // (Add … to a place a call finds: when that call's inputs have the same names, a block would be the call's.)
+  if (w0 === 'add') for (let j = to + 1; j < ts.length; j++) { const n = longest(ts, j, (key) => names.funcInputs.has(key)); const keys = n ? names.funcInputs.get(keyOf(ts.slice(j, j + n))).map((p) => p.key) : []; if (n && fields.every((f) => keys.includes(f.key))) return null; }
   if (!fields.length || (own && fields.some((f) => !own.includes(f.key))) || new Set(fields.map((f) => f.key)).size !== fields.length) return null;
   if (fields.length <= MAX_INLINE_FIELDS && code.length + (comment ? comment.length + 2 : 0) <= width) return null;
   const body = code.slice(indent.length);

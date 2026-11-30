@@ -31,7 +31,7 @@ export function pythonOnlyUses(info) {
 
 /**
  * Compile one checked file to C#: a static class M_<module> in `namespace`. `imports`: the src modules a test file
- * sees (their classes are brought in with `using static`).
+ * sees, as [{ module, names }] (their classes are brought in with `using static`).
  */
 export function toCSharp(program, info, { source = 'main.thunder', module = 'main', namespace = 'ThunderProgram', imports = [] } = {}) {
   return new Gen(program, info, source).module(module, namespace, imports);
@@ -41,12 +41,18 @@ class Gen {
   constructor(program, info, source) {
     this.p = program; this.info = info; this.source = source;
     this.out = []; this.ind = 2; this.tmp = 0;
+    this.owner = new Map();
   }
+  /** A record, function, or kept value, with its class when two src files have one of that name. */
+  global(py) { const o = this.owner.get(py); return o ? `${o}.${id(py)}` : id(py); }
   emit(text, line) { this.out.push(`${'    '.repeat(this.ind)}${text}${line ? `  // thunder:${line}` : ''}`); }
   blank() { if (this.out.length && this.out[this.out.length - 1] !== '') this.out.push(''); }
   fresh(base) { return `__t_${base}${++this.tmp}`; }
 
   module(module, namespace, imports) {
+    // A name two src files have means the last one's, as in Python: those calls say which class they mean.
+    const times = new Map();
+    for (const m of imports) for (const n of m.names ?? []) { times.set(n, (times.get(n) ?? 0) + 1); if (times.get(n) > 1) this.owner.set(n, classOf(m.module)); }
     const own = (s) => !this.info.imported?.has(s);
     // .NET types (Use "<type>" from .NET or NuGet): one field each, found by name when the class is first used.
     for (const m of (this.info.modules ?? []).filter((x) => own(x) && (x.ecosystem === 'dotnet' || x.ecosystem === 'nuget'))) this.emit(`public static readonly object ${id(m.py)} = Dotnet.library(${cs(m.module)});`, m.line);
@@ -102,7 +108,7 @@ class Gen {
       `namespace ${namespace}`,
       '{',
       '    using Thunder;',
-      ...imports.map((m) => `    using static ${namespace}.${classOf(m)};`),
+      ...imports.map((m) => `    using static ${namespace}.${classOf(m.module ?? m)};`),
       '',
       `    public static class ${classOf(module)}`,
       '    {',
@@ -427,13 +433,14 @@ class Gen {
         if (r.kind === 'elemField') return `T.getAttr(${ctx.item}, ${cs(r.py)})`;
         if (r.kind === 'elemKey') return `T.getField(${ctx.item}, ${cs(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
-        const name = id(r.py ?? e.name.replace(/ /g, '_'));
+        const py = r.py ?? e.name.replace(/ /g, '_');
+        const name = r.kind === 'const' ? this.global(py) : id(py);
         return e.maybeUnset ? `T.wasSet(${name}, ${cs(r.py)})` : name;
       }
-      case 'call': return `${id(e.py)}(${e.args.map(sub).join(', ')})`;
+      case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into a .NET type, through the boundary (ThunderDotnet.cs).
       case 'dot': return e.args ? `Dotnet.call(${sub(e.obj)}, ${cs(e.attr)}, new object[] { ${e.args.map(sub).join(', ')} })` : `Dotnet.get(${sub(e.obj)}, ${cs(e.attr)})`;
-      case 'new': return `T.newRecord(${id(e.py)}${e.fields.map((f) => `, ${cs(f.py)}, ${sub(f.e)}`).join('')})`;
+      case 'new': return `T.newRecord(${this.global(e.py)}${e.fields.map((f) => `, ${cs(f.py)}, ${sub(f.e)}`).join('')})`;
       case 'field': return e.static ? `T.getAttr(${sub(e.obj)}, ${cs(e.py)})` : `T.getField(${sub(e.obj)}, ${cs(e.text)})`;
       case 'at': {
         const fn = e.objKind === 'map' ? 'T.mapGet' : e.objKind === 'list' ? 'T.itemAt' : 'T.entry';

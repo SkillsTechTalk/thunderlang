@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { toCSharp, pythonOnlyUses, classOf, cs } from './target-csharp.mjs';
 import { npmRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
 import { diag } from './diagnostics.mjs';
+import { removeStale } from './stale-files.mjs';
 
 export const CS_RUNTIME = readFileSync(new URL('./ThunderRuntime.cs', import.meta.url), 'utf8');
 export const ASSEMBLY = 'ThunderProgram';
@@ -20,6 +21,9 @@ export function csharpDiagnostics(result) {
     `"${u.module}" is a Python module, and this program is compiled to C#, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
+
+/** The names a src file gives a test file (its records, functions, and kept values). */
+const exportedNames = (r) => [...r.info.records, ...r.info.funcs, ...r.info.consts].filter((s) => !r.info.imported?.has(s)).map((s) => s.py);
 
 /** The .NET SDK here: { cmd, version, major } or { error }. */
 export function findDotnet() {
@@ -69,12 +73,15 @@ const csproj = (major, packages = [], invariant = true) => `<Project Sdk="Micros
 ${packageRefs(packages)}</Project>
 `;
 
+/** The file a module's C# is written to; a module never takes the place of a file the build itself writes. */
+export const csharpFile = (module) => (['program', 'thunderruntime', 'thunderdotnet'].includes(module.toLowerCase()) ? `${module}.thunder.cs` : `${module}.cs`);
+
 /** The C# for one program's results (src files, then test files) in `namespace`: { [module]: text }. */
 export function compileCSharp(results, namespace = ASSEMBLY) {
   const src = results.filter((r) => r.kind !== 'test');
   const out = {};
   for (const r of results) {
-    const imports = r.kind === 'test' ? src.map((s) => s.module) : [];
+    const imports = r.kind === 'test' ? src.map((s) => ({ module: s.module, names: exportedNames(s) })) : [];
     out[r.module] = toCSharp(r.program, r.info, { source: r.file, module: r.module, namespace, imports });
   }
   return out;
@@ -99,7 +106,8 @@ function runCode(results, entry, namespace, indent) {
 export function writeCSharp(results, outDir, { entry = results.find((r) => r.kind !== 'test') ?? null, major = findDotnet().major ?? 8 } = {}) {
   mkdirSync(outDir, { recursive: true });
   const files = compileCSharp(results);
-  for (const [m, text] of Object.entries(files)) writeFileSync(join(outDir, `${m}.cs`), text);
+  for (const [m, text] of Object.entries(files)) writeFileSync(join(outDir, csharpFile(m)), text);
+  removeStale(outDir, '.cs', Object.keys(files).map(csharpFile));
   writeFileSync(join(outDir, 'ThunderRuntime.cs'), CS_RUNTIME);
   if (usesDotnet(results)) writeFileSync(join(outDir, 'ThunderDotnet.cs'), CS_DOTNET);
   else rmSync(join(outDir, 'ThunderDotnet.cs'), { force: true });

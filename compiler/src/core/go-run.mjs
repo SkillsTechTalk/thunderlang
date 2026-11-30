@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { toGo, pythonOnlyUses, id, goStr, goNamespaces as namespaces } from './target-go.mjs';
 import { npmRefusals, dotnetRefusals, httpRefusals } from './target-typescript.mjs';
 import { diag } from './diagnostics.mjs';
+import { removeStale } from './stale-files.mjs';
 
 export const GO_RUNTIME = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'runtime-go', 'thunder_runtime.go'), 'utf8');
 
@@ -23,11 +24,18 @@ export function goDiagnostics(result) {
 }
 
 
+// Go leaves some files out of a build by their names alone: _x.go, x_test.go, and x_linux.go or x_arm64.go elsewhere.
+const GO_PLATFORMS = 'aix android darwin dragonfly freebsd hurd illumos ios js linux nacl netbsd openbsd plan9 solaris wasip1 windows zos '
+  + '386 amd64 amd64p32 arm armbe arm64 arm64be loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv riscv64 s390 s390x sparc sparc64 wasm';
+const GO_LEFT_OUT = new RegExp(`^_|_(test|${GO_PLATFORMS.split(' ').join('|')})$`);
+/** The file a module's Go is written to: one Go always builds, and never one the build itself writes. */
+export const goFile = (module) => (GO_LEFT_OUT.test(module) || ['thunder_main', 'run_tests'].includes(module) ? `m_${module}_thunder.go` : `${module}.go`);
+
 /** Compile checked results to Go: { [file]: text } for the module files. */
 export function compileGo(results) {
   const ns = namespaces(results);
   const files = {};
-  for (const r of results) files[`${r.module}.go`] = toGo(r.program, r.info, { source: r.file, module: r.module, ns: ns.get(r.module) });
+  for (const r of results) files[goFile(r.module)] = toGo(r.program, r.info, { source: r.file, module: r.module, ns: ns.get(r.module) });
   return files;
 }
 
@@ -39,6 +47,7 @@ export function writeGo(results, outDir, { entry = null } = {}) {
   mkdirSync(join(outDir, 'thunder'), { recursive: true });
   const files = compileGo(results);
   for (const [f, text] of Object.entries(files)) writeFileSync(join(outDir, f), text);
+  removeStale(outDir, '.go', Object.keys(files));
   writeFileSync(join(outDir, 'go.mod'), 'module thunderprogram\n\ngo 1.21\n');
   writeFileSync(join(outDir, 'thunder', 'thunder_runtime.go'), GO_RUNTIME);
   const main = entry ?? results.find((r) => r.kind !== 'test')?.module ?? results[0]?.module;
