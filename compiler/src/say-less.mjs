@@ -1572,7 +1572,7 @@ function checkInputs(item, lang, srcLines) {
   if (!item.inputs?.length || ['shell', 'sql'].includes(lang)) return;
   const ids = new Set();
   const take = (a, b) => { for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { ids.add(id); if (id.includes('.')) for (const part of id.split('.')) ids.add(part); } };
-  const at = Math.max(0, (item.line ?? 1) - 1);
+  const at = Math.max(0, (item.signatureLine ?? item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
   if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);

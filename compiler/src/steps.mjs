@@ -1938,6 +1938,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((inl = head.match(/^when\s*(?:\((.+)\))?\s*\{$/))) return { kind: 'branch', says: inl[1] ? `Chooses by ${words(clip(inl[1], 40))}${innerNote}` : `Checks these cases in order${innerNote}`, code };
   // switch cases: `case X:` / `case X ->` read as "When it is X"; `default:` as "Otherwise".
   if ((m = head.match(/^case\s+(.+?)\s*(?::|->)\s*(.*)$/)) && /(?:[<>]=?|[!=]==?|&&|\|\|)/.test(m[1].replace(/<-|->/g, '')) && !/^["']/.test(m[1])) return { kind: 'check', says: `When ${sayCodeCondition(m[1])}`, code, caseLabel: true };
+  // (Several values in one label, `case 1, 2:`, are any of them.)
+  if ((m = head.match(/^case\s+(.+?)\s*(?::|->)\s*(.*)$/)) && /^(?:java|go|csharp|php|swift)$/.test(LANG) && splitTopArgs(m[1]).length > 1) return { kind: 'check', says: armSays(m[1]), code, caseLabel: true };
   if ((m = head.match(/^case\s+(.+?)\s*(?::|->)\s*(.*)$/))) return { kind: 'check', says: `When it is ${/^[A-Z][A-Z0-9_]+$/.test(m[1].replace(/^[A-Z]\w*\./, '')) ? words(m[1].replace(/^[A-Z]\w*\./, '')) : sayCodeCondition(plainEnums(m[1]))}`, code, caseLabel: true };
   if (/^default\s*(?::|->)/.test(head)) return { kind: 'check', says: 'Otherwise', code, caseLabel: true };
   // Failures
@@ -1988,6 +1990,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((m = head.match(/^return\b\s*(.*)$/))) {
     const expr = stripTail(m[1]);
     if (!expr) return { kind: 'return', says: 'Stops here', code };
+    // Kotlin `return run {`, `= coroutineScope {`, `= try {`: what comes back is what the block works out, not its name.
+    if (LANG === 'kotlin' && /^(?:try|[a-z]\w*(?:\.\w+)*\s*(?:<[^<>]*>\s*)?(?:\([^{}]*\)\s*)?)\s*\{(?:\s*[\w, ]*->)?\s*$/.test(m[1])) return { kind: 'return', says: 'Returns a computed value', code, value: clip(m[1], 60) };
     const lastVal = expr.split(',').pop().trim();
     // Go `return nil, err` gives an error back; `return output, err` gives both back (err is often nil).
     const others = expr.split(',').slice(0, -1).map((x) => x.trim());
@@ -2017,6 +2021,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (py) return { kind: 'return', says: `Returns ${py}`, code };
     // (Python `{x for x in xs}` makes a set, `{k: v for …}` a dict: neither is an object with named parts.)
     if (LANG === 'python' && /^\(?\s*\{/.test(expr) && /\bfor\b/.test(expr.replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g, 'Q'))) return { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) };
+    // (Kotlin, Swift, Java, C#, Rust: a `{ … }` given back is a function or a list, not an object with named parts.)
+    if (/^(?:kotlin|swift|java|csharp|rust|go|c|cpp|php)$/.test(LANG) && /^\(?\s*\{/.test(expr)) return { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) };
     if (/^\(?\s*\{/.test(expr)) {
       // Name what is in it: { org, repos, avg: x } -> "Returns org, repos, and avg".
       const keys = objectKeys(expr);
@@ -2063,6 +2069,12 @@ function classifyWords(raw, { inner = 0 } = {}) {
       if (last && !/^(?:zip|map|filter|iter|list|tuple|set)$/.test(last[1]) && (last.index === 0 || it[last.index - 1] === '.') && balancedText(it)) w = `the result of ${words(last[1])}`;
     }
     if (w) return { kind: 'loop', says: `For each ${words(m[1])} in ${w}${innerNote}`, code };
+  }
+  // Kotlin ranges: `0..n` has n in it, `0..<n` and `0 until n` do not; others (downTo, step) are shown as code.
+  if (LANG === 'kotlin' && (m = head.match(/^for\s*\(\s*(\w+)\s*(?::\s*\w+\s*)?in\s+(.+)\)\s*\{?$/)) && /\.\.|\b(?:until|downTo|step)\b/.test(m[2])) {
+    const r = m[2].match(/^(-?\w+)\s*(\.\.<?|\buntil\b)\s*(-?\w+(?:\.\w+)*)$/);
+    if (r && m[1] !== '_') return { kind: 'loop', says: r[2] === '..' ? `Counts ${words(m[1])} from ${r[1]} to ${/^-?\d+$/.test(r[3]) ? r[3] : possessiveWords(r[3])}${innerNote}` : `Counts ${words(m[1])} from ${r[1]} while ${words(m[1])} is less than ${/^-?\d+$/.test(r[3]) ? r[3] : possessiveWords(r[3])}${innerNote}`, code };
+    return { kind: 'loop', says: `Repeats: ${asCodeWords(head.replace(/\s*\{$/, ''))}`, code };
   }
   // Pairs unpacked in a loop: for (const [key, value] of entries) / for key, value in items.items() / foreach ($a as $k => $v)
   if ((m = head.match(/^for\b\s*\(?\s*(?:(?:const|let|var|val)\s+)?&?[\[{(]?\s*([\w$]+)\s*,\s*([\w$]+)\s*[\]})]?\s+(?:of|in)\s+(.+?)\)?\s*(?:\{|:|do)?\s*$/))) {
@@ -2111,7 +2123,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // (`match = re.match(x)` / `select.x` use the word as a name: a statement word is never followed by = . , or ).)
   if ((m = head.match(/^(?:switch|match|case|select)\b(?!\s*(?:=(?!=)|\.|,|\)|\]|[-+*/%]=))\s*\(?(.*?)\)?\s*(?:\{|:)?\s*$/))) return { kind: 'branch', says: `Chooses by ${words(clip(m[1], 40)) || 'value'}${innerNote}`, code };
   if (/^(?:try|begin)\b/.test(head)) return { kind: 'try', says: `Tries the next steps and handles any error${innerNote}`, code };
-  if ((m = head.match(/^assert\b\s*(.*?)\s*;?$/))) return { kind: 'check', says: `Checks that ${m[1] ? sayCodeCondition(m[1].replace(/,\s*["'].*$/, '')) : 'a condition holds'}`, code };
+  if ((m = head.match(/^assert\b\s*(.*?)\s*;?$/))) return { kind: 'check', says: `Checks that ${m[1] ? sayCodeCondition((LANG === 'java' ? m[1].replace(/\s+:\s+[^:?]*$/, (t) => (/\?/.test(m[1]) ? t : '')) : m[1]).replace(/,\s*["'].*$/, '')) : 'a condition holds'}`, code };
   if ((m = head.match(/^assert(?:_\w+|That|Equals|True|False|NotNull|Null)\b/))) return { kind: 'check', says: `Checks: ${clip(head, 60)}`, code };
   // Sinatra / Rack `halt`: the request stops here, with what follows sent back.
   if (/^halt\b/.test(head) && FN_CONTEXT?.language === 'ruby') return { kind: 'fail', says: `Fails with halt: the request stops here${/^halt\s*$/.test(head) ? '' : ', sending back what follows'}`, error: 'halt', code };
@@ -2140,6 +2152,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // yield: in C# (`yield return x`), Python, and JavaScript generators it hands back one more value; in Ruby, bare
   // `yield` runs the block the caller gave.
   let y;
+  // (Java's `yield x` is the value of the switch it is in, not one of many values.)
+  if (LANG === 'java' && /^yield\s/.test(head)) return { kind: 'other', says: clip(head, 70), code };
   if ((y = head.match(/^yield\s+return\s+(.+?);?$/)) || (y = head.match(/^yield\s+(?!break\b)(.+?);?$/)) && !/^\(|^\|/.test(y?.[1] ?? '')) {
     // (It hands back one value and goes on: it is not the function's ending.)
     return { kind: 'call', says: `Gives back, one at a time, ${payloadWords(y[1]) ?? 'a value'}`, code, yields: true };
@@ -2513,7 +2527,7 @@ function nestedStep(s, base) {
       return own({ ...base, says }, k);
     }
   }
-  if (!s.fn && !BLOCK_HEAD.test(raw) && (m = raw.match(TRAILING_LAMBDA)) && !NOT_A_CALL.test(m[1])) {
+  if (!s.fn && (!BLOCK_HEAD.test(raw) || (LANG === 'kotlin' && /^with\s*\(/.test(raw))) && (m = raw.match(TRAILING_LAMBDA)) && !NOT_A_CALL.test(m[1])) {
     const safe = m[1].match(/^(.+?)\?\.(?:let|also|run|apply)$/);
     if (safe) return own({ kind: 'branch', says: `If ${words(safe[1].split(/\??\./).pop())} is set`, code: clip(raw, 90) }, kids());
     if ((m = raw.match(/^repeat\s*\(\s*(.+?)\s*\)\s*\{/))) return own({ kind: 'loop', says: `Repeats ${/^\d+$/.test(m[1]) ? m[1] : words(m[1])} times`, code: base.code }, kids());
@@ -2554,6 +2568,11 @@ function valueChoice(s) {
   let m = head.match(/^(?:(?:const|let|var|val|my)\s+(?:mut\s+)?)?([@$]?[\w$.]+)(?:\s*:\s*[^=]+?)?\s*=\s*((?:if|unless|match|when|case)\b.*|[\w.]+\s+switch\s*\{\s*)$/);
   // C# with the type written: `string label = status switch {`.
   if (!m && LANG === 'csharp') m = head.match(/^(?:[A-Za-z_][\w.]*(?:<[^=;]*>)?(?:\[\])*\??\s+)([\w]+)\s*=\s*([\w.]+\s+switch\s*\{\s*)$/);
+  // Java: `String label = switch (day) {`, `var x = switch (day) {`, `return switch (day) {`.
+  if (!m && LANG === 'java' && JAVA_ARMS_HEAD.test(head)) {
+    if ((m = head.match(/^return\s+(switch\b.*)$/))) return { target: null, rest: m[1] };
+    m = head.match(/^(?:final\s+)?(?:[A-Za-z_][\w.]*(?:<[^=;]*>)?(?:\[\])*\s+)?([\w.]+)\s*=\s*(switch\b.*)$/);
+  }
   if (m && !/^(?:if|for|while|return)$/.test(m[1])) return { target: targetWords(m[1]), rest: m[2] };
   if ((m = head.match(/^return\s+((?:if|match|when)\b.*|[\w.]+\s+switch\s*\{\s*)$/))) return { target: null, rest: m[1] };
   return null;
@@ -2561,13 +2580,15 @@ function valueChoice(s) {
 /** The subject of a match / when / switch: "match cmd {" -> "cmd"; "when {" -> null. */
 function armsSubject(rest) {
   const r = rest.replace(/\{\s*$/, '').trim();
-  const m = (r.match(/^match\s*\((.+)\)$/) || r.match(/^match\s+(.+)$/)) || r.match(/^when\s*\((.+)\)$/) || r.match(/^([\w.]+)\s+switch$/);
-  return m ? m[1].trim() : null;
+  const m = (r.match(/^match\s*\((.+)\)$/) || r.match(/^match\s+(.+)$/)) || r.match(/^when\s*\((.+)\)$/) || r.match(/^([\w.]+)\s+switch$/) || (LANG === 'java' ? r.match(/^switch\s*\((.+)\)$/) : null);
+  return m ? m[1].trim().replace(/^val\s+\w+\s*(?::[^=]+)?=\s*/, '') : null;
 }
 /** One arm's patterns as a tree: `A | B` -> case [A, B]; `_` / `else` -> otherwise; anything not understood -> code. */
 function armExpr(pattern) {
   const p = String(pattern).trim();
   if (/^(?:_|else|default)$/.test(p)) return { kind: 'case', default: true };
+  if (/^(?:else|default)\s+(?:if|when)\b/.test(p)) return codeExpr(p);
+  if (LANG === 'java' && /^null\s*,\s*default$/.test(p)) return { kind: 'case', default: true };
   const lang = readingLanguage();
   let guard = null, body = p;
   const g = p.match(/^(.+?)\s+(?:if|when)\s+(.+)$/);
@@ -2587,6 +2608,9 @@ function armExpr(pattern) {
 function armSays(pattern) {
   let p = String(pattern).trim();
   if (/^(?:_|else|default)$/.test(p)) return 'Otherwise';
+  // Kotlin `else if x ->`: only when x holds. Java `case null, default ->`: everything left, null too.
+  if (/^(?:else|default)\s+(?:if|when)\b/.test(p)) return asCodeWords(p);
+  if (LANG === 'java' && /^null\s*,\s*default$/.test(p)) return 'Otherwise (null too)';
   let guard = null;
   const g = p.match(/^(.+?)\s+(?:if|when|where)\s+(.+)$/);
   if (g) { p = g[1]; guard = g[2]; }
@@ -2620,7 +2644,7 @@ function giveValue(list, target) {
   const last = list[i];
   if (last.kind === 'branch' && !Object.hasOwn(last, 'valueOf')) { giveValue(last.children, target); giveValue(last.otherwise, target); return; }
   if (last.kind === 'fail' || /^(?:return|break|continue|throw|raise)\b/.test(last.code || '')) return;
-  const v = classifyStatement(`return ${String(last.code || '').replace(/,$/, '')}`);
+  const v = classifyStatement(`return ${String(last.code || '').replace(/,$/, '').replace(LANG === 'java' ? /^yield\s+/ : /$^/, '')}`);
   if (v.kind !== 'return') return;
   const said = v.says.replace(/^Returns /, '');
   list[i] = target ? { ...last, kind: 'set', says: v.value ? `Sets ${target} to a computed value` : `Sets ${target} to ${said}` } : { ...last, kind: 'return', says: v.says };
@@ -3147,8 +3171,9 @@ export function armsOf(body) {
         const before = body.slice(arrow + 2, i).trim();
         let j = i + 1;
         while (j < body.length && /\s/.test(body[j])) j++;
-        const after = body.slice(j, j + 12);
-        if (before && !/[,(\[{+\-*/%&|^=<>?:.!]$/.test(before) && !/^[.)\]}+\-*/%&|^=<>?:,]/.test(after) && !/^else\b(?!\s*->)/.test(after)) { end = i; break; }
+        const nl = body.indexOf('\n', j);
+        const after = body.slice(j, Math.min(j + 200, nl < 0 ? body.length : nl));
+        if (before && !/[,(\[{+\-*/%&|^=<>?:.!]$/.test(before) && !/^[.)\]}+\-*/%&|^=<>?:,]/.test(after) && !/^else\b(?!\s*->|\s+if\b.*->)/.test(after)) { end = i; break; }
       }
     }
     if (end < 0) end = i;
@@ -3171,6 +3196,22 @@ const ARMS_HEAD = /(?:^|=\s*|return\s+)(?:[\w.]+\s+(?=switch))?(?:match\b\s*[^{\
  * (`useEffect(() => { … })`, `go func() { … }()`) has its own body read as the statement's children, and the arms of
  * a match/when are read one by one.
  */
+/** A Java switch whose cases are `case X -> …`, as a statement or as a value. */
+const JAVA_ARMS_HEAD = /(?:^|=\s*|\breturn\s+|\byield\s+)switch\s*\([^{]*\)\s*\{\s*$/;
+/** True when the first label of a Java switch body is followed by `->`, not `:`. */
+function javaArrows(body) {
+  let depth = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '"' || c === "'") { i = skipQuoted(body, i); continue; }
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === '-' && body[i + 1] === '>') return true;
+    else if (depth === 0 && c === ':' && body[i + 1] !== ':' && body[i - 1] !== ':') return false;
+  }
+  return false;
+}
+
 /**
  * Where a statement's own block starts. For `if (…)`, `for (…)`, `while (…)`: the brace right after the header's
  * parentheses, or none (a brace-less body, whose braces belong to its one statement: `if (x) throw new E($"{a}")`).
@@ -3236,7 +3277,7 @@ export function braceStatements(stmts, split = null) {
         let kids = [];
         if (a.body.startsWith('{')) kids = read(bodyAt, blockEnd(text, bodyAt));
         else if (a.body) kids = braceStatements([{ text: a.body.replace(/,$/, ''), line: lineAtPos(bodyAt), endLine: lineAtPos(Math.max(bodyAt, end - 1)), ...(s.start != null ? { start: s.start + bodyAt, end: s.start + bodyAt + a.body.replace(/,$/, '').length } : {}) }], split);
-        return { text: text.slice(at, end).trim(), arm: a.pattern, line: lineAtPos(at), endLine: lineAtPos(Math.max(at, end - 1)), ...pos(at), ...(s.start != null ? { end: s.start + end } : {}), inner: kids.length, children: kids };
+        return { text: text.slice(at, end).trim(), arm: LANG === 'java' ? a.pattern.replace(/^case\s+/, '') : a.pattern, line: lineAtPos(at), endLine: lineAtPos(Math.max(at, end - 1)), ...pos(at), ...(s.start != null ? { end: s.start + end } : {}), inner: kids.length, children: kids };
       });
     };
     let children = [], inner = 0;
@@ -3253,7 +3294,7 @@ export function braceStatements(stmts, split = null) {
     }
     if (open >= 0) {
       const end = blockEnd(text, open);
-      if (!lit && ARMS_HEAD.test(head0)) {
+      if (!lit && (ARMS_HEAD.test(head0) || (LANG === 'java' && JAVA_ARMS_HEAD.test(head0) && /^\s*(?:case\b|default\b)/.test(text.slice(open + 1)) && javaArrows(text.slice(open + 1, end))))) {
         const arms = readArms(open, end);
         if (arms) return { text, line: s.line, endLine: s.endLine, start: s.start, end: s.end, inner: arms.length, children: arms, arms: true };
       }

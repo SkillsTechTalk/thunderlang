@@ -36,7 +36,7 @@ export const INFRA_LANGUAGES = ['dockerfile', 'github-actions', 'terraform', 'bi
 const BARE_IF = new Set(['go', 'rust', 'swift']);
 /** Languages read by their own module (shell.mjs, powershell.mjs, rlang.mjs) into the same reading shape. */
 const SCRIPT_READERS = { shell: shellReading, powershell: powershellReading, r: rReading };
-const KEYWORDS_NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'using', 'lock', 'synchronized', 'foreach', 'match', 'loop', 'sizeof', 'typeof', 'nameof']);
+const KEYWORDS_NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'using', 'lock', 'synchronized', 'foreach', 'match', 'loop', 'sizeof', 'typeof', 'nameof', 'try', 'throw', 'super', 'assert', 'do', 'fixed', 'checked', 'unchecked', 'stackalloc']);
 
 /** Best-effort language guess for pasted code (a file name, when known, is more reliable). */
 export function detectLanguage(source, file = '') {
@@ -421,12 +421,13 @@ function findFunctions(src, language) {
     go: [/func\s+(?:\([^)]*\)\s*)?(\w+)\s*(?:\[[^\]]*\])?\s*\(/g],
     rust: [/(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\s*\(/g],
     java: [/(?:(?:public|private|protected|static|final|synchronized|abstract)\s+)*(?:<[^>]+>\s+)?[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g],
-    kotlin: [/\bfun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?(\w+)\s*\(/g],
+    kotlin: [/\bfun\s+(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?(?:(?:[\w.]*\w|\([^()]*\))\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\??\.)?(\w+|`[^`\n]+`)\s*\(/g],
     php: [/\bfunction\s+&?(\w+)\s*\(/g],
   };
   patterns.javascript = patterns.typescript;
   patterns.csharp = [/(?:(?:public|private|protected|internal|static|virtual|override|async|sealed|abstract|readonly)\s+)*[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g];
   const seen = new Set();
+  let typeNames = null;
   // C# and Java: words inside text (`$"known bug (fails as expected) {name}"`) are never a method, and neither is a
   // lambda passed as an argument (`Check("…", async () => { … })`).
   const inText = (language === 'csharp' || language === 'java') ? textRanges(src) : null;
@@ -442,9 +443,20 @@ function findFunctions(src, language) {
     re.lastIndex = 0;
     while ((m = Array.isArray(re) ? (typedDone ? null : re) : re.exec(src))) {
       typedDone = true;
-      const name = m[1];
+      const name = m[1].replace(/`/g, '');
       const open = src.indexOf('(', m.index + m[0].length - 1);
       if (KEYWORDS_NOT_FN.has(name) || open < 0) continue;
+      // Java and C#: what stands before the name is a type (or, for a constructor, nothing: then the name is a type's).
+      // `new Foo(1) { X = 2 }` makes a value: it is not a function.
+      if (language === 'java' || language === 'csharp') {
+        const type = m[0].slice(0, m[0].lastIndexOf(name)).replace(/\b(?:public|private|protected|internal|static|final|synchronized|abstract|virtual|override|async|sealed|readonly|unsafe|extern|partial|default|strictfp|native|required|file|new(?=\s+[\w<>\[\],.?]+\s+$))\b/g, ' ').trim();
+        const word = /(\w+)$/.exec(type)?.[1];
+        if (/^(?:new|return|throw|await|yield|else|in|is|as|case|typeof|when|and|or|not|instanceof)$/.test(word ?? '')) continue;
+        if (!type && language === 'csharp') { typeNames ??= new Set([...src.matchAll(/\b(?:class|record|struct|enum|interface)\s+(?:struct\s+|class\s+)?(\w+)/g)].map((x) => x[1])); if (typeNames.size && !typeNames.has(name)) continue; }
+        if (language === 'csharp' && /^(?:class|struct|record|union|interface|enum|extension)$/.test(word ?? '')) continue;
+      }
+      // (A Java record's header names its parts; its compact constructor, `R { … }`, is found by recordConstructors.)
+      if (language === 'java' && /(?:^|\s)record\s+$/.test(m[0].slice(0, m[0].lastIndexOf(name)))) continue;
       // (The old JavaScript `with (a) { … }` is a block, not a function.)
       if (name === 'with' && /^(?:javascript|typescript)$/.test(language)) continue;
       if (inText && (inText[m.index + m[0].lastIndexOf(name, m[0].length - 1)] || (language === 'csharp' && name === 'async'))) continue;
@@ -460,7 +472,7 @@ function findFunctions(src, language) {
         // (The return type stays on the signature's line: an abstract `fun f(): T` with no body never runs on into
         // the next declarations.)
         ? after.match(/^\s*(?::\s*([^{=\n]+?))?()()\s*(?:where\s+[^{=]+)?(=(?![=>])|\{)/)
-        : after.match(/^\s*(?::\s*([^{=;]+?)|->\s*([^{;]+?)|\s+(\([^)]*\)|[\w.<>\[\]*&' ]+?))?\s*(?:throws\s+[\w.,\s]+)?\s*(=>|\{|;)/));
+        : after.match(/^(?:\s*\[\s*\])*\s*(?::\s*([^{=;]+?)|->\s*([^{;]+?)|\s+(\([^)]*\)|[\w.<>\[\]*&' ]+?))?\s*(?:throws\s+[\w.,\s]+)?\s*(=>|\{|;)/));
       if (!head || head[4] === ';') continue;
       // `const d = (await res.json()) as {...}` is a value, not a function: a const/let/var only declares a
       // function when its parameter list is followed by `=>`.
@@ -601,8 +613,63 @@ function findFunctions(src, language) {
     }
   }
   if (language === 'typescript' || language === 'javascript') { jsMembers(src, fns); jsMoreFunctions(src, fns); }
+  if (language === 'java') javaMembers(src, fns);
+  if (language === 'kotlin') kotlinMembers(src, fns);
   annotateRoutes(fns, src);
   return fns.sort((a, b) => a.line - b.line);
+}
+
+/** Java: a record's compact constructor (`R { … }`, given the record's parts) and `static { … }` blocks. */
+function javaMembers(src, fns) {
+  const masked = maskCode(src);
+  const add = (name, at, params, bo, signatureLine) => {
+    const bc = closeIn(masked, bo);
+    if (bc > 0 && !fns.some((f) => f.bodyStart === bo + 1)) fns.push({ key: `${name}@${at}`, name, line: lineAt(src, at), params, returns: null, bodyStart: bo + 1, body: src.slice(bo + 1, bc), ...(signatureLine ? { signatureLine } : {}) });
+  };
+  for (const m of masked.matchAll(/(?:^|[\s;{}])record\s+([A-Za-z_]\w*)\s*(?:<[^(){};]*>)?\s*\(/g)) {
+    const open = m.index + m[0].length - 1, close = closeIn(masked, open);
+    if (close < 0) continue;
+    const bo = masked.indexOf('{', close), semi = masked.slice(close, bo < 0 ? close : bo);
+    if (bo < 0 || /[;()=]/.test(semi.slice(1))) continue;
+    const bc = closeIn(masked, bo);
+    if (bc < 0) continue;
+    const re = new RegExp(`(?:^|[\\s;}])(?:(?:public|protected|private)\\s+)?(${m[1]})\\s*\\{`, 'g');
+    re.lastIndex = bo + 1;
+    const c = re.exec(masked);
+    if (c && c.index < bc) add(m[1], c.index + c[0].lastIndexOf(m[1]), parseParams(src.slice(open + 1, close), 'java'), c.index + c[0].length - 1, lineAt(src, m.index + m[0].indexOf(m[1])));
+  }
+  for (const m of masked.matchAll(/(?:^|[;{}]|\n)[ \t]*static\s*\{/g)) add('static block', m.index + m[0].indexOf('static'), [], m.index + m[0].length - 1);
+}
+
+/** Kotlin: secondary constructors, `init { … }` blocks, and the getters and setters of properties. */
+function kotlinMembers(src, fns) {
+  const masked = maskCode(src);
+  const add = (name, at, params, bo, returns = null, before = null) => {
+    const bc = closeIn(masked, bo);
+    if (bc > 0 && !fns.some((f) => f.bodyStart === bo + 1)) fns.push({ key: `${name}@${at}`, name, line: lineAt(src, at), params, returns, bodyStart: bo + 1, body: src.slice(bo + 1, bc), ...(before ? { before } : {}) });
+  };
+  for (const m of masked.matchAll(/(?:^|[\s;{}])constructor\s*\(/g)) {
+    // (`class P @Inject constructor(val x: Int) {`: the class's own header, not a body.)
+    if (/\bclass\s+\w+[^{}]*$/.test(masked.slice(Math.max(0, m.index - 300), m.index + 1).replace(/[^]*[{}](?=[^{}]*$)/, ''))) continue;
+    const open = m.index + m[0].length - 1, close = closeIn(masked, open);
+    if (close < 0) continue;
+    let bo = close + 1, before = null;
+    const call = /^\s*:\s*(?:this|super)\s*\(/.exec(masked.slice(bo, bo + 200));
+    if (call) { const e = closeIn(masked, bo + call[0].length - 1); if (e < 0) continue; before = { text: src.slice(bo, e + 1).trim().replace(/\s+/g, ' '), line: lineAt(src, bo) }; bo = e + 1; }
+    while (/\s/.test(masked[bo] || '')) bo++;
+    if (masked[bo] === '{') add('constructor', m.index + m[0].indexOf('constructor'), parseParams(src.slice(open + 1, close), 'kotlin'), bo, null, before);
+  }
+  for (const m of masked.matchAll(/(?:^|[;{}]|\n)[ \t]*init\s*\{/g)) add('init', m.index + m[0].indexOf('init'), [], m.index + m[0].length - 1);
+  for (const m of masked.matchAll(/(?:^|\n)[ \t]*(?:(?:public|private|protected|internal|inline|@\w+)\s+)*(?:(?:val|var)\s+[^\n={}]*?:[^\n={}]*?\s)?(get|set)\s*\(\s*([^()]*)\)\s*(?::\s*([^={\n]+?)\s*)?(=(?!=)|\{)/g)) {
+    const before = masked.slice(Math.max(0, m.index - 400), m.index + m[0].lastIndexOf(m[1]));
+    const prop = [...before.matchAll(/\b(?:val|var)\s+(?:<[^<>]*>\s*)?(?:[\w.]+(?:<[^<>]*>)?\??\.)?(\w+)\b/g)].pop();
+    if (!prop) continue;
+    const at = m.index + m[0].search(new RegExp(`\\b${m[1]}\\s*\\(`)), end = m.index + m[0].length;
+    if (m[4] === '{') { add(prop[1], at, m[1] === 'set' ? parseParams(m[2], 'kotlin') : [], end - 1, m[3] ?? null); continue; }
+    const rest = src.slice(end), lead = rest.match(/^\s*/)[0].length, stop = kotlinExprEnd(rest, lead);
+    const expr = rest.slice(lead, stop).trim();
+    if (expr && !fns.some((f) => f.bodyStart === end + lead)) fns.push({ key: `${prop[1]}@${at}`, name: prop[1], line: lineAt(src, at), params: m[1] === 'set' ? parseParams(m[2], 'kotlin') : [], returns: m[3] ?? null, bodyStart: end + lead, body: `return ${expr}`, exprBody: expr.length });
+  }
 }
 
 // ── JavaScript / TypeScript: functions that have no declaration of their own ─────────────────────────────
@@ -1467,7 +1534,7 @@ function annotateRoutes(fns, src) {
 
 // ── Kotlin and PHP: small source normalizations so the brace-language reader applies ────────
 
-const KT_CONTINUES_NEXT = /^\s*(\.|\?\.|\?:|&&|\|\||[+\-*/%]|else\b(?!\s*->)|->|\)|\]|:)/;
+const KT_CONTINUES_NEXT = /^\s*(\.|\?\.|\?:|&&|\|\||[+\-*/%]|else\b(?!\s*->|\s+if\b[^\n]*->)|->|\)|\]|:)/;
 const KT_CONTINUES_LINE = /(&&|\|\||[=+\-*/%(,.:[]|->|\belse|\bif\s*\([^)]*\))\s*$/;
 
 /** Where a Kotlin expression body (after `=`) ends: the first line break at depth 0 that is not a continuation. */
@@ -2912,8 +2979,10 @@ function goResultNames(returns) {
  */
 function functionSteps(fn, lang, code, names, srcLines = []) {
   const st = bodySteps(fn, lang, code, names, srcLines);
-  if (!fn.keeps?.length) return st;
-  const kept = fn.keeps.map((k) => ({ kind: 'set', says: `Keeps the ${displayLabel(k.name).toLowerCase()} it is given`, code: k.text, expr: statementExpr(`this.${k.name} = ${k.name}`), line: k.line, span: { startLine: k.line, endLine: k.line } }));
+  if (!fn.keeps?.length && !fn.before) return st;
+  // (What runs before the body: `: base(x)`, `: this(a, 0)`. Shown as the code it is.)
+  const before = fn.before ? [{ kind: 'other', says: fn.before.text, code: fn.before.text, expr: { kind: 'code', text: fn.before.text }, line: fn.before.line, span: { startLine: fn.before.line, endLine: fn.before.line } }] : [];
+  const kept = before.concat((fn.keeps || []).map((k) => ({ kind: 'set', says: `Keeps the ${displayLabel(k.name).toLowerCase()} it is given`, code: k.text, expr: statementExpr(`this.${k.name} = ${k.name}`), line: k.line, span: { startLine: k.line, endLine: k.line } })));
   return st ? { ...st, steps: [...kept, ...st.steps] } : { steps: kept, more: 0, readable: 1 };
 }
 
@@ -3137,6 +3206,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
       inputs: inputs.map((p) => (isPlumbing(p, inputs, fn) ? { ...p, plumbing: true } : p)), returns: simpleType(fn.returns),
       ...(fn.route ? { route: fn.route } : {}),
       // JS/TS: what a function is assigned to (`exports.x`, `Foo.prototype.bar`), or that it is a callback.
+      ...(fn.signatureLine ? { signatureLine: fn.signatureLine } : {}),
       ...(fn.assignedTo ? { assignedTo: fn.assignedTo } : {}), ...(fn.callback ? { callback: true } : {}), ...(fn.passedTo ? { passedTo: fn.passedTo } : {}),
       ...(doc ? { doc } : {}),
       // C++ `Library::lateFee` and Swift methods in `extension Library { … }`: the type they belong to, by name.
