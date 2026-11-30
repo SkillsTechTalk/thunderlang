@@ -106,3 +106,20 @@ test('thunder read uses the project\'s files, and --language-version says otherw
     assert.equal(repo.files.find((f) => f.path === 'src/a.py').version.atLeast, '3.14');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('TypeScript 7: types are checked with its tsc, and running on an older Node says what to install', async () => {
+  const { typescriptRunner, typecheckTypeScript } = await import('../src/core/typescript-run.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-ts7-'));
+  try {
+    const pkg = join(dir, 'node_modules', 'typescript');
+    mkdirSync(join(pkg, 'bin'), { recursive: true });
+    // As TypeScript 7 is published: no API at ".", and bin/tsc is not in exports.
+    writeFileSync(join(pkg, 'package.json'), '{"name":"typescript","version":"7.0.2","exports":{"./package.json":"./package.json",".":"./version.cjs"}}');
+    writeFileSync(join(pkg, 'version.cjs'), 'exports.version = "7.0.2";');
+    writeFileSync(join(pkg, 'bin', 'tsc'), 'console.log("main.ts(1,7): error TS2322"); process.exit(1);');
+    const r = typescriptRunner({ nodeVersion: '20.1.0', searchFrom: [dir], searchDefaults: false });
+    assert.match(r.error, /7\.0\.2, which can check types but not run TypeScript/);
+    assert.equal(r.ts, undefined);
+    assert.deepEqual(typecheckTypeScript(dir), { ok: false, output: 'main.ts(1,7): error TS2322' });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
