@@ -348,8 +348,10 @@ class Gen {
         this.ind++;
         if (b) {
           const pair = this.fresh('pair');
-          this.emit(`F.line = ${L}; java.util.List<Object> ${pair} = T.unpack2(${el}); ${this.lv(a.py)} = ${pair}.get(0); ${this.lv(b.py)} = ${pair}.get(1);`, L);
-        } else this.emit(`F.line = ${L}; ${this.lv(a.py)} = ${el};`, L);
+          this.line(L, `java.util.List<Object> ${pair} = T.unpack2(${el});`);
+          this.assign({ rules: a.rules, line: L }, a.py, `${pair}.get(0)`);
+          this.assign({ rules: b.rules, line: L }, b.py, `${pair}.get(1)`);
+        } else this.assign({ rules: a.rules, line: L }, a.py, el);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -363,7 +365,7 @@ class Gen {
         this.ind++;
         this.emit(`for (BigInteger ${n} = ${lo}; ${n}.compareTo(${hi}) < 0; ${n} = ${n}.add(BigInteger.ONE)) {`);
         this.ind++;
-        this.emit(`F.line = ${L}; ${this.lv(s.v.py)} = ${n};`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, n);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');

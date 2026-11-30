@@ -282,8 +282,12 @@ class Gen {
         const el = this.fresh('el');
         this.line(L, `for ${el} in ${seq} {`);
         this.ind++;
-        if (b) { const p = this.fresh('pair'); this.emit(`T::set_line(${L}); let ${p} = T::unpack2(${el}); ${id(a.py)} = ${p}.0; ${id(b.py)} = ${p}.1;`, L); }
-        else this.emit(`T::set_line(${L}); ${id(a.py)} = ${el};`, L);
+        if (b) {
+          const p = this.fresh('pair');
+          this.line(L, `let ${p} = T::unpack2(${el});`);
+          this.assign({ rules: a.rules, line: L }, a.py, `${p}.0`);
+          this.assign({ rules: b.rules, line: L }, b.py, `${p}.1`);
+        } else this.assign({ rules: a.rules, line: L }, a.py, el);
         this.block(s.body);
         this.ind--;
         this.emit('}');
@@ -297,7 +301,7 @@ class Gen {
         this.ind++;
         this.emit(`for ${n} in ${lo}..${hi} {`);
         this.ind++;
-        this.emit(`T::set_line(${L}); ${id(s.v.py)} = T::int_n(${n});`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, `T::int_n(${n})`);
         this.block(s.body);
         this.ind--;
         this.emit('}');

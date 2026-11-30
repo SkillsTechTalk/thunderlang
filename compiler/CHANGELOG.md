@@ -21,6 +21,9 @@ nothing.** Each line says who would notice.
   Thunder engine and TypeScript could not.
 - **A path can't have the same `{name}` twice** (TC203): `/d/{x}/{x}` answered with the last value. Noticed by: any
   program with such a path.
+- **A Never rule on the name a `For each` counts with is checked on each step**, on every target. Noticed by: programs
+  that count past a rule with a watched name; they stop with TC504. Also fixed: on Python, setting a watched name
+  `total` changed a name of yours called `new total`.
 
 # 2.1.2
 

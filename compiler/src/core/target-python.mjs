@@ -5,6 +5,7 @@
 // `# thunder:N`, the line of the .thunder file it came from; the runtime uses those comments to report errors
 // against Thunder lines.
 
+import { pyName } from './check.mjs';
 import { neededFields } from './store-format.mjs';
 import { PyDate } from './engine-values.mjs';
 
@@ -182,10 +183,28 @@ class Gen {
   // leaves the old value in place.
   assign(s, name, value) {
     if (!s.rules?.length) { this.emit(`${name} = ${value}`, s.line); return; }
-    const tmp = `new_${name}`;
+    const tmp = this.newName(name);
     this.emit(`${tmp} = ${value}`, s.line);
-    this.rulesAfter(s, tmp);
-    this.emit(`${name} = ${tmp}`, s.line);
+    this.keepNew(s, name);
+  }
+  /** The name a watched name's new value has while it is checked: new_total, never a name the program has. */
+  newName(name) {
+    this.names ??= new Set([...this.p.names.known.keys()].map((k) => pyName(k)));
+    let n = `new_${name}`;
+    while (this.names.has(n)) n += '_';
+    return n;
+  }
+  keepNew(s, name) {
+    this.rulesAfter(s, this.newName(name));
+    this.emit(`${name} = ${this.newName(name)}`, s.line);
+  }
+  /** What a For each counts with: a name a Never rule watches gets its value only after it is checked. */
+  eachName(v) { return v.rules?.length ? this.newName(v.py) : v.py; }
+  eachBody(s, vars) {
+    this.ind++;
+    for (const v of vars) if (v?.rules?.length) this.keepNew({ rules: v.rules, line: s.line }, v.py);
+    this.block(s.body);
+    this.ind--;
   }
 
   rulesAfter(s, targetPy) {
@@ -249,15 +268,15 @@ class Gen {
       case 'each': {
         const it = this.x(s.iter).c;
         const [a, b] = s.vars;
-        if (b) this.emit(`for ${a.py}, ${b.py} in ${s.iterKind === 'map' ? `${wrap(this.x(s.iter), P.atom)}.items()` : s.iterKind === 'pairs' ? it : `${this.R('pairs_of')}(${it})`}:`, L);
-        else this.emit(`for ${a.py} in ${it}:`, L);
-        this.ind++; this.block(s.body); this.ind--;
+        if (b) this.emit(`for ${this.eachName(a)}, ${this.eachName(b)} in ${s.iterKind === 'map' ? `${wrap(this.x(s.iter), P.atom)}.items()` : s.iterKind === 'pairs' ? it : `${this.R('pairs_of')}(${it})`}:`, L);
+        else this.emit(`for ${this.eachName(a)} in ${it}:`, L);
+        this.eachBody(s, s.vars);
         return;
       }
       case 'range': {
         const to = s.to.k === 'num' && s.to.whole ? String(Number(s.to.text) + 1) : `${wrap(this.x(s.to), P.add)} + 1`;
-        this.emit(`for ${s.v.py} in range(${this.x(s.from).c}, ${to}):`, L);
-        this.ind++; this.block(s.body); this.ind--;
+        this.emit(`for ${this.eachName(s.v)} in range(${this.x(s.from).c}, ${to}):`, L);
+        this.eachBody(s, [s.v]);
         return;
       }
       case 'while':

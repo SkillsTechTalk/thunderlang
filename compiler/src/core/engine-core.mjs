@@ -320,8 +320,8 @@ class Engine {
         for (let i = 0; i < seq.length; i++) {
           fr.line = L;
           const el = seq[i];
-          if (b) { const [x, y] = this.unpack2(el); env.locals.set(a.py, x); env.locals.set(b.py, y); }
-          else env.locals.set(a.py, el);
+          if (b) { const [x, y] = this.unpack2(el); this.assign(a, a.py, x, env); this.assign(b, b.py, y, env); }
+          else this.assign(a, a.py, el, env);
           this.block(s.body, env);
         }
         return;
@@ -330,7 +330,7 @@ class Engine {
         const from = this.x(s.from, env);
         const to = s.to.k === 'num' && s.to.whole ? BigInt(s.to.text.replace(/_/g, '')) + 1n : add(this.x(s.to, env), 1n);
         const lo = this.rangeInt(from), hi = this.rangeInt(to);
-        for (let i = lo; i < hi; i++) { fr.line = L; env.locals.set(s.v.py, i); this.block(s.body, env); }
+        for (let i = lo; i < hi; i++) { fr.line = L; this.assign(s.v, s.v.py, i, env); this.block(s.body, env); }
         return;
       }
       case 'while':

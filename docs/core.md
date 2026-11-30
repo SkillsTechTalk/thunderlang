@@ -154,7 +154,7 @@ If this fails:
 
 A record or data type can't have the name of a kind of value, such as Date, Text, List, or Number (TC203).
 
-A `Never allow` rule is checked on every change. A change that breaks the rule fails, and the old value stays.
+A `Never allow` rule is checked on every change, and on each step of a `For each` that counts with its name. A change that breaks the rule fails, and the old value stays.
 
 ### Records and calls written as blocks
 

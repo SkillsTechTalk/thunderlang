@@ -297,7 +297,13 @@ class Gen {
         this.ind++;
         this.emit(`${el}, ${ok} := ${iter}.Next(${k})`);
         this.emit(`if !${ok} { break }`);
-        this.emit(b ? `F.Line = ${L}; ${this.nameOf(a.py)}, ${this.nameOf(b.py)} = T.Unpack2(${el})` : `F.Line = ${L}; ${this.nameOf(a.py)} = ${el}`, L);
+        if (b && (a.rules?.length || b.rules?.length)) { // watched by a Never rule: checked before it is kept
+          const x = this.fresh('x'), y = this.fresh('y');
+          this.line(L, `${x}, ${y} := T.Unpack2(${el})`);
+          this.assign({ rules: a.rules, line: L }, a.py, x);
+          this.assign({ rules: b.rules, line: L }, b.py, y);
+        } else if (b) this.emit(`F.Line = ${L}; ${this.nameOf(a.py)}, ${this.nameOf(b.py)} = T.Unpack2(${el})`, L);
+        else this.assign({ rules: a.rules, line: L }, a.py, el);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -311,7 +317,7 @@ class Gen {
         this.ind++;
         this.emit(`for ${n} := ${lo}; ${n} < ${hi}; ${n}++ {`);
         this.ind++;
-        this.emit(`F.Line = ${L}; ${this.nameOf(s.v.py)} = T.I(${n})`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, `T.I(${n})`);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');

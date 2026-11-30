@@ -239,4 +239,51 @@ test('a path that has the same {name} twice is refused, and one with ? or # is n
   for (const path of ['/d/{x}/x', '/q/{x}?y=1']) assert.deepEqual(problems(at(path)), [], path);
 });
 
+// ── 33: a Never rule on the name a For each counts with ──────────────────────────────────────────────────────────
+
+test('CORE2-33: a Never rule on the name a For each counts with is checked on each step, on every target', () => {
+  const r = runBoth(`Never allow total to be more than 10
+To tries:
+  Receive xs as list
+  For each total in xs:
+    say "try {total}"
+  Give "tried"
+Set total to 5
+For each total from 8 to 12:
+  say total
+If this fails:
+  say "! {error}"
+say total
+For each total in [3, 20]:
+  say total
+If this fails:
+  say "! {error}"
+say total
+Set m to an empty map
+Set m at 4 to "a"
+Set m at 40 to "b"
+Set n to an empty map
+Set n at "x" to 2
+Set n at "y" to 30
+For each total and v in m:
+  say "{total} {v}"
+If this fails:
+  say "! {error}"
+Set total to 1
+For each k and total in (n sorted by key):
+  say "{k} {total}"
+If this fails:
+  say "! {error}"
+say tries with [1, 2]
+say tries with [7, 11, 1]
+`);
+  const why = (n) => `! Never allow total to be more than 10 (the rule on line 1), but the value is ${n}.`;
+  assert.deepEqual(r.out.split('\n'), ['8', '9', '10', why(11), '10', '3', why(20), '3', '4 a', why(40), 'x 2', why(30), 'try 1', 'try 2', 'tried', 'try 7']);
+  assert.match(r.err, /^main\.thunder, line 4 \(reached from line \d+\): Never allow total to be more than 10 \(the rule on line 1\), but the value is 11\.  \[TC504\]$/);
+});
+
+test('CORE2-33: a name the program calls "new total" is not changed by the check of total', () => {
+  assert.equal(runBoth('Never allow total to be more than 10\nSet new total to 1\nSet total to 5\nFor each total from 2 to 3:\n  say total\nsay new total\n').out, '2\n3\n1');
+});
+
 csharpAgrees(test);

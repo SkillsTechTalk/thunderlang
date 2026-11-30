@@ -263,8 +263,12 @@ class Gen {
         const el = this.fresh('el');
         this.line(L, `foreach (var ${el} in ${seq}) {`);
         this.ind++;
-        if (b) { const pr = this.fresh('pair'); this.emit(`F.line = ${L}; { var ${pr} = T.unpack2(${el}); ${id(a.py)} = ${pr}[0]; ${id(b.py)} = ${pr}[1]; }`, L); }
-        else this.emit(`F.line = ${L}; ${id(a.py)} = ${el};`, L);
+        if (b) {
+          const pr = this.fresh('pair');
+          this.line(L, `var ${pr} = T.unpack2(${el});`);
+          this.assign({ rules: a.rules, line: L }, a.py, `${pr}[0]`);
+          this.assign({ rules: b.rules, line: L }, b.py, `${pr}[1]`);
+        } else this.assign({ rules: a.rules, line: L }, a.py, el);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -278,7 +282,7 @@ class Gen {
         this.ind++;
         this.emit(`for (System.Numerics.BigInteger ${n} = ${lo}; ${n} < ${hi}; ${n}++) {`);
         this.ind++;
-        this.emit(`F.line = ${L}; ${id(s.v.py)} = ${n};`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, n);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');

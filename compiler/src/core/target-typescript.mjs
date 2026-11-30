@@ -324,7 +324,10 @@ export class Gen {
         const el = this.fresh('el');
         this.line(L, `for (const ${el} of ${seq}) {`);
         this.ind++;
-        this.emit(b ? `F.line = ${L}; [${id(a.py)}, ${id(b.py)}] = T.unpack2(${el});` : `F.line = ${L}; ${id(a.py)} = ${el};`, L);
+        if (a.rules?.length || b?.rules?.length) { // watched by a Never rule: checked before it is kept
+          if (b) { const x = this.fresh('x'), y = this.fresh('y'); this.line(L, `const [${x}, ${y}] = T.unpack2(${el});`); this.assign({ rules: a.rules, line: L }, a.py, x); this.assign({ rules: b.rules, line: L }, b.py, y); }
+          else this.assign({ rules: a.rules, line: L }, a.py, el);
+        } else this.emit(b ? `F.line = ${L}; [${id(a.py)}, ${id(b.py)}] = T.unpack2(${el});` : `F.line = ${L}; ${id(a.py)} = ${el};`, L);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -338,7 +341,7 @@ export class Gen {
         this.ind++;
         this.emit(`for (let ${n} = ${lo}; ${n} < ${hi}; ${n}++) {`);
         this.ind++;
-        this.emit(`F.line = ${L}; ${id(s.v.py)} = ${n};`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, n);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');

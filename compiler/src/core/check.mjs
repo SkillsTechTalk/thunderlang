@@ -355,7 +355,7 @@ class Checker {
   }
   anyParamOrLocal(key) {
     let hit = false;
-    const visit = (body) => { for (const s of body) { if (s.k === 'set' && s.target.k === 'name' && s.target.name === key) hit = true; for (const b of childBlocks(s)) visit(b); } };
+    const visit = (body) => { for (const s of body) { if (s.k === 'set' && s.target.k === 'name' && s.target.name === key) hit = true; if ((s.k === 'each' && s.vars.some((v) => v?.name === key)) || (s.k === 'range' && s.v.name === key)) hit = true; for (const b of childBlocks(s)) visit(b); } };
     for (const f of this.funcs.values()) { if (f.params.some((p) => p.name === key)) hit = true; visit(f.body); }
     for (const s of this.p.body) if (s.k === 'test') visit(s.body);
     return hit;
@@ -520,7 +520,7 @@ class Checker {
         else if (known(it) && it.k !== 'optional') this.err('TC305', line, `"For each" goes through a list, a map, or text, but this is ${typeWords(it)}.`);
         if (b && it.k === 'list' && it.of?.k !== 'pair' && known(it.of)) this.err('TC305', line, `"For each ${a.text} and ${b.text}" needs a map (or a sorted map), but this is ${typeWords(it)}.`);
         s.iterKind = it.k === 'map' ? 'map' : it.k === 'list' && it.of?.k === 'pair' ? 'pairs' : it.k === 'list' || it.k === 'text' ? 'list' : 'unknown';
-        for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
+        for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); v.rules = this.rulesFor(v.name); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
         this.round(s, () => this.block(s.body, inner, ctx), s.vars.filter(Boolean).map((v) => v.name));
         return;
       }
@@ -528,6 +528,7 @@ class Checker {
         for (const e of [s.from, s.to]) { const t = this.ex(e, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"For each … from … to" counts in whole numbers, but this is ${typeWords(t)}.`); }
         const inner = new Scope(sc, 'loop');
         s.v.py = this.localPy(s.v.name, sc);
+        s.v.rules = this.rulesFor(s.v.name);
         inner.vars.set(s.v.name, { kind: 'var', py: s.v.py, type: T('whole'), line });
         this.round(s, () => this.block(s.body, inner, ctx), [s.v.name]);
         return;
