@@ -167,6 +167,16 @@ export function pythonToCore(source) {
       top.notTranslated.push({ line: i + 1, code: text.trim(), why: e.message });
     }
   });
+  // Everything else the file does at its top level (a call, a loop, an if, a changed value) is named, not dropped.
+  for (const { line, code } of topStatements(srcLines, moduleUses.inText)) {
+    const plain = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(code);
+    if (plain && moduleNames.has(plain[1])) continue; // kept, or said above
+    const why = /^if\s+__name__\s*==/.test(code)
+      ? 'what runs when the file is run on its own was not translated'
+      : 'a line that runs when the file is loaded was not translated';
+    kept.push(`# Not translated (line ${line}): ${why}`);
+    top.notTranslated.push({ line, code, why });
+  }
   if (kept.length) out.push(...kept, '');
   const printed = fns.map((f) => new FunctionPrinter(f, own, lines, { moduleNames, moduleUses, unread, locals: localsOf.get(f), classMethods: f.method ? methodsByClass.get(f.method.cls) : null }).print());
   // The printed Core must compile, whatever the Python looked like. A function that does not (a name set only by a
@@ -701,6 +711,28 @@ class FunctionPrinter {
     const vs = args.map((a) => paren(this.value(a, item)));
     return `${name} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}`;
   }
+}
+
+/**
+ * The statements at a file's top level that do something: not a def, a class, a decorator, an import, pass, or a text
+ * that stands alone (a docstring). A block (if, for, try) is one statement, by its first line.
+ */
+function topStatements(src, inText) {
+  const found = [];
+  let depth = 0, joined = false; // inside brackets, or after a line that ends in a backslash
+  src.forEach((text, i) => {
+    const starts = !inText(i) && depth === 0 && !joined && /^[^\s#]/.test(text);
+    const code = inText(i) ? text.replace(/^.*?("""|''')/, '') : text;
+    const bare = (inText(i) && code === text) ? '' : code
+      .replace(/("""|''')(?:.*?\1|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, '');
+    for (const c of bare) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c) && depth) depth--; }
+    joined = /\\\s*$/.test(bare);
+    if (!starts) return;
+    if (/^(?:(?:async\s+)?def|class|import|from|elif|else|except|finally)\b|^@|^pass\s*(?:#.*)?$/.test(text)) return;
+    if (/^[rRuU]?""\s*$/.test(bare)) return;
+    found.push({ line: i + 1, code: text.trim() });
+  });
+  return found;
 }
 
 /**
