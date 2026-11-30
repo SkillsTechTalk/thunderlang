@@ -361,3 +361,86 @@ test('F174: intent_trace never answers "no impact" when nothing could be compare
   assert.equal(cli.status, 2);
   assert.match(cli.stderr, /nothing could be compared/);
 });
+
+// ── try ──
+const tryIt = (file, ...args) => spawnSync(process.execPath, [CLI, 'try', file, ...args], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+
+test('F209: in an "any of these" rule, a check that was false is shown as false', () => {
+  const f = join(temp({ 'a.py': 'def fee(days: int, member: bool) -> str:\n    if days > 10 or member:\n        return "Big"\n    return "Small"\n' }), 'a.py');
+  const out = tryIt(f, '--with', 'days=2, member=yes').stdout;
+  assert.match(out, /✗ the days is over 10 {2}\(it is 2\)/);
+  assert.match(out, /✓ it is member {2}\(yes\)/);
+  assert.match(out, /so: Big \(one of these is enough\)/);
+  assert.match(out, /Answer: Big/);
+});
+
+const MISSION = `mission Pick
+decision First
+  inputs
+    age
+  rule adult
+    when age >= 18
+    return Allowed
+  default
+    return Blocked
+
+decision Second
+  inputs
+    reply
+    amount
+  rule agreed
+    when reply == "yes"
+    return Go
+  rule rich
+    when reply == "a, b" && amount >= 1000
+    return Rich
+  default
+    return Stop
+`;
+
+test('F210, F219, F220: --focus on a later decision, text answers that look like yes, and commas inside values', () => {
+  const f = join(temp({ 'm.thunder': MISSION }), 'm.thunder');
+  const go = tryIt(f, '--focus', 'Second', '--with', 'reply=yes, amount=1');
+  assert.equal(go.status, 0, go.stderr);
+  assert.match(go.stdout, /Answer: Go/);
+  for (const w of ['reply="a, b", amount=1,200', "reply='a, b', amount=$1,200.50", 'amount=1200, reply="a, b"']) assert.match(tryIt(f, '--focus', 'Second', '--with', w).stdout, /Answer: Rich/, w);
+  assert.match(tryIt(f, '--focus', 'Second', '--with', 'reply=no, amount=1,2').stderr, /needs a value/);
+});
+
+test('F221: a mission file with the .tl extension can be tried', () => {
+  const f = join(temp({ 'm.tl': MISSION }), 'm.tl');
+  assert.match(tryIt(f, '--focus', 'First', '--with', 'age=20').stdout, /Answer: Allowed/);
+});
+
+// ── running ──
+import { thunderModel } from '../src/model.mjs';
+import { fromOtlp, fromStack, parseStacks, runtimeOverlay } from '../src/running.mjs';
+const JS = 'export function a(n) {\n  return n + 1;\n}\nexport function b(n) {\n  if (!n) throw new Error("none");\n  return n;\n}\n';
+const jsModel = () => thunderModel([{ path: 'src/a.js', source: JS }]);
+const spanDoc = (attrs, stack) => ({ resourceSpans: [{ scopeSpans: [{ spans: [{ name: 'x', startTimeUnixNano: '1000000', endTimeUnixNano: '2000000', attributes: Object.entries(attrs).map(([key, v]) => ({ key, value: typeof v === 'number' ? { intValue: v } : { stringValue: v } })), ...(stack ? { status: { code: 2 }, events: [{ name: 'exception', attributes: [{ key: 'exception.type', value: { stringValue: 'Error' } }, { key: 'exception.stacktrace', value: { stringValue: stack } }] }] } : {}) }] }] }] });
+
+test('F128: Node error stacks right after each other are all read', () => {
+  const s = parseStacks('Error: one\n    at b (/x/src/a.js:5:9)\nTypeError: two\n    at b (/x/src/a.js:5:9)\n    at node:internal/x:1:1\nRangeError: three\n  over lines\n    at a (/x/src/a.js:2:3)\n');
+  assert.deepEqual(s.map((x) => [x.error, x.message]), [['Error', 'one'], ['TypeError', 'two'], ['RangeError', 'three']]);
+  assert.equal(runtimeOverlay(jsModel(), fromStack('Error: none\n    at b (/x/src/a.js:5:9)\nError: none\n    at b (/x/src/a.js:5:9)\n')).summary.events, 2);
+  // One failure with a cause stays one.
+  assert.equal(parseStacks('java.lang.IllegalStateException: x\n\tat com.a.B.c(B.java:3)\nCaused by: java.lang.RuntimeException: y\n\tat com.a.B.d(B.java:9)\n\t... 3 more\n').length, 1);
+});
+
+test('F129: a span with an exception stack but no code attributes is placed by its stack', () => {
+  const o = runtimeOverlay(jsModel(), fromOtlp(spanDoc({}, 'Error: none\n    at b (/x/src/a.js:5:9)')));
+  const r = Object.values(o.members)[0];
+  assert.equal(r.name, 'b');
+  assert.equal(r.failures, 1);
+  assert.deepEqual(o.notMatched, []);
+});
+
+test('F130: a span inside a short function is that function, not the one above it', () => {
+  const at = (attrs) => Object.values(runtimeOverlay(jsModel(), fromOtlp(spanDoc({ 'code.filepath': '/x/src/a.js', ...attrs }))).members).map((m) => m.name);
+  const short = thunderModel([{ path: 'src/a.js', source: 'export function a(n) { return n + 1; }\nexport function b(n) {\n  return n;\n}\n' }]);
+  const inShort = (attrs) => Object.values(runtimeOverlay(short, fromOtlp(spanDoc({ 'code.filepath': '/x/src/a.js', ...attrs }))).members).map((m) => m.name);
+  assert.deepEqual(inShort({ 'code.lineno': 3, 'code.function': 'b' }), ['b']);
+  assert.deepEqual(inShort({ 'code.lineno': 3 }), ['b']);
+  assert.deepEqual(at({ 'code.lineno': 5, 'code.function': 'b' }), ['b']);
+  assert.deepEqual(at({ 'code.lineno': 2 }), ['a']);
+});
