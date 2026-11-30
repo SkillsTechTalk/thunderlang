@@ -208,3 +208,16 @@ test('F208: every next command opens the one action it is for', () => {
   const one = renderLevel(readLevel(model, 'flow', model.members[1].id), { file: '.', model });
   assert.equal(findFocus(model, one.match(/--focus "([^"]+)"/)[1]).id, model.members[1].id);
 });
+
+// ── Found while checking the others ──────────────────────────────────────────────────────────────────────
+
+test('two statements on one line stay two, even when the second holds an object', () => {
+  const f = fnOf('function g(a) { if (a) return b; return f({ x: 1 }); }\n', 'a.js', 'g');
+  assert.deepEqual(saysOf(f), ['If a is set', 'Returns the result of f']);
+  assert.deepEqual(f.steps[0].children.map((s) => s.says), ['Returns b']);
+});
+
+test('a one-expression arrow without a semicolon ends at its own line', () => {
+  const js = 'const f = (x) => load(x)\nconst g = (y) => y\n  ? a\n  : b\nsave(1)\n';
+  assert.deepEqual(readCode(js, { file: 'a.js' }).items.map((i) => [i.name, i.kind === 'decision' ? 'rule' : i.steps.length]), [['f', 1], ['g', 1]]);
+});

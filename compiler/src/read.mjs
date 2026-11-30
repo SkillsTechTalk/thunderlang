@@ -485,7 +485,10 @@ function findFunctions(src, language) {
           const semi = topLevelIndex(rest, ';');
           const blank = rest.search(/\n\s*\n/);
           const end = semi < 0 ? blank : blank < 0 ? semi : Math.min(semi, blank);
-          const expr = (end < 0 ? rest : rest.slice(0, end)).trim();
+          const upTo = (end < 0 ? rest : rest.slice(0, end));
+          // (Without semicolons, the next line's statement is not part of it.)
+          const first = language === 'typescript' || language === 'javascript' ? splitStatements(upTo.slice(lead), 1)[0] : null;
+          const expr = (first ? upTo.slice(lead, lead + first.end) : upTo).trim();
           fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 2 + lead, body: `return ${expr};`, exprBody: expr.length });
         }
       } else {
@@ -1978,7 +1981,8 @@ function splitStatements(body, baseLine) {
         }
       } else if (c === ';' && depth === 0) {
         // Go: `if err := open(); err != nil {` and `for i := 0; i < n; i++ {` keep their header together.
-        if (/^\s*(?:if|for|switch|else\s+if)\b/.test(src.slice(start, i)) && !src.slice(start, i).includes('{') && /\{/.test(src.slice(i, src.indexOf('\n', i) < 0 ? undefined : src.indexOf('\n', i)))) continue;
+        // (`if (a) return b; return f({ x: 1 });` is two statements: a header in brackets is already whole.)
+        if (/^\s*(?:if|for|switch|else\s+if)\b(?!\s*\()/.test(src.slice(start, i)) && !src.slice(start, i).includes('{') && /\{/.test(src.slice(i, src.indexOf('\n', i) < 0 ? undefined : src.indexOf('\n', i)))) continue;
         // (Go: the condition after `;` can go on over lines, `if w, ok := f(); !ok ||\n  g() {`.)
         if (/^\s*(?:if|switch|else\s+if)\b/.test(src.slice(start, i)) && !src.slice(start, i).includes('{') && /(?:\|\||&&|[,(])\s*\n[^;{}]*\{/.test(src.slice(i, i + 600))) { const nb = src.indexOf('{', i), ns = src.indexOf(';', i + 1); if (nb > 0 && (ns < 0 || nb < ns)) continue; }
         i++; break;
