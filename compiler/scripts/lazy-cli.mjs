@@ -149,7 +149,7 @@ export function lazify(text) {
     '};',
     'async function preload(cmd) {',
     '  const specs = Object.keys(LAZY);',
-    '  const wanted = COMMAND_MODULES[cmd ?? \'\']?.map((i) => specs[i]) ?? specs;',
+    '  const wanted = Object.hasOwn(COMMAND_MODULES, cmd ?? \'\') ? COMMAND_MODULES[cmd ?? \'\'].map((i) => specs[i]) : specs;',
     '  await Promise.all(wanted.map(async (s) => LAZY[s](await import(s))));',
     '}',
     END,

@@ -2,7 +2,7 @@
 // run a program, record how it ran, run its tests, and call one of its functions with values a person types.
 // Everything runs on the Thunder engine; nothing is sent anywhere.
 
-import { compileCore } from "../../../compiler/src/core/index.mjs";
+import { compileCore, parseCore } from "../../../compiler/src/core/index.mjs";
 import { runInProcess, recordedRun, testInProcess } from "../../../compiler/src/core/engine-core.mjs";
 
 const FILE = "main.thunder";
@@ -28,12 +28,14 @@ export function functionsOf(source) {
 export function definitionsOnly(source) {
   const lines = source.split("\n");
   const blocks = [];
-  for (const line of lines) {
-    if (line.trim() && !/^\s/.test(line)) blocks.push([line]);
-    else if (blocks.length) blocks[blocks.length - 1].push(line);
-  }
-  const keep = (b) => /^(to\s.+:\s*$|an?\s.+\shas:\s*$|keep\s|use\s|#)/i.test(b[0].trim());
-  return blocks.filter(keep).map((b) => b.join("\n")).join("\n");
+  lines.forEach((line, i) => {
+    if (line.trim() && !/^\s/.test(line)) blocks.push({ line: i + 1, text: [line] });
+    else if (blocks.length) blocks[blocks.length - 1].text.push(line);
+  });
+  // The parser says which blocks are definitions (a stored list too: a function may use it).
+  const kept = new Set((parseCore(source, { file: FILE }).body ?? [])
+    .filter((s) => ["record", "keep", "store", "use"].includes(s.k) || (s.k === "func" && !s.endpoint)).map((s) => s.line));
+  return blocks.filter((b) => kept.has(b.line)).map((b) => b.text.join("\n")).join("\n");
 }
 
 /** Call `fn` with the values a person typed (each written the Thunder way: 100, $5, "text", yes, [1, 2]). */
@@ -41,7 +43,9 @@ export function tryCall(source, fn, values) {
   if (problemsOf(source).length) return { ok: false, error: "Fix the problems in the program first." };
   const empty = values.findIndex((v) => !String(v).trim());
   if (empty >= 0) return { ok: false, error: "Give every input a value." };
-  const args = values.length === 0 ? "" : values.length === 1 ? ` with ${values[0]}` : ` with ${values.slice(0, -1).join(", ")} and ${values[values.length - 1]}`;
+  // Each value in brackets: one box is one value, whatever words it has ("yes and no").
+  const each = values.map((v) => `(${String(v).trim()})`);
+  const args = each.length === 0 ? "" : each.length === 1 ? ` with ${each[0]}` : ` with ${each.slice(0, -1).join(", ")} and ${each[each.length - 1]}`;
   const driver = `${definitionsOnly(source)}\n\nsay ${fn}${args}\n`;
   const r = compileCore(driver, { file: FILE });
   if (!r.ok) {

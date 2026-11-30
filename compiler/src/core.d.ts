@@ -65,6 +65,18 @@ export function getCodeActions(source: string, diagnostics?: unknown[]): unknown
 export const SEMANTIC_TYPES: string[];
 export { PLAIN_SCHEMA, PlainModel, PlainPreview, PlainExplanation, parsePlainContract, renderPlainContract, plainToThunder, compilePlainContract, previewPlainContract, explainPlain } from './plain-contract.mjs';
 
+export {
+  ACCESSIBILITY_CLASSIFICATION, ACCESSIBILITY_TARGETS, BRAND_PATHS, TOKEN_PATHS, STYLE_ADDRESS_SPACE, MODE_VALUES,
+  HIGH_RISK, IMPLEMENTATION_STATES, INTENT_AI_EVENTS, NODE_STATUSES, PROOF_CHECK_KEYS, RISK_LEVELS,
+  ExprError, compileExpr, evalExpr, classify, isFactual, blocksProduction, makeEvent, renderLensDoc,
+} from './index';
+export { BEGINNER, ELEMENTS, FORMS, LANGUAGES as VISUAL_LANGUAGES, LINES, STEP_MARKS, ZOOM } from './visual.mjs';
+export { stepShape } from './write-steps.mjs';
+export const COMMENT_PREFIX: Record<string, string>;
+export function recoverModel(item: unknown, options?: { extraConditions?: string[] }): unknown;
+/** "a rule", "an action". */
+export function withArticle(word: string): string;
+
 // Parser + graph + in-memory compile.
 export {
   IntentAst, Diagnostic, parseIntent, slug, KNOWN_LENSES,

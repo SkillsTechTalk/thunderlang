@@ -38,8 +38,20 @@ More
 Programs you write in Thunder run as Python today. Docs: https://thunderlang.dev/docs`;
 }
 
+/** Commands the full help names only as another name, or not at all. */
+const MORE_HELP = {
+  plain: ['text'], '12factor': ['twelve-factor'],
+  help: '  help [command]             the home screen, or help for one command; --all lists every command',
+  version: '  version                    print the Thunder compiler version   [also: --version, -v]',
+  ai: '  ai <list|generate|gate|adopt|approve|reject|events|select> <dir>   AI-written implementations of a mission',
+  completions: '  completions <file> --position <line:col>   what can be typed there, as JSON (for editors)',
+  hover: '  hover <file> --position <line:col>         what is at that place, as JSON (for editors)',
+};
+
 /** The full help's lines for one command (its line and the indented lines under it), or null. */
 export function helpFor(cmd, fullHelp) {
+  const more = Object.hasOwn(MORE_HELP, cmd) ? MORE_HELP[cmd] : null;
+  if (Array.isArray(more)) return helpFor(more[0], fullHelp);
   const lines = fullHelp.split('\n');
   const out = [];
   let section = null;
@@ -53,7 +65,7 @@ export function helpFor(cmd, fullHelp) {
       while (lines[i + 1] && /^ {6,}\S/.test(lines[i + 1])) out.push(lines[++i]);
     }
   }
-  return out.length ? out.join('\n') : null;
+  return out.length ? out.join('\n') : more;
 }
 
 /** Edit distance, for "did you mean". */

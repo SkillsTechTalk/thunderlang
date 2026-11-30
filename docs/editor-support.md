@@ -36,11 +36,12 @@ You do not run it directly; your editor launches it and talks to it.
   ("list of Refunds"). Thunder refuses a rename, and says why, when the new name is not a valid
   name, is a Thunder word, is already used, or would give any file a problem it does not have now
   (each Core file is compiled again to check). It also refuses to rename an endpoint's input,
-  because callers send that name.
+  because callers send that name, and a stored list, because its items are saved under that name. In a mission it
+  refuses a name already used in the file and Thunder's own words.
 - **Not yet:** fields of records (a field is written without its data type, as in
   `with amount $5`, so a safe rename needs the checker's types), and endpoints, which are named by
   their route.
-- **Completion** (`textDocument/completion`): block keywords and semantic types, with
+- **Completion** (`textDocument/completion`, missions): block keywords and semantic types, with
   snippet insert text.
 - **Hover** (`textDocument/hover`): markdown docs for semantic types and ThunderLens notes.
 
@@ -50,23 +51,23 @@ You do not run it directly; your editor launches it and talks to it.
 
 ```lua
 vim.api.nvim_create_autocmd("FileType", {
-  pattern = "intent",
+  pattern = "thunder",
   callback = function()
     vim.lsp.start({
       name = "thunderlang",
-      cmd = { "intent", "lsp" },
+      cmd = { "thunder", "lsp" },
       root_dir = vim.fs.dirname(vim.fs.find({ ".git" }, { upward = true })[1]),
     })
   end,
 })
--- map the .thunder extension to the `intent` filetype
-vim.filetype.add({ extension = { intent = "intent" } })
+-- map the file extensions to the `thunder` filetype
+vim.filetype.add({ extension = { thunder = "thunder", tl = "thunder", intent = "thunder" } })
 ```
 
 ### VS Code
 
 A ready-to-build extension lives in the repo at `editors/vscode/`. It contributes the
-`intent` language + the grammar and starts the language server:
+`thunder` language + the grammar and starts the language server:
 
 ```bash
 cd editors/vscode
@@ -75,7 +76,7 @@ npm run compile              # syncs the grammar, type-checks, emits out/extensi
 npx @vscode/vsce package     # -> thunderlang-vscode-<version>.vsix, install via "Install from VSIX"
 ```
 
-The extension runs `thunder lsp` (configurable via `thunderlang.serverCommand`), so install
+The extension runs `thunder lsp` (configurable via `thunderlang.serverPath`), so install
 the CLI too (`npm install -g @skillstech/thunderlang`).
 
 ### Any LSP client

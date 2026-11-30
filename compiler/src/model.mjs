@@ -583,6 +583,8 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
 // ── The model ──────────────────────────────────────────────────────────────────────────────────────────
 
 const idOf = (...parts) => parts.join('#').replace(/\s+/g, '');
+/** Gives each id once: a second member with the same name on the same line gets ~2, so a link reaches the one it names. */
+const onceEach = () => { const seen = new Map(); return (id) => { const n = (seen.get(id) ?? 0) + 1; seen.set(id, n); return n === 1 ? id : `${id}~${n}`; }; };
 
 /**
  * Read files into the one Thunder model. Things come from classes in THING_LANGUAGES; every function in every
@@ -701,6 +703,7 @@ function resolveAcrossFiles(pending, things, links, linkKeys) {
 }
 
 export function thunderModel(files, { name = 'app' } = {}) {
+  const ownId = onceEach();
   const things = [], members = [], links = [], unknowns = [], fileInfo = [], permissions = [], settings = [], facts = [];
   const linkKeys = new Set(), pending = [];
   for (const f of files) {
@@ -752,7 +755,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
       let rule = null;
       if (kind === 'rule') { try { rule = plainFromReading(item); } catch { rule = null; } }
       const m = {
-        id: idOf(f.path, inside?.name ?? '', item.name, item.line), kind, name: item.name,
+        id: ownId(idOf(f.path, inside?.name ?? '', item.name, item.line)), kind, name: item.name,
         label: setup ? `A new ${owner.label} starts with` : infra && item.label ? item.label : /^~/.test(item.name) ? 'Clean up' : cap(words(own.replace(/^__|__$/g, ''))),
         ...(owner ? { owner: owner.id } : {}), file: f.path, language, lines: [item.line, bodyEnd],
         ...(item.doc ? { doc: item.doc } : {}), ...(item.route ? { route: `${item.route.method} ${item.route.path}`.trim() } : {}), ...(item.when ? { when: item.when } : {}),
