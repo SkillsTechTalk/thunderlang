@@ -153,3 +153,43 @@ test('F136: a Service sends to every workload its selector picks, in its own fil
     'a.yaml:Service/s -> b.yaml:Deployment/d2 (sends-to)',
   ]);
 });
+
+test('F115: nested Bicep resources with one name under two parents are each linked as their own', async () => {
+  const { readBicep } = await import('../src/infra-bicep.mjs');
+  const r = readBicep(`resource a 'Microsoft.Storage/storageAccounts@2022-09-01' = {
+  name: 'aa'
+  resource blob 'blobServices' = {
+    name: 'default'
+    resource c 'containers' = { name: 'c1' }
+  }
+}
+resource b 'Microsoft.Storage/storageAccounts@2022-09-01' = {
+  name: 'bb'
+  resource blob 'blobServices' = {
+    name: 'default'
+  }
+  resource pol 'managementPolicies' = {
+    name: 'p'
+    properties: { x: blob.id }
+  }
+}
+resource u 'Microsoft.Web/sites@2022-09-01' = {
+  name: 'uu'
+  dependsOn: [ b::blob ]
+}
+resource v 'Microsoft.Web/sites@2022-09-01' = {
+  name: 'vv'
+  properties: { z: a::blob::c.id }
+}
+`, 'm.bicep');
+  assert.deepEqual(r.links.map((l) => `${l.from}>${l.to} ${l.kind}`), ['blob>a runs-in', 'c>blob runs-in', 'b::blob>b runs-in', 'pol>b runs-in', 'pol>b::blob uses', 'u>b::blob uses', 'v>c uses']);
+  assert.equal(r.things.find((t) => t.address === 'u').knows.find((k) => k.name === 'dependsOn').kind, 'the blob service b::blob');
+});
+
+test('F117: an unfinished Bicep loop is refused, not read forever', () => {
+  for (const src of ["resource a 'M.S/x@1' = [for (item", 'var x = [for (a, ', 'var x = { a: [for (', 'var x = [for (item in y']) {
+    const p = spawnSync(process.execPath, ['--input-type=module', '-e', `import { readCode } from ${JSON.stringify(new URL('../src/read.mjs', import.meta.url).href)}; const r = readCode(${JSON.stringify(src)}, { file: 'a.bicep' }); console.log(r.infra.unknowns.length);`], { timeout: 60000, encoding: 'utf8' });
+    assert.equal(p.signal, null, src);
+    assert.equal(p.stdout.trim(), '1', src);
+  }
+});
