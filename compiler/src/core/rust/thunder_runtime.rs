@@ -503,7 +503,7 @@ pub fn yes(b: bool) -> Value { Bool(b) }
 pub fn list(items: Vec<Value>) -> Value { List(Rc::new(RefCell::new(items))) }
 pub fn new_map() -> Value { Map(Rc::new(RefCell::new(PyDict::new()))) }
 pub fn tuple(items: Vec<Value>) -> Value { Tuple(Rc::new(items)) }
-pub fn date(t: &str) -> Value { match parse_date(t) { Some(d) => d, None => raise(py_err("ValueError", format!("Invalid isoformat string: '{}'", t))) } }
+pub fn date(t: &str) -> Value { match parse_date(t) { Some(d) => d, None => conversion_failed(format!("{} is not a date (write it as YYYY-MM-DD).", describe(&text(t)))) } }
 pub fn today() -> Value {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let (y, m, d) = civil_from_days(secs.div_euclid(86400) + local_offset_days());
@@ -1037,7 +1037,7 @@ fn split_lines(s: &str) -> Vec<Value> {
 }
 /// JavaScript's \s, plus the separators Python's str.split/strip also treat as space.
 fn is_py_space(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}' | '\u{1c}'..='\u{1f}' | '\u{85}')
+    matches!(c, '\t' | '\n' | '\u{0b}' | '\u{0c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{1c}'..='\u{1f}' | '\u{85}')
 }
 fn py_split(s: &str) -> Vec<String> { s.split(is_py_space).filter(|x| !x.is_empty()).map(|x| x.to_string()).collect() }
 fn py_strip(s: &str) -> String { s.trim_matches(is_py_space).to_string() }
@@ -1102,7 +1102,10 @@ fn json_parse(text: &str) -> Value {
         if starts(s, i, "null") { return Ok((Nothing, i + 4)); }
         if starts(s, i, "true") { return Ok((Bool(true), i + 4)); }
         if starts(s, i, "false") { return Ok((Bool(false), i + 5)); }
-        if let Some((t, frac, j)) = num(s, i) { return Ok((if frac { Dec(Dec::parse(&t).unwrap()) } else { Int(BigInt::parse(&t).unwrap()) }, j)); }
+        if let Some((t, frac, j)) = num(s, i) {
+            // Past this, writing the number out could take all the memory there is.
+            if frac && !Dec::parse(&t).map_or(false, |d| d.e.abs() <= 999999 && (d.e + d.c.digits().len() as i64 - 1).abs() <= 999999) { return Err(JsonErr { msg: "a number is too large".into(), pos: usize::MAX }); }
+            return Ok((if frac { Dec(Dec::parse(&t).unwrap()) } else { Int(BigInt::parse(&t).unwrap()) }, j)); }
         Err(JsonErr { msg: "Expecting value".into(), pos: i })
     }
     fn obj(s: &[char], i: usize) -> Result<(Value, usize), JsonErr> {
@@ -1143,6 +1146,7 @@ fn json_parse(text: &str) -> Value {
     let result = (|| { let (v, end) = value(&s, ws(&s, 0))?; let end = ws(&s, end); if end != s.len() { return Err(JsonErr { msg: "Extra data".into(), pos: end }); } Ok(v) })();
     match result {
         Ok(v) => v,
+        Err(e) if e.pos == usize::MAX => conversion_failed(format!("This is not JSON: {}.", e.msg)),
         Err(e) => {
             let before = &s[..e.pos.min(s.len())];
             let line = before.iter().filter(|c| **c == '\n').count() + 1;

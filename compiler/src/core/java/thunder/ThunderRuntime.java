@@ -744,7 +744,7 @@ public class ThunderRuntime {
     return out;
   }
   // JavaScript's \s (with the u flag) plus Python's extra whitespace: \x1c-\x1f and \x85.
-  static final String WS = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u001c-\\u001f\\u0085";
+  static final String WS = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\u001c-\\u001f\\u0085";
   static final Pattern PY_SPACE = Pattern.compile("[" + WS + "]+");
   static final Pattern PY_STRIP = Pattern.compile("^[" + WS + "]+|[" + WS + "]+$");
   static ArrayList<Object> pySplit(String s) { ArrayList<Object> out = new ArrayList<>(); for (String p : PY_SPACE.split(s, -1)) if (!p.isEmpty()) out.add(p); return out; }
@@ -781,7 +781,7 @@ public class ThunderRuntime {
           int lo = Integer.parseInt(s.substring(i + 2, i + 6), 16);
           if (lo >= 0xdc00 && lo <= 0xdfff) { cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00); i += 6; }
         }
-        out.appendCodePoint(cp);
+        out.appendCodePoint(cp >= 0xd800 && cp <= 0xdfff ? 0xfffd : cp); // half of a surrogate pair is not text
       }
     }
     Object[] value(int i) {
@@ -797,7 +797,13 @@ public class ThunderRuntime {
       m.region(i, n);
       if (m.lookingAt()) {
         String t = m.group();
-        if (m.group(1) != null || m.group(2) != null) return new Object[] { Dec.parse(t), i + t.length() };
+        if (m.group(1) != null || m.group(2) != null) {
+          // Past this, writing the number out could take all the memory there is.
+          String ex = m.group(2) == null ? "" : m.group(2).replaceAll("^[eE][-+]?0*", "");
+          Dec d = ex.length() > 7 ? null : Dec.parse(t);
+          if (d == null || Math.abs(d.e) > 999999 || Math.abs(d.e + d.c.toString().length() - 1) > 999999) throw ConversionFailed("This is not JSON: a number is too large.");
+          return new Object[] { d, i + t.length() };
+        }
         return new Object[] { new BigInteger(t), i + t.length() };
       }
       throw new JsonError("Expecting value", i);
@@ -1122,7 +1128,7 @@ public class ThunderRuntime {
   public static Dec dec(String text) { return Dec.parse(text); }
   public static Money money(String text) { return Money.of(text); }
   public static PyDate today() { return PyDate.todayDate(); }
-  public static PyDate date(String text) { PyDate d = PyDate.parse(text); if (d == null) throw PyErr("ValueError", "Invalid isoformat string: '" + text + "'"); return d; }
+  public static PyDate date(String text) { PyDate d = PyDate.parse(text); if (d == null) throw ConversionFailed(describe(text) + " is not a date (write it as YYYY-MM-DD)."); return d; }
   public static PyDict newMap() { return new PyDict(); }
   public static ArrayList<Object> list(Object... items) { return new ArrayList<>(items == null ? Collections.singletonList(null) : Arrays.asList(items)); } // (one nothing arrives as null)
 

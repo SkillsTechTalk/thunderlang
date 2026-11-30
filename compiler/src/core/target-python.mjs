@@ -6,6 +6,7 @@
 // against Thunder lines.
 
 import { neededFields } from './store-format.mjs';
+import { PyDate } from './engine-values.mjs';
 
 const P = { or: 1, and: 2, not: 3, cmp: 4, add: 5, mul: 6, unary: 7, atom: 9 };
 const wrap = (x, min) => (x.p < min ? `(${x.c})` : x.c);
@@ -409,7 +410,10 @@ class Gen {
         return A(`${this.R('http_call')}(${py(e.method)}, ${sub(e.url).c}, ${e.body ? sub(e.body).c : 'None'}, ${as})`);
       }
       case 'today': this.needDate = true; return A('date.today()');
-      case 'date': this.needDate = true; return A(`date.fromisoformat(${py(e.text)})`);
+      case 'date':
+        if (!PyDate.parse(e.text) && !e.text.includes('W')) return A(`${this.R('to_date')}(${py(e.text)})`); // not a date: said when the line runs
+        this.needDate = true;
+        return A(`date.fromisoformat(${py(e.text)})`);
       case 'str': return A(this.str(e, ctx));
       case 'list': return A(e.items ? `[${e.items.map((i) => sub(i).c).join(', ')}]` : '{}');
       case 'map': return A('{}');

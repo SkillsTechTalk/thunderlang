@@ -399,7 +399,7 @@ namespace Thunder
         static int cp(string ch) => ch.Length == 2 ? char.ConvertToUtf32(ch[0], ch[1]) : ch[0];
         /** JavaScript's \s (with the u flag). */
         static bool jsSpace(char ch) => ch == '\t' || ch == '\n' || ch == '\v' || ch == '\f' || ch == '\r' || ch == ' ' || ch == '\u00a0' || ch == '\u1680' || (ch >= '\u2000' && ch <= '\u200a') || ch == '\u2028' || ch == '\u2029' || ch == '\u202f' || ch == '\u205f' || ch == '\u3000' || ch == '\ufeff';
-        static bool pySpace(char ch) => jsSpace(ch) || (ch >= '\x1c' && ch <= '\x1f') || ch == '\x85';
+        static bool pySpace(char ch) => (jsSpace(ch) && ch != '\ufeff') || (ch >= '\x1c' && ch <= '\x1f') || ch == '\x85';
         public static string jsTrim(string s) { int i = 0, j = s.Length; while (i < j && jsSpace(s[i])) i++; while (j > i && jsSpace(s[j - 1])) j--; return s.Substring(i, j - i); }
         public static string pyStrip(string s) { int i = 0, j = s.Length; while (i < j && pySpace(s[i])) i++; while (j > i && pySpace(s[j - 1])) j--; return s.Substring(i, j - i); }
         public static List<object> pySplit(string s)
@@ -448,7 +448,14 @@ namespace Thunder
             for (int j = i + 1; j < s.Length; j++) { if (ignorable(s[j])) continue; return !cased(s[j]); }
             return true;
         }
-        static string jsUpper(string s) => s.ToUpperInvariant().Replace("ß", "SS");
+        // The letters whose uppercase is more than one letter (Unicode's SpecialCasing): each, then its uppercase.
+        static readonly Dictionary<char, string> upperLong = "\u00dfSS \u0149\u02bcN \u01f0J\u030c \u0390\u0399\u0308\u0301 \u03b0\u03a5\u0308\u0301 \u0587\u0535\u0552 \u1e96H\u0331 \u1e97T\u0308 \u1e98W\u030a \u1e99Y\u030a \u1e9aA\u02be \u1f50\u03a5\u0313 \u1f52\u03a5\u0313\u0300 \u1f54\u03a5\u0313\u0301 \u1f56\u03a5\u0313\u0342 \u1f80\u1f08\u0399 \u1f81\u1f09\u0399 \u1f82\u1f0a\u0399 \u1f83\u1f0b\u0399 \u1f84\u1f0c\u0399 \u1f85\u1f0d\u0399 \u1f86\u1f0e\u0399 \u1f87\u1f0f\u0399 \u1f88\u1f08\u0399 \u1f89\u1f09\u0399 \u1f8a\u1f0a\u0399 \u1f8b\u1f0b\u0399 \u1f8c\u1f0c\u0399 \u1f8d\u1f0d\u0399 \u1f8e\u1f0e\u0399 \u1f8f\u1f0f\u0399 \u1f90\u1f28\u0399 \u1f91\u1f29\u0399 \u1f92\u1f2a\u0399 \u1f93\u1f2b\u0399 \u1f94\u1f2c\u0399 \u1f95\u1f2d\u0399 \u1f96\u1f2e\u0399 \u1f97\u1f2f\u0399 \u1f98\u1f28\u0399 \u1f99\u1f29\u0399 \u1f9a\u1f2a\u0399 \u1f9b\u1f2b\u0399 \u1f9c\u1f2c\u0399 \u1f9d\u1f2d\u0399 \u1f9e\u1f2e\u0399 \u1f9f\u1f2f\u0399 \u1fa0\u1f68\u0399 \u1fa1\u1f69\u0399 \u1fa2\u1f6a\u0399 \u1fa3\u1f6b\u0399 \u1fa4\u1f6c\u0399 \u1fa5\u1f6d\u0399 \u1fa6\u1f6e\u0399 \u1fa7\u1f6f\u0399 \u1fa8\u1f68\u0399 \u1fa9\u1f69\u0399 \u1faa\u1f6a\u0399 \u1fab\u1f6b\u0399 \u1fac\u1f6c\u0399 \u1fad\u1f6d\u0399 \u1fae\u1f6e\u0399 \u1faf\u1f6f\u0399 \u1fb2\u1fba\u0399 \u1fb3\u0391\u0399 \u1fb4\u0386\u0399 \u1fb6\u0391\u0342 \u1fb7\u0391\u0342\u0399 \u1fbc\u0391\u0399 \u1fc2\u1fca\u0399 \u1fc3\u0397\u0399 \u1fc4\u0389\u0399 \u1fc6\u0397\u0342 \u1fc7\u0397\u0342\u0399 \u1fcc\u0397\u0399 \u1fd2\u0399\u0308\u0300 \u1fd3\u0399\u0308\u0301 \u1fd6\u0399\u0342 \u1fd7\u0399\u0308\u0342 \u1fe2\u03a5\u0308\u0300 \u1fe3\u03a5\u0308\u0301 \u1fe4\u03a1\u0313 \u1fe6\u03a5\u0342 \u1fe7\u03a5\u0308\u0342 \u1ff2\u1ffa\u0399 \u1ff3\u03a9\u0399 \u1ff4\u038f\u0399 \u1ff6\u03a9\u0342 \u1ff7\u03a9\u0342\u0399 \u1ffc\u03a9\u0399 \ufb00FF \ufb01FI \ufb02FL \ufb03FFI \ufb04FFL \ufb05ST \ufb06ST \ufb13\u0544\u0546 \ufb14\u0544\u0535 \ufb15\u0544\u053b \ufb16\u054e\u0546 \ufb17\u0544\u053d".Split(' ').ToDictionary(w => w[0], w => w.Substring(1));
+        static string jsUpper(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (var c in s.ToUpperInvariant()) { if (upperLong.TryGetValue(c, out var t)) sb.Append(t); else sb.Append(c); }
+            return sb.ToString();
+        }
 
         // ── Kinds ───────────────────────────────────────────────────────────────────────────────────────────────
         public static bool isInt(object x) => x is BigInteger;
@@ -808,7 +815,8 @@ namespace Thunder
         sealed class JsonError : Exception { public int pos; public JsonError(string m, int p) : base(m) { pos = p; } }
         static readonly System.Text.RegularExpressions.Regex JNUM = new System.Text.RegularExpressions.Regex(@"\G-?(?:0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?");
         static bool isHex4(string s, int at) { if (at + 4 > s.Length) return false; for (int k = at; k < at + 4; k++) if (!Uri.IsHexDigit(s[k])) return false; return true; }
-        static string fromCodePoint(int c) => c >= 0xd800 && c <= 0xdfff ? ((char)c).ToString() : char.ConvertFromUtf32(c);
+        static string fromCodePoint(int c) => c >= 0xd800 && c <= 0xdfff ? "\ufffd" : // half of a surrogate pair is not text
+             char.ConvertFromUtf32(c);
         public static object jsonParse(string s)
         {
             int n = s.Length;
@@ -852,7 +860,13 @@ namespace Thunder
                 var m = JNUM.Match(s, i);
                 if (m.Success && m.Index == i && m.Length > 0)
                 {
-                    if (m.Groups[1].Success || m.Groups[2].Success) return (Dec.Parse(m.Value), i + m.Length);
+                    if (m.Groups[1].Success || m.Groups[2].Success)
+                    {
+                        // Past this, writing the number out could take all the memory there is.
+                        var d = m.Groups[2].Success && m.Groups[2].Value.TrimStart('e', 'E', '+', '-', '0').Length > 7 ? null : Dec.Parse(m.Value);
+                        if (d == null || Math.Abs(d.e) > 999999 || Math.Abs(d.e + d.c.ToString().Length - 1) > 999999) throw ConversionFailed("This is not JSON: a number is too large.");
+                        return (d, i + m.Length);
+                    }
                     return (BigInteger.Parse(m.Value), i + m.Length);
                 }
                 throw new JsonError("Expecting value", i);
@@ -965,7 +979,7 @@ namespace Thunder
         public static object dec(string text) => Dec.Parse(text);
         public static object money(string text) => Money.Of(text);
         public static object today() => PyDate.Today();
-        public static object date(string text) { var d = PyDate.Parse(text); if (d == null) throw new PyErr("ValueError", "Invalid isoformat string: '" + text + "'"); return d; }
+        public static object date(string text) { var d = PyDate.Parse(text); if (d == null) throw ConversionFailed(describe(text) + " is not a date (write it as YYYY-MM-DD)."); return d; }
         public static object newMap() => new PyDict();
         public static object list(params object[] items) => items == null ? new List<object> { null } : new List<object>(items);
         public static List<object> filter(IEnumerable<object> items, Func<object, bool> keep) { var out_ = new List<object>(); foreach (var x in items) if (keep(x)) out_.Add(x); return out_; }

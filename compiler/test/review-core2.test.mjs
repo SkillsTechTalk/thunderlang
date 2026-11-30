@@ -422,4 +422,17 @@ test('CORE2-03: "is paid" on a value of no known kind is valid Python', { skip: 
   assert.match(r.err, /line 6 .*needs a yes\/no value.*\[TC506\]/);
 });
 
+test('CORE2-29: a date that is not one is said in Thunder words when the line runs', () => {
+  const r = runBoth('say date "2024-02-29"\nsay date "2024-02-30"\nIf this fails:\n  say "! {error}"\nsay date "2023-02-29"\n');
+  assert.equal(r.out, '2024-02-29\n! the text "2024-02-30" is not a date (write it as YYYY-MM-DD).');
+  assert.match(r.err, /line 5: the text "2023-02-29" is not a date \(write it as YYYY-MM-DD\)\.  \[TC509\]/);
+});
+
+test('CORE2-30: text, numbers in text, dates, and JSON are read the same way on every target', () => {
+  const tried = (e) => `say ${e}\nIf this fails:\n  say "! {error}"\n`;
+  const r = runBoth(`say the uppercase of "\u0149 \u01f0 \ufb01 \u00df \ufb03 \u0390 a"\nsay the length of (the trimmed of " x\ufeff ")\n${['"\u0663" as number', '"2024-W01-1" as date', '"20240105" as date', 'the JSON data in "NaN"', 'the JSON data in "[Infinity]"', 'the JSON data in "1e9999999999"', 'the JSON data in "[1.5, 1e-9999999]"', 'the JSON data in "1e21"'].map(tried).join('')}say the JSON data in "[\\"\\\\ud83d\\", \\"\\\\ud83d\\\\ude00\\", \\"\u00e9\\"]"\n`);
+  assert.deepEqual(r.out.split('\n'), ['\u02bcN J\u030c FI SS FFI \u0399\u0308\u0301 A', '2', '! the text "\u0663" is not a number.', '! the text "2024-W01-1" is not a date (write it as YYYY-MM-DD).', '2024-01-05',
+    '! This is not JSON: Expecting value (line 1, column 1).', '! This is not JSON: Expecting value (line 1, column 2).', '! This is not JSON: a number is too large.', '! This is not JSON: a number is too large.', '1000000000000000000000', '[\ufffd, \ud83d\ude00, \u00e9]']);
+});
+
 csharpAgrees(test);

@@ -494,7 +494,7 @@ class Engine {
       case 'paren': return sub2(e.e);
       case 'httpCall': return this.httpCall(e, env);
       case 'today': return PyDate.today();
-      case 'date': { const d = PyDate.parse(e.text); if (!d) throw new PyErr('ValueError', `Invalid isoformat string: '${e.text}'`); return d; }
+      case 'date': return V.date(e.text);
       case 'str': return this.str(e, env, ctx);
       case 'list': return e.items ? e.items.map(sub2) : new PyDict();
       case 'map': return new PyDict();

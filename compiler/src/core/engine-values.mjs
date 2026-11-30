@@ -601,9 +601,11 @@ export function splitLines(s) {
   }
   return out;
 }
-const PY_SPACE = /[\s\x1c-\x1f\x85]+/u;
-export const pySplit = (s) => s.split(PY_SPACE).filter((x) => x !== '');
-export const pyStrip = (s) => s.replace(/^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/gu, '');
+// What Python's str.split and strip take as space: JavaScript's \s without the byte order mark, and a few more.
+const PY_SPACE = '[^\\S\\ufeff]|[\\x1c-\\x1f\\x85]';
+const PY_SPLIT = new RegExp(`(?:${PY_SPACE})+`, 'u'), PY_STRIP = new RegExp(`^(?:${PY_SPACE})+|(?:${PY_SPACE})+$`, 'gu');
+export const pySplit = (s) => s.split(PY_SPLIT).filter((x) => x !== '');
+export const pyStrip = (s) => s.replace(PY_STRIP, '');
 
 // ── JSON, the way Python's json module reads and writes it ─────────────────────────────────────────────────────
 
@@ -706,6 +708,14 @@ export function jsonParse(text) {
     const col = e.pos - before.lastIndexOf('\n');
     throw ConversionFailed(`This is not JSON: ${e.message} (line ${line}, column ${col}).`);
   }
+}
+
+/** JSON data whose text any target can show: half of a surrogate pair (\ud83d alone) becomes \ufffd. */
+function wholeText(v) {
+  if (typeof v === 'string') return v.replace(/[\ud800-\udfff]/gu, '\ufffd');
+  if (Array.isArray(v)) return v.map(wholeText);
+  if (v instanceof PyDict) { const out = new PyDict(); for (const [k, x] of v.m.values()) out.set(wholeText(k), wholeText(x)); return out; }
+  return v;
 }
 
 function jsonReady(v) {
@@ -901,7 +911,7 @@ export function applyOp(op, a) {
       return typeof a === 'bigint' ? (a < 0n ? -a : a) : a.abs();
     }
     case 'jsonText': return jsonText(a);
-    case 'jsonData': return jsonParse(textOf(a, '"the JSON data in"'));
+    case 'jsonData': return wholeText(jsonParse(textOf(a, '"the JSON data in"')));
     case 'keys': if (!(a instanceof PyDict)) throw attrErr(a, 'keys'); return a.keys();
     case 'values': if (!(a instanceof PyDict)) throw attrErr(a, 'values'); return a.values();
     default: throw new PyErr('NameError', `name '${op}' is not defined`);
@@ -972,7 +982,7 @@ export function describeError(e) {
 export const dec = (text) => Dec.parse(text);
 export const money = (text) => Money.of(text);
 export const today = () => PyDate.today();
-export function date(text) { const d = PyDate.parse(text); if (!d) throw new PyErr('ValueError', `Invalid isoformat string: '${text}'`); return d; }
+export function date(text) { const d = PyDate.parse(text); if (!d) throw ConversionFailed(`${describe(text)} is not a date (write it as YYYY-MM-DD).`); return d; }
 export const newMap = () => new PyDict();
 
 // ── conversions and text helpers (thunder_runtime.py) ──────────────────────────────────────────────────────────

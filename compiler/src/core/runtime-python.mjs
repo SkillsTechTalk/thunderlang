@@ -301,7 +301,7 @@ def _describe(v):
 
 # ---------------------------------------------------------------- conversions
 
-_NUMBER = re.compile(r"^[+-]?(\d[\d_]*)(\.\d+)?$")
+_NUMBER = re.compile(r"[+-]?([0-9][0-9_]*)(\.[0-9]+)?")
 
 
 def to_number(x):
@@ -313,7 +313,7 @@ def to_number(x):
         return Decimal(repr(x))
     if isinstance(x, str):
         s = x.strip().replace(",", "")
-        if _NUMBER.match(s):
+        if _NUMBER.fullmatch(s):
             return int(s.replace("_", "")) if "." not in s else Decimal(s)
     raise ConversionFailed("%s is not a number." % _describe(x))
 
@@ -334,7 +334,7 @@ def to_money(x):
         s = x.strip().replace(",", "")
         neg = s.startswith("-")
         s = s.lstrip("-").lstrip("$")
-        if _NUMBER.match(s):
+        if _NUMBER.fullmatch(s):
             return Money(("-" if neg else "") + s)
         raise ConversionFailed("%s is not an amount of money." % _describe(x))
     return Money(to_number(x))
@@ -357,10 +357,10 @@ def to_yes_no(x):
 def to_date(x):
     if isinstance(x, date):
         return x
-    try:
-        return date.fromisoformat(str(x).strip())
-    except ValueError:
-        raise ConversionFailed("%s is not a date (write it as YYYY-MM-DD)." % _describe(x)) from None
+    found = _exact_date(str(x).strip())
+    if found is None:
+        raise ConversionFailed("%s is not a date (write it as YYYY-MM-DD)." % _describe(x))
+    return found
 
 
 # ---------------------------------------------------------------- lists, maps, records
@@ -471,11 +471,23 @@ def json_text(v):
 def json_data(text):
     """JSON text read into lists, maps, text, yes/no, nothing, and exact numbers (never binary floats)."""
     try:
-        return _read_json(_text(text, '"the JSON data in"'))
+        data = _read_json(_text(text, '"the JSON data in"'))
+        return _whole_text(data) if "\\u" in text else data
     except json.JSONDecodeError as e:
         raise ConversionFailed("This is not JSON: %s (line %d, column %d)." % (e.msg, e.lineno, e.colno))
     except ValueError as e:
         raise ConversionFailed("This is not JSON: %s." % e)
+
+
+def _whole_text(v):
+    """JSON data whose text any target can show: half of a surrogate pair becomes U+FFFD."""
+    if isinstance(v, str):
+        return _LONE.sub("\ufffd", v)
+    if isinstance(v, list):
+        return [_whole_text(x) for x in v]
+    if isinstance(v, dict):
+        return {_whole_text(k): _whole_text(x) for k, x in v.items()}
+    return v
 
 
 def words_of(text):

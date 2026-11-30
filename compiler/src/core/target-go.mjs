@@ -27,6 +27,7 @@ export function goStr(s) {
     else if (ch === '\t') out += '\\t';
     else if (cp < 0x20 || cp === 0x7f) out += `\\x${cp.toString(16).padStart(2, '0')}`;
     else if (cp >= 0xd800 && cp <= 0xdfff) out += '\\uFFFD';
+    else if (cp === 0xfeff) out += '\\uFEFF'; // Go refuses a byte order mark inside a file
     else out += ch;
   }
   return `${out}"`;
