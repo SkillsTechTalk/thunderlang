@@ -486,3 +486,93 @@ test('F279: the kit\'s --tl-* defaults are not set on the cards, so a value on a
   const declares = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /--tl-(surface|border|text|focus|radius|c-)[\w-]*\s*:/.test(m[2])).map((m) => m[1].trim());
   assert.deepEqual(declares, [':where(:root, :host)', ':where(.tl-light)']); // :where has no weight: anything set by the page wins
 });
+
+// ── access flow: "reads no record chosen by the request" only when every data call was followed ──
+const only = (body, top = '') => { const r = accessFlow([{ path: 'a.ts', source: `const prisma = new PrismaClient();\nconst pool = new Pool();\n${ASSERT_OWNER}${top}\nrouter.post('/x/:id', requireAuth, async (req, res) => {\n  ${body}\n});` }]); assert.equal(r.unread.length, 0, JSON.stringify(r.unread)); const n = r.summary.guarded + r.summary.unguarded + r.summary.cannotTell + r.summary.noLookup; assert.equal(n, r.summary.routes); return r.routes[0].verdict; };
+const O = 'const o = await prisma.order.findFirst({ where: { id: req.params.id } });';
+
+test('access: a change keyed by a field of a record the request chose is followed back to it', () => {
+  for (const op of ['prisma.order.delete({ where: { id: o.id } })', "prisma.order.update({ where: { id: o.id }, data: { status: 'x' } })", 'prisma.order.deleteMany({ where: { id: { in: [o.id] } } })', "pool.query('delete from orders where id = $1', [o.id])"]) {
+    assert.equal(only(`${O} await ${op};`), 'unguarded', op);
+    assert.equal(only(`${O} if (!o) return res.status(404).end(); await ${op}; res.json({ ok: true });`), 'unguarded', op);
+    assert.equal(only(`${O} req.query.force && assertOwner(o, req.user); await ${op};`), 'unguarded', op);
+    assert.equal(only(`${O} if (!o || o.tenantId !== req.user.tenantId) return res.status(404).end(); await ${op};`), op.startsWith('pool') ? 'guarded' : 'guarded', op);
+    assert.equal(only(`${O} assertOwner(o, req.user); await ${op};`), 'guarded', op);
+  }
+  assert.equal(only(`const o = await prisma.order.findUnique({ where: { id: req.params.id } }); await prisma.order.delete({ where: { id: o.id } });`), 'unguarded');
+  assert.equal(only(`const { id } = await prisma.order.findUnique({ where: { id: req.params.id } }); await prisma.order.delete({ where: { id } });`), 'unguarded');
+  assert.equal(only(`const o = await prisma.order.findFirst({ where: { id: req.params.id, tenantId: req.user.tenantId } }); await prisma.order.delete({ where: { id: o.id } });`), 'guarded');
+  assert.equal(only(`${O} assertOwner(o, req.user); await prisma.orderLine.deleteMany({ where: { orderId: o.id } });`), 'guarded');
+  assert.equal(only(`${O} assertOwner(o, req.user); await prisma.customer.delete({ where: { id: o.customerId } });`), 'cannot tell');
+  assert.equal(only(`${O} await prisma.customer.delete({ where: { id: o.customerId } });`), 'unguarded');
+  assert.equal(only('const me = await prisma.user.findUnique({ where: { id: req.user.id } }); await prisma.avatar.delete({ where: { id: me.avatarId } });'), null);
+});
+
+test('access: a data call Thunder cannot follow that is handed request data is never "no record"', () => {
+  const ID = 'const { id } = req.params;';
+  for (const call of ['Order.findByIdAndDelete(id)', 'Order.findByIdAndUpdate(id, req.body)', 'Order.deleteOne({ _id: id })', 'Order.updateOne({ _id: id }, req.body)', 'Order.findOneAndUpdate({ _id: id }, req.body)',
+    'Order.destroy({ where: { id } })', 'Order.update(req.body, { where: { id } })', 'orderRepository.delete(id)', 'orderRepository.update(id, req.body)', 'dataSource.getRepository(Order).delete(id)', 'dataSource.getRepository(Order).softDelete({ id })', 'orders.remove(id)', 'db.order[req.body.op]({ id })', 'handleDelete(req, res)', 'service.run({ req })']) {
+    for (const top of ['', "import { Order, orderRepository, dataSource, orders, handleDelete, service } from './models';", "import Order, { orderRepository, dataSource, orders, handleDelete, service } from 'pkg';"]) assert.equal(only(`${ID} await ${call}; res.json({ ok: true });`, top), 'cannot tell', `${call} | ${top}`);
+  }
+  for (const body of ['await Promise.all(req.body.ids.map((id) => prisma.order.delete({ where: { id } })));', 'req.body.ids.forEach(async (id) => { await prisma.order.delete({ where: { id } }); });', 'for (const id of req.body.ids) await prisma.order.delete({ where: { id } });', 'await retry(() => prisma.order.delete({ where: { id: req.params.id } }));',
+    "await db.delete(orders).where(eq(orders.id, req.params.id));", "await knex('orders').where({ id: req.params.id }).del();", "await db.deleteFrom('orders').where('id', '=', req.params.id).execute();", "await knex.raw('delete from orders where id = ?', [req.params.id]);", "await prisma.order.delete({ where: { id: req.get('x-order') } });"]) assert.equal(only(body), 'unguarded', body);
+  assert.equal(only('const r = await retry(() => prisma.order.findUnique({ where: { id: req.params.id } })); res.json(r);'), 'unguarded');
+  for (const body of ["await db.deleteFrom('orders').where((eb) => eb('id', '=', req.params.id)).execute();", "await knex('orders').whereRaw('id = ?', [req.params.id]).del();", 'await pool.query(SQL[req.body.kind], [req.params.id]);', 'res.json(await prisma.order.findMany({ ...req.query }));', 'res.json(await prisma.order.findMany({ where: { [req.query.field]: req.query.value } }));', 'res.json(await prisma.order.findMany({ where: { NOT: { id: req.query.id } } }));', "const r = await pool.query('select * from orders where name like $1', [req.query.q]); res.json(r.rows);", 'res.json(req.order);', 'await req.order.deleteOne();', `${O} res.json({ ok: true });`, `${O} return sendOk(res, o);`]) assert.equal(only(body), 'cannot tell', body);
+  const MODEL = "import mongoose from 'mongoose'; const Order = mongoose.model('Order', {});";
+  for (const m of ['deleteOne()', 'save()', 'updateOne({ a: 1 })']) assert.equal(only(`const o = await Order.findById(req.params.id); await o.${m};`, MODEL), 'unguarded', m);
+  assert.equal(only('const o = await Order.findById(req.params.id); assertOwner(o, req.user); await o.deleteOne();', MODEL), 'guarded');
+  // A check inside a function handed to unseen code may never run.
+  assert.equal(only(`${O} maybe(() => assertOwner(o, req.user)); res.json(o);`), 'cannot tell');
+  // A guarded read does not hide a change that could not be followed.
+  assert.equal(only('const o = await prisma.invoice.findFirst({ where: { id: req.params.id, tenantId: req.user.tenantId } }); if (!o) return res.status(404).end(); await Order.findByIdAndDelete(req.body.other); res.json(o);'), 'cannot tell');
+  // A handler in a file that was not read.
+  const r = accessFlow([{ path: 'a.ts', source: "import { remove } from './missing';\nrouter.delete('/x/:id', requireAuth, remove);" }]);
+  assert.equal(r.routes[0].verdict, 'cannot tell');
+  assert.deepEqual([r.summary.cannotTell, r.summary.noLookup], [1, 0]);
+});
+
+test('access: routes that read nothing the request picks stay "no record"', () => {
+  for (const body of ['res.json({ ok: true });', 'console.log(req.params.id); res.json({ id: req.params.id });', 'const b = schema.parse(req.body); res.json({ total: Number(b.a) + 1 });', 'res.json(await prisma.plan.findMany());', 'res.json(await prisma.plan.findMany({ where: { active: true } }));', 'const o = await prisma.order.create({ data: req.body }); res.json(o);', 'logger.info(req.body); res.status(204).end();', 'res.json(req.body.ids.map((x) => x * 2));']) assert.equal(only(body), null, body);
+  const t = accessFlow([{ path: 'a.ts', source: "router.get('/health', (req, res) => { res.json({ ok: true }); });" }]);
+  assert.match(t.routes[0].why, /every data call in it was followed/);
+});
+
+test('access: asking for records that are not the caller\'s is never harmless', () => {
+  for (const w of ['{ tenantId: { not: req.user.tenantId } }', '{ NOT: { tenantId: req.user.tenantId } }', '{ tenantId: { notIn: req.user.tenantIds } }', '{ OR: [{ tenantId: { not: req.user.tenantId } }] }']) assert.equal(only(`res.json(await prisma.order.findMany({ where: ${w} }));`), 'cannot tell', w);
+  assert.equal(only("const r = await pool.query('select * from orders where tenant_id <> $1', [req.user.tenantId]); res.json(r.rows);"), 'cannot tell');
+  assert.equal(only("res.json(await knex('orders').whereNot('tenant_id', req.user.tenantId).select());"), 'cannot tell');
+  assert.equal(only('await prisma.order.deleteMany({ where: { tenantId: { not: req.user.tenantId } } });'), 'cannot tell');
+  assert.equal(only('res.json(await prisma.order.findMany({ where: { tenantId: req.user.tenantId, userId: { not: req.user.id } } }));'), 'guarded');
+});
+
+test('access: a ? in raw SQL is counted from the start of the query', () => {
+  assert.equal(only("await pool.query('update orders set owner_id = ? where id = ?', [req.user.id, req.params.id]);"), 'unguarded');
+  assert.equal(only("await pool.query('update orders set a = ? where id = ? and tenant_id = ?', [req.body.a, req.params.id, req.user.tenantId]);"), 'guarded');
+});
+
+test('access: the body of a Next.js request is request data', () => {
+  const next = (body) => accessFlow([{ path: 'app/api/o/route.ts', source: `const prisma = new PrismaClient();\nexport async function POST(req) { ${body} return Response.json({ ok: true }); }` }]).routes[0].verdict;
+  assert.equal(next('const { id } = await req.json(); await prisma.order.delete({ where: { id } });'), 'unguarded');
+  assert.equal(next("const f = await req.formData(); await prisma.order.delete({ where: { id: f.get('id') } });"), 'unguarded');
+  assert.equal(next('const b = await req.json(); await ext.process(b);'), 'cannot tell');
+  assert.equal(next('const b = await req.json(); if (!b.name) return Response.json({}, { status: 400 });'), null);
+});
+
+test('access: handlers, loops and middleware that act on the record', () => {
+  const r = (source) => accessFlow([{ path: 'a.ts', source: `const prisma = new PrismaClient();\n${source}` }]).routes.map((x) => x.verdict);
+  assert.deepEqual(r("app.delete('/o/:id', async (c) => { const o = await prisma.order.findUnique({ where: { id: c.req.param('id') } }); await prisma.order.delete({ where: { id: o.id } }); return c.json({}); });"), ['unguarded']);
+  assert.deepEqual(r("const load = async (req, res, next) => { req.order = await prisma.order.findUnique({ where: { id: req.params.id } }); next(); };\nrouter.delete('/o/:id', requireAuth, load, async (req, res) => { await prisma.order.delete({ where: { id: req.order.id } }); res.end(); });"), ['unguarded']);
+  assert.deepEqual(r("router.delete('/o/:id', async (req, res) => { const rows = await prisma.order.findMany({ where: { batch: req.params.id } }); for (const x of rows) await prisma.order.delete({ where: { id: x.id } }); res.end(); });"), ['unguarded']);
+  assert.deepEqual(r("router.delete('/o/:id', async (req, res) => { const rows = await prisma.order.findMany({ where: { batch: req.params.id, tenantId: req.user.tenantId } }); await prisma.order.deleteMany({ where: { id: { in: rows.map((x) => x.id) } } }); res.end(); });"), ['guarded']);
+  assert.deepEqual(r("class C { async del(req, res) { await Order.deleteOne({ _id: req.params.id }); res.end(); } }\nconst c = new C();\nrouter.delete('/o/:id', c.del);\nrouter.delete('/p/:id', c.del.bind(c));"), ['cannot tell', 'cannot tell']);
+});
+
+test('access: a lookup of whoever the request names is not the caller', () => {
+  const DEF = 'async function getUser(id) { return prisma.user.findUnique({ where: { id } }); }';
+  for (const top of ['', DEF, "import { getUser } from './missing';"]) {
+    assert.notEqual(only('const u = await getUser(req.body.userId); res.json(await prisma.order.findMany({ where: { tenantId: u.tenantId } }));', top), 'guarded', top);
+    assert.equal(only('res.json(await getUser(req.params.id));', top), top === DEF ? 'unguarded' : 'cannot tell', top);
+  }
+  assert.equal(only('const u = await getUser(req); res.json(await prisma.order.findMany({ where: { tenantId: u.tenantId } }));'), 'guarded');
+  assert.equal(only('const u = await getUser(req.headers.authorization); res.json(await prisma.order.findMany({ where: { tenantId: u.tenantId } }));'), 'guarded');
+});

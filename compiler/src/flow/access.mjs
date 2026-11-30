@@ -47,6 +47,13 @@ const MAYBE_WHERE = 'part of the where condition is added on some paths only';
 // record or the caller might check who may see it.
 const TELLS_ONLY = /^(log|logger|info|warn|error|debug|trace|fatal|track|capture|captureException|captureMessage|emit|publish|notify|record|increment|count|timing|gauge|audit|report|enqueue|dispatch|send|sendMail|sendEmail|push|set|add)$/i;
 const SHAPES_ONLY = /^(to|format|serialize|stringify|render|present|pick|omit|clone|deepClone|cloneDeep|plainTo|hash|encode|decode|parse|sum|round)([A-Z_]|$)/;
+// A call that changes something, by its name; a store that only caches is not a stored record.
+const CHANGE_NAME = /^(delete|remove|destroy|update|upsert|save|patch|put|replace|archive|unarchive|restore|cancel|truncate|drop|modify|edit|approve|reject|refund|transfer|disable|enable|revoke|purge|erase|wipe|soft|hard|bulk|findByIdAnd|findOneAnd|findOneBy|increment|decrement|raw|execute|exec|query|run)([A-Z_]|$)|(Delete|Remove|Update|Destroy)(One|Many|ById|All)?$/;
+const RECORD_METHODS = new Set(['save', 'destroy', 'remove', 'delete', 'deleteOne', 'updateOne', 'update', 'softRemove', 'recover', 'restore', 'increment', 'decrement']);
+const CACHE_OWNER = /cache|memo|lru|session|redis|kv|map$|set$|weakmap|queue|bus|emitter|metrics/i;
+// What Express, Fastify and Next put on the request themselves; anything else on it came from a middleware.
+const REQ_OWN = new Set(['method', 'protocol', 'secure', 'baseUrl', 'route', 'app', 'id', 'requestId', 'httpVersion', 'socket', 'connection', 'log', 'server', 'logger', 'signal', 'aborted', 'xhr', 'fresh', 'stale', 'subdomains', 'accepted', 'locale', 'geo', 't', '__', 'i18n', 'lang', 'language', 'is', 'accepts', 'flash', 'rawBody', 'nextUrl', 'locals', 'startTime', 'ips', 'res', 'next', 'cache', 'mode', 'credentials']);
+const BUILTIN_NEW = /^(Date|Error|[A-Z]\w*(Error|Exception)|Promise|Array|Object|RegExp|Number|String|Boolean|Uint8Array|ArrayBuffer|Blob|File|Text\w+coder|Intl|ObjectId)$/;
 const MAX_DEPTH = 5;
 // A call Thunder cannot follow counts as a possible record lookup only when it looks like one.
 const LOOKUP_NAME = /^(get|find|load|fetch|read|query|select|lookup|retrieve|search|list|show)([A-Z_]|$)|By[A-Z]|ById$|OrFail$|OrThrow$/;
@@ -262,6 +269,19 @@ function patternNames(p) {
   return [];
 }
 
+/** The request itself, or an object that holds it: whoever is handed it can read any id from it. */
+function wholeRequest(v) {
+  const is = (x) => !!(x && (x.isReq || x.ctx || x.honoReq || x.isParams || x.isParamsCtx || x.unseenRequest));
+  return is(v) || !!(v?.obj && [...v.obj.values()].some(is));
+}
+/** getUser(req.params.id) looks up whoever the request names; getUser(req) or getUser(req.headers.authorization) says who is calling. */
+const picksByRequest = (name, args) => !/token|session|jwt|claims|auth/i.test(name) && args.some((a) => (a.input ?? []).some((x) => !/\.(headers|cookies|signedCookies)\b|\.(get|header)\(/.test(x.says)));
+/** Was this record chosen by the request: by a value from it, or by a field of a record that was? */
+function chosenByRequest(rec, seen = new Set()) {
+  if (!rec || seen.has(rec.id)) return false;
+  seen.add(rec.id);
+  return !!(rec.keyed || rec.unknownWhere || (rec.from ?? []).some((f) => chosenByRequest(f.rec, seen)));
+}
 /** A record checked against the caller; later lookups of the same model by the same key are covered too. */
 function guardRec(st, rec, ev) {
   if (!st.guards.has(rec.id)) st.guards.set(rec.id, ev);
@@ -599,6 +619,7 @@ class Analyzer {
           if (p.computed && p.key == null) this.expr(p.computed, st, ctx);
           const v = this.expr(p.value, st, ctx);
           if (p.key != null) m.set(String(p.key), v);
+          else if (p.computed) m.set(`...${m.size}`, { ...dataOf(v), input: uniq(v.input, this.expr(p.computed, st, ctx).input), spreadUnknown: true });
           agg = join(agg, dataOf(v));
         }
         return { ...agg, obj: m };
@@ -652,6 +673,7 @@ class Analyzer {
       case 'Assign': return this.assign(e, st, ctx);
       case 'Seq': { let v = {}; for (const x of e.list) v = this.expr(x, st, ctx); return v; }
       case 'Tagged': return this.tagged(e, st, ctx);
+      case 'Unknown': if (ctx.route) ctx.route.unfollowed.push({ says: 'an expression', why: 'Thunder could not read an expression', file: ctx.file, line: e.line, change: false }); return {};
       default: return {};
     }
   }
@@ -706,8 +728,10 @@ class Analyzer {
       if (prop === 'json' || prop === 'formData' || prop === 'text') return { reqBodyFn: o.isReq.name };
       if (prop === 'jwtVerify') return { identityFn: `${o.isReq.name}.jwtVerify()` };
       if (prop === 'locals') return { locals: true, isReq: o.isReq };
-      if (prop === 'log' || prop === 'server') return {};
-      return {};
+      if (['get', 'header', 'param'].includes(prop)) return { reqGet: `${o.isReq.name}.${prop}` };
+      if (REQ_OWN.has(prop)) return {};
+      // Something a middleware put on the request: what it is, and whose, is not known here.
+      return { unknown: [{ says: `${o.isReq.name}.${prop}`, why: `${o.isReq.name}.${prop} is set by code Thunder did not follow`, file: ctx.file, line }], unseen: { says: `${o.isReq.name}.${prop}`, why: `${o.isReq.name}.${prop} is set by code Thunder did not follow`, file: ctx.file, line }, unseenRequest: true };
     }
     if (o.isRes) { if (prop === 'locals') return { locals: true, isReq: { name: `${o.isRes.name}` } }; return {}; }
     if (o.locals) { if (st.req.has(`locals.${prop}`)) return st.req.get(`locals.${prop}`); if (/user|auth|session|account/i.test(prop)) return this.identity(`res.locals.${prop}`, ctx, line, st); return {}; }
@@ -715,6 +739,7 @@ class Analyzer {
     if (o.isParams) return { input: [{ says: `params.${prop}`, file: ctx.file, line }] };
     if (o.ctx) { // Hono's c
       if (prop === 'req') return { honoReq: true };
+      if (['params', 'query', 'request', 'headers', 'cookies'].includes(prop)) return { input: [{ says: `c.${prop}`, file: ctx.file, line }], ctxMethod: prop, ctxVal: o };
       if (prop === 'var' || prop === 'env') return { honoVar: prop };
       return { ctxMethod: prop, ctxVal: o };
     }
@@ -727,6 +752,8 @@ class Analyzer {
     if (o.ident?.length) out.ident = o.ident.map((ev) => ({ ...ev, says: `${ev.says}.${prop}`, field: prop }));
     if (o.recs?.length) { out.recs = o.recs; out.recFields = o.recs.map((rec) => ({ rec, field: prop, says: `${rec.var ?? rec.model ?? 'the record'}.${prop}` })); }
     if (o.unknown?.length) out.unknown = o.unknown;
+    if (o.unseen) out.unseen = o.unseen;
+    if (o.unseenRequest) out.unseenRequest = true;
     if (o.obj?.has(prop)) { const { lit, ...known } = o.obj.get(prop) ?? {}; return known; }
     if (o.obj && !hasData(out)) { for (const [k, v] of o.obj) if (k.startsWith('...') && v.spreadUnknown) return dataOf(v); }
     if (o.clientFor) return { ...out, dbMember: { client: { label: o.clientFor.says, scoped: o.clientFor }, prop } };
@@ -778,9 +805,14 @@ class Analyzer {
       }
       for (const m of c.cls.node.members) if (m.kind === 'field' && m.value && !fields.has(m.key)) fields.set(m.key, this.expr(m.value, cloneState(st), { ...ctx, file: c.cls.file, thisVal: inst }));
       for (const [k, v] of fields) if (DB_NAMES.test(k) && !v.isDb && !hasData(v)) fields.set(k, { isDb: { label: `this.${k}` } });
+      // new Dto(req.body): what it was built from stays in it.
+      Object.assign(inst, joinAll(args.map(dataOf)));
       return inst;
     }
-    return joinAll(args.map(dataOf));
+    const made = joinAll(args.map(dataOf));
+    if (!BUILTIN_NEW.test(name ?? '') && (c.opaque || c.global)) made.unseen = { says: `new ${name}(…)`, why: c.opaque?.why ?? `${name} is not defined in these files`, file: ctx.file, line: e.line };
+    if (args.some(wholeRequest)) made.unseenRequest = true;
+    return made;
   }
 
   statusOf(v) {
@@ -829,6 +861,7 @@ class Analyzer {
         if (['param', 'query', 'queries', 'json', 'parseBody', 'valid', 'header', 'formData', 'text', 'raw'].includes(prop)) return { input: [{ says: `c.req.${prop}(${typeof a[0]?.lit === 'string' ? JSON.stringify(a[0].lit) : ''})`, file: ctx.file, line }] };
         return {};
       }
+      if (o.isReq && ['get', 'header', 'param'].includes(prop)) { const a = evalArgs(); return { input: [{ says: `${o.isReq.name}.${prop}(${typeof a[0]?.lit === 'string' ? JSON.stringify(a[0].lit) : ''})`, file: ctx.file, line }] }; }
       if (o.reqBodyFn) { evalArgs(); return { input: [{ says: `await ${o.reqBodyFn}.json()`, file: ctx.file, line }] }; }
       if (o.identityFn) { evalArgs(); return this.identity(o.identityFn, ctx, line, st); }
       if (o.searchParams) { const a = evalArgs(); return { input: [{ says: `searchParams.${prop}(${typeof a[0]?.lit === 'string' ? JSON.stringify(a[0].lit) : ''})`, file: ctx.file, line }] }; }
@@ -851,6 +884,8 @@ class Analyzer {
       // Databases.
       if (o.isDb && prop === 'query') return this.dbMethod({ client: o.isDb, prop }, argNodes, evalArgs, st, ctx, line);
       const fnVal = this.member(o, prop, st, ctx, line);
+      if (fnVal.reqBodyFn && o.isReq) { evalArgs(); return { input: [{ says: `await ${fnVal.reqBodyFn}.${prop}()`, file: ctx.file, line }] }; }
+      if (fnVal.identityFn && o.isReq) { evalArgs(); return this.identity(fnVal.identityFn, ctx, line, st); }
       if (fnVal.dbModelOp) return this.prismaOp(fnVal.dbModelOp, evalArgs(), st, ctx, line);
       if (fnVal.drizzleRelOp) return this.drizzleRel(fnVal.drizzleRelOp, evalArgs(), st, ctx, line);
       if (fnVal.dbMember) return this.dbMethod(fnVal.dbMember, argNodes, evalArgs, st, ctx, line);
@@ -862,6 +897,7 @@ class Analyzer {
         const a = evalArgs();
         let out = dataOf(o);
         if (a[0]?.fn && prop === 'then') out = join(out, this.callFunction(a[0].fn, [dataOf(o)], st, ctx, line));
+        for (const x of prop === 'then' ? a.slice(1) : a) if (x?.fn) out = join(out, dataOf(this.callAside(x.fn, [], st, ctx, line, prop)));
         return out;
       }
       const full = callee.object.type === 'Id' ? `${callee.object.name}.${prop}` : null;
@@ -872,8 +908,12 @@ class Analyzer {
       // An in-memory Map or Set: its contents are not stored records.
       if (o.collection) { const a = evalArgs(); return join(dataOf(o), joinAll(a.filter((x) => !x.fn).map(dataOf))); }
       // Data methods: req.params.id.trim(), invoice.items.map(…), user.roles.includes('admin').
+      // A method of something Thunder cannot see into: repoFor(req).delete(id).
+      if (o.unseen && hasData(o) && !o.opaque && (CHANGE_NAME.test(prop ?? '') || LOOKUP_NAME.test(prop ?? ''))) return this.unresolvedCall(`${o.unseen.says.replace(/\(…\)$/, '')}.${prop}`, o.unseen.why, evalArgs(), st, ctx, line, o);
       if (hasData(o) && !o.opaque) {
         const a = evalArgs();
+        // A stored record's own methods: order.deleteOne(), order.update({ … }), order.save().
+        if (o.recs?.length && !o.recFields?.length && RECORD_METHODS.has(prop)) { for (const rec of o.recs) if (rec.kind === 'read') this.sink('change', { recs: [rec] }, st, ctx, line, `${/^(destroy|remove|delete)/.test(prop) ? 'deletes' : 'changes'} ${rec.model ?? 'the record'}`); return dataOf(o); }
         if ((prop === 'equals' || prop === 'isEqual') && a[0]) { const g = this.ownerComparison(o, a[0], line, ctx) ?? this.ownerComparison(a[0], o, line, ctx); if (g) return { predicate: { whenTrue: [g], whenFalse: [] } }; }
         // Membership: user.teamIds.includes(invoice.teamId); user.teams.some((t) => t.id === invoice.teamId).
         if (prop === 'includes' && a[0]) {
@@ -891,7 +931,9 @@ class Analyzer {
         if (prop === 'includes' && o.ident?.some((x) => /^(roles|permissions|scopes|groups)$/i.test(x.field ?? '')) && typeof a[0]?.lit === 'string' && /admin|staff|super|owner|support/i.test(a[0].lit)) {
           return { predicate: { whenTrue: [{ kind: 'role', ev: { says: `only when ${o.ident[0].says} includes "${a[0].lit}"`, file: ctx.file, line } }], whenFalse: [] } };
         }
-        return join(dataOf(o), joinAll(a.filter((x) => !x.fn).map(dataOf)));
+        // A callback per item: ids.map((id) => prisma.order.delete({ where: { id } })).
+        const each = a.filter((x) => x.fn).map((x) => this.callAside(x.fn, prop === 'reduce' ? [{}, this.element(o)] : [this.element(o)], st, ctx, line, prop));
+        return join(dataOf(o), joinAll([...a.filter((x) => !x.fn), ...each].map(dataOf)));
       }
       return this.unresolvedCall(fnVal.opaqueName ?? (callee.object.type === 'Id' ? `${callee.object.name}.${prop}` : prop), o.opaque?.why ?? (o.global ? `${o.global}.${prop} is not defined in these files` : `${prop} could not be followed`), evalArgs(), st, ctx, line, o);
     }
@@ -908,7 +950,11 @@ class Analyzer {
       return { knex: { client: f.isDb ?? { label: name }, table: a[0]?.lit ?? null, conds: [], line, write: null } };
     }
     if (f.isDb && callee.type === 'Id' && argNodes.length && (argNodes[0].type === 'Tpl' || argNodes[0].type === 'Lit')) return this.rawSql(f.isDb, evalArgs(), st, ctx, line);
-    if (name && (IDENTITY_FN_EXACT.has(name) || IDENTITY_FN.test(name)) && !f.fn) { evalArgs(); return this.identity(`${name}()`, ctx, line, st); }
+    if (name && (IDENTITY_FN_EXACT.has(name) || IDENTITY_FN.test(name)) && !f.fn) {
+      const a = evalArgs();
+      if (!picksByRequest(name, a)) return this.identity(`${name}()`, ctx, line, st);
+      return this.unresolvedCall(name, f.opaque?.why ?? `${name} is not defined in these files`, a, st, ctx, line, f);
+    }
     if (name && ROLE_FN.test(name) && !f.fn) {
       const a = evalArgs();
       if (!st.role) st.role = { says: `${name}(${typeof a[a.length - 1]?.lit === 'string' ? JSON.stringify(a[a.length - 1].lit) : '…'})`, file: ctx.file, line };
@@ -918,7 +964,7 @@ class Analyzer {
       const a = evalArgs();
       const v = this.callFunction(f.fn, a, st, ctx, line);
       // A resolved identity helper still establishes identity when its name says so and it gives back something.
-      if (name && (IDENTITY_FN_EXACT.has(name) || IDENTITY_FN.test(name)) && !v.ident?.length) return { ...v, ...this.identity(`${name}()`, ctx, line, st) };
+      if (name && (IDENTITY_FN_EXACT.has(name) || IDENTITY_FN.test(name)) && !v.ident?.length && !picksByRequest(name, a)) return { ...v, ...this.identity(`${name}()`, ctx, line, st) };
       return v;
     }
     if (f.cls) { evalArgs(); return {}; }
@@ -935,25 +981,60 @@ class Analyzer {
   unresolvedCall(name, why, args, st, ctx, line, calleeVal) {
     const ev = { says: `${name}(…)`, why, file: ctx.file, line };
     const fnArgs = args.filter((a) => a.fn);
-    // Callbacks handed to code Thunder cannot see: run them once with nothing known, so effects inside are seen.
-    for (const a of fnArgs) { try { this.callFunction(a.fn, [], st, ctx, line); } catch (err) { if (err.limit) throw err; } }
     const data = args.filter((a) => !a.fn);
+    // Callbacks handed to code Thunder cannot see: run on the side, so effects inside are seen; whether and when that
+    // code runs them is not known, so nothing they check is taken as done.
+    const given = fnArgs.map((a) => this.callAside(a.fn, [], st, ctx, line, name));
     const sawRecord = data.some((a) => a.recs?.length || a.recFields?.length);
     const sawCaller = data.some((a) => a.ident?.length);
-    const sawInput = data.some((a) => a.input?.length || a.unknown?.length);
+    const sawInput = data.some((a) => a.input?.length || a.unknown?.length || wholeRequest(a));
     const baseName = String(name).split('.').pop();
     const root = String(name).split('.')[0];
     const harmless = !GUARDISH.test(baseName) && (NOT_DATA_PACKAGE.test(calleeVal?.pkg ?? '') || /^(console|Math|Date|JSON|Object|Array|Number|String|Intl|Promise|process|Symbol|fetch)$/.test(root) || TELLS_ONLY.test(baseName) || (SHAPES_ONLY.test(baseName) && !(sawRecord && sawCaller)));
     if ((sawRecord || sawCaller) && !harmless) st.unresolved = uniq(st.unresolved, [{ ...ev, says: `${name}(…) might check who may see it` }]);
-    const out = joinAll(data.map(dataOf));
+    const out = joinAll([...data, ...given].map(dataOf));
     // getTenantDb(user): a value made for the caller; if it is used as a database, its lookups may be filtered.
     if (sawCaller && !GUARDISH.test(baseName)) out.clientFor = { says: `${name}(…)`, file: ctx.file, line };
     const parts = String(name).split('.');
     const ownerName = parts.length > 1 ? parts[parts.length - 2] : '';
+    this.noteUnfollowed(ev, { name, baseName, ownerName, data, calleeVal, harmless, sawInput }, st, ctx);
     const dataLike = name !== 'fetch' && !NOT_DATA_PACKAGE.test(calleeVal?.pkg ?? '') && !['path', 'fs', 'os', 'url', 'crypto', 'util', 'process', 'console', 'JSON', 'Math', 'Date', BUF].includes(parts[0]) && (LOOKUP_NAME.test(baseName) || (parts.length > 1 && LOOKUP_OWNER.test(ownerName) && !/^(set|add|log|emit|send|push|on|use)$/.test(baseName)));
     if ((sawInput || calleeVal?.recs?.length) && dataLike) out.unknown = uniq(out.unknown, [{ ...ev, says: `${name}(…)` }]);
+    out.unseen = ev;
     if (calleeVal && hasData(calleeVal)) return join(out, dataOf(calleeVal));
     return out;
+  }
+
+  /** Run a callback on a copy of the path: its answer is kept, its checks are not (they may never run). */
+  callAside(fn, args, st, ctx, line, by) {
+    const side = cloneState(st);
+    let v = {};
+    try { v = this.callFunction(fn, args, side, ctx, line); } catch (err) { if (err.limit) throw err; }
+    st.unresolved = uniq(st.unresolved, side.unresolved);
+    if ([...side.guards.keys()].some((k) => !st.guards.has(k))) st.unresolved = uniq(st.unresolved, [{ says: `${by}(…)`, why: `a check runs inside a function handed to ${by}, and Thunder cannot see whether it runs`, file: ctx.file, line }]);
+    return v;
+  }
+
+  /**
+   * A call Thunder cannot follow that is handed request data, or a record chosen by it. The route is then never said
+   * to read no record; one that changes something by its name is a path of its own.
+   */
+  noteUnfollowed(ev, { name, baseName, ownerName, data, calleeVal, harmless, sawInput }, st, ctx) {
+    if (!ctx.route) return;
+    const recs = [...data, calleeVal ?? {}].flatMap((a) => [...(a.recs ?? []), ...(a.recFields ?? []).map((f) => f.rec)]);
+    if (!sawInput && !recs.length && !calleeVal?.input?.length && !calleeVal?.unseenRequest) return;
+    if (GUARDISH.test(baseName) && !CHANGE_NAME.test(baseName)) { ctx.route.unfollowed.push({ ...ev, change: false }); return; }
+    if (harmless && !CHANGE_NAME.test(baseName)) return;
+    if (((IDENTITY_FN.test(baseName) || IDENTITY_FN_EXACT.has(baseName)) && !picksByRequest(baseName, data)) || BENIGN_MIDDLEWARE.test(baseName) || (AUTH_MIDDLEWARE.test(name) && !CHANGE_NAME.test(baseName))) return;
+    if (name === 'fetch' || /^(console|Math|JSON|Number|String|Object|Array|Intl)$/.test(String(name).split('.')[0])) return;
+    if (CACHE_OWNER.test(ownerName)) return;
+    const change = CHANGE_NAME.test(baseName);
+    // Acting on a record, or by a key, that is already checked as the caller's.
+    const inputs = data.flatMap((a) => a.input ?? []);
+    const checkedKey = (says) => [...st.guards.values()].some((g) => g.value === says && g.model && modelName(name).includes(g.model));
+    const checked = (recs.length || inputs.length) && recs.every((r) => r.scoped || guardFor(st, r) || !chosenByRequest(r)) && inputs.every((x) => checkedKey(x.says));
+    if (change && checked) return;
+    ctx.route.unfollowed.push({ ...ev, change, state: cloneState(st) });
   }
 
   callFunction(fn, args, st, ctx, line, thisVal) {
@@ -962,6 +1043,7 @@ class Analyzer {
       if (args.some((a) => a.recs?.length || a.ident?.length)) st.unresolved = uniq(st.unresolved, [ev]);
       const out = joinAll(args.map(dataOf));
       if (args.some((a) => a.input?.length)) out.unknown = uniq(out.unknown, [ev]);
+      if (ctx.route && args.some((a) => a.input?.length || a.recs?.length || wholeRequest(a))) ctx.route.unfollowed.push({ ...ev, change: CHANGE_NAME.test(String(fn.name ?? '').split('.').pop()), state: cloneState(st) });
       return out;
     }
     const node = fn.node;
@@ -1036,7 +1118,7 @@ class Analyzer {
       if (k.startsWith('...')) { if (hasData(val) || val.opaque) w.unknown = 'the where condition spreads a value Thunder cannot see into'; continue; }
       if ((k === 'AND' || k === '$and') && !val.maybe) { for (const x of val.arr ?? [val]) { const sub = this.whereFromObject(x); w.conj.push(...sub.conj); w.or.push(...sub.or); w.unknown = w.unknown ?? sub.unknown; } continue; }
       if ((k === 'OR' || k === '$or') && !val.maybe) { w.or.push((val.arr ?? [val]).map((x) => this.whereFromObject(x))); continue; }
-      if (k === 'NOT' || k === '$nor') continue;
+      if (k === 'NOT' || k === '$nor') { for (const x of val.arr ?? [val]) { const sub = this.whereFromObject(x); w.unknown = w.unknown ?? sub.unknown ?? (sub.or.length ? 'the where has a NOT Thunder does not judge' : null); for (const c of sub.conj) w.conj.push({ ...c, col: c.col, neg: true, not: true }); } continue; }
       if (/^(AND|OR|\$and|\$or)$/.test(k)) { w.unknown = w.unknown ?? MAYBE_WHERE; continue; }
       if (val.obj) {
         // A relation filter or an operator object ({ equals: x }, { in: [...] }, { some: { userId } }).
@@ -1055,12 +1137,14 @@ class Analyzer {
     const out = { keyed: null, scoped: null, byIdentity: null, unknown: w.unknown };
     const visit = (wh, path, maybe) => {
       for (const c of wh.conj) {
-        if (c.nested) { visit(c.nested, [...path, c.col], maybe || c.maybe); continue; }
+        if (c.nested) { visit({ ...c.nested, conj: c.nested.conj.map((x) => (c.not ? { ...x, not: true, neg: true } : x)) }, [...path, c.col], maybe || c.maybe); continue; }
         const v = c.val;
+        if (v?.input?.length && c.not) { out.unknown = out.unknown ?? `the where leaves out a record the request names (NOT ${[...path, c.col].join('.')})`; continue; }
         if (v?.input?.length && !out.keyed) out.keyed = { says: `${[...path, c.col].join('.')} = ${v.input[0].says}`, col: [...path, c.col].filter((x) => !EQ_OP.has(x)).join('.'), value: v.input[0].says, file: v.input[0].file, line: v.input[0].line };
         if (v?.unknown?.length && !out.keyed && !out.unknown) out.unknown = `${[...path, c.col].join('.')} comes from ${v.unknown[0].says}, which Thunder cannot follow`;
         // tenantId: { not: … }, { gt: … }, members: { none: … }: not a limit to the caller.
         const open = c.neg || path.some((p) => OPEN_OP.has(p)) || OPEN_OP.has(c.col);
+        if (v?.ident?.length && open && !out.excludes) out.excludes = `${[...path, c.col].join('.')} with ${v.ident[0].says}`;
         if (v?.ident?.length && !v.input?.length && !open) {
           const ev = v.ident[0];
           if (maybe || c.maybe || v.maybe) { out.unknown = out.unknown ?? `the caller's limit (${[...path, c.col].join('.')} = ${ev.says}) is applied on some paths only`; continue; }
@@ -1070,12 +1154,16 @@ class Analyzer {
           if (col === 'id' && !path.length && (ev.field === 'id' || ev.field == null || /Id$/.test(ev.field ?? ''))) { if (!out.byIdentity) out.byIdentity = { says: `${col} = ${ev.says}` }; }
           else if (ownerish && !out.scoped) out.scoped = { says: `${[...path, col].join('.')} = ${ev.says}` };
         }
-        if (v?.recFields?.length && !v.input?.length) out.fromRecord = uniq(out.fromRecord, v.recFields.map((f) => f.rec));
+        if (v?.recFields?.length && !v.input?.length) {
+          out.fromRecord = uniq(out.fromRecord, v.recFields.map((f) => f.rec));
+          out.from = [...(out.from ?? []), ...v.recFields.map((f) => ({ rec: f.rec, field: f.field, col: [...path, c.col].filter((x) => !EQ_OP.has(x)).join('.'), says: f.says, open }))];
+        } else if (v?.recs?.length && !v.input?.length) out.from = [...(out.from ?? []), ...v.recs.map((rec) => ({ rec, field: null, col: c.col, says: rec.model ?? 'a record', open }))];
       }
       // OR: scoped only if every branch is scoped; keyed if any branch is keyed.
       for (const group of wh.or) {
         const judged = group.map((g) => this.judgeWhere(g));
         if (!out.keyed) out.keyed = judged.find((j) => j.keyed)?.keyed ?? null;
+        for (const j of judged) { if (j.from) out.from = [...(out.from ?? []), ...j.from]; out.excludes = out.excludes ?? j.excludes; }
         if (!out.scoped && judged.length && judged.every((j) => j.scoped)) out.scoped = judged[0].scoped;
         else if (judged.some((j) => j.scoped || j.byIdentity) && !out.unknown) out.unknown = `the where allows the caller's records (${(judged.find((j) => j.scoped) ?? judged.find((j) => j.byIdentity)).scoped?.says ?? 'by identity'}) OR other ones; Thunder cannot tell whether those others are meant to be open`;
         if (!out.unknown) out.unknown = judged.find((j) => j.unknown)?.unknown ?? null;
@@ -1087,10 +1175,11 @@ class Analyzer {
 
   makeLookup({ client, model, op, kind, where, st, ctx, line, varName }) {
     const j = this.judgeWhere(where);
-    const rec = this.newRec({ model, op, kind, file: ctx.file, line, keyed: j.keyed, scoped: j.scoped, byIdentity: j.byIdentity, unknownWhere: j.unknown, client: client?.label, clientScoped: client?.scoped ?? null, var: varName });
+    const rec = this.newRec({ model, op, kind, file: ctx.file, line, keyed: j.keyed, scoped: j.scoped, byIdentity: j.byIdentity, unknownWhere: j.unknown, from: j.from ?? [], excludes: j.excludes ?? null, client: client?.label, clientScoped: client?.scoped ?? null, var: varName });
     // A lookup limited to the caller and keyed by another record's field vouches for that record once found.
     if (j.scoped && j.fromRecord?.length) rec.links = j.fromRecord;
     if (j.scoped && /OrThrow$/.test(op)) { const ev = { says: `${model}.${op} stops unless it belongs to the caller`, file: ctx.file, line }; for (const r of j.fromRecord ?? []) guardRec(st, r, ev); if (j.keyed?.value) guardRec(st, rec, ev); }
+    if (ctx.route) ctx.route.lookups.push(rec);
     if (kind === 'change') this.sink('change', { recs: [rec] }, st, ctx, line, `${op === 'delete' || /delete|del|remove/i.test(op) ? 'deletes' : 'changes'} ${model ?? 'a record'}`);
     return { recs: [rec] };
   }
@@ -1100,15 +1189,16 @@ class Analyzer {
     if (op === 'create' || op === 'createMany') return { recs: [this.newRec({ model, op, kind: 'create', file: ctx.file, line })] };
     const opts = args[0];
     const where = this.whereFromObject(opts?.obj?.get('where'));
-    if (opts && !opts.obj && hasData(opts)) where.unknown = 'the query options are a value Thunder cannot see into';
-    if (!opts?.obj?.has('where') && opts?.obj) { /* no where: every record */ }
+    if (opts && !opts.obj && (hasData(opts) || wholeRequest(opts))) where.unknown = 'the query options are a value Thunder cannot see into';
+    // No where: every record, unless the options come from the request ({ ...req.query }, or a cursor).
+    if (opts?.obj && !opts.obj.has('where') && [...opts.obj].some(([k, v]) => (v.spreadUnknown || k === 'cursor') && (v.input?.length || v.unknown?.length))) where.unknown = 'the query options are a value Thunder cannot see into';
     const kind = PRISMA_WRITE.has(op) ? 'change' : 'read';
     return this.makeLookup({ client, model, op, kind, where, st, ctx, line });
   }
 
   dbMethod({ client, prop }, argNodes, evalArgs, st, ctx, line) {
     // Raw SQL: pool.query(sql, params), db.execute(sql), prisma.$queryRawUnsafe(sql, …).
-    if (['query', 'execute', '$queryRawUnsafe', '$executeRawUnsafe', 'one', 'oneOrNone', 'many', 'any', 'none', 'get', 'all', 'run', 'prepare'].includes(prop) && argNodes.length && (argNodes[0].type === 'Lit' || argNodes[0].type === 'Tpl' || argNodes[0].type === 'Id' || argNodes[0].type === 'Bin')) {
+    if (['query', 'execute', '$queryRawUnsafe', '$executeRawUnsafe', 'one', 'oneOrNone', 'many', 'any', 'none', 'get', 'all', 'run', 'prepare', 'raw'].includes(prop) && argNodes.length && (argNodes[0].type === 'Lit' || argNodes[0].type === 'Tpl' || argNodes[0].type === 'Id' || argNodes[0].type === 'Bin')) {
       return this.rawSql(client, evalArgs(), st, ctx, line, prop.includes('execute') ? 'change' : null);
     }
     const a = evalArgs();
@@ -1153,7 +1243,7 @@ class Analyzer {
     if (d.kysely && prop === 'where') return { drizzle: { ...d, _rec: undefined, where: { ...d.where, unknown: d.where.unknown ?? 'the query has a where Thunder does not read' } } };
     if (d.kysely && d.kind === 'change' && /^execute/.test(prop)) return this.makeLookup({ client: d.client, model: d.table, op: d.op ?? 'update', kind: 'change', where: d.where, st, ctx, line });
     if (prop === 'where') {
-      const where = this.drizzleWhere(args[0]);
+      const where = this.drizzleWhere(args[0]?.fn ? this.callAside(args[0].fn, [{ global: 'eb' }, { global: 'ops' }], st, ctx, line, 'where') : args[0]);
       const next = { ...d, where };
       if (d.kind === 'change') return { ...this.makeLookup({ client: d.client, model: d.table, op: d.op ?? 'update', kind: 'change', where, st, ctx, line }), drizzle: { ...next, done: true } };
       return { drizzle: next, ...this.drizzleRec(next, st, ctx, line) };
@@ -1237,31 +1327,46 @@ class Analyzer {
     if (text == null) {
       const v = joinAll(args.map(dataOf));
       if (!hasData(v)) return {};
-      const rec = this.newRec({ model: null, op: 'sql', kind: 'read', file: ctx.file, line, keyed: v.input?.[0] ? { says: v.input[0].says } : null, unknownWhere: 'the SQL text is built at run time, so Thunder cannot read its WHERE' });
+      const rec = this.newRec({ model: null, op: 'sql', kind: 'read', file: ctx.file, line, keyed: v.input?.[0] ? { says: v.input[0].says, col: '?' } : null, unknownWhere: 'the SQL text is built at run time, so Thunder cannot read its WHERE' });
+      // What it does is not known either: it may change the record.
+      if (v.input?.length) this.sink('change', { recs: [rec] }, st, ctx, line, 'runs SQL built at run time');
       return { recs: [rec] };
     }
     const kindWord = (text.match(/^\s*(\w+)/)?.[1] ?? '').toUpperCase();
-    const kind = forceKind ?? (kindWord === 'UPDATE' || kindWord === 'DELETE' ? 'change' : kindWord === 'INSERT' ? 'create' : 'read');
+    const kind = kindWord === 'INSERT' ? 'create' : forceKind ?? (kindWord === 'UPDATE' || kindWord === 'DELETE' || (kindWord === 'WITH' && /\b(update\s+\w|delete\s+from)/i.test(text)) ? 'change' : 'read');
     if (kind === 'create') return {};
     const table = text.match(/\b(?:from|update|into)\s+["`[]?(\w+)/i)?.[1] ?? null;
-    const whereText = text.split(/\bwhere\b/i)[1]?.split(/\b(order\s+by|group\s+by|limit|returning|offset)\b/i)[0] ?? '';
+    const whereAt = text.search(/\bwhere\b/i);
+    const whereRest = whereAt < 0 ? '' : text.slice(whereAt + 5);
+    const whereText = whereRest.split(/\bwhere\b/i)[0].split(/\b(order\s+by|group\s+by|limit|returning|offset)\b/i)[0];
     const where = { conj: [], or: [], unknown: null };
     if (/\bor\b/i.test(whereText)) where.unknown = 'the WHERE has an OR Thunder does not judge';
     else if (NOT_GROUP.test(whereText)) where.unknown = 'the WHERE has a NOT Thunder does not judge';
     else if (/\b(union|intersect|except)\b/i.test(whereText)) where.unknown = 'the query joins two selects, which Thunder does not judge';
     // Parts under an OR or a NOT prove no limit: they are blanked out, and only what stays counts as one.
     const limits = limitingSql(whereText);
-    let qIndex = 0;
-    const re = /([\w."`[\]]+)\s*=\s*(\$(\d+)|\?|:(\w+)|@(\w+)|\u0000(\d+)\u0000)/g;
+    const slot = '(\\$(\\d+)|\\?|(?<!:):(\\w+)|@(\\w+)|\\u0000(\\d+)\\u0000)';
+    // A ? is counted from the start of the query: the ones before WHERE are the values being set.
+    const slots = [...text.matchAll(new RegExp(slot, 'g'))];
+    const base = text.length - whereRest.length;
+    const valueAt = (m, at) => {
+      if (m[2]) return params[Number(m[2]) - 1] ?? {};
+      if (m[0] === '?') return params[slots.filter((x) => x[0] === '?' && x.index < at).length] ?? {};
+      if (m[5] != null) return holes[Number(m[5])] ?? {};
+      return params[0]?.obj?.get(m[3] ?? m[4]) ?? {};
+    };
+    const read = new Set();
+    const re = new RegExp(`([\\w."\`[\\]]+)\\s*(=\\s*any\\s*\\(|\\bin\\s*\\(|<>|!=|<=|>=|=|<|>)\\s*${slot}`, 'gi');
     for (const m of whereText.matchAll(re)) {
       const col = m[1].replace(/["`[\]]/g, '').split('.').pop();
-      let val = {};
-      if (m[3]) val = params[Number(m[3]) - 1] ?? {};
-      else if (m[2] === '?') val = params[qIndex++] ?? {};
-      else if (m[6] != null) val = holes[Number(m[6])] ?? {};
-      else if (m[4] || m[5]) { const o = params[0]; val = o?.obj?.get(m[4] ?? m[5]) ?? {}; }
-      where.conj.push({ col, val, neg: limits.slice(m.index, m.index + m[0].length) !== m[0] });
+      const at = base + m.index + m[0].length - m[3].length;
+      read.add(at);
+      const val = valueAt([m[3], ...m.slice(3)], at);
+      where.conj.push({ col, val, neg: !/^(=|in)/i.test(m[2]) || limits.slice(m.index, m.index + m[0].length) !== m[0] });
     }
+    // A condition Thunder did not read (LIKE, a subquery, a function) that takes a value from the request or the caller.
+    const stop = base + (whereRest.search(/\b(limit|offset)\b/i) < 0 ? whereRest.length : whereRest.search(/\b(limit|offset)\b/i));
+    for (const m of slots) if (whereRest && m.index >= base && m.index < stop && !read.has(m.index) && !where.unknown) { const v = valueAt(m, m.index); if (hasData(v)) where.unknown = 'the WHERE has a condition Thunder does not judge'; }
     return this.makeLookup({ client, model: table, op: 'sql', kind, where, st, ctx, line });
   }
 
@@ -1395,7 +1500,7 @@ function findRoutes(project) {
 
 function analyzeRoute(an, project, r) {
   const m = project.files.get(r.file);
-  const route = { sinks: [] };
+  const route = { sinks: [], lookups: [], unfollowed: [] };
   const ctx = { file: r.file, depth: 0, route, returnsSend: false };
   const st = newState(new Scope(m.scope), { returns: [] });
   const notes = [];
@@ -1412,7 +1517,7 @@ function analyzeRoute(an, project, r) {
     if (inner) handlerFn = { node: inner, scope: st.scope, file: r.file, name: 'the handler' };
     else if (r.handler.args[0]) { const v = an.expr(r.handler.args[0], st, ctx); handlerFn = v.fn ?? null; }
   }
-  if (!handlerFn) return { verdict: null, paths: [], identity: null, why: `the handler (${r.handler.type === 'Id' ? r.handler.name : 'an expression'}) could not be found in these files`, stopped: true };
+  if (!handlerFn) return { route, stopped: true, why: `the handler (${r.handler.type === 'Id' ? r.handler.name : 'an expression'}) could not be found in these files` };
   const node = handlerFn.node;
   const fw = r.framework;
   const args = [];
@@ -1476,7 +1581,7 @@ function analyzeRoute(an, project, r) {
   hs.scope = new Scope(handlerFn.scope);
   hs.frame = frame;
   (node.params ?? []).forEach((p, i) => an.bindPattern(p, args[i] ?? {}, hs.scope, hs, hctx, true));
-  if (node.body?.type === 'Block') an.block(node.body.body, hs, hctx);
+  if (node.body?.type === 'Block') { an.block(node.body.body, hs, hctx); if (!hs.exited || hs.exited === 'return') route.end = hs; }
   else if (node.body) { const v = an.expr(node.body, hs, hctx); if (hctx.returnsSend) an.sink('response', v, hs, hctx, node.line, 'gives it back as the response'); }
   return { route, notes };
 }
@@ -1486,6 +1591,8 @@ function judgePath(sink, rec) {
   const st = sink.state;
   const steps = [];
   const at = (x) => ({ file: x.file ?? sink.file, line: x.line ?? null });
+  const parent = rec.keyed ? null : (rec.from ?? []).find((f) => f.rec.keyed)?.rec;
+  if (parent) steps.push({ kind: 'input', says: `takes ${parent.keyed.says.replace(/^.* = /, '')} from the request, through ${parent.model ?? 'a record'}`, ...at(parent.keyed) });
   if (rec.keyed) steps.push({ kind: 'input', says: `takes ${rec.keyed.says.replace(/^.* = /, '')} from the request`, ...at(rec.keyed) });
   steps.push(st.identity ? { kind: 'identity', says: `knows the caller from ${st.identity.says}`, ...at(st.identity) } : { kind: 'identity', says: 'no sign-in seen on this path', file: sink.file, line: null });
   steps.push({ kind: rec.kind === 'change' ? 'change' : 'lookup', says: `${rec.kind === 'change' ? 'changes' : 'reads'} ${rec.model ?? 'a record'} with ${rec.op}${rec.keyed ? ` where ${rec.keyed.says}` : ''}${rec.scoped ? ` and ${rec.scoped.says}` : ''}`, file: rec.file, line: rec.line });
@@ -1499,7 +1606,23 @@ function judgePath(sink, rec) {
   if (rec.scoped) return result('guarded', `the lookup is limited to the caller: ${rec.scoped.says}`, { says: `limits it to the caller: ${rec.scoped.says}`, file: rec.file, line: rec.line });
   const g = guardFor(st, rec);
   if (g) return result('guarded', `${g.says} before ${sink.kind === 'change' ? 'changing it' : 'answering'}`, g);
-  if (!rec.keyed && !rec.unknownWhere) return null; // not chosen by the request: outside this check
+  // Chosen by a field of a record the request chose: what checked that record covers this one when it is the same
+  // record, or a child named by its id.
+  if (!rec.keyed && !rec.unknownWhere) {
+    const from = (rec.from ?? []).filter((f) => chosenByRequest(f.rec) || f.rec.scoped);
+    const chosen = from.filter((f) => chosenByRequest(f.rec));
+    if (!chosen.length && rec.excludes) return result('cannot tell', `it asks for records other than the caller's own (${rec.excludes}); Thunder cannot tell whether those are meant to be open`);
+    if (!chosen.length) return null; // not chosen by the request: outside this check
+    const unchecked = chosen.filter((f) => !f.rec.scoped && !guardFor(st, f.rec));
+    if (!unchecked.length) {
+      const f = chosen[0], parent = modelName(f.rec.model), own = modelName(rec.model);
+      const same = own === parent && /^_?id$/i.test(f.col) && (f.field == null || /^_?id$/i.test(f.field));
+      const child = /^_?id$/i.test(f.field ?? 'id') && modelName(f.col.replace(/_?id$/i, '')) === parent;
+      const pg = guardFor(st, f.rec) ?? { says: `limits ${f.rec.model ?? 'it'} to the caller: ${f.rec.scoped.says}`, file: f.rec.file, line: f.rec.line };
+      if (!f.open && (same || child)) return result('guarded', `${pg.says} before ${sink.kind === 'change' ? 'changing it' : 'answering'}`, pg);
+      return result('cannot tell', `it follows ${f.says} from a record that is checked as the caller's; Thunder cannot tell whether what it leads to is the caller's too`);
+    }
+  }
   if (rec.clientScoped) return result('cannot tell', `it uses a database client made for the caller (${rec.clientScoped.says}); Thunder cannot see whether it filters by tenant`);
   if (rec.unknownWhere) return result('cannot tell', rec.unknownWhere);
   if (st.unresolved.length) { const u = st.unresolved[0]; return result('cannot tell', `${u.why} (${u.file}, line ${u.line})${st.unresolved.length > 1 ? `, and ${st.unresolved.length - 1} more` : ''}`); }
@@ -1519,13 +1642,21 @@ function judgeUnknown(sink, u) {
   return { verdict: 'cannot tell', why: `it answers with what ${u.says} gives back, and ${u.why}`, steps, record: null, lines: [u.line, sink.line] };
 }
 
+/** A path that ends where Thunder could not follow it. */
+function stoppedPath(u, known = false) {
+  return { verdict: 'cannot tell', why: known ? `${u.says}; ${u.why}` : `${u.says} is handed values from the request, and ${u.why}`.replace(/^the handler is handed.*, and /, ''), steps: [{ kind: 'stopped', says: known ? `${u.says}; ${u.why}` : `${u.says} could not be followed: ${u.why}`, file: u.file, line: u.line ?? null }], record: null, lines: [u.line].filter(Boolean) };
+}
+/** Looking up who is calling, by a cookie or a header, is signing in, not a record the request picks. */
+const signIn = (rec) => /\.(headers|cookies|signedCookies)\b|\.(get|header)\(/.test(rec.keyed?.value ?? '') && /session|token|key|user|account|credential/i.test(rec.model ?? '');
+
 const RANK = { unguarded: 3, 'cannot tell': 2, guarded: 1 };
 
 /**
  * Access flow for the web routes in these files. Returns { schema, routes, summary, unread }.
  * Each route: { method, path, framework, file, line, verdict: 'guarded'|'unguarded'|'cannot tell'|null, why, paths }.
  * `files` lists every file the verdict was read from (helpers included), for evidence that must know when it is stale.
- * A route with verdict null reads or changes no stored record chosen by the request.
+ * A route with verdict null reads or changes no stored record chosen by the request: every data call in it was followed,
+ * and none uses a value from the request. A call that could not be followed makes it 'cannot tell' instead.
  */
 export function accessFlow(files, { maxRoutes = 2000 } = {}) {
   const project = new Project(files);
@@ -1537,11 +1668,11 @@ export function accessFlow(files, { maxRoutes = 2000 } = {}) {
     try { res = analyzeRoute(an, project, r); }
     catch (err) {
       if (!err.limit) throw err;
-      out.push({ method: r.method, path: r.path, framework: r.framework, file: r.file, line: r.line, verdict: 'cannot tell', why: `Thunder stopped: the route is larger than it follows (${MAX_WORK} steps)`, identity: null, paths: [] });
+      out.push({ method: r.method, path: r.path, framework: r.framework, file: r.file, line: r.line, verdict: 'cannot tell', files: [...an.files.add(r.file)].sort(), why: `Thunder stopped: the route is larger than it follows (${MAX_WORK} steps)`, identity: null, paths: [] });
       continue;
     }
     if (res.stopped) {
-      out.push({ method: r.method, path: r.path, framework: r.framework, file: r.file, line: r.line, verdict: null, why: res.why, identity: null, paths: [] });
+      out.push({ method: r.method, path: r.path, framework: r.framework, file: r.file, line: r.line, verdict: 'cannot tell', why: res.why, identity: null, paths: [stoppedPath({ says: 'the handler', why: res.why, file: r.file, line: r.line })], files: [...an.files.add(r.file)].sort() });
       continue;
     }
     const paths = [];
@@ -1564,6 +1695,19 @@ export function accessFlow(files, { maxRoutes = 2000 } = {}) {
         }
       }
     }
+    // A change Thunder could not follow is a path of its own; anything else it could not follow, and a record read for
+    // some other use, only matter when no path was found: then "reads no record" would not be proven.
+    for (const u of res.route.unfollowed) if (u.change && !seen.has(`${u.file}:${u.line}@${u.says}`)) { seen.add(`${u.file}:${u.line}@${u.says}`); paths.push(stoppedPath(u)); }
+    if (!paths.length) {
+      const sent = new Set(res.route.sinks.flatMap((x) => (x.val.recs ?? []).map((y) => y.id)));
+      for (const rec of res.route.lookups) {
+        if (!chosenByRequest(rec) || rec.byIdentity || signIn(rec) || sent.has(rec.id)) continue;
+        const last = res.route.end ?? res.route.sinks.at(-1)?.state;
+        if (last && (rec.scoped || guardFor(last, rec))) continue;
+        paths.push(stoppedPath({ says: `${rec.model ?? 'a record'} is read${rec.keyed ? ` where ${rec.keyed.says}` : ' by a value from the request'}`, why: 'it is not sent back or changed here, and Thunder cannot tell what is done with it', file: rec.file, line: rec.line }, true));
+      }
+      if (!paths.length) for (const u of res.route.unfollowed.slice(0, 5)) paths.push(stoppedPath(u));
+    }
     // A path is about one record; the same record answered twice keeps the worst verdict.
     paths.sort((a, b) => RANK[b.verdict] - RANK[a.verdict]);
     const worst = paths[0]?.verdict ?? null;
@@ -1571,7 +1715,7 @@ export function accessFlow(files, { maxRoutes = 2000 } = {}) {
     out.push({
       method: r.method, path: r.path, framework: r.framework, file: r.file, line: r.line,
       verdict: worst,
-      why: worst ? paths[0].why : 'it reads or changes no stored record chosen by the request',
+      why: worst ? paths[0].why : 'it reads or changes no stored record chosen by the request (every data call in it was followed)',
       identity: identity ? { says: identity.says, file: identity.file, line: identity.line } : null,
       paths,
       files: [...an.files.add(r.file)].sort(),
@@ -1610,7 +1754,7 @@ export function accessText(report) {
     L.push('');
   }
   const s = report.summary;
-  L.push(`${s.routes} route${s.routes === 1 ? '' : 's'}: ${s.guarded} checked, ${s.unguarded} with no ownership check, ${s.cannotTell} Thunder cannot tell, ${s.noLookup} read no record chosen by the request.`);
+  L.push(`${s.routes} route${s.routes === 1 ? '' : 's'}: ${s.guarded} checked, ${s.unguarded} with no ownership check, ${s.cannotTell} Thunder cannot tell, ${s.noLookup} read${s.noLookup === 1 ? 's' : ''} no record chosen by the request (every data call followed).`);
   if (report.unread.length) L.push(`${report.unread.length} file${report.unread.length === 1 ? '' : 's'} Thunder could not read: ${report.unread.slice(0, 5).map((u) => `${u.file}${u.line ? ` (line ${u.line})` : ''}`).join(', ')}${report.unread.length > 5 ? ', …' : ''}.`);
   return L.join('\n');
 }
