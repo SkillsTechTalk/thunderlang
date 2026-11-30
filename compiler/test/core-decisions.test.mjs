@@ -211,4 +211,15 @@ test('CORE2-29: a date in a program that is not a date is refused before it runs
   assert.equal(runBoth('say date "2024-02-29"\nsay date "20240229"\nsay date "2024-0229"\nsay "2024-02-30" as date\nIf this fails:\n  say error\n').out, '2024-02-29\n2024-02-29\n2024-02-29\nthe text "2024-02-30" is not a date (write it as YYYY-MM-DD).');
 });
 
+// ── 39: a record named like a kind ───────────────────────────────────────────────────────────────────────────────
+
+test('CORE2-39: a record or data type named like a kind of value is refused where it is defined', () => {
+  for (const name of ['Date', 'Text', 'Texts', 'Number', 'Numbers', 'Whole Number', 'Integer', 'Money', 'List', 'Map', 'Optional', 'date']) {
+    const d = problem(`A ${name} has:\n  Y is number\nsay 1\n`);
+    assert.deepEqual([d?.code, d?.line, d?.message], ['TC203', 1, `"${name}" is already the name of a kind of value, so a record or data type can't be called that.`], name);
+    assert.deepEqual(problems(`A ${name} is one of:\n  Y\n  Z\n`), ['TC203 1'], name);
+  }
+  for (const name of ['Dates', 'Lists', 'Record', 'Value', 'Holiday Date']) assert.equal(runBoth(`A ${name} has:\n  Y is number\nTo f:\n  Receive d as ${name}\n  Give d's y\nsay f with (a ${name} with y 1)\n`).out, '1', name);
+});
+
 csharpAgrees(test);

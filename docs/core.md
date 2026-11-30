@@ -152,6 +152,8 @@ If this fails:
   say "Not allowed: {error}"
 ```
 
+A record or data type can't have the name of a kind of value, such as Date, Text, List, or Number (TC203).
+
 A `Never allow` rule is checked on every change. A change that breaks the rule fails, and the old value stays.
 
 ### Records and calls written as blocks

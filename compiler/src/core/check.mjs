@@ -10,6 +10,9 @@ import { diag, closest } from './diagnostics.mjs';
 import { PyDate } from './engine-values.mjs';
 import { RESERVED, LIST_ACTIONS, STATEMENT_WORDS } from './parser.mjs';
 
+// The kinds of value, as they are written after "as": a record with one of these names could never be received.
+const KIND_NAMES = new Set(['number', 'numbers', 'whole number', 'integer', 'text', 'texts', 'money', 'date', 'list', 'map', 'optional']);
+
 const T = (k, extra = {}) => ({ k, ...extra });
 const UNKNOWN = T('unknown');
 const numeric = (t) => t.k === 'whole' || t.k === 'number';
@@ -95,6 +98,7 @@ class Checker {
     }
     // 1. Global declarations, hoisted: records, functions, modules, kept values.
     for (const s of top) {
+      if (s.k === 'record' && KIND_NAMES.has(s.name)) this.err('TC203', s.line, `"${s.text}" is already the name of a kind of value, so a record or data type can't be called that.`, `Give it another name that doesn't start with "${s.text}".`);
       if (s.k === 'record') this.declare(s, 'record', s.line, { py: pyName(s.name, 'pascal'), stmt: s });
       else if (s.k === 'func') this.declare(s, 'func', s.line, { py: pyName(s.name), stmt: s, ret: UNKNOWN });
       else if (s.k === 'use') this.declare(s, 'module', s.line, { py: pyName(s.name), module: s.module, ecosystem: s.ecosystem, type: T('module') });

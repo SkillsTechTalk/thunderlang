@@ -14,6 +14,9 @@ nothing.** Each line says who would notice.
 - **A date written in a program must be a date** (TC305): `date "2024-02-30"` is refused before the program runs.
   Noticed by: programs with a wrong date on a line that never ran, and Python programs with a week date
   (`date "2024-W01-1"`) or spaces around it. `date "20240105"` now also works on Python 3.10.
+- **A record or data type can't be named like a kind of value**: Date, Text, List, Map, Number, Money, Integer, Whole
+  Number, Optional (TC203, where it is defined). It could never be received by its kind. Noticed by: programs that
+  define one and never receive it.
 
 # 2.1.2
 

@@ -98,7 +98,8 @@ expect       = "Expect" expr "to be" [ comparison-words ] expr
              | "Expect" condition
 ```
 
-A default (`(… if not given)`) is a fixed value, and inputs with a default come after the inputs without one (TC404).
+A record or data type can't be called number, numbers, whole number, integer, text, texts, money, date, list, map, or
+optional, the names of kinds of value (TC203). A default (`(… if not given)`) is a fixed value, and inputs with a default come after the inputs without one (TC404).
 
 ### 3.3 Statements
 
@@ -370,6 +371,7 @@ From 2.0.0 on:
    Refused since 2.0 as such fixes:
    - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).
    - A field only some alternatives have, read after the name was set again (TC216).
+   - A record or data type with the name of a kind of value (TC203).
    - `date text` where the text is not a date in the calendar, written YYYY-MM-DD (TC305).
 3. **Diagnostic codes are frozen** (section 6); messages may get clearer.
 4. **A change that would break programs waits for language 3.** Before it ships, the compiler warns about the old
