@@ -387,7 +387,7 @@ function lazyDetail(nd, step) {
 }
 
 /** Turn steps into nodes and edges. Deterministic; nothing is added that the steps do not say. */
-export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map() } = {}) {
+export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map(), takes = [] } = {}) {
   const nodes = [], edges = [];
   let n = 0;
   const node = (kind, text, extra = {}) => {
@@ -407,11 +407,13 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
   // A method called on some other object (`console.error(…)`, `other.fillBuffer(…)`) is not this file's member.
   const usesOf = (st) => {
     for (const c of String(st.code || '').matchAll(/(?:\b(?:self|this)\.|(?<![\w$.]))([A-Za-z_]\w*)\s*\(/g)) {
+      // (A name it is given, `save` in `go(save)`, is not the member with that name.)
+      if (takes.includes(c[1]) && !/^(?:self|this)\./.test(c[0])) continue;
       const id = memberIndex.get(c[1].toLowerCase());
       if (id) return id;
     }
     // Shell and PowerShell call a function without parentheses: the step names it as its callee.
-    if (st.callee && /^[\w-]+$/.test(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
+    if (st.callee && /^[\w-]+$/.test(st.callee) && !takes.includes(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
     return null;
   };
   // A question is asked by a rule's own name only when the condition is that call and nothing else
@@ -637,6 +639,12 @@ function youGiveOf(item) {
   return given;
 }
 
+/** The names one input brings in: `x`, or each name a pattern takes apart (`{ save, b: c, d = 1 }` -> save, c, d). */
+const inputNames = (name) => {
+  const t = String(name ?? '').trim();
+  if (!/^[{[]/.test(t)) return [t.replace(/^[.*&$]+/, '')].filter(Boolean);
+  return t.slice(1).replace(/[}\]]\s*$/, '').split(',').map((p) => /([\w$]+)\s*[}\]]*$/.exec(p.replace(/=.*$/s, '').trim())?.[1]).filter(Boolean);
+};
 /** The type a Go method is written for, from its first line: `func (a *Acc) Add(` -> "Acc". */
 const goReceiver = (src, line) => (/^func\s*\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)/.exec(src.split('\n', line)[line - 1] ?? '') || [])[1] ?? null;
 const dirOf = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
@@ -746,6 +754,9 @@ export function thunderModel(files, { name = 'app' } = {}) {
       if (owner) owner.can.push(m.id);
       // How many values it takes (not shown; used to tell overloads apart when a call is linked across files).
       Object.defineProperty(m, 'arity', { value: (item.inputs || []).filter((p) => !/^(self|this|cls)$/.test(p.name)).length, enumerable: false });
+      // The names it takes (not shown; a name it takes is not the import or the instance of the same name).
+      Object.defineProperty(m, 'takes', { value: (item.inputs || []).flatMap((p) => inputNames(p.name)), enumerable: false });
+      Object.defineProperty(m, 'takesTypes', { value: new Map((item.inputs || []).filter((p) => /^[A-Z][\w$]*$/.test(p.type ?? '')).map((p) => [p.name, p.type])), enumerable: false });
       if (kind === 'not-read') unknowns.push({ id: m.id, file: f.path, line: item.line, why: 'Thunder cannot explain this function yet; its code is shown instead.' });
       return m;
     });
@@ -754,7 +765,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
     const labels = new Map(fileMembers.map((m) => [m.id, m.label]));
     for (const m of fileMembers) {
       const start = m.when ?? (m.youGive.length ? `You give it: ${m.youGive.join(', ')}` : 'Start');
-      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels });
+      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels, takes: m.takes });
       if (m.when) { const s0 = m.flow.nodes.find((nd) => nd.kind === 'start'); if (s0) s0.does = 'when'; }
       for (const nd of m.flow.nodes) if (nd.uses && nd.uses !== m.id) links.push({ from: m.id, to: nd.uses, kind: 'uses', node: nd.id });
       delete m._steps; delete m._item;

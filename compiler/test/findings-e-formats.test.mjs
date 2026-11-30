@@ -310,3 +310,38 @@ test('F107: test && a || b is an if/else only when a cannot fail', () => {
   assert.deepEqual(at('[ -n "$1" ] && printf \'yes %s\\n\' "$1" || a=2'), ['If the first input is set', ['Writes a message: "yes «$1»\\n"'], ['Sets a to 2']]);
   assert.deepEqual(at('[ -n "$1" ] && echo a >&2 || a=2'), ['If the first input is set', ['Writes an error message: "a"'], ['Sets a to 2']]);
 });
+
+const uses = (files) => linkList(model(files)).filter((l) => / \((uses|sends-to)\)$/.test(l));
+test('F143: a call to module.exports = function links to that function', () => {
+  for (const fn of ['function (x) {', 'function pay(x) {', 'async (x) => {']) {
+    const l = uses({ 'a.js': "const pay = require('./pay');\nfunction go(x) {\n  pay.later(x);\n  const r = pay(x);\n  return r;\n}\nmodule.exports = { go };\n", 'pay.js': `module.exports = ${fn}\n  if (x < 0) { throw new Error('n'); }\n  return x * 2;\n};\nmodule.exports.later = function (x) {\n  return queue(x);\n};\n` });
+    assert.ok(l.some((x) => /^a\.js:go -> pay\.js:(exports|pay) \(uses\)$/.test(x)), `${fn} ${l}`);
+    assert.ok(l.includes('a.js:go -> pay.js:later (uses)'), fn);
+  }
+});
+
+test('F144: a parameter or local with an imported name is not the import', () => {
+  assert.deepEqual(uses({
+    'a.js': "import { save } from './db.js';\nexport function go(save, x) {\n  save(x);\n  return x;\n}\nexport function ok(x) {\n  save(x);\n  return x;\n}\nexport function loc(x) {\n  const save = make();\n  save(x);\n  return x;\n}\nexport const arr = ({ save }, x) => {\n  save(x);\n  return x;\n};\n",
+    'db.js': 'export function save(x) {\n  if (x) { return 1; }\n  return x;\n}\n',
+    'c.py': 'from d import save\nimport d\ndef go(save, x):\n    save(x)\n    return x\ndef ok(x):\n    save(x)\n    return x\ndef md(d, x):\n    d.save(x)\n    return x\n',
+    'd.py': 'def save(x):\n    if x:\n        return 1\n    return x\n',
+    // A require written inside the function is the import.
+    'e.js': "function inner(x) {\n  const db = require('./db.js');\n  db.save(x);\n  return x;\n}\n",
+    // The same in one file.
+    'f.js': 'function save(x) {\n  if (x) { return 1; }\n  return x;\n}\nfunction go(save, x) {\n  save(x);\n  return x;\n}\nfunction ok(x) {\n  save(x);\n  return x;\n}\n',
+  }).sort(), ['a.js:ok -> db.js:save (uses)', 'c.py:ok -> d.py:save (uses)', 'e.js:inner -> db.js:save (uses)', 'f.js:ok -> f.js:save (uses)']);
+});
+
+test('F145: one file alone still links its events and lists its unanswered requests', () => {
+  const m = model({ 'a.js': "const bus = new EventEmitter();\nexport function place(o) {\n  bus.emit('placed', o);\n  return o;\n}\nexport async function q(id) {\n  const r = await fetch('/api/orders');\n  return r;\n}\nbus.on('placed', function onPlaced(o) {\n  sendMail(o);\n});\n" });
+  assert.deepEqual(uses({ 'a.js': "const bus = new EventEmitter();\nexport function place(o) {\n  bus.emit('placed', o);\n  return o;\n}\nbus.on('placed', function onPlaced(o) {\n  sendMail(o);\n});\n" }), ['a.js:place -> a.js:onPlaced (sends-to)']);
+  assert.ok(m.notLinked.some((x) => x.call === 'GET /api/orders'));
+});
+
+test('F149: an untyped parameter is not the module-level instance of the same name; a typed one is its type', () => {
+  assert.deepEqual(uses({
+    'a.py': 'class Repo:\n    def save(self, x):\n        if x:\n            return 1\n        return x\n\nrepo = Repo()\n\ndef go(repo, x):\n    repo.save(x)\n    return x\n\ndef ok(x):\n    repo.save(x)\n    return x\n\ndef typed(repo: Repo, x):\n    repo.save(x)\n    return x\n',
+    'a.ts': 'class Repo {\n  save(x) {\n    if (x) { return 1; }\n    return x;\n  }\n}\nconst repo = new Repo();\nexport function go(repo, x) {\n  repo.save(x);\n  return x;\n}\nexport function ok(x) {\n  repo.save(x);\n  return x;\n}\nexport function typed(repo: Repo, x) {\n  repo.save(x);\n  return x;\n}\nexport function local(x) {\n  const repo = new Repo();\n  repo.save(x);\n  return x;\n}\n',
+  }).sort(), ['a.py:ok -> a.py:save (uses)', 'a.py:typed -> a.py:save (uses)', 'a.ts:local -> a.ts:save (uses)', 'a.ts:ok -> a.ts:save (uses)', 'a.ts:typed -> a.ts:save (uses)']);
+});

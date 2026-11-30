@@ -388,8 +388,9 @@ export function linkSystem(model, files) {
   for (const t of model.things) (thingsOf.get(t.file) ?? thingsOf.set(t.file, []).get(t.file)).push(t);
   const memberById = new Map(model.members.map((m) => [m.id, m]));
   const notLinked = [];
-  // (One file with no routes and no Things has nothing to link: no other files, services, or instances.)
-  if (model.files.length < 2 && !model.members.some((m) => m.route) && !model.things.length) { model.notLinked = notLinked; return model; }
+  // (One file with no routes, no Things, and nothing it sends has nothing to link: no other files, services, or instances.)
+  const sends = (m) => m.flow.nodes.some((nd) => HTTP_SAYS.test(nd.text || '') || (nd.expr && callsIn(nd.expr).some((c) => { const p = calleePath(c.callee); return p?.length > 1 && EVENT_PUBLISH.test(p.at(-1)); })) || (nd.explained === false && nd.expr && httpOfCode(callsIn(nd.expr))));
+  if (model.files.length < 2 && !model.members.some((m) => m.route) && !model.things.length && !model.members.some(sends)) { model.notLinked = notLinked; return model; }
 
   // Top-level members of a file by name: not a method of a Thing, not written inside another function.
   const topCache = new Map();
@@ -597,6 +598,11 @@ export function linkSystem(model, files) {
       const lang = langOf.get(f);
       if (JS.has(lang)) {
         const ex = jsExp(f);
+        // `module.exports = function (…) { … }`: the module is that function (and still has what is set on it).
+        if (symbol === 'module.exports' && ex.def == null) {
+          const whole = (membersOf.get(f) || []).filter((m) => m.assignedTo === 'module.exports');
+          if (whole.length === 1) return { member: whole[0], module: [f] };
+        }
         if (symbol === 'default' || symbol === 'module.exports') name = ex.def ?? (symbol === 'module.exports' ? null : 'default');
         else if (ex.named.has(symbol)) name = ex.named.get(symbol);
         if (name == null) {
@@ -710,14 +716,54 @@ export function linkSystem(model, files) {
         memberTypes.set(member.id, t);
       }
       if (t.has(name)) return t.get(name);
+      if (localNames(file, member).has(name)) return null; // its own name, with no type written
     }
     return typesFor(file).get(name);
+  };
+  // The names a member (or the function it is written inside) takes or sets: they hide an import of the same name.
+  const localCache = new Map();
+  const localNames = (file, member) => {
+    let names = localCache.get(member.id);
+    if (names) return names;
+    names = new Set();
+    localCache.set(member.id, names);
+    const lang = langOf.get(file);
+    let lines = fileLines.get(file);
+    if (!lines) { lines = (sources.get(file) || '').split('\n'); fileLines.set(file, lines); }
+    for (const m of membersOf.get(file) || []) {
+      if (m !== member && !(m.lines[0] <= member.lines[0] && m.lines[1] >= member.lines[1])) continue;
+      for (const n of m.takes ?? []) names.add(n);
+      const body = lines.slice(m.lines[0] - 1, m.lines[1]);
+      if (JS.has(lang)) {
+        const text = body.join('\n');
+        // (`const pay = require('./pay')` written inside a function is an import.)
+        for (const x of text.matchAll(/\b(?:const|let|var)\s+([\w$]+)(?!\s*=\s*(?:await\s+)?(?:require|import)\s*\()(?![\w$])/g)) names.add(x[1]);
+        for (const x of text.matchAll(/\b(?:const|let|var)\s*[{[]([^{}[\]]*)[}\]]\s*=(?!\s*(?:await\s+)?(?:require|import)\s*\()/g)) for (const p of x[1].split(',')) { const n = /([\w$]+)\s*$/.exec(p.replace(/=.*$/s, '').trim())?.[1]; if (n) names.add(n); }
+      } else if (lang === 'python') {
+        let depth = 0;
+        for (const l of body.slice(1)) {
+          const t = l.replace(/(["'])(?:\\.|(?!\1).)*\1/g, 'Q').replace(/#.*$/, '');
+          const x = depth === 0 && (/^\s+(\w+)\s*(?::[^=]+)?=(?!=)/.exec(t) || /^\s+(?:async\s+)?for\s+(\w+)\s+in\b/.exec(t) || /\bas\s+(\w+)\s*:/.exec(t));
+          if (x) names.add(x[1]);
+          depth += (t.match(/[([{]/g) || []).length - (t.match(/[)\]}]/g) || []).length;
+        }
+      } else if (lang === 'go') for (const x of body.join('\n').matchAll(/(?:^|[\s,])(\w+)\s*(?:,\s*\w+\s*)?:=/g)) names.add(x[1]);
+    }
+    return names;
   };
   const resolve = (file, path, isNew, member) => {
     const lang = langOf.get(file);
     const mod = modules.get(file);
     if (!mod) return { why: null };
     const [head, ...rest] = path;
+    const own = member && !/^(?:this|self|@|super|crate)$/.test(head) && localNames(file, member).has(head);
+    if (own) {
+      // Only a type written for that name says which code it is.
+      const type = rest.length === 1 ? typeOf(file, member, head) ?? member.takesTypes?.get(head) : null;
+      if (!type || type === head) return { why: null };
+      const c = classByName(file, type);
+      return c.thing ? viaThing(c.thing, rest) : { why: c.why ?? null };
+    }
     // `this.repo.find()`, `self.repo.find()`, `s.repo.Find()` (a Go receiver): the field's declared type.
     if (rest.length === 2 && (/^(this|self|@)$/.test(head) || lang === 'go')) {
       const type = typeOf(file, member, rest[0]);
