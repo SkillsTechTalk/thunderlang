@@ -104,7 +104,8 @@ function changesSince(root, base) {
  */
 export function accessEvidence(report, partOf = () => null) {
   const words = { guarded: 'checks that the record belongs to the caller on every path', unguarded: 'has a path with no ownership check (every step was followed)', 'cannot tell': 'cannot be told: Thunder could not follow every step', 'cannot-tell': 'cannot be told: Thunder could not follow every step' };
-  return (report?.routes ?? []).filter((r) => r.verdict).map((r) => {
+  const partial = report?.partial ? [{ kind: 'access-flow', status: 'read', claim: `The ownership check is not complete: ${report.partial}`, basis: { schema: report.schema ?? 'thunder-access-v1' }, scope: 'The routes that were not checked have no evidence here.', inputs: [] }] : [];
+  return partial.concat((report?.routes ?? []).filter((r) => r.verdict).map((r) => {
     const part = r.part ?? partOf(r.file);
     const files = [...new Set([r.file, ...(r.files ?? []), ...(r.paths ?? []).flatMap((x) => (x.steps ?? []).map((st) => st.file))].filter(Boolean))];
     return {
@@ -114,7 +115,7 @@ export function accessEvidence(report, partOf = () => null) {
       scope: 'Read from code by the ownership check; nothing was run. Only the frameworks and data libraries it supports, and only these files.',
       inputs: part ? files.map((file) => ({ part, file })) : [],
     };
-  });
+  }));
 }
 
 /**

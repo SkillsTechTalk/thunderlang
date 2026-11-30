@@ -83,7 +83,7 @@ These limit the record to the caller:
   branch has to be limited; a branch that is not (`OR: [{ tenantId }, { public: true }]`) makes the path "cannot tell".
 - **A comparison** of the record's owner field with the caller that stops the path when they differ, before the
   response: `if (!invoice || invoice.tenantId !== user.tenantId) return 404`, a `throw`, Next.js `notFound()`, a 4xx
-  response, or only answering inside `if (invoice.tenantId === user.tenantId) { … }`. `String(…)` on either side,
+  response that is returned, or only answering inside `if (invoice.tenantId === user.tenantId) { … }`. `String(…)` on either side,
   `.equals(…)`, a comparison kept in a name (`const allowed = …; if (!allowed) …`), and a membership check
   (`user.teamIds.includes(invoice.teamId)`, `user.teams.some((t) => t.id === invoice.teamId)`) count too.
 - **A helper in the project** that does one of these: `assertSameTenant(invoice, user)` that throws, a predicate
@@ -95,6 +95,15 @@ These limit the record to the caller:
 
 Once a record chosen by a request value has been checked, a later update or delete by the same value is covered too
 (`findFirst({ where: { id, tenantId } })`, a 404 when missing, then `update({ where: { id } })`).
+
+A comparison counts only when its failing path **ends** before the change or the answer: a `return`, a `throw` nobody
+swallows, Next.js `notFound()` / `redirect()`, `process.exit`, or an `else` that holds the data call. Sending a 403 without
+a `return`, `next(err)` without a `return`, logging, a `catch` that goes on, an async helper nobody awaits, and a
+`return` inside an inner function do not end it. When only a later answer follows a 403 that was not returned, the path is
+"cannot tell". Middleware counts with what holds on the paths that call `next()`.
+
+At most 2,000 routes are checked; when there are more, the report says how many were not (`partial`,
+`summary.notChecked`).
 
 These do **not** count, and the path stays "unguarded" when nothing else does: a check on another field
 (`invoice.status`), a comparison with a tenant the request names, a check after the response was sent, a check on only
