@@ -302,6 +302,8 @@ public class ThunderRuntime {
 
   public static final class NotGiven { private NotGiven() {} }
   public static final Object NOT_GIVEN = new NotGiven();
+  /** A name's value, or the error for a name no line has set yet. */
+  public static Object wasSet(Object v, String py) { if (v == NOT_GIVEN) throw MissingValue("\"" + py.replace('_', ' ').trim() + "\" has no value here: the line that sets it has not run."); return v; }
 
   /** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
   public static final class PyDict {
@@ -1116,7 +1118,7 @@ public class ThunderRuntime {
   public static PyDate today() { return PyDate.todayDate(); }
   public static PyDate date(String text) { PyDate d = PyDate.parse(text); if (d == null) throw PyErr("ValueError", "Invalid isoformat string: '" + text + "'"); return d; }
   public static PyDict newMap() { return new PyDict(); }
-  public static ArrayList<Object> list(Object... items) { return new ArrayList<>(Arrays.asList(items)); }
+  public static ArrayList<Object> list(Object... items) { return new ArrayList<>(items == null ? Collections.singletonList(null) : Arrays.asList(items)); } // (one nothing arrives as null)
 
   // ── conversions and text helpers (thunder_runtime.py) ──────────────────────────────────────────────────────────
 

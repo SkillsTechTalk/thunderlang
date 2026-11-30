@@ -22,6 +22,8 @@ export const ExpectationFailed = (m) => new ThunderErr('TC505', m, 'ExpectationF
 export const KindMismatch = (m) => new ThunderErr('TC506', m, 'TypeError'); // also a TypeError
 export const ConversionFailed = (m) => new ThunderErr('TC509', m, 'ValueError');
 export const MissingValue = (m) => new ThunderErr('TC503', m, 'LookupError');
+/** A name read before any line has set it (a Set inside a When that did not run). */
+export const UnsetName = (py) => MissingValue(`"${String(py).replace(/_/g, ' ').trim()}" has no value here: the line that sets it has not run.`);
 export const DividedByZero = (m) => new ThunderErr('TC501', m, 'ZeroDivisionError');
 export const CallFailed = (m) => new ThunderErr('TC510', m, 'CallFailed'); // a call to another service (HTTP)
 
@@ -233,6 +235,8 @@ export class PyDate {
 export class Tuple { constructor(items) { this.items = items; } }
 
 export const NOT_GIVEN = Object.freeze({ notGiven: true });
+/** A name's value, or the error for a name no line has set yet (undefined in compiled TypeScript). */
+export function wasSet(v, py) { if (v === undefined || v === NOT_GIVEN) throw UnsetName(py); return v; }
 
 /** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
 export class PyDict {

@@ -53,7 +53,7 @@ export function readText(path) { return readTextVia(null, '.', path); }
 
 export function recordKind(py, fields, rules = {}) { return { isRecord: true, py, fields, rules }; }
 export function setAttr(obj, name, value) {
-  setAttrWith((rec) => { for (const r of rec.cls.rules[name] ?? []) never(r.cond(value), r.text, r.line, value); }, obj, name, value);
+  setAttrWith((rec) => { for (const r of Object.hasOwn(rec.cls.rules, name) ? rec.cls.rules[name] : []) never(r.cond(value), r.text, r.line, value); }, obj, name, value);
 }
 export function setField(obj, key, value) { setFieldWith(setAttr, obj, key, value); }
 export function newRecord(cls, pairs) { return newRecordWith(setAttr, cls, new Map(pairs)); }

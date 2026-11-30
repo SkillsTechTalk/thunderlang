@@ -10,7 +10,12 @@ import { pythonToCore } from '../src/core/from-python.mjs';
 import { verifyRoundTrip } from '../src/core/round-trip.mjs';
 import { compileCore } from '../src/core/index.mjs';
 import { formatCore } from '../src/core/format.mjs';
-import { runBoth, csharpAgrees, runPython, PY, JDK, GO, RS, CS } from './core-engines.mjs';
+import { toTypeScript } from '../src/core/target-typescript.mjs';
+import { toCSharp } from '../src/core/target-csharp.mjs';
+import { toJava } from '../src/core/target-java.mjs';
+import { toRust } from '../src/core/target-rust.mjs';
+import { compileGo } from '../src/core/go-run.mjs';
+import { runBoth, csharpAgrees, runPython, runCompiledJava, PY, JDK, GO, RS, CS } from './core-engines.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
@@ -21,6 +26,10 @@ let n = 0;
 const folder = () => { const d = join(tmp, `f${n++}`); mkdirSync(d, { recursive: true }); return d; };
 const thunder = (args, cwd, env = process.env) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', env });
 const fnOf = (src, name) => pythonToCore(src).functions.find((f) => f.name === name);
+const GENERATORS = {
+  typescript: (r) => toTypeScript(r.program, r.info), csharp: (r) => toCSharp(r.program, r.info), java: (r) => toJava(r.program, r.info),
+  rust: (r) => toRust(r.program, r.info), go: (r) => Object.values(compileGo([{ ...r, module: 'main' }])).join('\n'),
+};
 const roundTrip = (src, name, inputs) => {
   const r = pythonToCore(src);
   return verifyRoundTrip({ python: src, core: r.core, name, inputs, coreFunction: r.functions.find((f) => f.name === name).coreName });
@@ -167,3 +176,53 @@ test('F193: JSON text never mistakes text for a number', { skip }, () => {
 test('F196: a default made from a kept value works wherever the kept value is written', { skip }, () => {
   assert.equal(runBoth('To f:\n  Receive x (-rate if not given)\n  Give x\nKeep rate at 5\nsay f\nsay f with 2\n').out, '-5\n2');
 });
+
+// ── The targets agree ──
+
+const UNSET = (line, from = '') => `main.thunder, line ${line}${from}: "y" has no value here: the line that sets it has not run.  [TC503]`;
+
+test('F216: a name whose Set line did not run stops the program on every target, with the same words', { skip }, () => {
+  const run = (src) => runBoth(src);
+  assert.equal(run('When 1 is 2:\n  Set y to 5\nsay y\n').err, UNSET(3));
+  assert.equal(run('To f:\n  Receive x\n  When x is 2:\n    Set y to 5\n  Increase y by 1\n  Give y\nsay f with 2\nsay f with 1\n').err, UNSET(5, ' (reached from line 8)'));
+  assert.equal(run('To f:\n  Receive x\n  Give 1 mod x\nSet y to f with 0\nIf this fails:\n  say error\nsay y\nIf this fails:\n  say error\n').out, 'You divided by zero.\n"y" has no value here: the line that sets it has not run.');
+  assert.equal(run('To f:\n  Receive x\n  When x is 2:\n    Set y to 5\n  Give [5, 6] where it is y\nsay f with 2\nsay f with 1\n').err, UNSET(5, ' (reached from line 7)'));
+  // Set on every path that goes on: nothing to check, and the code stays as it was.
+  const all = compileCore('To f:\n  Receive x\n  When x is 1:\n    Set y to 1\n  Otherwise when x is 2:\n    Give 0\n  Otherwise:\n    Set y to 2\n  Give y\n');
+  for (const gen of Object.values(GENERATORS)) assert.doesNotMatch(gen(all), /was_?set/i);
+});
+
+test('F215: a record field named like something every JavaScript object has', { skip }, () => {
+  assert.equal(runBoth('A Thing has:\n  Constructor is text\n  ToString is text\n  Age is number\n  Never allow a negative age\nSet b to a Thing with constructor "x" and tostring "z" and age 1\nsay b\n').out, 'Thing(constructor: x, tostring: z, age: 1)');
+});
+
+test('F235, F246: For each reads the list as its steps change it, on every target', { skip }, () => {
+  assert.equal(runBoth('Set xs to [1, 2]\nFor each n in xs:\n  say n\n  When n is 1:\n    Add 9 to xs\n    Set xs at 2 to 7\n').out, '1\n7\n9');
+  assert.equal(runBoth('Set xs to [1, 2, 3, 4]\nFor each n in xs:\n  say n\n  Remove n from xs\nsay xs\n').out, '1\n3\n[2, 4]');
+});
+
+test('F236: functions named like the methods every Java object has', { skip }, () => {
+  assert.equal(runBoth('To wait:\n  Receive x (5 if not given)\n  Give x\nTo notify:\n  Give 2\nTo clone:\n  Give 3\nTo finalize:\n  Give 4\nTo getClass:\n  Give 5\nTo hashCode:\n  Give 6\nTo toString:\n  Give 7\nTo notifyAll:\n  Give 8\nsay wait + notify + clone + finalize + getClass + hashCode + toString + notifyAll\n').out, '40');
+});
+
+test('F237, F243: a kept value in a where, a between, or an Expect that fails', { skip }, () => {
+  assert.equal(runBoth('Keep limit at 2\nKeep top at 5\nSet xs to [1, 2, 3]\nsay xs where it is at least limit\nsay 3 is between limit and top\nTo f:\n  Receive x (limit if not given)\n  Never allow x to be more than top\n  Give [1, 2] where it is x\nsay f\n'.replace('  Never allow x to be more than top\n', '')).out, '[2, 3]\nyes\n[2]');
+  assert.match(runBoth('Keep limit at 2\nTo f:\n  Receive x\n  Stop with "no {limit}"\nTest "a":\n  Expect f with limit to fail with "no 2"\n', { tests: true }).out, /1 passed/);
+});
+
+test('F238, F239: a file or a record named like a Java class still compiles to Java', { skip: JDK.error ? 'no JDK here' : skip }, () => {
+  const src = (m) => `A ${m} has:\n  N is list of number\nsay a ${m} with n [1]\nSet x to 5\nsay x + 1\nTo f:\n  Receive x\n  Give [1] where it is x\nsay f with 1\n`;
+  for (const m of ['object', 'big_integer', 'string', 'main', 'boolean', 'runtime_exception']) {
+    const r = compileCore(src(m.split('_').map((w) => w[0].toUpperCase() + w.slice(1)).join('')), { file: `${m}.thunder` });
+    assert.deepEqual(r.diagnostics, []);
+    const out = runCompiledJava([{ ...r, module: m }]);
+    assert.equal(out.err, '');
+    assert.match(out.out, /\n6\n\[1\]$/);
+  }
+});
+
+test('F244: a list that holds only nothing', { skip }, () => {
+  assert.equal(runBoth('Set xs to [nothing]\nsay xs\nsay the count of xs\n').out, '[nothing]\n1');
+});
+
+csharpAgrees(test);

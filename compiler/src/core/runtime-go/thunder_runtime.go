@@ -554,6 +554,14 @@ type notGiven struct{}
 // NotGiven stands for an input a call left out.
 var NotGiven = &notGiven{}
 
+// WasSet gives a name's value, or the error for a name no line has set yet.
+func WasSet(v V, py string) V {
+	if v == NotGiven {
+		panic(MissingValue("\"" + strings.TrimSpace(strings.ReplaceAll(py, "_", " ")) + "\" has no value here: the line that sets it has not run."))
+	}
+	return v
+}
+
 type dictEntry struct {
 	k V
 	v V

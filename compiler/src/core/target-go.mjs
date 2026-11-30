@@ -11,6 +11,7 @@
 // with a *T.Err; each frame records where it happened on the way out (defer T.Exit(recover())).
 
 import { percentDecimal } from './target-python.mjs';
+import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A Go string literal for any text. */
@@ -186,6 +187,8 @@ class Gen {
     if (locals.length) {
       this.emit(`var ${locals.map(id).join(', ')} T.V`);
       this.emit(`${locals.map(() => '_').join(', ')} = ${locals.map(id).join(', ')}`);
+      const unset = markUnset(body, params);
+      for (const n of locals.filter((x) => unset.has(x))) this.emit(`${id(n)} = T.NotGiven`);
     }
     for (const [code, line] of pre) this.emit(code, line);
     this.block(body, isVoid);
@@ -334,7 +337,7 @@ class Gen {
       case 'add': case 'remove': this.addRemove(s); return;
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? 'T.Add' : 'T.Sub';
-        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${this.nameOf(py)}, ${this.x(s.e)})`); return; }
+        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${s.target.maybeUnset ? this.x(s.target) : this.nameOf(py)}, ${this.x(s.e)})`); return; }
         const v = this.fresh('v');
         this.line(L, `{ ${v} := ${op}(${this.x(s.target)}, ${this.x(s.e)}); ${this.storeCode(s.target, v)} }`);
         return;
@@ -471,7 +474,8 @@ class Gen {
         if (r.kind === 'elemField') return `T.GetAttr(${ctx.item}, ${goStr(r.py)})`;
         if (r.kind === 'elemKey') return `T.GetField(${ctx.item}, ${goStr(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
-        return this.nameOf(r.py ?? e.name.replace(/ /g, '_'));
+        const name = this.nameOf(r.py ?? e.name.replace(/ /g, '_'));
+        return e.maybeUnset ? `T.WasSet(${name}, ${goStr(r.py)})` : name;
       }
       case 'call': {
         const args = e.args.map(sub);

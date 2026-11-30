@@ -660,6 +660,15 @@ def expect_failure(text, message=None):
 
 # ---------------------------------------------------------------- errors in Thunder words
 
+def _unset_name(error):
+    """A name in the program read before any line set it: Python's own error for it, raised on a generated line."""
+    if not isinstance(error, NameError) or not error.__traceback__:
+        return None
+    name = re.search(r"'(\w+)'", str(error))
+    frames = traceback.extract_tb(error.__traceback__)
+    return name.group(1).replace("_", " ").strip() if name and frames and _source_of(frames[-1].filename) else None
+
+
 def explain(error):
     """The error as a sentence a person can act on."""
     if isinstance(error, ThunderError):
@@ -676,6 +685,9 @@ def explain(error):
         return "Values of different kinds were mixed (%s)." % error
     if isinstance(error, RecursionError):
         return "A function called itself too many times."
+    unset = _unset_name(error)
+    if unset is not None:
+        return '"%s" has no value here: the line that sets it has not run.' % unset
     if isinstance(error, FileNotFoundError):
         return "There is no file %s." % error.filename
     return "%s: %s" % (type(error).__name__, error)
@@ -692,6 +704,8 @@ def _code(error):
         return "TC503"
     if isinstance(error, TypeError):
         return "TC506"
+    if _unset_name(error) is not None:
+        return "TC503"
     return "TC508"
 
 

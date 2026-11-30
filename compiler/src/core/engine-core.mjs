@@ -205,7 +205,7 @@ class Engine {
   lookup(env, py) {
     if (env.locals.has(py)) return env.locals.get(py);
     if (env.mod.globals.has(py)) return env.mod.globals.get(py);
-    throw new PyErr('NameError', `name '${py}' is not defined`);
+    throw V.UnsetName(py);
   }
 
   /** A name watched by a Never rule: the new value is checked before it is stored. */

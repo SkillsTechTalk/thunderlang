@@ -9,6 +9,7 @@
 // from, so an error says which Thunder line failed, exactly as the other targets do.
 
 import { percentDecimal } from './target-python.mjs';
+import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A C# string literal for any text (JSON's escapes are C#'s, except the line breaks C# does not allow raw). */
@@ -165,7 +166,8 @@ class Gen {
     this.emit('{');
     this.ind++;
     const locals = [...this.localsOf(body)].filter((n) => !params.includes(n));
-    if (locals.length) this.emit(`object ${locals.map((n) => `${id(n)} = null`).join(', ')};`);
+    const unset = markUnset(body, params);
+    if (locals.length) this.emit(`object ${locals.map((n) => `${id(n)} = ${unset.has(n) ? 'T.NOT_GIVEN' : 'null'}`).join(', ')};`);
     for (const [code, line] of pre) this.emit(code, line);
     this.block(body, isVoid);
     if (!isVoid) this.emit('return null;');
@@ -301,7 +303,7 @@ class Gen {
       case 'add': case 'remove': this.addRemove(s); return;
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? 'T.add' : 'T.sub';
-        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${id(py)}, ${this.x(s.e)})`); return; }
+        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${s.target.maybeUnset ? this.x(s.target) : id(py)}, ${this.x(s.e)})`); return; }
         const v = this.fresh('v');
         this.line(L, `{ object ${v} = ${op}(${this.x(s.target)}, ${this.x(s.e)}); ${this.storeCode(s.target, v)} }`);
         return;
@@ -425,7 +427,8 @@ class Gen {
         if (r.kind === 'elemField') return `T.getAttr(${ctx.item}, ${cs(r.py)})`;
         if (r.kind === 'elemKey') return `T.getField(${ctx.item}, ${cs(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
-        return id(r.py ?? e.name.replace(/ /g, '_'));
+        const name = id(r.py ?? e.name.replace(/ /g, '_'));
+        return e.maybeUnset ? `T.wasSet(${name}, ${cs(r.py)})` : name;
       }
       case 'call': return `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into a .NET type, through the boundary (ThunderDotnet.cs).

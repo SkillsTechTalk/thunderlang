@@ -11,6 +11,7 @@
 // carrying the Thunder error; each function's frame (T::call) catches it on the way out and remembers where it was.
 
 import { percentDecimal } from './target-python.mjs';
+import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A Rust string literal for any text. */
@@ -189,7 +190,8 @@ class Gen {
     this.emit(`${enter}, move || {`);
     this.ind++;
     const locals = [...this.localsOf(body)].filter((n) => !params.includes(n));
-    for (const n of locals) this.emit(`let mut ${id(n)}: Value = T::NOTHING;`);
+    const unset = markUnset(body, params);
+    for (const n of locals) this.emit(`let mut ${id(n)}: Value = T::${unset.has(n) ? 'NOT_GIVEN' : 'NOTHING'};`);
     for (const [code, line] of pre) this.emit(code, line);
     this.block(body);
     if (!isVoid) this.emit('T::NOTHING');
@@ -279,7 +281,7 @@ class Gen {
       case 'each': {
         const [a, b] = s.vars;
         const it = this.x(s.iter);
-        const seq = b ? (s.iterKind === 'map' ? `T::map_items(${it})` : s.iterKind === 'pairs' ? `T::py_iter(${it})` : `T::pairs_of(${it})`) : `T::py_iter(${it})`;
+        const seq = b ? (s.iterKind === 'map' ? `T::map_items(${it})` : s.iterKind === 'pairs' ? `T::each(${it})` : `T::pairs_of(${it})`) : `T::each(${it})`;
         const el = this.fresh('el');
         this.line(L, `for ${el} in ${seq} {`);
         this.ind++;
@@ -329,7 +331,7 @@ class Gen {
       case 'add': case 'remove': this.addRemove(s); return;
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? 'T::add' : 'T::sub';
-        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${this.nameRef(py, s.target.ref)}, ${this.x(s.e)})`); return; }
+        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${s.target.maybeUnset ? this.x(s.target) : this.nameRef(py, s.target.ref)}, ${this.x(s.e)})`); return; }
         const v = this.fresh('v');
         this.line(L, `{ let ${v} = ${op}(${this.x(s.target)}, ${this.x(s.e)}); ${this.storeCode(s.target, v)} }`);
         return;
@@ -475,7 +477,8 @@ class Gen {
         if (r.kind === 'elemField') return `T::get_attr(${ctx.item}, ${rs(r.py)})`;
         if (r.kind === 'elemKey') return `T::get_field(${ctx.item}, ${rs(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
-        return this.nameRef(r.py ?? e.name.replace(/ /g, '_'), r);
+        const name = this.nameRef(r.py ?? e.name.replace(/ /g, '_'), r);
+        return e.maybeUnset ? `T::was_set(${name}, ${rs(r.py)})` : name;
       }
       case 'call': return this.callCode(e, sub);
       case 'new': return `T::new_record(${kindFn(e.py)}(), vec![${e.fields.map((f) => `(${rs(f.py)}, ${sub(f.e)})`).join(', ')}])`;

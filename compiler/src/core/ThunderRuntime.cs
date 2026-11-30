@@ -348,6 +348,8 @@ namespace Thunder
         public static ThunderErr ExpectationFailed(string m) => new ThunderErr("TC505", m, "ExpectationFailed");
         public static ThunderErr KindMismatch(string m) => new ThunderErr("TC506", m, "TypeError");
         public static ThunderErr ConversionFailed(string m) => new ThunderErr("TC509", m, "ValueError");
+        /// <summary>A name's value, or the error for a name no line has set yet.</summary>
+        public static object wasSet(object v, string py) { if (v is NotGiven) throw MissingValue("\"" + py.Replace('_', ' ').Trim() + "\" has no value here: the line that sets it has not run."); return v; }
         public static ThunderErr MissingValue(string m) => new ThunderErr("TC503", m, "LookupError");
         public static ThunderErr DividedByZero(string m) => new ThunderErr("TC501", m, "ZeroDivisionError");
         public static PyErr TypeErr(string m) => new PyErr("TypeError", m);

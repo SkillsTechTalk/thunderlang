@@ -485,6 +485,12 @@ use Value::*;
 pub const NOT_GIVEN: Value = Value::NotGiven;
 pub const NOTHING: Value = Value::Nothing;
 
+/// A name's value, or the error for a name no line has set yet.
+pub fn was_set(v: Value, py: &str) -> Value {
+    if matches!(v, NotGiven) { missing_value(format!("\"{}\" has no value here: the line that sets it has not run.", py.replace('_', " ").trim())) }
+    v
+}
+
 /// Values the generated code writes literally.
 pub fn int(text: &str) -> Value { Int(BigInt::parse(text).expect("a whole number literal")) }
 pub fn int_n(n: i64) -> Value { Int(big(n)) }
@@ -740,6 +746,22 @@ pub fn py_iter(v: Value) -> Vec<Value> {
     }
 }
 pub fn py_list(v: Value) -> Value { list(py_iter(v)) }
+
+/// What "For each" goes through: a list is read as it is now, at every step, the way Python's for loop does, so items
+/// the steps add, change, or remove are seen. Anything else is gone through as it was when the loop began.
+pub enum Each { Live(Rc<RefCell<Vec<Value>>>, usize), Fixed(std::vec::IntoIter<Value>) }
+impl Iterator for Each {
+    type Item = Value;
+    fn next(&mut self) -> Option<Value> {
+        match self {
+            Each::Live(l, i) => { let v = l.borrow().get(*i).cloned(); *i += 1; v }
+            Each::Fixed(it) => it.next(),
+        }
+    }
+}
+pub fn each(v: Value) -> Each {
+    match v { List(l) => Each::Live(l, 0), other => Each::Fixed(py_iter(other).into_iter()) }
+}
 
 pub fn add(a: Value, b: Value) -> Value {
     if let Money(x) = &a { return Money(Dec::add(x, &money_other(&b, "add"))); }
