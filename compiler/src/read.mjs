@@ -433,6 +433,8 @@ function findFunctions(src, language) {
   patterns.csharp = [/(?:(?:public|private|protected|internal|static|virtual|override|async|sealed|abstract|readonly)\s+)*[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g];
   const seen = new Set();
   let typeNames = null;
+  // (JavaScript and TypeScript: code written in a comment is not code.)
+  const scan = language === 'typescript' || language === 'javascript' ? stripCommentsKeepLayout(src) : src;
   // C# and Java: words inside text (`$"known bug (fails as expected) {name}"`) are never a method, and neither is a
   // lambda passed as an argument (`Check("…", async () => { … })`).
   const inText = (language === 'csharp' || language === 'java') ? textRanges(src) : null;
@@ -446,7 +448,7 @@ function findFunctions(src, language) {
   for (const re of [...(patterns[language] || []), ...typedMatches]) {
     let m, typedDone = false;
     re.lastIndex = 0;
-    while ((m = Array.isArray(re) ? (typedDone ? null : re) : re.exec(src))) {
+    while ((m = Array.isArray(re) ? (typedDone ? null : re) : re.exec(scan))) {
       typedDone = true;
       const name = m[1].replace(/`/g, '');
       const open = src.indexOf('(', m.index + m[0].length - 1);
@@ -536,7 +538,7 @@ function findFunctions(src, language) {
   }
   if (language === 'typescript' || language === 'javascript') {
     let m;
-    while ((m = bareArrow.exec(src))) {
+    while ((m = bareArrow.exec(scan))) {
       const line = lineAt(src, m.index + m[0].indexOf(m[1]));
       if (seen.has(`${m[1]}:${line}`)) continue;
       seen.add(`${m[1]}:${line}`);
