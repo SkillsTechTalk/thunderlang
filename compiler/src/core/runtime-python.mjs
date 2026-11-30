@@ -428,26 +428,15 @@ def _json_ready(v):
 
 def json_text(v):
     """A value as JSON text, written as Python's json.dumps writes it (", " and ": "); numbers exactly."""
-    ready = _json_ready(v)
-    marker = {}
-    def default(x):
-        if isinstance(x, Decimal):
-            key = "\u0000%d\u0000" % len(marker)
-            marker[key] = format(x, "f") if x == x.to_integral_value() and "E" in str(x) else str(x)
-            return key
-        raise TypeError(x)
-    def swap(o):
+    def write(o):
         if isinstance(o, Decimal):
-            return default(o)
+            return format(o, "f") if o == o.to_integral_value() and "E" in str(o) else str(o)
         if isinstance(o, list):
-            return [swap(x) for x in o]
+            return "[%s]" % ", ".join(write(x) for x in o)
         if isinstance(o, dict):
-            return {k: swap(x) for k, x in o.items()}
-        return o
-    text = json.dumps(swap(ready))
-    for key, number in marker.items():
-        text = text.replace(json.dumps(key), number)
-    return text
+            return "{%s}" % ", ".join("%s: %s" % (json.dumps(k), write(x)) for k, x in o.items())
+        return json.dumps(o)
+    return write(_json_ready(v))
 
 
 def json_data(text):
@@ -588,7 +577,7 @@ def add_to(target, value):
     if isinstance(target, list):
         target.append(value)
         return target
-    return target + value
+    return num(target) + num(value)
 
 
 def remove_from(target, value):
@@ -662,16 +651,23 @@ def expect_value(actual, check, expected, text):
 def expect_failure(text, message=None):
     try:
         yield
-    except ThunderError as e:
-        if message is not None and message not in str(e):
-            raise ExpectationFailed('%s, but it failed with "%s".' % (text, e)) from None
-        return
-    except Exception:
+    except Exception as e:
+        if message is not None and message not in explain(e):
+            raise ExpectationFailed('%s, but it failed with "%s".' % (text, explain(e))) from None
         return
     raise ExpectationFailed("%s, but it did not fail." % text)
 
 
 # ---------------------------------------------------------------- errors in Thunder words
+
+def _unset_name(error):
+    """A name in the program read before any line set it: Python's own error for it, raised on a generated line."""
+    if not isinstance(error, NameError) or not error.__traceback__:
+        return None
+    name = re.search(r"'(\w+)'", str(error))
+    frames = traceback.extract_tb(error.__traceback__)
+    return name.group(1).replace("_", " ").strip() if name and frames and _source_of(frames[-1].filename) else None
+
 
 def explain(error):
     """The error as a sentence a person can act on."""
@@ -689,6 +685,9 @@ def explain(error):
         return "Values of different kinds were mixed (%s)." % error
     if isinstance(error, RecursionError):
         return "A function called itself too many times."
+    unset = _unset_name(error)
+    if unset is not None:
+        return '"%s" has no value here: the line that sets it has not run.' % unset
     if isinstance(error, FileNotFoundError):
         return "There is no file %s." % error.filename
     return "%s: %s" % (type(error).__name__, error)
@@ -705,6 +704,8 @@ def _code(error):
         return "TC503"
     if isinstance(error, TypeError):
         return "TC506"
+    if _unset_name(error) is not None:
+        return "TC503"
     return "TC508"
 
 

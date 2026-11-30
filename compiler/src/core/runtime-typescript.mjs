@@ -23,6 +23,7 @@ const NODE_PART = `
 // ── Running compiled TypeScript: frames (for error lines), output, files, and the program or its tests ───────────
 import { readFileSync as nodeReadFile, realpathSync as nodeRealpath, writeFileSync as nodeWriteFile, mkdirSync as nodeMkdir, renameSync as nodeRename } from 'node:fs';
 import { resolve as nodeResolve, dirname as nodeDirname } from 'node:path';
+import { fileURLToPath as nodeFileURLToPath } from 'node:url';
 import { spawnSync as nodeSpawnSync } from 'node:child_process';
 import { createServer as nodeCreateServer } from 'node:http';
 
@@ -67,7 +68,7 @@ export function readText(path) { return readTextVia((p, c) => nodeReadFile(nodeR
 /** Records: their kind (name, fields, and Never rules), making one, and setting a field. */
 export function recordKind(py, fields, rules = {}) { return { isRecord: true, py, fields, rules }; }
 export function setAttr(obj, name, value) {
-  setAttrWith((rec) => { for (const r of rec.cls.rules[name] ?? []) never(r.cond(value), r.text, r.line, value); }, obj, name, value);
+  setAttrWith((rec) => { for (const r of Object.hasOwn(rec.cls.rules, name) ? rec.cls.rules[name] : []) never(r.cond(value), r.text, r.line, value); }, obj, name, value);
 }
 export function setField(obj, key, value) { setFieldWith(setAttr, obj, key, value); }
 export function newRecord(cls, pairs) { return newRecordWith(setAttr, cls, new Map(pairs)); }
@@ -85,7 +86,7 @@ export function isEntry(url) {
   if (!arg) return false;
   const real = (p) => { try { return nodeRealpath(p); } catch { return p; } };
   const strip = (p) => real(p).replace(/\\\\/g, '/').replace(/\\.(ts|mts|js|mjs)$/, '');
-  return strip(decodeURIComponent(new URL(url).pathname)) === strip(nodeResolve(arg));
+  return strip(nodeFileURLToPath(url)) === strip(nodeResolve(arg));
 }
 /** Stored lists: empty until the program runs (run fills them from data/<name>.json), saved when it finishes well. */
 const STORES = [];

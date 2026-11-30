@@ -4,7 +4,7 @@
 // Styling: plain `tl-` class names and one stylesheet (@skillstech/thunderlang/react/reading.css) whose colors are
 // CSS variables, so each app sets its own (STT's --language-accent is honored). No JSX, no build step, no Tailwind:
 // React is the only dependency, and it is the app's own (a peer dependency).
-import { createElement as h, Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { createElement as h, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { THUNDER_VISUAL } from '../visual.mjs';
 import { readingLayout, thingCard, dataCard, ioBoxes, detailsLayout, flowEdgeLabel, READING_LABELS } from '../reading-layout.mjs';
 
@@ -133,6 +133,9 @@ export function BigPicture({ model, layout, focus = null, onOpen, onLine, onThin
         : h(DataCard, { key: c.id, card: c, headingLevel: headingLevel + 1 })))))));
 }
 
+// Measuring needs a drawn page: on a server there is none, and React 18 warns about useLayoutEffect there.
+const useMeasure = typeof document === 'undefined' ? useEffect : useLayoutEffect;
+
 const doesOf = (does) => THUNDER_VISUAL.does[does ?? ''] ?? { mark: '·', label: 'Does', color: 'structure' };
 
 /**
@@ -150,7 +153,7 @@ export function Flow({ flow, onLine, onUse, useLabel, marks, markAs }) {
   const [pos, setPos] = useState(() => new Map());
   const [size, setSize] = useState({ w: 0, h: 0 });
   const lanes = Math.max(1, ...flow.nodes.map((n) => n.lane + 1));
-  useLayoutEffect(() => {
+  useMeasure(() => {
     const measure = () => {
       const root = box.current?.getBoundingClientRect();
       if (!root) return;

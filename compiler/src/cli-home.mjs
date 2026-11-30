@@ -9,7 +9,7 @@ import { findPython, findProjectRoot } from './core/project.mjs';
 import { paint, useColor } from './term.mjs';
 
 /** The commands `thunder` understands besides those listed in the full help (kept in sync by a test). */
-export const EXTRA_COMMANDS = ['doctor', 'completion', 'plain', 'ai', 'coverage', 'completions', 'hover', 'format', 'help', 'version', 'mission', 'why', 'trace', 'passport', 'graph', 'proof', 'build'];
+export const EXTRA_COMMANDS = ['doctor', 'completion', 'plain', 'ai', 'coverage', 'completions', 'hover', 'format', 'help', 'version', 'mission', 'why', 'trace', 'passport', 'graph', 'proof', 'build', '12factor'];
 
 /** Every command name: the ones the full help lists, plus EXTRA_COMMANDS. */
 export function knownCommands(fullHelp) {
@@ -38,8 +38,20 @@ More
 Programs you write in Thunder run as Python today. Docs: https://thunderlang.dev/docs`;
 }
 
+/** Commands the full help names only as another name, or not at all. */
+const MORE_HELP = {
+  plain: ['text'], '12factor': ['twelve-factor'],
+  help: '  help [command]             the home screen, or help for one command; --all lists every command',
+  version: '  version                    print the Thunder compiler version   [also: --version, -v]',
+  ai: '  ai <list|generate|gate|adopt|approve|reject|events|select> <dir>   AI-written implementations of a mission',
+  completions: '  completions <file> --position <line:col>   what can be typed there, as JSON (for editors)',
+  hover: '  hover <file> --position <line:col>         what is at that place, as JSON (for editors)',
+};
+
 /** The full help's lines for one command (its line and the indented lines under it), or null. */
 export function helpFor(cmd, fullHelp) {
+  const more = Object.hasOwn(MORE_HELP, cmd) ? MORE_HELP[cmd] : null;
+  if (Array.isArray(more)) return helpFor(more[0], fullHelp);
   const lines = fullHelp.split('\n');
   const out = [];
   let section = null;
@@ -53,7 +65,7 @@ export function helpFor(cmd, fullHelp) {
       while (lines[i + 1] && /^ {6,}\S/.test(lines[i + 1])) out.push(lines[++i]);
     }
   }
-  return out.length ? out.join('\n') : null;
+  return out.length ? out.join('\n') : more;
 }
 
 /** Edit distance, for "did you mean". */
@@ -182,7 +194,8 @@ export function doctor({ version, cliPath, cwd = process.cwd(), env = process.en
   const hits = onPath('thunder');
   const mine = cliPath ? real(cliPath) : null;
   if (!hits.length) add(false, 'thunder is not on your PATH', 'A new terminal may say "command not found: thunder"', 'Install it for this shell: npm install -g @skillstech/thunderlang');
-  else if (mine && !hits.some((h) => real(h) === mine)) add('warn', 'Another thunder comes first on your PATH', real(hits[0]), 'Check which one you want with: which -a thunder');
+  // (The first one on PATH is the one that runs, whatever comes later.)
+  else if (mine && real(hits[0]) !== mine) add('warn', 'Another thunder comes first on your PATH', real(hits[0]), 'Check which one you want with: which -a thunder');
   else add(true, 'thunder is on your PATH');
 
   // nvm installs global commands per Node version: switching versions (an .nvmrc in a folder) can lose `thunder`.

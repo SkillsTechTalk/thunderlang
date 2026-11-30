@@ -6,13 +6,14 @@
 // from depends_on, is one Steps card. Deterministic, browser-safe; reads the file, not what is running.
 import { parseYamlDocs, get, entry, text, list, scalar } from './yaml.mjs';
 import { listWords, orWords, cap } from './infra-words.mjs';
-import { topoOrder } from './infra-cloud.mjs';
+import { topoOrder, hideInText } from './infra-cloud.mjs';
 import { imageShort, imageWords, imageNotPinned, cpuWords, memWords, isSecretName, secretLiteral, servicesNamed, commandText, hasVar } from './infra-containers.mjs';
 
 const STARTS = 'worked out when it starts';
 const str = (n) => { const v = scalar(n); return v == null ? undefined : String(v); };
 const lineOf = (n, key, fallback) => entry(n, key)?.line ?? fallback;
-const short = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Text shown on one line, with any secret it spells out left out. */
+const short = (text, n = 80) => { const s = hideInText(text); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const varsIn = (s) => { const out = []; const re = /\$\{([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)/g; let m; while ((m = re.exec(String(s)))) { const v = m[1] ?? m[2]; if (!out.includes(v)) out.push(v); } return out; };
 const later = (s) => { const vs = varsIn(s); return `${STARTS}${vs.length && vs.length <= 2 ? `, from the variable${vs.length === 1 ? '' : 's'} ${listWords(vs)}` : ''}`; };
 
@@ -62,7 +63,7 @@ function testWords(n) {
   if (n?.t === 'seq') {
     const xs = list(n).map(str);
     if (xs[0] === 'NONE') return null;
-    return commandText(xs[0] === 'CMD' || xs[0] === 'CMD-SHELL' ? xs.slice(1) : xs);
+    return hideInText(commandText(xs[0] === 'CMD' || xs[0] === 'CMD-SHELL' ? xs.slice(1) : xs));
   }
   return str(n) ?? '';
 }
@@ -88,10 +89,10 @@ export function readCompose(src, file = 'compose.yaml') {
     facts.push({ id, kind, says, file, line });
   };
   const setting = (x) => { if (!settings.some((s) => s.name === x.name && s.source === x.source && s.line === x.line)) settings.push({ file, ...x }); };
-  const link = (from, to, kind, line) => {
+  const link = (from, to, kind, line, extra = {}) => {
     if (from === to) return;
     const same = links.find((l) => l.from === from && l.to === to);
-    if (!same) links.push({ from, to, kind, file, line });
+    if (!same) links.push({ from, to, kind, file, line, ...extra });
     else if (same.kind === 'uses' && kind !== 'uses') { same.kind = kind; same.line = line; }
   };
 
@@ -99,6 +100,10 @@ export function readCompose(src, file = 'compose.yaml') {
   const serviceNames = new Set((services?.entries ?? []).map((e) => e.key));
   const top = (key) => new Map((get(root, key)?.entries ?? []).map((e) => [e.key, e]));
   const volumes = top('volumes'), networks = top('networks'), secrets = top('secrets'), configs = top('configs');
+
+  // A service or network this file does not declare may be in another Compose file used with it (an override): the
+  // link is drawn once every file is read, only to a Compose file in the same folder.
+  const elsewhere = (known, name, from, to, kind, line) => link(from, to, kind, line, known.has(name) ? {} : { sameFolder: true });
 
   // ── Named volumes, networks, secrets, configs ──
   const declared = [];
@@ -168,7 +173,7 @@ export function readCompose(src, file = 'compose.yaml') {
       know('Builds on', `the service ${str(get(ex, 'service')) ?? str(ex)}${str(get(ex, 'file')) ? ` in ${str(get(ex, 'file'))}` : ''}`, lineOf(s, 'extends'));
     }
     const ent = get(s, 'entrypoint'), cmd = get(s, 'command');
-    const cmdText = (n) => (n?.t === 'seq' ? commandText(list(n).map(str)) : str(n));
+    const cmdText = (n) => (n?.t === 'seq' ? hideInText(commandText(list(n).map(str))) : str(n) && hideInText(str(n)));
     if (ent || cmd) know('Starts with', short([cmdText(ent), cmdText(cmd)].filter(Boolean).join(' '), 120), lineOf(s, ent ? 'entrypoint' : 'command'));
     const deploy = get(s, 'deploy');
     const replicas = str(get(deploy, 'replicas')) ?? str(get(s, 'scale'));
@@ -198,7 +203,7 @@ export function readCompose(src, file = 'compose.yaml') {
       const says = fromHost ? `taken from the computer it starts on (${STARTS})` : secret ? (computed ? `a secret, ${later(x.value)} (not shown)` : 'a secret-looking setting, written in the file (not shown)') : computed ? `${short(x.value)} (${later(x.value)})` : `a setting: ${x.value === '' ? '(empty)' : short(x.value)}`;
       know(x.key, says, x.line, { setting: true, ...(secret ? { secret: true } : {}), ...(fromHost || computed ? { computed: true } : {}) });
       setting({ name: x.key, source: fromHost ? 'variable' : computed ? 'computed' : 'literal', secret, line: x.line, ...(computed || fromHost ? { computed: true } : {}), ...(!secret && !computed && !fromHost ? { default: x.value === '' ? '(empty)' : short(x.value) } : {}) });
-      if (x.value) for (const other of servicesNamed(x.key, x.value, serviceNames)) link(address, `services.${other}`, 'sends-to', x.line);
+      if (x.value) for (const other of servicesNamed(x.key, x.value, null)) elsewhere(serviceNames, other, address, `services.${other}`, 'sends-to', x.line);
     }
     const envFiles = get(s, 'env_file');
     for (const f of list(envFiles)) {
@@ -249,7 +254,7 @@ export function readCompose(src, file = 'compose.yaml') {
     if (deps.length) know('Starts after', listWords(deps.map((x) => `${x.name}${x.cond === 'service_healthy' ? ' (once it is healthy)' : x.cond === 'service_completed_successfully' ? ' (once it has finished successfully)' : ''}`)), lineOf(s, 'depends_on'));
     for (const nx of list(get(s, 'networks')).length ? list(get(s, 'networks')) : get(s, 'networks')?.entries?.map((x) => ({ t: 'str', v: x.key, line: x.line })) ?? []) {
       const nn = str(nx);
-      if (nn) { know('On the network', nn, nx.line); if (networks.has(nn)) link(address, `networks.${nn}`, 'runs-in', nx.line); }
+      if (nn) { know('On the network', nn, nx.line); elsewhere(networks, nn, address, `networks.${nn}`, 'runs-in', nx.line); }
     }
 
     // Health, restarts, and who it runs as.

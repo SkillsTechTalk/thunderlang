@@ -83,7 +83,8 @@ export function editStep({ source, language, file = '', functionName, line = nul
   const original = spanText(source, step.span);
   // Whole-line spans include a trailing # comment; keep it unless the replacement brings its own.
   const comment = step.span.exact !== 'offset' ? trailingComment(original, before.language) : '';
-  if (comment && !String(replacement).includes('#')) replacement = String(replacement).replace(/\s+$/, '') + comment;
+  const own = String(replacement).split('\n').some((l) => trailingComment(l, before.language));
+  if (comment && !own) replacement = String(replacement).replace(/\s+$/, '') + comment;
   const next = replaceSpan(source, step.span, replacement);
 
   // Verify: re-read, the function is still there, the edited step reads as the new code, others unchanged.
@@ -114,7 +115,7 @@ export function editStep({ source, language, file = '', functionName, line = nul
   };
 }
 
-/** Anchoring report for every function: coverage and whether each step's span matches its statement. */
+/** Anchoring report for every function (coverage is null when there is none): coverage and whether each step's span matches its statement. */
 export function anchorReport(source, { language, file = '' } = {}) {
   const reading = readCode(source, { language, file });
   const functions = reading.items.filter((i) => i.anchor).map((f) => ({
@@ -123,5 +124,5 @@ export function anchorReport(source, { language, file = '' } = {}) {
   }));
   const total = functions.reduce((n, f) => n + f.codeLines, 0);
   const covered = functions.reduce((n, f) => n + Math.round(f.coverage * f.codeLines), 0);
-  return { schema: ANCHOR_SCHEMA, language: reading.language, functions, coverage: total ? Math.round((covered / total) * 1000) / 1000 : 1 };
+  return { schema: ANCHOR_SCHEMA, language: reading.language, functions, coverage: total ? Math.round((covered / total) * 1000) / 1000 : null };
 }

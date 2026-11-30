@@ -16,6 +16,12 @@ import { diag } from './diagnostics.mjs';
 /** The names a src file gives a test file (its records, functions, and kept values). */
 const exportedNames = (r) => [...r.info.records, ...r.info.funcs, ...r.info.consts, ...(r.info.stores ?? []), ...(r.info.modules ?? []).filter((m) => m.ecosystem === 'npm')].filter((s) => !r.info.imported?.has(s)).map((s) => s.py);
 
+/** Imports without repeats: a name two src files have means the last one's, as Python's `from … import *` gives it. */
+export function lastOf(imports) {
+  const seen = new Set();
+  return imports.slice().reverse().map((m) => ({ ...m, names: m.names.filter((n) => !seen.has(n) && seen.add(n)) })).reverse();
+}
+
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function typescriptDiagnostics(result) {
   return [...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
@@ -31,7 +37,7 @@ export function compileTypeScript(results) {
   const src = results.filter((r) => r.kind !== 'test');
   const out = {};
   for (const r of results) {
-    const imports = r.kind === 'test' ? src.map((s) => ({ module: s.module, names: exportedNames(s) })) : [];
+    const imports = r.kind === 'test' ? lastOf(src.map((s) => ({ module: s.module, names: exportedNames(s) }))) : [];
     out[r.module] = toTypeScript(r.program, r.info, { source: r.file, imports });
   }
   return out;

@@ -145,12 +145,12 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
             <ol aria-label={`Answers by ${view.limits.fact}`} className="flex overflow-hidden rounded-xl border border-white/15">
               {view.limits.ranges.map((r, i) => (
                 <li key={i} className={`flex-1 px-3 py-3 text-center ${i ? "border-l border-white/15" : ""}`}>
-                  <p className="font-mono text-sm text-white">{rangeText(r)}</p>
+                  <p className="font-mono text-sm text-white">{view.limitWords?.[i] ?? rangeText(r)}</p>
                   <p className="mt-1 text-sm font-medium text-[#67E8F9]">{r.answer}</p>
                 </li>
               ))}
             </ol>
-            <p className="mt-3 text-xs text-haze-400">Found by running the rule on every whole number around each limit, not by reading the words.</p>
+            <p className="mt-3 text-xs text-haze-400">Found by running the rule on every whole number around each limit, and between them, not by reading the words.</p>
           </Card>
         )}
         {view.tryable ? <TryRule rule={view.rule as { inputs: PlainInput[] }} /> : isRule && <p className="rounded-2xl border border-dashed border-white/25 p-4 text-sm text-haze-300">This rule can&apos;t be tried yet: it uses facts the {thingLabel ?? "code"} keeps for itself, which Thunder doesn&apos;t feed in yet.</p>}
@@ -289,7 +289,8 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
   const lines = useMemo(() => sourceLines(source, file), [source, file]);
   const firstMember = (initialFocusId && model?.members.some((m) => m.id === initialFocusId) ? initialFocusId : null) ?? model?.members.find((m) => m.name === initialFocus)?.id ?? null;
   const [level, setLevel] = useState<LevelId>(initialLevel);
-  const [focusId, setFocusId] = useState<string | null>(null);
+  // Big Picture shows the whole file unless one function was asked for exactly (a share link with a function).
+  const [focusId, setFocusId] = useState<string | null>(initialFocusId ?? null);
   const [highlight, setHighlight] = useState<[number, number] | null>(null);
   const [showRun, setShowRun] = useState(false);
   // The running system: the recorded run placed on this model's flows (only evidence; nothing inferred).

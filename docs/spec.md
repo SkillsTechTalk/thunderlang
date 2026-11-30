@@ -783,7 +783,9 @@ workload whose image has exactly the name of the folder a Dockerfile is in (`ima
 Steps inside a pipeline read the way the language they are written in reads: a `run:` block is read as shell or
 PowerShell, and well-known actions read in words (`actions/checkout`: "Gets the code"; `actions/setup-node` with
 `node-version: 22`: "Sets up Node 22"; `npm publish`: "Publishes the package to npm"). A job's `needs:` is its order,
-its `if:` is a question, a failing step is a Stop, and an environment that needs approval is a Stop until someone
+its `if:` is a question, and a failing step stops the job: steps after it do not run. The steps that still do say so: one with
+`continue-on-error` ("a failure here does not stop the job"), `if: always()` ("even if an earlier step failed"), and
+`if: failure()` ("Did an earlier step fail?"). An exit written in a step's own script is a Stop, and an environment that needs approval is a Stop until someone
 approves it.
 
 ### In the model (thunder-model-v1, additive)

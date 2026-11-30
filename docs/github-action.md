@@ -52,7 +52,7 @@ pin a commit instead (`SkillsTechTalk/thunderlang@<full commit SHA>`), and set `
 | `fail-on` | `none` | `risk` fails the job when the review has anything under **Needs a careful look**. The comment is posted first. |
 | `paths` | every changed file | Globs separated by commas or new lines. `*` stays inside one folder, `**` crosses folders, and a pattern without a `/` matches the name in any folder. |
 | `version` | the compiler released with this action | The [@skillstech/thunderlang](https://www.npmjs.com/package/@skillstech/thunderlang) version, run with `npx`. |
-| `base`, `head` | the pull request's two commits | Compare any two commits instead. |
+| `base`, `head` | the pull request's two commits | Compare any two commits instead. By default the comparison starts where the branch left its base, so changes made on the base branch since then are not shown as the pull request's. |
 
 Outputs, for later steps: `says` (the summary line), `risks`, `meaning`, `cannot-check`, `comment` (created, updated,
 skipped, or failed), `comment-url`, and `markdown-file` (the review as Markdown).

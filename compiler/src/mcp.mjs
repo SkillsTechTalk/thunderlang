@@ -282,15 +282,19 @@ const TOOLS = [
       if (!thing && !diff) return { trace };
       if (thing) { const r = traceImpactOf(trace, String(thing)); return { ...r, text: renderImpact(r) }; }
       // With diff, a changed Thunder Core program is also run before and after, to say what changes in its answers.
-      const changes = [], behaviour = new Map();
+      const changes = [], behaviour = new Map(), notCompared = [];
       for (const repo of repos) {
         const g = gitChanges(repo, base);
+        if (!g.base) { notCompared.push({ repo: repo.name, why: g.why }); continue; }
         changes.push(...g.changes);
-        const cc = g.base ? coreBehaviourOf(repo, g) : null;
+        const cc = coreBehaviourOf(repo, g);
         if (cc) behaviour.set(repo.name, cc);
       }
+      // No answer is not "no impact": with nothing to compare, the tool fails; with some, it names the rest.
+      if (notCompared.length === repos.length) throw new Error(`Nothing could be compared: ${notCompared.map((x) => x.why).join('; ')}.`);
       const r = withCoreBehaviour(traceImpact(trace, changes), behaviour);
-      return { ...r, text: renderImpact(r) };
+      if (!notCompared.length) return { ...r, text: renderImpact(r) };
+      return { ...r, notCompared, text: `${renderImpact(r)}\n\nNot compared: ${notCompared.map((x) => x.why).join('; ')}.` };
     },
   },
   {
@@ -339,7 +343,7 @@ const TOOLS = [
       const r = thunderWrite(given, edits);
       if (behaviour && r.status === 'written') {
         const originals = new Map(given.map((f) => [f.path, f.source]));
-        r.proof.behaviour = (r.proof.edited.checks ?? []).filter((c) => r.files[c.file] != null).map((c) => behaviourCheck({ path: c.file, name: c.member, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
+        r.proof.behaviour = (r.proof.edited.checks ?? []).filter((c) => r.files[c.file] != null).map((c) => behaviourCheck({ path: c.file, name: c.member, line: c.line ?? null, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
       }
       return { status: r.status, says: r.says, reason: r.reason ?? null, patch: r.patch ?? null, files: r.files ?? null, before: r.before ?? null, after: r.after ?? null, proof: r.proof ?? null, ...(r.prompt ? { prompt: r.prompt } : {}) };
     },

@@ -7,6 +7,6 @@ export function editStep(args: { source: string; language?: string; file?: strin
   | { ok: true; source: string; problems: []; change: { startLine: number; endLine: number; before: string; after: string; startOffset: number; linesBefore: number }; reread: { kind: string; says: string } }
   | { ok: false; source: string; problems: string[] };
 export function anchorReport(source: string, opts?: { language?: string; file?: string }): {
-  schema: 'thunder-anchor-v1'; language: string; coverage: number;
+  schema: 'thunder-anchor-v1'; language: string; coverage: number | null;
   functions: Array<{ name: string; line: number; coverage: number; codeLines: number; missing: number[]; steps: Array<{ path: string; kind: string; says: string; span: Span }> }>;
 };

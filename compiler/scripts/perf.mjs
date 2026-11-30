@@ -19,8 +19,8 @@ const maxFiles = maxAt >= 0 ? Number(args[maxAt + 1]) : 100000;
 if (!dir) { console.error('Use node scripts/perf.mjs <folder> [--max-files n] [--json]'); process.exit(2); }
 
 // Peak memory is the operating system's high-water mark for this process (a timer cannot fire during synchronous work).
-// (macOS reports it in bytes, Linux and Windows in kilobytes.)
-const peakBytes = () => process.resourceUsage().maxRSS * (process.platform === 'darwin' ? 1 : 1024);
+// (Node gives it in kilobytes; on macOS, Node 18 gave bytes, which is never less than the memory in use now.)
+const peakBytes = () => { const raw = process.resourceUsage().maxRSS; return raw >= process.memoryUsage().rss / 2 ? raw : raw * 1024; };
 const time = (fn) => { const t = process.hrtime.bigint(); const r = fn(); return [r, Number(process.hrtime.bigint() - t) / 1e6]; };
 
 const [files, tCollect] = time(() => collectReadableFiles(dir, { maxFiles }));

@@ -126,9 +126,22 @@ function countable(code) {
     .replace(/(?<![<>!:=])=(?!=)/g, '==');
 }
 
+/** MySQL's "…" and '…\'…' texts written as '…''…', so the words keep them exactly as quoted text. */
+function singleQuoted(t, ctx) {
+  if (ctx.dialect !== 'mysql' || !/["\\]/.test(t)) return t;
+  let out = '', at = 0;
+  for (const tok of lexSql(t, 0, t.length, 'mysql')) {
+    if (tok.t !== 'str' || tok.prefix) continue;
+    const inner = (tok.dq ? tok.v.slice(1, -1).replace(/""/g, '"').replace(/'/g, "''") : tok.v.slice(1, -1)).replace(/\\(''?|")/g, (m, q) => (q === '"' ? '"' : "''"));
+    out += `${t.slice(at, tok.s)}'${inner}'`;
+    at = tok.e;
+  }
+  return out + t.slice(at);
+}
+
 /** A condition in words when the words keep every negation, and/or, and comparison; otherwise null. */
 function condWords(text, ctx) {
-  const t = String(text).trim(); // (whitespace inside quoted text is kept: sqlCondition holds strings first)
+  const t = singleQuoted(String(text).trim(), ctx); // (whitespace inside quoted text is kept: sqlCondition holds strings first)
   if (!t || NOT_IN_WORDS.test(blankStrings(t))) return null;
   // MySQL user variables (@x, @sys.debug) and system variables (@@x) are kept as written.
   // PL/pgSQL's FOUND: whether the last query found (or changed) a row.
@@ -598,7 +611,7 @@ export function bodySteps(toks, ctx, opts = {}) {
   const simpleEnd = (a) => {
     let d = 0, cs = 0;
     const head = toks[a].up;
-    let seenSelect = false, seenSet = false, seenExec = false, cursorFor = false;
+    let seenSelect = false, seenDml = null, seenSet = false, seenExec = false, cursorFor = false;
     for (let j = a; j < n; j++) {
       const x = toks[j];
       if (isP(x, '(') || isP(x, '[')) { d++; continue; }
@@ -623,15 +636,16 @@ export function bodySteps(toks, ctx, opts = {}) {
       if (isP(toks[j + 1], '(') && x.up === 'UPDATE') continue; // IF UPDATE(col)
       if (isP(prev, '.') || isP(toks[j + 1], '.')) continue; // a name: x.[delete]
       if (isP(prev, ':') || isP(prev, '::')) continue;
-      if (head === 'MERGE') continue;
+      if (head === 'MERGE' || seenDml === 'MERGE') continue;
+      if (head === 'WITH' && x.up === 'MERGE') { seenDml = 'MERGE'; continue; }
       if (x.up === 'SELECT') {
         if (isW(prev, 'UNION', 'ALL', 'EXCEPT', 'INTERSECT', 'DISTINCT')) continue;
         if (!seenSelect && (head === 'INSERT' || head === 'WITH' || (head === 'DECLARE' && cursorFor) || head === 'CREATE' || head === 'GRANT' || head === 'REVOKE' || head === 'DENY')) { seenSelect = true; continue; }
         return j;
       }
-      if (x.up === 'SET' && !seenSet && (head === 'UPDATE' || head === 'ALTER')) { seenSet = true; continue; }
+      if (x.up === 'SET' && !seenSet && (head === 'UPDATE' || head === 'ALTER' || seenDml === 'UPDATE')) { seenSet = true; continue; }
       if ((x.up === 'EXEC' || x.up === 'EXECUTE') && !seenExec && (head === 'INSERT' || head === 'GRANT' || head === 'REVOKE' || head === 'DENY' || isW(prev, 'WITH', 'AS'))) { seenExec = true; continue; }
-      if ((x.up === 'INSERT' || x.up === 'UPDATE' || x.up === 'DELETE') && (head === 'WITH' || head === 'GRANT' || head === 'REVOKE' || head === 'DENY' || isW(prev, 'FOR', 'ON', 'OF', 'AFTER', 'INSTEAD', ','))) { if (head === 'WITH') seenSelect = true; continue; }
+      if ((x.up === 'INSERT' || x.up === 'UPDATE' || x.up === 'DELETE') && (head === 'WITH' || head === 'GRANT' || head === 'REVOKE' || head === 'DENY' || isW(prev, 'FOR', 'ON', 'OF', 'AFTER', 'INSTEAD', ','))) { if (head === 'WITH') { seenDml ??= x.up; if (x.up !== 'INSERT') seenSelect = true; } continue; }
       if (x.up === 'IF' && isW(toks[j + 1], 'EXISTS', 'NOT')) continue; // DROP TABLE IF EXISTS
       if (x.up === 'WITH') { if (isW(toks[j + 1]) && isW(toks[j + 2], 'AS') && isP(toks[j + 3], '(')) return j; continue; }
       if (x.up === 'FETCH' && isW(prev, 'ROWS', 'ROW')) continue;
@@ -1025,7 +1039,28 @@ export function sqlDialect(src) {
   if (/^\s*DELIMITER\s+\S+/im.test(src) || /\bDEFINER\s*=\s*['`"]?\w/i.test(src) || /\bSIGNAL\s+SQLSTATE\b/i.test(src)) return 'mysql';
   if (/\bAS\s+\$\w*\$/i.test(src) || /\$\w*\$\s*LANGUAGE\b/i.test(src) || /\bLANGUAGE\s+'?plpgsql\b/i.test(src) || /\bDO\s+\$\w*\$/i.test(src)) return 'pg';
   if (/^\s*GO\s*$/im.test(src) || /\b(?:PROC|PROCEDURE|FUNCTION)\s+[\w.[\]]+\s*\(?\s*@\w/i.test(src) || /\bAS\s+BEGIN\b/i.test(src) || /\bSET\s+NOCOUNT\s+ON\b/i.test(src)) return 'tsql';
-  return 'pg';
+  return mysqlBody(src) ? 'mysql' : 'pg';
+}
+
+/**
+ * A routine whose body starts right after its header (`CREATE PROCEDURE p(…) BEGIN`), with no AS, or that says what it
+ * does with data (`DETERMINISTIC`, `READS SQL DATA`): that is MySQL.
+ */
+function mysqlBody(src) {
+  const toks = lexSql(src, 0, src.length, 'mysql');
+  for (let k = 0; k < toks.length; k++) {
+    if (!isW(toks[k], 'PROCEDURE', 'FUNCTION') || !toks.slice(Math.max(0, k - 12), k).some((x) => isW(x, 'CREATE'))) continue;
+    let j = k + 1;
+    while (toks[j] && !isP(toks[j], '(') && !isP(toks[j], ';')) j++;
+    j = isP(toks[j], '(') ? matchParen(toks, j) : -1;
+    if (j < 0) continue;
+    if (isW(toks[k], 'PROCEDURE') && isW(toks[j + 1], 'INSERT', 'UPDATE', 'DELETE', 'SELECT', 'CALL', 'IF', 'REPLACE')) return true;
+    for (j++; toks[j] && !isP(toks[j], ';') && !isW(toks[j], 'AS', 'IS', 'LANGUAGE'); j++) {
+      if (isW(toks[j], 'DETERMINISTIC') || (isW(toks[j], 'SQL') && isW(toks[j - 1], 'NO', 'CONTAINS')) || (isW(toks[j], 'READS', 'MODIFIES') && isW(toks[j + 1], 'SQL'))) return true;
+      if (isW(toks[j], 'BEGIN')) { if (!isW(toks[j + 1], 'ATOMIC')) return true; break; }
+    }
+  }
+  return false;
 }
 
 const ROUTINE_WORDS = ['FUNCTION', 'PROCEDURE', 'PROC'];

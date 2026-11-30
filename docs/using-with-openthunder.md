@@ -13,9 +13,9 @@ ThunderLang owns the language and the deterministic runtime. OpenThunder consume
 
 ## 1. Try a boundary before adopting a language
 
-Open the [interactive rule on the homepage](/#contract-lab). Change `<=` to `<`. The $100 case fails because the rule excludes its own limit. Repair it, then download `RefundReview.thunder`.
+Open [Read your software's rules in Thunder](/try) and find "Edit the compact notation". Change `amount <= 100` to `amount < 100` and choose **Run examples**. The $100 case fails because the rule excludes its own limit. Choose **Reset** to repair it, then open "Keep the source or explore the full language" and choose **Download compiled contract** to get `RefundReview.thunder`.
 
-Every result comes from the compiler running in your browser. The download contains the displayed rule and all five cases, including the broken rule if you download before repairing it.
+Every result comes from the compiler running in your browser. The download contains the rule as last run and all five cases, including the broken rule if you download before repairing it.
 
 ## 2. Keep the contract next to the code
 

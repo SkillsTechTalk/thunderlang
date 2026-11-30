@@ -124,6 +124,7 @@ export function parsePlainContract(source) {
     }
     if (section === 'inputs') {
       const input = parseInputLine(text, line);
+      if (!/^[A-Za-z]/.test(input.id)) fail(line, `Start the name with a letter. A name cannot start with a number, as "${input.id}" would; for example, write "the amount after 30 days".`);
       if (RESERVED.has(input.id) || !input.id) fail(line, 'Choose a different name for this input.');
       if (model.inputs.some(i => i.id === input.id)) fail(line, `${input.label} is listed twice.`);
       const words = model.inputs.flatMap(i => (i.kind === 'yesno' ? [i.yes, i.no] : []));
@@ -275,6 +276,14 @@ export function previewPlainContract(sourceOrModel) {
   };
 }
 
+/** Whether a written decimal number is held exactly enough to be read back as the same digits. */
+const exactNumber = t => {
+  const n = Number(t);
+  if (!/^-?\d+(?:\.\d+)?$/.test(String(n))) return false;
+  const tidy = x => x.replace(/^(-?)0+(?=\d)/, '$1').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace(/^-0$/, '0');
+  return tidy(String(n)) === tidy(t);
+};
+
 const spaced = s => s.replace(/([a-z0-9])([A-Z])/g, (_m, a, b) => `${a} ${b.toLowerCase()}`).replace(/_/g, ' ').toLowerCase();
 
 /**
@@ -329,7 +338,11 @@ export function plainFromReading(item) {
       const t = part.trim(); let m;
       const input = id => inputs.find(i => i.id === id);
       if ((m = t.match(/^(not\s+|!)?([A-Za-z_]\w*)$/)) && input(m[2])?.kind === 'yesno') conditions.push({ input: m[2], op: 'is', value: !m[1] });
-      else if ((m = t.match(/^([A-Za-z_]\w*)\s*(>=|<=|<|>|==)\s*(-?\d+(?:\.\d+)?)$/)) && input(m[1])?.kind === 'number') conditions.push({ input: m[1], op: m[2], value: Number(m[3]) });
+      else if ((m = t.match(/^([A-Za-z_]\w*)\s*(>=|<=|<|>|==)\s*(-?\d+(?:\.\d+)?)$/)) && input(m[1])?.kind === 'number') {
+        // A number JavaScript cannot hold exactly would be drawn as another number.
+        if (!exactNumber(m[3])) return null;
+        conditions.push({ input: m[1], op: m[2], value: Number(m[3]) });
+      }
       else if ((m = t.match(/^([A-Za-z_][\w.]*)\s*(==|!=)\s*"([^"]*)"$/))) {
         let f = input(m[1]);
         if (!f) { const id = m[1].replace(/[^A-Za-z0-9_]/g, '_'); f = { id, kind: 'text', label: `the ${spaced(m[1].split('.').pop())}` }; if (m[1].includes('.')) stateFacts.push(m[1]); inputs.push(f); }
@@ -348,6 +361,9 @@ export function plainFromReading(item) {
     model.needsReview.push(i.kind === 'yesno' ? `What does "${i.yes}" mean in business words?` : `Is ${i.label} money, a count, or something else?`);
   }
   for (const path of stateFacts) model.needsReview.push(`${spaced(path.split('.').pop())} comes from the code's own state, not from an input.`);
+  // (A check that stops or answers before the rules is not in the picture either.)
+  if (item.guards?.length && item.status !== 'partial') { model.partial = true; model.needsReview.unshift(`This function checks ${item.guards.length} condition(s) before these rules, so the picture is incomplete.`); }
+  if (item.status !== 'partial' && item.unread?.length) { model.partial = true; model.needsReview.unshift(`Thunder could not read ${item.unread.length} line(s) of this function, so the picture may be incomplete.`); }
   if (item.status === 'partial') { model.partial = true; model.needsReview.unshift(`Thunder could not read ${item.unread?.length || 'some'} line(s) of this function, so the picture may be incomplete.`); }
   for (const name of inferred) model.needsReview.push(`The code does not declare a type for ${spaced(name)}; Thunder inferred it from how the rule uses it.`);
   model.needsReview.push('Why does this rule exist? Code shows what happens, not why.', 'No examples yet: add cases before relying on it.');

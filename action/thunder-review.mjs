@@ -6,7 +6,8 @@
 //   4. write it to the job summary, and, when allowed, create or update ONE pull request comment found by
 //      the hidden marker <!-- thunder-review -->, with the workflow's GITHUB_TOKEN and the REST API,
 //   5. fail the job only when fail-on: risk and something needs a careful look.
-// Nothing from the pull request is run: Thunder only reads the files. No AI is called. Pull requests from forks get a
+// No Python, TypeScript, or other code from the pull request is run: Thunder reads the files. (Thunder programs are run
+// on Thunder's own engine, to compare their answers: docs/github-action.md, Privacy.) No AI is called. Pull requests from forks get a
 // read-only token, so there the review goes to the job summary only, and the summary says so.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ export function readInputs(env = process.env) {
     base: get('BASE'), head: get('HEAD'),
     comment: bool('COMMENT', true),
     failOn,
-    paths: get('PATHS').split(/[\n,]/).map((p) => p.trim()).filter(Boolean),
+    paths: get('PATHS').split('\n').flatMap((line) => splitOutsideBraces(line)).map((p) => p.trim()).filter(Boolean),
     version: get('VERSION', 'latest') || 'latest',
     thunder: get('THUNDER'),
     token: get('GITHUB-TOKEN'),
@@ -40,7 +41,21 @@ export function readInputs(env = process.env) {
 
 // ── paths: a small glob (**, *, ?, {a,b}) ─────────────────────────────────────────────────────────────────────
 
-export function globToRegExp(glob) {
+/** Split on the commas that are not inside { } ("web/*.{ts,tsx}, api/**" is two patterns). */
+function splitOutsideBraces(text) {
+  const parts = [''];
+  for (let i = 0; i < text.length; i++) {
+    const end = text[i] === '{' ? closingBrace(text, i) : -1;
+    if (end > 0) { parts[parts.length - 1] += text.slice(i, end + 1); i = end; } else if (text[i] === ',') parts.push(''); else parts[parts.length - 1] += text[i];
+  }
+  return parts;
+}
+function closingBrace(text, start) {
+  for (let i = start, depth = 0; i < text.length; i++) { if (text[i] === '{') depth++; else if (text[i] === '}' && --depth === 0) return i; }
+  return -1;
+}
+
+const globBody = (glob) => {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -49,9 +64,13 @@ export function globToRegExp(glob) {
       if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*';
     } else if (c === '*') re += '[^/]*';
     else if (c === '?') re += '[^/]';
-    else if (c === '{') { const end = glob.indexOf('}', i); if (end < 0) { re += '\\{'; continue; } re += `(?:${glob.slice(i + 1, end).split(',').map((p) => p.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`; i = end; }
-    else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    else if (c === '{') { const end = closingBrace(glob, i); if (end < 0) { re += '\\{'; continue; } re += `(?:${splitOutsideBraces(glob.slice(i + 1, end)).map(globBody).join('|')})`; i = end; }
+    else re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
   }
+  return re;
+};
+export function globToRegExp(glob) {
+  let re = globBody(glob);
   // A pattern without a slash matches the name in any folder (like .gitignore); `dir/` matches everything under it.
   if (glob.endsWith('/')) re += '.*';
   return new RegExp(glob.includes('/') ? `^${re}$` : `(^|/)${re}$`);
@@ -148,6 +167,23 @@ function ensureCommit(ref, run) {
   run('git', ['fetch', '--no-tags', '--quiet', '--depth=1', 'origin', ref]);
 }
 
+/**
+ * Where a pull request's branch left its base: what the pull request itself changes is compared from there, as GitHub's
+ * own diff is. (The base branch may have moved on since; its changes are not the pull request's.) A shallow checkout is
+ * deepened as far as needed. Null when the two commits share no history that can be fetched.
+ */
+export function branchPoint({ base, head }, run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) {
+  for (const ref of [base, head]) ensureCommit(ref, run);
+  const find = () => { try { return run('git', ['merge-base', base, head]).trim() || null; } catch { return null; } };
+  const shallow = () => { try { return run('git', ['rev-parse', '--is-shallow-repository']).trim() === 'true'; } catch { return false; } };
+  for (const depth of ['--deepen=50', '--deepen=500', '--unshallow']) {
+    const at = find();
+    if (at || !shallow()) return at;
+    try { run('git', ['fetch', '--no-tags', '--quiet', depth, 'origin', base, head]); } catch { return find(); }
+  }
+  return find();
+}
+
 /** Run `thunder review <base> <head> --json` (the form every published version with review understands). */
 export function runReview({ base, head, thunder, version }, run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })) {
   for (const ref of [base, head]) ensureCommit(ref, run);
@@ -170,13 +206,13 @@ const STDOUT = { warn: (m) => console.log(m), error: (m) => console.log(m) };
  * Everything after the review: render, summary, comment, outputs, exit code. Separate from main() so tests can run it
  * with a mock fetch and no git. Returns { exitCode, body, summary, comment, outputs }.
  */
-export async function publish({ review, inputs, env = process.env, event = null, fetch: fetchImpl = globalThis.fetch, log = STDOUT }) {
+export async function publish({ review, inputs, env = process.env, event = null, notes: given = [], fetch: fetchImpl = globalThis.fetch, log = STDOUT }) {
   const repo = env.GITHUB_REPOSITORY;
   const server = env.GITHUB_SERVER_URL || 'https://github.com';
   const r = filterReview(review, inputs.paths);
   const pr = pullRequestOf(event, repo);
   const fileUrl = repo && inputs.head ? (file, line) => `${server}/${repo}/blob/${inputs.head}/${file.split('/').map(encodeURIComponent).join('/')}#L${line}` : null;
-  const notes = [];
+  const notes = [...given];
   if (inputs.paths.length) notes.push(`Only files matching ${inputs.paths.map((p) => `\`${p}\``).join(', ')} are reviewed here.`);
   const short = (ref) => (/^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : ref);
   const footer = `compared \`${short(inputs.base)}\` with \`${short(inputs.head)}\``;
@@ -218,8 +254,15 @@ export async function main(env = process.env) {
   const inputs = readInputs(env);
   if (!inputs.base || !inputs.head) throw new Error('Thunder review needs a base and a head commit. Run it on pull_request, or set the base and head inputs.');
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : null;
+  // The pull request's own base commit: compare from where the branch left it. Commits given by hand are compared as given.
+  const notes = [];
+  if (event?.pull_request && inputs.base === event.pull_request.base?.sha) {
+    const from = branchPoint(inputs);
+    if (from) inputs.base = from;
+    else notes.push('Thunder could not find where this branch left its base, so the two commits are compared directly: changes made on the base branch since then may show here the other way round. Check out with `fetch-depth: 0` to avoid this.');
+  }
   const review = runReview(inputs);
-  const result = await publish({ review, inputs, env, event });
+  const result = await publish({ review, inputs, env, event, notes });
   const file = join(env.RUNNER_TEMP || '.', 'thunder-review.md');
   writeFileSync(file, result.summary);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${result.summary}\n`);

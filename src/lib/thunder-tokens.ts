@@ -39,6 +39,9 @@ const TOKEN =
 
 export type Token = { text: string; cls?: string };
 
+/** A text value with its {holes} apart, so a value written into text stands out from the words around it. */
+const textParts = (text: string): Token[] => text.split(/(\{[^{}"]+\})/).filter(Boolean).map((t) => ({ text: t, cls: /^\{[^{}"]+\}$/.test(t) ? "tok-interp" : "tok-str" }));
+
 /** Split one line of ThunderLang into classed tokens. Pure: shared by React views and Markdown docs. */
 export function tokenizeLine(line: string): Token[] {
   if (/^\s*(#|\/\/)/.test(line)) return [{ text: line, cls: "tok-comment" }];
@@ -50,7 +53,7 @@ export function tokenizeLine(line: string): Token[] {
   const parts: { text: string; cls?: string; word?: boolean }[] = [];
   for (const m of line.matchAll(TOKEN)) {
     const [text, str, id, op, num, word, , punc] = m;
-    if (str) parts.push({ text, cls: "tok-str" });
+    if (str) parts.push(...textParts(text));
     else if (id) parts.push({ text, cls: "tok-id" });
     else if (op) parts.push({ text, cls: "tok-op" });
     else if (num) parts.push({ text, cls: "tok-num" });
@@ -64,7 +67,7 @@ export function tokenizeLine(line: string): Token[] {
   let beforeColon = fieldLine;
   let leading = true;
   // Thunder Core definitions: "To greet:" names a function, "A Trade has:" names a record.
-  const core = /^\s*(?:To |An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Repeat |say |Say |Stop |Otherwise|If |Use |Never )/.test(line);
+  const core = /^\s*(?:To |An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Repeat |print |say |Say |Stop |Otherwise|If |Use |Never )/.test(line);
   const fnDef = /^\s*To [a-z]/.test(line);
   // A record's field: "  Symbol is text", "  Buy price is money", "  Author is optional text".
   const kindLine = /^\s+[A-Z][\w ]* is (?:an? )?(?:optional )?(?:text|money|number|whole number|date|yes\/no|yes or no|list|map)\b/.test(line);
@@ -109,12 +112,9 @@ export function tokenizeLine(line: string): Token[] {
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** A text value with its {holes} marked, so a value written into text stands out from the words around it. */
-const textHtml = (t: string) => esc(t).replace(/\{[^{}"]+\}/g, (h) => `<span class="tok-interp">${h}</span>`);
-
 /** Highlighted HTML for a whole ThunderLang source (for Markdown-rendered docs). */
 export function highlightToHtml(source: string): string {
-  return source.split("\n").map(line => tokenizeLine(line).map(t => t.cls === "tok-str" ? `<span class="tok-str">${textHtml(t.text)}</span>` : t.cls ? `<span class="${t.cls}">${esc(t.text)}</span>` : esc(t.text)).join("")).join("\n");
+  return source.split("\n").map(line => tokenizeLine(line).map(t => t.cls ? `<span class="${t.cls}">${esc(t.text)}</span>` : esc(t.text)).join("")).join("\n");
 }
 
 /** True when a code block reads as ThunderLang: its first meaningful word opens a ThunderLang block. */

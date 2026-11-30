@@ -76,6 +76,7 @@ class Checker {
     this.elem = []; // stack of { type } for where / from / sorted
     this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
+    this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
     this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>"
   }
   err(code, line, msg, hint) { this.d.push(diag(code, line, msg, hint)); }
@@ -132,6 +133,9 @@ class Checker {
     // 4. Functions, then tests, then the main program.
     for (const s of top) if (s.k === 'func') this.checkFunc(s);
     for (const s of top) if (s.k === 'test') { s.py = `test_${pyName(s.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || 'unnamed')}`.replace(/_+$/, ''); this.uniqueTestName(s); const sc = new Scope(this.global, 'test'); this.block(s.body, sc, { inTest: true }); this.info.tests.push(s); }
+    // A screen's name in generated code (React) is never a record's, a function's, or a kept value's.
+    const taken = new Set([...this.global.vars.values(), ...this.records.values()].map((x) => x.py).concat('React', 'T', 'ThunderApp', 'FILE'));
+    for (const s of this.screens.values()) { while (taken.has(s.py)) s.py += 'Screen'; taken.add(s.py); }
     for (const s of this.screens.values()) this.checkScreen(s);
     this.info.screens = [...this.screens.values()];
     const first = this.info.screens[0];
@@ -187,7 +191,7 @@ class Checker {
     const t = this.ex(s.subject, sc);
     const r = t.k === 'record' ? this.records.get(t.name) : null;
     const name = s.subject.k === 'name' ? s.subject.name : null;
-    const bodies = () => { for (const c of s.cases) this.block(c.body, sc, ctx); if (s.otherwise) this.block(s.otherwise, sc, ctx); };
+    const bodies = () => { for (const c of s.cases) this.branch(() => this.block(c.body, sc, ctx)); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); };
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
       bodies(); s.k = 'if'; s.branches = []; return;
@@ -195,13 +199,13 @@ class Checker {
     if (!['name', 'field'].includes(s.subject.k)) this.err('TC305', line, `"Depending on" reads its value once for each case, so give it a name first.`, `Set result to …, then write: Depending on result:`);
     const seen = new Set();
     for (const c of s.cases) {
-      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.block(c.body, sc, ctx); continue; }
+      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.branch(() => this.block(c.body, sc, ctx)); continue; }
       if (seen.has(c.alt)) this.err('TC203', c.line, `"${c.text}" already has a case above.`);
       seen.add(c.alt);
       if (name) this.narrow.push({ name, alt: c.alt });
-      try { this.block(c.body, sc, ctx); } finally { if (name) this.narrow.pop(); }
+      try { this.branch(() => this.block(c.body, sc, ctx)); } finally { if (name) this.narrow.pop(); }
     }
-    if (s.otherwise) this.block(s.otherwise, sc, ctx);
+    if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
     const missing = [...r.altMap.values()].filter((a) => !seen.has(a.name));
     if (missing.length && !s.otherwise) {
       const ws = missing.map((a) => a.text.toLowerCase());
@@ -427,9 +431,9 @@ class Checker {
           const c = b.cond.k === 'isAlt' && b.cond.e.k === 'name' ? { name: b.cond.e.name, alt: b.cond.alt } : null;
           this.cond(b.cond, sc);
           if (c && b.cond.k === 'cmp') this.narrow.push(c);
-          try { this.block(b.body, sc, ctx); } finally { if (c && b.cond.k === 'cmp') this.narrow.pop(); }
+          try { this.branch(() => this.block(b.body, sc, ctx)); } finally { if (c && b.cond.k === 'cmp') this.narrow.pop(); }
         }
-        if (s.otherwise) this.block(s.otherwise, sc, ctx);
+        if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
         return;
       case 'each': {
         const it = this.ex(s.iter, sc);
@@ -490,6 +494,7 @@ class Checker {
       }
       case 'sort': case 'reverse': {
         const tt = this.ex(s.target, sc);
+        this.notAnInput(s.target, line);
         if (known(tt) && tt.k !== 'list') this.err('TC305', line, `Only a list can be ${s.k === 'sort' ? 'sorted' : 'reversed'}, but this is ${typeWords(tt)}.`);
         if (s.k === 'sort' && s.by) s.field = this.fieldOfElem(tt.of ?? UNKNOWN, s.by, s.text, line);
         return;
@@ -632,6 +637,13 @@ class Checker {
     }
   }
 
+  /** Check a branch: what is set only there is not offered to a hole elsewhere. */
+  branch(check) {
+    const before = this.path;
+    this.path = [...before, {}];
+    try { check(); } finally { this.path = before; }
+  }
+
   localPy(key, sc) { return pyName(key); }
 
   checkSet(s, sc, ctx) {
@@ -650,12 +662,13 @@ class Checker {
         else if (known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" was ${typeWords(cur.type)} (line ${cur.line}); now it is set to ${typeWords(tv)}. A name keeps one kind of value.`, 'Use a new name for the new kind of value.');
         else if (!known(cur.type) && known(tv)) cur.type = tv;
         else if (cur.type?.k === 'whole' && tv.k === 'number') cur.type = tv;
+        if (cur.path) cur.path = cur.path.filter((b, i) => b === this.path[i]); // set in other branches too: there from where they part
         tgt.ref = cur; tgt.type = cur.type;
       } else {
         // A new name lives in the nearest function, test, or main program (not only in a loop or a branch).
         let home = sc;
         while (home.kind === 'loop' || home.kind === 'handler') home = home.parent;
-        const entry = { kind: 'var', py: pyName(tgt.name), type: tv, line };
+        const entry = { kind: 'var', py: pyName(tgt.name), type: tv, line, path: this.path };
         home.vars.set(tgt.name, entry);
         tgt.ref = entry; tgt.type = tv;
       }
@@ -667,10 +680,16 @@ class Checker {
     }
     this.afterAssign(s, tgt, sc);
   }
-  lvalue(e, sc, line) {
+  /** A screen's input, or an item of a list it shows, can't be changed there (TC213). True when that was said. */
+  notAnInput(e, line) {
     let root = e;
-    while (root.k === 'field' || root.k === 'at') root = root.obj;
-    if (root.k === 'name' && (root.ref?.kind === 'input' || root.ref?.kind === 'item')) { this.inputChanged(root, root.ref, line); return; }
+    while (root.k === 'field' || root.k === 'at' || root.k === 'paren') root = root.obj ?? root.e;
+    if (root.k !== 'name' || (root.ref?.kind !== 'input' && root.ref?.kind !== 'item')) return false;
+    this.inputChanged(root, root.ref, line);
+    return true;
+  }
+  lvalue(e, sc, line) {
+    if (this.notAnInput(e, line)) return;
     if (e.k === 'name') {
       if (e.ref?.kind === 'const') this.err('TC205', line, `"${e.text}" is kept at a fixed value, so it can't be changed.`);
     } else if (e.k === 'field' || e.k === 'at') {
@@ -1026,7 +1045,7 @@ class Checker {
     const available = [];
     for (let at = sc; at; at = at.parent) {
       for (const [name, v] of at.vars) {
-        if (seen.has(name) || !what[v.kind]) continue;
+        if (seen.has(name) || !what[v.kind] || v.path?.some((b, i) => b !== this.path[i])) continue;
         seen.add(name);
         if (fits(v.type)) available.push({ name: v.text ?? name, what: what[v.kind], kind: known(v.type) ? typeWords(v.type) : null });
       }

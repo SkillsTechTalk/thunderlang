@@ -4,13 +4,14 @@
 // file, and thunder_runtime.rs (a library crate, standard library only). It builds offline with no dependencies:
 // `cargo build` (or plain rustc). Running needs the Rust toolchain; without it, Thunder says plainly what to install.
 import { writeFileSync, mkdirSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync, mkdtempSync, renameSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { toRust, pythonOnlyUses, exportedRustNames, rs } from './target-rust.mjs';
 import { npmRefusals, dotnetRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
+import { lastOf } from './typescript-run.mjs';
 import { diag } from './diagnostics.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,7 @@ export function compileRust(results) {
   const src = results.filter((r) => r.kind !== 'test');
   const out = {};
   for (const r of results) {
-    const imports = r.kind === 'test' ? src.map((s) => ({ module: rustModule(s.module), names: exportedRustNames(s.info) })) : [];
+    const imports = r.kind === 'test' ? lastOf(src.map((s) => ({ module: rustModule(s.module), names: exportedRustNames(s.info) }))) : [];
     out[rustModule(r.module)] = toRust(r.program, r.info, { source: r.file, imports });
   }
   return out;
@@ -82,6 +83,24 @@ path = "main.rs"
 opt-level = 1
 `;
 
+/**
+ * A Cargo workspace above the folder takes in every package under it, and refuses one it does not list. The generated
+ * package stands alone (an empty [workspace] of its own), unless that workspace lists it as a member.
+ */
+function standsAlone(outDir) {
+  for (let dir = dirname(resolve(outDir)); ; dir = dirname(dir)) {
+    let text = '';
+    try { text = readFileSync(join(dir, 'Cargo.toml'), 'utf8'); } catch { /* none here */ }
+    if (/^\s*\[workspace\]/m.test(text)) {
+      const rel = relative(dir, resolve(outDir)).split('\\').join('/');
+      const members = /^\s*members\s*=\s*\[([^\]]*)\]/m.exec(text)?.[1].match(/"[^"]*"/g) ?? [];
+      const lists = (glob) => new RegExp(`^${glob.slice(1, -1).replace(/^\.\//, '').replace(/\/$/, '').replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*').replace(/\?/g, '.')}$`).test(rel);
+      return !members.some(lists);
+    }
+    if (dirname(dir) === dir) return false;
+  }
+}
+
 /** Write the Cargo project: Cargo.toml, main.rs, <module>.rs for every result, and thunder_runtime.rs. */
 export function writeRust(results, outDir, { entryModule = null } = {}) {
   mkdirSync(outDir, { recursive: true });
@@ -89,7 +108,7 @@ export function writeRust(results, outDir, { entryModule = null } = {}) {
   for (const [m, text] of Object.entries(files)) writeFileSync(join(outDir, `${m}.rs`), text);
   writeFileSync(join(outDir, 'main.rs'), mainRs(results, entryModule));
   writeFileSync(join(outDir, 'thunder_runtime.rs'), RUST_RUNTIME);
-  writeFileSync(join(outDir, 'Cargo.toml'), CARGO_TOML);
+  writeFileSync(join(outDir, 'Cargo.toml'), standsAlone(outDir) ? `${CARGO_TOML}\n[workspace]\n` : CARGO_TOML);
   writeFileSync(join(outDir, '.gitignore'), 'target/\nCargo.lock\n');
   return Object.keys(files);
 }

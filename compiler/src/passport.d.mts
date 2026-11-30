@@ -1,7 +1,7 @@
 // Types for the Thunder Software Passport (passport.mjs, passport-fs.mjs). Spec: docs/passport.md.
 export const PASSPORT_SCHEMA: 'thunder-passport-v1';
 export const ALWAYS_NOT_VERIFIED: string[];
-export interface PassportInput { part: string; file: string; sha256: string | null }
+export interface PassportInput { part: string; file: string; sha256: string | null; /** It was removed by the change; stale when it is back. */ absent?: boolean }
 export interface PassportEvidence {
   id: string;
   kind: 'test-run' | 'trace-link' | 'review' | 'accuracy-gate' | 'conformance' | 'access-flow' | string;
@@ -29,7 +29,7 @@ export interface Passport {
 }
 export interface PassportCheck {
   schema: 'thunder-passport-check-v1'; current: number; stale: number;
-  items: Array<{ id: string; kind: string; claim: string; freshness: 'current' | 'stale' | 'unknown'; changed: Array<{ part: string; file: string; now: 'changed' | 'missing' }> }>;
+  items: Array<{ id: string; kind: string; claim: string; freshness: 'current' | 'stale' | 'unknown'; changed: Array<{ part: string; file: string; now: 'changed' | 'missing' | 'back' }> }>;
   changedFiles: Array<{ part: string; file: string; now: 'changed' | 'missing' }>;
 }
 export function assemblePassport(input: {

@@ -134,6 +134,12 @@ export function memberRef(member, members = [member]) {
   return same.length > 1 ? `${name}@${member.lines[0]}` : name;
 }
 
+/** memberRef of the function called `name` at `line` (the innermost one holding the line); null when none is. */
+export function memberRefAt(members, name, line) {
+  const at = members.filter((m) => m.name === name && m.lines[0] <= line && line <= m.lines[1]).sort((a, b) => b.lines[0] - a.lines[0])[0];
+  return at ? memberRef(at, members) : null;
+}
+
 /** The member a link names (see memberRef). Falls back to a plain name, then to the first of several with that name. */
 export function findMemberByRef(members, ref) {
   if (!ref) return null;
@@ -145,6 +151,19 @@ export function findMemberByRef(members, ref) {
   if (!found.length) found = members.filter((x) => x.name === name);
   if (!found.length) return null;
   return (line != null && found.find((x) => x.lines[0] === line)) || found[0];
+}
+
+// ---- Names for code that has none ----
+
+const PASTED_EXT = {
+  typescript: "ts", javascript: "js", python: "py", go: "go", rust: "rs", csharp: "cs", java: "java", kotlin: "kt", php: "php", ruby: "rb",
+  sql: "sql", c: "c", cpp: "cpp", swift: "swift", r: "R", shell: "sh", powershell: "ps1", terraform: "tf", bicep: "bicep", kubernetes: "yaml",
+};
+
+/** A file name for pasted code in a language, so whoever opens the link reads it as that language. */
+export function pastedFileName(language) {
+  const name = { dockerfile: "Dockerfile", "docker-compose": "docker-compose.yml", "github-actions": "workflow.yml" }[language];
+  return name ?? (PASTED_EXT[language] ? `shared-code.${PASTED_EXT[language]}` : "shared-code.txt");
 }
 
 // ---- Pasted code: the code travels in the fragment ----

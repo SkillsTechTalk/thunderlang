@@ -8,7 +8,7 @@
 // Deterministic, browser-safe; reads the file, not the cluster.
 import { parseYamlDocs, get, entry, list, scalar } from './yaml.mjs';
 import { cronWords, listWords, cap } from './infra-words.mjs';
-import { topoOrder } from './infra-cloud.mjs';
+import { topoOrder, hideInText } from './infra-cloud.mjs';
 import { parseImage, imageShort, imageWords, imageNotPinned, cpuWords, memWords, isSecretName, secretLiteral, servicesNamed, commandText, hasVar } from './infra-containers.mjs';
 
 const STARTS = 'worked out when it starts';
@@ -30,6 +30,9 @@ export const kindWords = (k) => KIND_WORDS[k] ?? k;
 export function k8sAddress(kind, name, ns) {
   return CLUSTER_SCOPED.has(kind) || !ns || ns === 'default' ? `${kind}/${name}` : `${kind}/${ns}/${name}`;
 }
+
+/** A resource with no namespace is made in `default`, so the two are the same place. */
+export const sameNamespace = (a, b) => (a || 'default') === (b || 'default');
 
 /** True when the file is a Helm template (or another template), not Kubernetes YAML yet. */
 export function isHelmTemplate(src) {
@@ -60,7 +63,8 @@ function selectorOf(n) {
 }
 const matches = (sel, labels) => Object.keys(sel).length > 0 && Object.entries(sel).every(([k, v]) => labels?.[k] === v);
 
-const short = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Text shown on one line, with any secret it spells out left out. */
+const short = (text, n = 80) => { const s = hideInText(text); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const seconds = (n) => (n === 1 ? '1 second' : `${n} seconds`);
 
 /** A health check in words: "a web request to /_healthz on port 8080, every 10 seconds". */
@@ -273,13 +277,13 @@ export function readKubernetes(src, file = 'k8s.yaml') {
     things.push(thing);
   }
 
-  // Services send to the workloads their selector picks, in this file; the rest are matched across files.
+  // Services send to the workloads their selector picks, in this file; the ones in other files are matched later.
   const workloads = things.filter((t) => t.podLabels);
   for (const t of things) {
     if (!t.selects) continue;
-    const hits = workloads.filter((w) => (w.podLabels.ns ?? '') === (t.selects.ns ?? '') && matches(t.selects.labels, w.podLabels.labels));
+    const hits = workloads.filter((w) => sameNamespace(w.podLabels.ns, t.selects.ns) && matches(t.selects.labels, w.podLabels.labels));
     for (const w of hits) link(t.address, w.address, 'sends-to', t.selects.line);
-    if (!hits.length && Object.keys(t.selects.labels).length) links.push({ from: t.address, to: null, kind: 'sends-to', file, line: t.selects.line, selector: t.selects.labels, namespace: t.selects.ns ?? null });
+    if (Object.keys(t.selects.labels).length) links.push({ from: t.address, to: null, kind: 'sends-to', file, line: t.selects.line, selector: t.selects.labels, namespace: t.selects.ns ?? null });
   }
   // A setting whose value names a Service (`redis:6379`, `http://api:8080`, `db.shop.svc.cluster.local`) sends to it.
   // Only exact names: the link is drawn when a Service with that address is read, in this file or another.

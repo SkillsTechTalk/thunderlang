@@ -12,15 +12,15 @@ import { parseIntent } from './parse.mjs';
 import { semanticDiagnostics } from './emit.mjs';
 import { getCompletions, getHover } from './intellisense.mjs';
 import { COMPILER_VERSION } from './emit.mjs';
-import { symbolIndex, symbolAt, renameAt } from './symbols.mjs';
+import { symbolIndex, symbolAt, renameAt, STORED } from './symbols.mjs';
 import { fileKind } from './core/kind.mjs';
-import { findProjectRoot } from './core/project-root.mjs';
+import { findProjectRoot, inProjectSource } from './core/project-root.mjs';
 import { coreFilesIn } from './core-changes-fs.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { relative, join, basename, sep } from 'node:path';
 
-const isCoreText = (uri, text) => /\.thunder$/i.test(uri) && fileKind(text).kind === 'program';
 const pathOf = (uri) => { try { return fileURLToPath(uri); } catch { return null; } };
+const isCoreText = (uri, text) => /\.thunder$/i.test(uri) && (fileKind(text).kind === 'program' || (pathOf(uri) != null && inProjectSource(pathOf(uri))));
 
 /**
  * The files a request about `uri` needs: for a Core program in a project, every .thunder file of the project
@@ -179,7 +179,8 @@ export function startLspServer({ readable = process.stdin, writable = process.st
         const text = docs.get(msg.params.textDocument.uri) || '';
         const p = msg.params.position;
         let items = [];
-        try { items = (getCompletions(text, { line: p.line + 1, column: p.character + 1 }).items || []); } catch { items = []; }
+        // A program has no mission words; Core's own are not offered yet.
+        if (!isCoreText(msg.params.textDocument.uri, text)) try { items = (getCompletions(text, { line: p.line + 1, column: p.character + 1 }).items || []); } catch { items = []; }
         respond(msg.id, items.map(toLspCompletion));
         break;
       }
@@ -215,6 +216,7 @@ export function startLspServer({ readable = process.stdin, writable = process.st
           if (!s) { refuse(msg.id, 'There is no name here that Thunder can rename: put the cursor on a function, data type, alternative, value, or input (in a mission: a decision, rule, field, or other named block).'); break; }
           const endpoint = s.references.find((o) => o.endpoint)?.endpoint;
           if (endpoint) { refuse(msg.id, `${s.at.written} is what callers send to ${endpoint}, so renaming it here would change the API.`); break; }
+          if (s.references.some((o) => o.store)) { refuse(msg.id, STORED(s.at.written)); break; }
           respond(msg.id, { range: range(s.at), placeholder: s.at.written });
         } catch { respond(msg.id, null); }
         break;

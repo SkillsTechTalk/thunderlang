@@ -19,7 +19,7 @@
 import { thunderModel } from './model.mjs';
 import { serviceFacts, segsMatch, GENERIC_PATHS } from './system.mjs';
 import { sha256 } from './hash.mjs';
-import { packagesIn, settingsIn, tablesIn, isManifest, LOCAL_VERSION, isGenericSetting, DEFINES } from './trace-data.mjs';
+import { packagesIn, settingsIn, tablesIn, isManifest, LOCAL_VERSION, isGenericSetting, DEFINES, sameTable } from './trace-data.mjs';
 import { byText } from './text-order.mjs';
 
 export const TRACE_SCHEMA = 'thunder-trace-v1';
@@ -120,12 +120,13 @@ export function linkRepos(read) {
         notLinked.push({ kind: 'http', call, from, why: GENERIC_PATHS.has(q.path) ? `every service has ${q.path}, so matching it to one repository would be a guess` : `${q.path} has no fixed part to match on` });
         continue;
       }
-      const matches = [];
+      const matches = [], open = [];
       for (const other of read) {
         if (other === repo) continue;
         for (const r of other.routes) {
           const score = methodOk(r.method, q.method) ? pathMatch(r.segs, q.segs) : -1;
-          if (score >= 0) matches.push({ other, r, score });
+          // A route with no fixed part (/:slug) answers any address of that shape: linking it would be a guess.
+          if (score >= 0) (distinctive(r.segs) ? matches : open).push({ other, r, score });
         }
       }
       const best = Math.max(-1, ...matches.map((x) => x.score));
@@ -135,6 +136,8 @@ export function linkRepos(read) {
         links.push({ kind: 'http', method: q.method, path: q.path, route: `${r.method} ${r.path}`, base: q.base, from, to: end(other, r) });
       } else if (top.length > 1) {
         notLinked.push({ kind: 'http', call, from, why: `${top.length} routes match equally (${top.map((x) => `${x.other.name}: ${x.r.method} ${x.r.path}`).join('; ')}), so none is chosen` });
+      } else if (open.length) {
+        notLinked.push({ kind: 'http', call, from, why: `only ${open.length === 1 ? 'a route' : 'routes'} with no fixed part could handle it (${open.map((x) => `${x.other.name}: ${x.r.method} ${x.r.path}`).join('; ')}), so linking it would be a guess` });
       } else notLinked.push({ kind: 'http', call, from, why: q.base === 'this app' ? `no route Thunder read, in this repository or the others traced, handles ${call}` : `no route Thunder read in the traced repositories handles ${call}` });
     }
     for (const p of repo.publishes) {
@@ -168,10 +171,10 @@ export function linkRepos(read) {
   const creators = new Map();
   for (const repo of read) for (const t of tb(repo)) if (t.access === 'creates') (creators.get(t.table) ?? creators.set(t.table, []).get(t.table)).push({ repo, t });
   for (const repo of read) {
-    const own = new Set(tb(repo).filter((t) => t.access === 'creates').map((t) => t.table));
+    const own = tb(repo).filter((t) => t.access === 'creates');
     for (const t of tb(repo)) {
-      if (DEFINES.has(t.access) || own.has(t.table)) continue;
-      const owners = [...new Map((creators.get(t.table) ?? []).filter((x) => x.repo !== repo).map((x) => [x.repo.name, x])).values()];
+      if (DEFINES.has(t.access) || own.some((o) => sameTable(o, t))) continue;
+      const owners = [...new Map((creators.get(t.table) ?? []).filter((x) => x.repo !== repo && sameTable(x.t, t)).map((x) => [x.repo.name, x])).values()];
       if (owners.length === 1) links.push({ kind: 'data', table: t.table, access: t.access, from: end(repo, t), to: end(owners[0].repo, owners[0].t) });
       else if (owners.length > 1) notLinked.push({ kind: 'data', call: `table ${t.name}`, from: end(repo, t), why: `${owners.length} repositories create a table named ${t.table} (${owners.map((x) => x.repo.name).join(', ')}), so none is chosen` });
     }
@@ -234,7 +237,7 @@ export function traceImpact(trace, changes) {
   const touched = [];
   const packagesDone = new Set();
   // Every place outside `repo` that reads or writes `table` (for a dropped or removed table, linked or not).
-  const usesElsewhere = (repo, table) => trace.repos.filter((o) => o.name !== repo.name).flatMap((o) => (o.tables ?? []).filter((t) => t.table === table && !DEFINES.has(t.access)).map((t) => ({ ...end(o, t), how: `${t.access} ${t.name}` })));
+  const usesElsewhere = (repo, t0) => trace.repos.filter((o) => o.name !== repo.name).flatMap((o) => (o.tables ?? []).filter((t) => sameTable(t, t0) && !DEFINES.has(t.access)).map((t) => ({ ...end(o, t), how: `${t.access} ${t.name}` })));
   for (const c of changes) {
     const repo = byName.get(c.repo);
     if (!repo) continue;
@@ -273,7 +276,7 @@ export function traceImpact(trace, changes) {
       findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-changed', says: users.length ? `the ${t.name} table's ${t.access === 'creates' ? 'definition' : 'ALTER TABLE'} changed, and ${count(users.length, 'place')} in other repositories ${users.length === 1 ? 'uses' : 'use'} the table` : `the ${t.name} table's ${t.access === 'creates' ? 'definition' : 'ALTER TABLE'} changed; no traced repository uses the table`, at: end(repo, t), dependents: users.map((l) => ({ ...l.from, how: `${l.access} ${t.table}` })) });
     }
     for (const t of tablesHere.filter((x) => x.access === 'drops')) {
-      const users = usesElsewhere(repo, t.table);
+      const users = usesElsewhere(repo, t);
       findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-dropped', says: users.length ? `DROP TABLE ${t.name}, but ${count(users.length, 'place')} in other repositories still ${users.length === 1 ? 'uses' : 'use'} it` : `DROP TABLE ${t.name}; no traced repository uses it`, at: end(repo, t), dependents: users });
     }
     for (const t of tablesHere.filter((x) => !DEFINES.has(x.access))) {
@@ -299,14 +302,16 @@ export function traceImpact(trace, changes) {
       }
     }
     // Removed: what the file offered before and no longer offers.
-    if (c.before) {
-      const nowRoutes = new Set(repo.routes.filter((r) => r.file === c.file).map((r) => `${r.method} ${r.path}`));
+    // (A test's fake routes and events were never offered. A route that moved to another file is still offered.)
+    if (c.before && !isTestFile(c.file)) {
+      const same = (a, b) => a.length === b.length && lower(a).every((s, i) => s === lower(b)[i]);
+      const stillOffered = (r) => repo.routes.some((x) => (x.method === r.method || methodOk(x.method, r.method)) && same(x.segs, r.segs));
       for (const r of c.before.routes || []) {
-        if (nowRoutes.has(`${r.method} ${r.path}`)) continue;
+        if (stillOffered(r)) continue;
         const callers = [];
         for (const other of trace.repos) {
           if (other.name === repo.name) continue;
-          for (const q of other.requests) if (methodOk(r.method, q.method) && pathMatch(r.segs, q.segs) >= 0 && distinctive(q.segs) && !GENERIC_PATHS.has(q.path)) callers.push({ ...end(other, q), how: `still sends ${q.method} ${q.path}` });
+          for (const q of other.requests) if (methodOk(r.method, q.method) && pathMatch(r.segs, q.segs) >= 0 && distinctive(q.segs) && distinctive(r.segs) && !GENERIC_PATHS.has(q.path)) callers.push({ ...end(other, q), how: `still sends ${q.method} ${q.path}` });
         }
         findings.push({ risk: callers.length ? 'high' : 'low', kind: 'route-removed', says: callers.length ? `${r.method} ${r.path} was removed, but ${count(callers.length, 'caller')} in other repositories still ${callers.length === 1 ? 'sends' : 'send'} it` : `${r.method} ${r.path} was removed; no traced repository calls it`, at: { repo: repo.name, file: c.file, line: r.line, label: r.label, cite: `${cite(repo, r)} (before the change)` }, dependents: callers });
       }
@@ -320,7 +325,7 @@ export function traceImpact(trace, changes) {
       const createsNow = new Set((repo.tables ?? []).filter((t) => t.access === 'creates').map((t) => t.table));
       for (const t of (c.before.tables || []).filter((x) => x.access === 'creates')) {
         if (createsNow.has(t.table)) continue;
-        const users = usesElsewhere(repo, t.table);
+        const users = usesElsewhere(repo, t);
         findings.push({ risk: users.length ? 'high' : 'low', kind: 'table-removed', says: users.length ? `the ${t.name} table is no longer created here, but ${count(users.length, 'place')} in other repositories still ${users.length === 1 ? 'uses' : 'use'} it` : `the ${t.name} table is no longer created here; no traced repository uses it`, at: { repo: repo.name, file: c.file, line: t.line, label: t.file, cite: `${cite(repo, t)} (before the change)` }, dependents: users });
       }
     }

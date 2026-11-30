@@ -13,7 +13,7 @@ import { Worker, MessageChannel, receiveMessageOnPort } from 'node:worker_thread
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { resolve as resolvePath, dirname } from 'node:path';
-import { ENGINES, pythonModulesUsed, refusalText, runInProcess as runCore, testInProcess as testCore, engineForServing, ThunderErr, PyErr } from './engine-core.mjs';
+import { ENGINES, pythonModulesUsed, refusalText, runInProcess as runCore, testInProcess as testCore, recordedRun as recordCore, engineForServing, ThunderErr, PyErr } from './engine-core.mjs';
 import { asPyErr, explain, NOT_GIVEN } from './engine-values.mjs';
 import { inputValue, dataJson } from './store-format.mjs';
 
@@ -72,6 +72,18 @@ export function testWithEngine({ results, cwd = process.cwd() } = {}) {
 
 /** The same, on the calling thread only. */
 export function testInProcess({ results, cwd = process.cwd(), deeper = false } = {}) { return testCore({ results, cwd, deeper, readText, http: nodeHttp }); }
+
+/**
+ * Run a program and record every step (thunder run --record). As with runWithEngine, a program that nests calls
+ * deeper than this thread's stack allows is run again on a worker with a deep stack.
+ */
+export function recordWithEngine({ entry, cwd = process.cwd() } = {}) {
+  const r = recordInProcess({ entry, cwd, deeper: true });
+  return r.needsDeeperStack ? runSync({ entry, cwd, record: true }) : r;
+}
+
+/** The same, on the calling thread only. */
+export function recordInProcess({ entry, cwd = process.cwd(), deeper = false } = {}) { return recordCore({ entry, cwd, deeper, readText, store: nodeStore(cwd) }); }
 
 function runSync(job) {
   const shared = new Int32Array(new SharedArrayBuffer(4));

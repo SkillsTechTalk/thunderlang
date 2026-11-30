@@ -108,7 +108,9 @@ A fixed rule, in this order, never a guess:
    **mission**.
 2. Otherwise the first line that is not blank or a comment decides. A mission always starts with one of the
    mission keywords in lowercase, with at most a name after it: `mission Checkout`, `service Billing`,
-   `event InvoiceCreated`, `use product`. Such a file is a **mission**.
+   `event InvoiceCreated`, `use product`. Such a file is a **mission**. A first line that says more after the keyword
+   (`mission Refund # v2`, `title Pay once`) also makes a **mission** when another line at the left edge is a mission
+   block such as `goal` or `decision Fee`.
 3. Any other first line (`say "Hello"`, `Set total to 0`, `To greet:`, `A Trade has:`, `Screen Today:`,
    `Use csv as csv`) cannot start a mission, so the file is **Core**.
 4. A file that could be either (an empty file, or `use csv` alone) stays a **mission**, as before. Add `--core` to

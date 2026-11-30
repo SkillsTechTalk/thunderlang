@@ -271,8 +271,9 @@ export function readWorkflow(src, file = 'workflow.yml') {
       const cond = text(get(sn, 'if'));
       if (!cond) { open = null; body.push(...got); continue; }
       const q = conditionQuestion(cond);
-      if (q.always) { for (const g of got) g.says += ' (even if an earlier step failed)'; open = null; body.push(...got); continue; }
-      if (q.evenAfterFailure) for (const g of got) g.says += ' (even if an earlier step failed)';
+      const even = q.unlessCancelled ? ' (even if an earlier step failed, but not if the run was cancelled)' : ' (even if an earlier step failed)';
+      if (q.always) { for (const g of got) g.says += even; open = null; body.push(...got); continue; }
+      if (q.evenAfterFailure) for (const g of got) g.says += even;
       if (open && open.cond === cond) { open.step.children.push(...got); continue; }
       const step = { kind: 'branch', says: q.question, code: `if: ${cond}`, line: entry(sn, 'if').line, children: got };
       open = { cond, step };
@@ -292,7 +293,9 @@ export function readWorkflow(src, file = 'workflow.yml') {
     const jobIf = text(get(job, 'if'));
     if (jobIf) {
       const q = conditionQuestion(jobIf);
-      if (q.always) steps.push(...main.map((m, k) => (k === 0 ? { ...m, says: `${m.says} (even if an earlier job failed)` } : m)));
+      const even = q.unlessCancelled ? ' (even if an earlier job failed, but not if the run was cancelled)' : ' (even if an earlier job failed)';
+      if (q.always || q.evenAfterFailure) main = main.map((m, k) => (k === 0 ? { ...m, says: `${m.says}${even}` } : m));
+      if (q.always) steps.push(...main);
       else steps.push({ kind: 'branch', says: q.question, code: `if: ${jobIf}`, line: entry(job, 'if').line, children: main });
     } else steps.push(...main);
     if (String(text(get(job, 'continue-on-error'))) === 'true') steps.push({ kind: 'call', says: 'If this job fails, the workflow carries on anyway', code: 'continue-on-error: true', line: entry(job, 'continue-on-error').line });

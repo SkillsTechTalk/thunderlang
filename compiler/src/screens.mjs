@@ -144,6 +144,18 @@ function jsxChildren(src, j, tag) {
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
+/** The `)` that closes the `(` at i, skipping quoted text; -1 when there is none. */
+function parenClose(s, i) {
+  for (let d = 0, q = null; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'" || c === '`') q = c;
+    else if (c === '(') d++;
+    else if (c === ')' && --d === 0) return i;
+  }
+  return -1;
+}
+
 /** Parse an Angular template (offset: where it starts in the file, for line numbers). */
 export function parseTemplate(html, fileSrc = null, offset = 0) {
   const lineOf = (i) => (fileSrc ? lineAt(fileSrc, offset + i) : lineAt(html, i));
@@ -153,6 +165,7 @@ export function parseTemplate(html, fileSrc = null, offset = 0) {
     let text = '', tl = lineOf(i);
     const flush = () => { if (text.trim()) out.push(textNode(text, tl)); text = ''; };
     while (i < html.length) {
+      if (html.startsWith('{{', i)) { const e = html.indexOf('}}', i); if (e > 0) { if (!text) tl = lineOf(i); text += html.slice(i, e + 2); i = e + 2; continue; } }
       if (stopBrace && html[i] === '}') { flush(); i++; return out; }
       if (html.startsWith('<!--', i)) { flush(); const e = html.indexOf('-->', i); i = e < 0 ? html.length : e + 3; continue; }
       if (html.startsWith('</', i)) { flush(); const e = html.indexOf('>', i); i = e < 0 ? html.length : e + 1; return out; }
@@ -200,11 +213,16 @@ export function parseTemplate(html, fileSrc = null, offset = 0) {
   };
   const parseBlock = () => {
     const line = lineOf(i);
-    const m = /^@(\w+)\s*(?:\(([^)]*(?:\([^)]*\)[^)]*)*)\))?\s*\{/.exec(html.slice(i));
-    if (!m) { const e = html.indexOf('\n', i); i = e < 0 ? html.length : e; return null; }
-    i += m[0].length;
+    // `@if (a) {`, `@else if (b; as c) {`, `@else {`: the word, what is in its parentheses, and its block.
+    const start = i;
+    const m = /^@(\w+)(\s+if\b)?\s*/.exec(html.slice(i, i + 80));
+    let at = i + m[0].length, head = '';
+    if (html[at] === '(') { const e = parenClose(html, at); if (e > 0) { head = html.slice(at + 1, e).trim(); at = e + 1; } }
+    while (/\s/.test(html[at] ?? '')) at++;
+    if (html[at] !== '{') { const e = html.indexOf('\n', i); i = e < 0 ? html.length : e; return { type: 'unread', code: html.slice(start, i).trim(), why: `an @${m[1]} block Thunder could not read`, line }; }
+    i = at + 1;
     const body = parseNodes(null, true);
-    return { type: 'block', kind: m[1], head: (m[2] ?? '').trim(), kids: body, line };
+    return { type: 'block', kind: m[1], head: m[2] ? `if (${head})` : head, kids: body, line };
   };
   const nodes = parseNodes(null, false);
   // Join @if / @else if / @else and @for / @empty into one node each.
@@ -218,7 +236,7 @@ export function parseTemplate(html, fileSrc = null, offset = 0) {
       if (n.kind === 'else' && prev?.type === 'cond') {
         let tail = prev; while (tail.otherwise?.length === 1 && tail.otherwise[0].type === 'cond') tail = tail.otherwise[0];
         const ei = /^if\s*\((.*)\)$/s.exec(n.head) || (/^if\b/.test(n.head) ? [null, n.head.replace(/^if\s*/, '')] : null);
-        tail.otherwise = ei ? [{ type: 'cond', test: ei[1], then: n.kids, otherwise: null, line: n.line }] : n.kids;
+        tail.otherwise = ei ? [{ type: 'cond', test: ei[1].replace(/;\s*as\s+\w+$/, ''), then: n.kids, otherwise: null, line: n.line }] : n.kids;
         continue;
       }
       if (n.kind === 'empty' && prev?.type === 'each') { prev.empty = n.kids; continue; }
@@ -272,12 +290,25 @@ function describe(nodes, ctx) {
   return out;
 }
 
+/** What a named <ng-template #name> shows, or null when it is not in this template (or is being drawn already). */
+function templateLines(name, ctx) {
+  const t = name && ctx.templates?.get(name);
+  if (!t || ctx.drawing.has(name)) return null;
+  ctx.usedTemplates.add(name);
+  ctx.drawing.add(name);
+  try { return describe(t.kids, ctx); } finally { ctx.drawing.delete(name); }
+}
+
 function elementLines(el, ctx) {
   // Angular structural directives wrap the element they sit on.
   const ngIf = attr(el, '*ngIf');
   if (ngIf) {
-    const [test, elseRef] = String(ngIf.value).split(/;\s*else\s+/);
+    const [test, ...rest] = String(ngIf.value).split(';');
+    const ref = (w) => new RegExp(`\\b${w}\\s+(\\w+)`).exec(rest.join(' '))?.[1];
+    const elseRef = ref('else'), thenRef = ref('then');
     const inner = { ...el, attrs: el.attrs.filter((a) => a !== ngIf) };
+    const shown = (thenRef && templateLines(thenRef, ctx)) || null, other = elseRef ? templateLines(elseRef, ctx) : null;
+    if (shown || other) return [condLine(test.trim(), shown ?? elementLines(inner, ctx), other, el.line, ctx)];
     if (elseRef) ctx.notRead.push({ line: el.line, code: `*ngIf="${clip(ngIf.value, 50)}"`, why: 'the "else" template is elsewhere; it is not shown here' });
     return [condLine(test.trim(), elementLines(inner, ctx), null, el.line, ctx)];
   }
@@ -288,6 +319,15 @@ function elementLines(el, ctx) {
     if (!m) { ctx.notRead.push({ line: el.line, code: `*ngFor="${clip(ngFor.value, 50)}"`, why: 'a repeat Thunder does not read yet' }); return [{ says: `not read: \`*ngFor="${clip(ngFor.value, 40)}"\``, line: el.line, notRead: true, code: `*ngFor="${clip(ngFor.value, 40)}"` }]; }
     return [eachLine({ item: m[1], list: m[2].trim(), line: el.line }, elementLines(inner, ctx))];
   }
+  // An <ng-template> draws nothing where it is written: it is shown where a condition or an outlet asks for it.
+  if (el.tag === 'ng-template') {
+    const when = attr(el, '[ngIf]');
+    if (when) { const or = attr(el, '[ngIfElse]'); return [condLine(String(when.value).trim(), describe(el.kids, ctx), or ? templateLines(String(or.value).trim(), ctx) : null, el.line, ctx)]; }
+    if (!el.attrs.some((a) => a.name.startsWith('#'))) ctx.notRead.push({ line: el.line, code: '<ng-template>', why: 'a template shown only where something asks for it; what asks for it is not read' });
+    return [];
+  }
+  const outlet = attr(el, '*ngTemplateOutlet', '[ngTemplateOutlet]');
+  if (outlet) { const drawn = templateLines(/^\s*(\w+)\s*(?:;|$)/.exec(String(outlet.value))?.[1], ctx); if (drawn) return drawn; }
   const otherStructural = el.attrs.find((a) => /^\*/.test(a.name));
   if (otherStructural) ctx.notRead.push({ line: el.line, code: `${otherStructural.name}="${clip(otherStructural.value, 40)}"`, why: 'a directive Thunder does not read yet' });
   for (const a of el.attrs) if (a.kind === 'spread') ctx.notRead.push({ line: el.line, code: `{...${clip(a.value, 40)}}`, why: 'spread props: which values they hold is not known here' });
@@ -523,6 +563,17 @@ function reactComponents(src) {
   return out;
 }
 
+/** True when a statement ends at the end of this line without a `;`: what is written so far, and what comes next. */
+function lineEnds(text, after) {
+  if (!text || (/(?:[=+\-*/%&|^<?:,.([{!~]|=>)$/.test(text) && !/(?:\+\+|--)$/.test(text))) return false;
+  if (/\b(?:else|do|try|finally|const|let|var|async|await|typeof|new|in|of|instanceof|extends|as)$/.test(text)) return false;
+  // `if (…)` and its statement on the next line are one.
+  const head = /^(?:if|for|while|else\s+if)\s*(?=\()/.exec(text);
+  if (head && matchBrace(text, head[0].length) === text.length - 1) return false;
+  const next = after.replace(/^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/, '');
+  return /^[A-Za-z_$@"'0-9}]/.test(next) && !/^(?:else|catch|finally|instanceof|in|of|as|satisfies|extends)\b/.test(next);
+}
+
 /** Top-level statements of a function body (by ; and newlines at depth 0), with their offsets. */
 function topStatements(body) {
   const out = [];
@@ -533,8 +584,9 @@ function topStatements(body) {
     if (c === '/' && body[i + 1] === '/') { const e = body.indexOf('\n', i); i = e < 0 ? body.length : e; continue; }
     if (c === '<' && jsxStartsAt(body, i)) { const r = parseJsx(body, i); if (r) { i = r.end - 1; continue; } }
     if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) { depth--; if (depth === 0 && c === '}') { const rest = body.slice(i + 1).match(/^\s*(else\b)?/); if (!rest[1] && !/^\s*[).,;:?]/.test(body.slice(i + 1))) { out.push({ text: body.slice(start, i + 1).trim(), at: start }); start = i + 1; } } }
+    else if (')]}'.includes(c)) { depth--; if (depth === 0 && c === '}') { const rest = body.slice(i + 1).match(/^\s*(else\b)?/); if (!rest[1] && !/^\s*[).,;:?=]/.test(body.slice(i + 1))) { out.push({ text: body.slice(start, i + 1).trim(), at: start }); start = i + 1; } } }
     else if (depth === 0 && c === ';') { out.push({ text: body.slice(start, i).trim(), at: start }); start = i + 1; }
+    else if (depth === 0 && c === '\n' && lineEnds(body.slice(start, i).trim(), body.slice(i + 1, i + 400))) { out.push({ text: body.slice(start, i).trim(), at: start }); start = i + 1; }
   }
   if (body.slice(start).trim()) out.push({ text: body.slice(start).trim(), at: start });
   return out.filter((s) => s.text);
@@ -672,7 +724,7 @@ function angularComponents(file, src, files) {
     if (tu) {
       const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : '';
       const want = normalize(dir + tu[1]);
-      const hit = files.find((f) => normalize(f.path) === want) ?? files.find((f) => f.path.endsWith(tu[1].replace(/^\.\//, '')));
+      const hit = files.find((f) => normalize(f.path) === want); // only that file: another folder's template is another screen
       if (hit) { template = hit.source; templateFile = hit.path; } else missing = tu[1];
     }
     out.push({ name: cls[1], selector, template, templateAt, templateFile, missing, start: m.index, classOpen: cOpen, classBody: src.slice(cOpen + 1, cClose), classEnd: cClose });
@@ -728,7 +780,14 @@ function angularScreen(file, src, comp, ctxBase) {
   let shows = [];
   if (comp.template != null) {
     const tree = parseTemplate(comp.template, comp.templateFile ? null : src, comp.templateAt ?? 0);
+    ctx.templates = new Map(); ctx.usedTemplates = new Set(); ctx.drawing = new Set();
+    const collect = (n) => {
+      if (n.type === 'el' && n.tag === 'ng-template') for (const a of n.attrs) if (a.name.startsWith('#')) ctx.templates.set(a.name.slice(1), n);
+      for (const k of [...(n.kids ?? []), ...(n.then ?? []), ...(n.otherwise ?? []), ...(n.body ?? []), ...(n.empty ?? [])]) collect(k);
+    };
+    tree.forEach(collect);
     shows = describe(tree, ctx);
+    for (const [name, t] of ctx.templates) if (!ctx.usedTemplates.has(name) && !attr(t, '[ngIf]')) ctx.notRead.push({ line: t.line, code: `<ng-template #${name}>`, why: 'a template shown only where something asks for it; what asks for it is not read' });
     if (comp.templateFile) for (const e of [...ctx.events, ...ctx.notRead]) e.file = comp.templateFile;
   } else if (comp.missing) ctx.notRead.push({ line: lineAt(src, comp.start), code: `templateUrl: '${comp.missing}'`, why: `its template file (${comp.missing}) was not among the files read` });
   return {
@@ -776,9 +835,12 @@ export function readScreens(files, { members = [] } = {}) {
   // Which screens are pages: a Next.js page file, or a component a router opens (Angular Routes, React Router).
   // Otherwise "top" (no other screen shows it) or "part" (shown inside another screen). Never guessed from names.
   const routed = routedNames(files);
+  const defaults = new Map();
+  const defaultOf = (s) => { if (!defaults.has(s.file)) defaults.set(s.file, defaultScreen(files.find((f) => f.path === s.file)?.source ?? '', screens.filter((x) => x.file === s.file).map((x) => x.name))); return defaults.get(s.file); };
   for (const s of screens) {
     const page = pageFile(s.file);
-    if (page) { s.role = 'page'; s.roleWhy = page; }
+    // (Only what the file gives as its default is the page; its other components are used by it.)
+    if (page && defaultOf(s) === s.name) { s.role = 'page'; s.roleWhy = page; }
     else if (routed.has(s.name)) { s.role = 'page'; s.roleWhy = `a router opens it (${routed.get(s.name)})`; }
     else if (s.usedBy.length) { s.role = 'part'; s.roleWhy = `shown inside ${s.usedBy.map((u) => u.label).join(', ')}`; }
     else { s.role = 'top'; s.roleWhy = 'no other screen here shows it'; }
@@ -792,6 +854,14 @@ function pageFile(file) {
   if (/(^|\/)app\/(.+\/)?page\.(tsx|jsx|ts|js)$/.test(f)) return 'a Next.js page file (app router)';
   if (/(^|\/)pages\/(?!api\/)(?!_app\.|_document\.|_error\.)[^]*\.(tsx|jsx|ts|js)$/.test(f)) return 'a Next.js page file (pages folder)';
   return null;
+}
+
+/** The component a file gives as its default: `export default function X`, `export default X` (or `memo(X)`), `export { X as default }`. */
+function defaultScreen(src, names) {
+  const named = /\bexport\s*\{[^}]*?\b(\w+)\s+as\s+default\b/.exec(src)?.[1];
+  if (named) return named;
+  const m = /\bexport\s+default\s+(?:async\s+)?(?:function\s+|class\s+)?([^\n;{]*)/.exec(src);
+  return m ? [...m[1].matchAll(/[A-Za-z_$][\w$]*/g)].map((x) => x[0]).find((x) => names.includes(x)) ?? null : null;
 }
 
 /** Components a router opens: Angular `component: X` in Routes, React Router `element={<X` and `Component: X`. */

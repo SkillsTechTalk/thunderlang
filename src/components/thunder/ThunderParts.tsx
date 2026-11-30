@@ -56,17 +56,18 @@ function RunChip({ text, failed }: { text: string | null; failed?: boolean }) {
   return <span className={`shrink-0 rounded-full border px-2.5 py-0.5 font-mono text-xs ${failed ? "border-[#FDBA74]/60 text-[#FDBA74]" : "border-white/25 text-haze-200"}`}><span className="sr-only">When it ran: </span>{text}</span>;
 }
 
-export function FlowNodeCard({ n, onOpen, onLine, model, run, calls }: { n: FlowNode; onOpen: (id: string) => void; onLine: (l: number) => void; model: ThunderModel; run?: NodeRun; calls?: number }) {
+/** Without `onOpen` or `onLine` (a lesson, with nowhere to go) there is no button: the line number is plain text. */
+export function FlowNodeCard({ n, onOpen, onLine, model, run, calls }: { n: FlowNode; onOpen?: (id: string) => void; onLine?: (l: number) => void; model: ThunderModel; run?: NodeRun; calls?: number }) {
   const d = THUNDER_VISUAL.does[n.does] ?? THUNDER_VISUAL.does.do;
-  const target = n.uses ? model.members.find((m) => m.id === n.uses) : undefined;
+  const target = n.uses && onOpen ? model.members.find((m) => m.id === n.uses) : undefined;
   const chip = <RunChip text={runWords(run, calls)} failed={!!run?.failed?.length} />;
-  const line = n.line ? <><span className="ml-auto" />{chip}<button type="button" onClick={() => onLine(n.line!)} className={`shrink-0 rounded font-mono text-xs text-haze-400 hover:text-white ${focus}`} aria-label={`Show line ${n.line} in the original code`}>{n.line}</button></> : chip;
+  const line = n.line ? <><span className="ml-auto" />{chip}{onLine ? <button type="button" onClick={() => onLine(n.line!)} className={`shrink-0 rounded font-mono text-xs text-haze-400 hover:text-white ${focus}`} aria-label={`Show line ${n.line} in the original code`}>{n.line}</button> : <span className="shrink-0 font-mono text-xs text-haze-400"><span className="sr-only">Line </span>{n.line}</span>}</> : chip;
   if (n.kind === "start") return <div className="flex items-center gap-3 rounded-full border border-[#FCD34D]/40 bg-[#FCD34D]/[0.06] px-4 py-2 text-[15px] text-white"><span aria-hidden="true" className="text-[#FCD34D]">{d.mark}</span>{n.does === "when" && <span className="sr-only">Runs when: </span>}<span><HighlightedSentence text={n.text} /></span></div>;
   if (n.kind === "decision") return (
     <div className="flex items-center gap-3 rounded-2xl border-2 border-[#7FB2FF]/70 bg-[#7FB2FF]/[0.07] px-4 py-3">
       <Symbol id="rule" size={26} />
       <span className="text-[17px] font-semibold text-white"><HighlightedQuestion text={n.text} /></span>
-      {target && <button type="button" onClick={() => onOpen(target.id)} className={`rounded-lg border border-[#7FB2FF]/50 px-2.5 py-1 text-sm text-[#A9C9FF] hover:bg-[#7FB2FF]/10 ${focus}`}>Open the rule →</button>}
+      {target && <button type="button" onClick={() => onOpen!(target.id)} className={`rounded-lg border border-[#7FB2FF]/50 px-2.5 py-1 text-sm text-[#A9C9FF] hover:bg-[#7FB2FF]/10 ${focus}`}>Open the rule →</button>}
       {line}
     </div>
   );
@@ -78,7 +79,7 @@ export function FlowNodeCard({ n, onOpen, onLine, model, run, calls }: { n: Flow
       <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border text-sm font-semibold" style={{ color: HEX[d.color], borderColor: `${HEX[d.color]}66` }}>{d.mark}</span>
       <span className="sr-only">{d.label}: </span>
       <span className="text-[16px] text-haze-100"><HighlightedSentence text={n.text} /></span>
-      {target && <button type="button" onClick={() => onOpen(target.id)} className={`rounded-lg border border-white/20 px-2.5 py-1 text-sm text-haze-200 hover:text-white ${focus}`}>{n.usesFile ? `Open in ${n.usesFile.split("/").pop()} →` : "Open →"}</button>}
+      {target && <button type="button" onClick={() => onOpen!(target.id)} className={`rounded-lg border border-white/20 px-2.5 py-1 text-sm text-haze-200 hover:text-white ${focus}`}>{n.usesFile ? `Open in ${n.usesFile.split("/").pop()} →` : "Open →"}</button>}
       {line}
     </div>
   );
@@ -88,7 +89,7 @@ export function FlowNodeCard({ n, onOpen, onLine, model, run, calls }: { n: Flow
  * The flow tree from the model: questions with their Yes and No sides, loops, error handlers, and "always".
  * `runs` (optional, from the running system's overlay) adds what a run showed: counts beside nodes and on each side.
  */
-export function FlowBlocks({ blocks, flow, runs, calls, ...p }: { blocks: Block[]; flow: Flow; onOpen: (id: string) => void; onLine: (l: number) => void; model: ThunderModel; runs?: Record<string, NodeRun>; calls?: number }): ReactNode {
+export function FlowBlocks({ blocks, flow, runs, calls, ...p }: { blocks: Block[]; flow: Flow; onOpen?: (id: string) => void; onLine?: (l: number) => void; model: ThunderModel; runs?: Record<string, NodeRun>; calls?: number }): ReactNode {
   const node = (id: string) => flow.nodes.find((n) => n.id === id)!;
   const taken = (id: string, label: string) => { const v = runs?.[id]?.sides?.[label]; return v != null ? <span className="ml-2 font-mono text-xs font-normal text-haze-200">taken {count(v)}×</span> : null; };
   const Side = ({ label, items, of }: { label: string; items: Block[]; of?: string }) => (

@@ -58,7 +58,8 @@ export function missionRules(source) {
       const whens = (dec.rules || []).map((r) => r.when || '').join(' ; ');
       const num = new RegExp(`\\b${id}\\s*(>=|<=|>|<|==|!=)\\s*-?\\d|-?\\d\\s*(>=|<=|>|<|==|!=)\\s*${id}\\b`).test(whens);
       const yesno = !num && new RegExp(`(^|[!(&|;]\\s*)${id}\\s*($|[)&|;])|\\b${id}\\s*==\\s*(true|false)\\b`).test(whens);
-      return { id, label: human(id), kind: num ? 'number' : yesno ? 'yesno' : 'any' };
+      const text = !num && new RegExp(`\\b${id}\\s*(==|!=)\\s*["']|["']\\s*(==|!=)\\s*${id}\\b`).test(whens);
+      return { id, label: human(id), kind: num ? 'number' : text ? 'text' : yesno ? 'yesno' : 'any' };
     }) },
   }));
 }
@@ -92,16 +93,32 @@ export function tryMission(rule, values) {
   return { answer: run.undecided ? 'No answer' : outcomeText(run.result), outcome: run.result, ruleIndex: run.matched === 'default' ? -1 : rule.dec.rules.findIndex((r) => r.name === run.matched), why, values };
 }
 
+/** "a=1, b=yes" in parts: a comma inside a quoted value, or inside a number (1,200), does not end it. */
+function withParts(spec) {
+  const parts = [];
+  let cur = '', quote = null;
+  for (let i = 0; i < spec.length; i++) {
+    const c = spec[i];
+    if (quote) { if (c === quote && /^\s*(,|$)/.test(spec.slice(i + 1))) quote = null; }
+    else if ((c === '"' || c === "'") && /=\s*$/.test(cur) && spec.slice(i + 1).search(c === '"' ? /"\s*(,|$)/ : /'\s*(,|$)/) >= 0) quote = c;
+    else if (c === ',' && !(/=\s*-?[$]?\d{1,3}(,\d{3})*$/.test(cur) && /^\d{3}(?!\d)/.test(spec.slice(i + 1)))) { parts.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  return [...parts, cur].map((x) => x.trim()).filter(Boolean);
+}
+
 /** Parse --with "a=1, b=yes" into { inputId: value }, or { error }. */
 export function parseWith(plain, specs) {
   const values = {};
-  for (const part of specs.flatMap((s) => s.split(/,(?![^"]*"\s*$)/)).map((x) => x.trim()).filter(Boolean)) {
+  for (const part of specs.flatMap(withParts)) {
     const eq = part.indexOf('=');
     if (eq < 0) return { error: `"${part}" needs a value: write it as name=value, like "${inputName(plain.inputs[0])}=10".` };
     const name = part.slice(0, eq), raw = part.slice(eq + 1);
     const input = plain.inputs.find((i) => squash(i.label) === squash(name) || squash(i.id) === squash(name));
     if (!input) return { error: `This rule has no "${name.trim()}". It takes: ${plain.inputs.map(inputName).join(', ')}.` };
-    const v = parseValue(input, raw.replace(/^"|"$/g, ''));
+    const quoted = raw.trim().match(/^(["'])([\s\S]*)\1$/);
+    // A value in quotes is text unless the rule needs a number or yes/no there.
+    const v = parseValue(quoted && input.kind === 'any' ? { ...input, kind: 'text' } : input, quoted ? quoted[2] : raw);
     if (v.error) return { error: `${inputName(input)}: ${v.error}` };
     values[input.id] = v.value;
   }
@@ -118,8 +135,9 @@ export function tryRule(plain, values) {
   const why = [];
   ex.rules.forEach((r, i) => {
     if (i === ex.ruleIndex) {
-      for (const c of r.checks) why.push({ ok: true, text: c.text, actual: shown(c), yesno: kindOf(c.input) === 'yesno' });
-      why.push({ answer: true, text: `so: ${outcomeText(r.outcome)}` });
+      // Any one check is enough for an "any of these" rule: each shows what it was.
+      for (const c of r.checks) why.push({ ok: c.ok, text: c.text, actual: shown(c), yesno: kindOf(c.input) === 'yesno' });
+      why.push({ answer: true, text: `so: ${outcomeText(r.outcome)}${r.checks.some((c) => !c.ok) ? ' (one of these is enough)' : ''}` });
     } else if (ex.ruleIndex === -1 || i < ex.ruleIndex) {
       const miss = r.checks.find((c) => !c.ok);
       if (miss) why.push({ ok: false, text: miss.text, actual: shown(miss), yesno: kindOf(miss.input) === 'yesno', skipped: outcomeText(r.outcome) });
@@ -165,13 +183,13 @@ export async function tryMain(argv, { input = process.stdin, output = process.st
   const file = a._[0];
   let source;
   try { source = readFileSync(file, 'utf8'); } catch (e) { console.error(`thunder try: couldn't open ${file}${e.code === 'ENOENT' ? ': there is no such file' : `: ${e.message}`}.`); return 2; }
-  const mission = /\.(thunder|intent)$/i.test(file) ? missionRules(source) : null;
+  const mission = /\.(thunder|intent|tl)$/i.test(file) ? missionRules(source) : null;
   const rules = mission ?? rulesIn(source, file);
   if (!rules.length) { console.error(`thunder try: Thunder found no rules in ${file}. A rule decides between answers, like "if days late <= 7: return SmallFee". See what it does find: thunder read ${file}`); return 2; }
 
   let rule;
   if (a.focus) {
-    rule = rules.find((r) => squash(r.name) === squash(a.focus) || squash(r.item.name) === squash(a.focus));
+    rule = rules.find((r) => squash(r.name) === squash(a.focus) || squash(r.item?.name ?? r.dec?.name) === squash(a.focus));
     if (!rule) {
       const other = (rules.others || []).find((o) => squash(o.name) === squash(a.focus) || squash(o.raw) === squash(a.focus));
       if (other) { console.error(`thunder try: "${other.name}" is not a rule: it does things (it may change data or call other code), so Thunder won't run it to try it. Try works on rules: ${rules.map((r) => `"${r.name}"`).join(', ')}. See what "${other.name}" does: thunder read ${file} --level flow --focus "${other.name}"`); return 2; }

@@ -2,6 +2,7 @@
 // choices), and members (actions, rules, steps, setup) with their flow as a graph, links between them, source lines,
 // and everything Thunder could not read. Thunder pictures and Thunder Text are projections of this model; nothing in
 // them may say more than the model does. Browser-safe: takes [{ path, source }].
+import { sameNamespace } from './infra-k8s.mjs';
 import { readScreens, screenText } from './screens.mjs';
 import { readCode, INFRA_LANGUAGES } from './read.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
@@ -385,8 +386,24 @@ function lazyDetail(nd, step) {
   });
 }
 
+/** The ids of every node inside an inner function (a callback, a closure): its endings are its own. */
+function nestedIds(blocks) {
+  const ids = new Set();
+  const walk = (list, inside) => {
+    for (const b of list || []) {
+      if (inside) ids.add(b.id);
+      walk(b.yes, inside); walk(b.no, inside); walk(b.each, inside); walk(b.body, inside || !!b.nested);
+      for (const c of b.cases || []) walk(c.blocks, inside);
+      for (const h of b.handlers || []) walk(h.blocks, inside);
+      walk(b.always?.blocks, inside);
+    }
+  };
+  walk(blocks, false);
+  return ids;
+}
+
 /** Turn steps into nodes and edges. Deterministic; nothing is added that the steps do not say. */
-export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map() } = {}) {
+export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map(), takes = [] } = {}) {
   const nodes = [], edges = [];
   let n = 0;
   const node = (kind, text, extra = {}) => {
@@ -406,11 +423,13 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
   // A method called on some other object (`console.error(…)`, `other.fillBuffer(…)`) is not this file's member.
   const usesOf = (st) => {
     for (const c of String(st.code || '').matchAll(/(?:\b(?:self|this)\.|(?<![\w$.]))([A-Za-z_]\w*)\s*\(/g)) {
+      // (A name it is given, `save` in `go(save)`, is not the member with that name.)
+      if (takes.includes(c[1]) && !/^(?:self|this)\./.test(c[0])) continue;
       const id = memberIndex.get(c[1].toLowerCase());
       if (id) return id;
     }
     // Shell and PowerShell call a function without parentheses: the step names it as its callee.
-    if (st.callee && /^[\w-]+$/.test(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
+    if (st.callee && /^[\w-]+$/.test(st.callee) && !takes.includes(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
     return null;
   };
   // A question is asked by a rule's own name only when the condition is that call and nothing else
@@ -429,7 +448,7 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
       const does = stepDoes(st);
       // Every node keeps its step's meaning tree (`expr`) and, when the short words leave something out, `detail`:
       // the rest, one level down ("with: order, { validate: false }"). Details and the full Thunder Text show it.
-      const base = { line: st.line, lane, does, ...(st.explained === false ? { explained: false, ...(st.notExplainedWhy ? { notExplainedWhy: st.notExplainedWhy } : {}) } : {}), ...(st.codeWords ? { code: true } : {}), ...(usesOf(st) ? { uses: usesOf(st) } : {}), ...(st.expr ? { expr: st.expr, [DETAIL_OF]: { says: st.says, kind: st.kind, code: st.code, restates: st.restates, expr: st.expr } } : {}) };
+      const base = { line: st.line, lane, does, ...(st.explained === false ? { explained: false, ...(st.notExplainedWhy ? { notExplainedWhy: st.notExplainedWhy } : {}) } : {}), ...(st.codeWords ? { code: true } : {}), ...(st.sendsBack ? { sendsBack: true } : {}), ...(usesOf(st) ? { uses: usesOf(st) } : {}), ...(st.expr ? { expr: st.expr, [DETAIL_OF]: { says: st.says, kind: st.kind, code: st.code, restates: st.restates, expr: st.expr } } : {}) };
       // A choice among several cases (switch, when, match, select): one question with one side per case.
       const arms = st.kind === 'branch' && st.children?.length && st.children.every((c) => c.kind === 'check' && c.caseLabel) ? st.children : null;
       if (arms) {
@@ -538,6 +557,7 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
         const k = node(does === 'code' ? 'code' : 'step', does === 'code' ? st.code ?? st.says : st.says, base);
         connect(open, k);
         open = st.jump ? [] : [{ id: k }];
+        if (st.jump) nodes[nodes.length - 1].jump = st.jump;
         if (st.children?.length && st.nested) {
           // An inner function (a hook, a callback, go/defer, a closure) runs on its own: its steps are its own
           // sub-flow, and a return or stop inside it ends only that function. The outer flow carries on from here.
@@ -563,6 +583,8 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
 // ── The model ──────────────────────────────────────────────────────────────────────────────────────────
 
 const idOf = (...parts) => parts.join('#').replace(/\s+/g, '');
+/** Gives each id once: a second member with the same name on the same line gets ~2, so a link reaches the one it names. */
+const onceEach = () => { const seen = new Map(); return (id) => { const n = (seen.get(id) ?? 0) + 1; seen.set(id, n); return n === 1 ? id : `${id}~${n}`; }; };
 
 /**
  * Read files into the one Thunder model. Things come from classes in THING_LANGUAGES; every function in every
@@ -614,7 +636,7 @@ function youGiveOf(item) {
   const given = (item.inputs || []).filter((p) => !/^(self|this|cls)$/.test(p.name) && !p.plumbing)
     // Destructured parameters (React props `{ userId, name }`) give each name.
     // Destructured parameters (React props `{ userId, name }`, `{ route: { href }, onClick }: Props`) give each name.
-    .flatMap((p) => (/^\{/.test(String(p.name).trim()) ? destructuredNames(String(p.name).trim()) : [p.name]))
+    .flatMap((p) => (/^\{/.test(String(p.name).trim()) ? destructuredNames(String(p.name).trim()) : /^\[/.test(String(p.name).trim()) ? destructuredNames(`{${String(p.name).trim().slice(1, -1)}}`) : [String(p.name).replace(/^\.\.\./, '')]))
     .map((n) => words(n)).filter(Boolean); // (`_`, a value the code ignores, is not something you give it)
   const codes = [];
   const walk = (steps) => { for (const s of steps || []) { if (s.code) codes.push(s.code); walk(s.children); walk(s.otherwise); } };
@@ -636,6 +658,14 @@ function youGiveOf(item) {
   return given;
 }
 
+/** The names one input brings in: `x`, or each name a pattern takes apart (`{ save, b: c, d = 1 }` -> save, c, d). */
+const inputNames = (name) => {
+  const t = String(name ?? '').trim();
+  if (!/^[{[]/.test(t)) return [t.replace(/^[.*&$]+/, '')].filter(Boolean);
+  return t.slice(1).replace(/[}\]]\s*$/, '').split(',').map((p) => /([\w$]+)\s*[}\]]*$/.exec(p.replace(/=.*$/s, '').trim())?.[1]).filter(Boolean);
+};
+/** The type a Go method is written for, from its first line: `func (a *Acc) Add(` -> "Acc". */
+const goReceiver = (src, line) => (/^func\s*\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)/.exec(src.split('\n', line)[line - 1] ?? '') || [])[1] ?? null;
 const dirOf = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
 
 /**
@@ -663,16 +693,17 @@ function resolveAcrossFiles(pending, things, links, linkKeys) {
     if (p.language === 'terraform') { add(p, byDirAddr.get(`${p.dir}|${to}`)); continue; }
     if (typeof to === 'string' && to.startsWith('image:')) { const hit = byAddr.get(to); if (hit?.length === 1) add(p, hit[0].id); continue; }
     if (p.l.selector) {
-      const hits = resources.filter((t) => t.podLabels && (t.podLabels.ns ?? null) === (p.l.namespace ?? null) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
+      const hits = resources.filter((t) => t.podLabels && sameNamespace(t.podLabels.ns, p.l.namespace) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
       for (const t of oneDir(hits, p.dir)) add(p, t.id);
       continue;
     }
-    const hits = oneDir(byAddr.get(to) ?? [], p.dir);
+    const hits = p.l.sameFolder ? (byAddr.get(to) ?? []).filter((t) => dirOf(t.file) === p.dir) : oneDir(byAddr.get(to) ?? [], p.dir);
     if (hits.length === 1) add(p, hits[0].id);
   }
 }
 
 export function thunderModel(files, { name = 'app' } = {}) {
+  const ownId = onceEach();
   const things = [], members = [], links = [], unknowns = [], fileInfo = [], permissions = [], settings = [], facts = [];
   const linkKeys = new Set(), pending = [];
   for (const f of files) {
@@ -724,7 +755,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
       let rule = null;
       if (kind === 'rule') { try { rule = plainFromReading(item); } catch { rule = null; } }
       const m = {
-        id: idOf(f.path, inside?.name ?? '', item.name, item.line), kind, name: item.name,
+        id: ownId(idOf(f.path, inside?.name ?? '', item.name, item.line)), kind, name: item.name,
         label: setup ? `A new ${owner.label} starts with` : infra && item.label ? item.label : /^~/.test(item.name) ? 'Clean up' : cap(words(own.replace(/^__|__$/g, ''))),
         ...(owner ? { owner: owner.id } : {}), file: f.path, language, lines: [item.line, bodyEnd],
         ...(item.doc ? { doc: item.doc } : {}), ...(item.route ? { route: `${item.route.method} ${item.route.path}`.trim() } : {}), ...(item.when ? { when: item.when } : {}),
@@ -738,11 +769,14 @@ export function thunderModel(files, { name = 'app' } = {}) {
         ...(kind === 'rule' ? { yesNo: [...(item.rules || []).map((r) => r.result), item.otherwise?.result].every((r) => r == null || /^(true|false)$/i.test(r)) } : {}),
         // How sure: of the steps Thunder read, how many it put into words (the rest are shown as code, not explained).
         ...(item.totalSteps != null ? { explainedSteps: item.explainedSteps, totalSteps: item.totalSteps } : {}),
-        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}),
+        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}), ...(language === 'go' && !owner ? { _receiver: goReceiver(f.source, item.line) } : {}),
       };
       if (owner) owner.can.push(m.id);
       // How many values it takes (not shown; used to tell overloads apart when a call is linked across files).
       Object.defineProperty(m, 'arity', { value: (item.inputs || []).filter((p) => !/^(self|this|cls)$/.test(p.name)).length, enumerable: false });
+      // The names it takes (not shown; a name it takes is not the import or the instance of the same name).
+      Object.defineProperty(m, 'takes', { value: (item.inputs || []).flatMap((p) => inputNames(p.name)), enumerable: false });
+      Object.defineProperty(m, 'takesTypes', { value: new Map((item.inputs || []).filter((p) => /^[A-Z][\w$]*$/.test(p.type ?? '')).map((p) => [p.name, p.type])), enumerable: false });
       if (kind === 'not-read') unknowns.push({ id: m.id, file: f.path, line: item.line, why: 'Thunder cannot explain this function yet; its code is shown instead.' });
       return m;
     });
@@ -751,7 +785,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
     const labels = new Map(fileMembers.map((m) => [m.id, m.label]));
     for (const m of fileMembers) {
       const start = m.when ?? (m.youGive.length ? `You give it: ${m.youGive.join(', ')}` : 'Start');
-      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels });
+      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels, takes: m.takes });
       if (m.when) { const s0 = m.flow.nodes.find((nd) => nd.kind === 'start'); if (s0) s0.does = 'when'; }
       for (const nd of m.flow.nodes) if (nd.uses && nd.uses !== m.id) links.push({ from: m.id, to: nd.uses, kind: 'uses', node: nd.id });
       delete m._steps; delete m._item;
@@ -759,8 +793,10 @@ export function thunderModel(files, { name = 'app' } = {}) {
       // with), rather than only a declared return type a web handler rarely has.
       if (m.route && m.kind !== 'setup') {
         // (An ending shown as code is not a value in words: it is not listed here, so code never poses as an answer.)
-        const ends = [...new Set(m.flow.nodes.filter((nd) => nd.kind === 'end' && !nd.code && !/^(?:Stops here|Done)$/.test(nd.text)).map((nd) => nd.text.replace(/^Gives back /, '')))];
-        const stopsWith = [...new Set(m.flow.nodes.filter((nd) => nd.kind === 'stop').map((nd) => (nd.text.match(/^Stop:\s*(\d{3})\b/) || [])[1] ?? nd.text.replace(/^Stop:\s*/, '').split(':')[0].trim()))];
+        // (A value an inner function gives back — `items.map((i) => …)` — is not what the caller gets.)
+        const inner = nestedIds(m.flow.blocks);
+        const ends = [...new Set(m.flow.nodes.filter((nd) => ((nd.kind === 'end' && !nd.code && !/^(?:Stops here|Done)$/.test(nd.text)) || nd.sendsBack) && !inner.has(nd.id)).map((nd) => nd.text.replace(/^(?:(?:Gives|Sends) back|Sets what is sent back to) /, '')))];
+        const stopsWith = [...new Set(m.flow.nodes.filter((nd) => nd.kind === 'stop' && !inner.has(nd.id)).map((nd) => (nd.text.match(/^Stop:\s*(\d{3})\b/) || [])[1] ?? nd.text.replace(/^Stop:\s*/, '').split(':')[0].trim()))];
         const parts = [ends.length ? ends.join(', or ') : null, stopsWith.length ? `it stops with ${stopsWith.join(' or ')}` : null].filter(Boolean);
         if (parts.length) m.youGetBack = parts.join('; or ');
       }
@@ -795,8 +831,11 @@ export function thunderModel(files, { name = 'app' } = {}) {
   for (const t of things) if (t.kind !== 'choices') thingsNamed.set(t.name, [...(thingsNamed.get(t.name) || []), t]);
   for (const mem of members) {
     const q = mem._qualifier;
+    const r = mem._receiver;
     delete mem._qualifier;
-    const found = q && !mem.owner ? thingsNamed.get(q) : null;
+    delete mem._receiver;
+    // (A Go method may be in any file of its package: the same folder.)
+    const found = mem.owner ? null : q ? thingsNamed.get(q) : r ? (thingsNamed.get(r) ?? []).filter((t) => /\.go$/.test(t.file) && dirOf(t.file) === dirOf(mem.file)) : null;
     if (!found || found.length !== 1) continue;
     const t = found[0];
     mem.owner = t.id;
@@ -965,37 +1004,101 @@ function detailSteps(flow) {
 
 const CHANGES = /^(Sets|Adds|Removes|Subtracts|Clears|Marks|Saves|Deletes|Updates|Appends|Increases|Decreases|Sends|Records|Stores|Writes)\b/;
 
-/** Each step with the answers that lead to it: [{ question, answer }] from the top of the flow. */
-export function pathsOf(flow) {
+/**
+ * Each step with the answers that lead to it: [{ node, when: [{ question, answer, says? }] }] from the top of the flow.
+ * `inner`: also the steps of inner functions (callbacks, closures), each marked `nested`: what they change is changed,
+ * but their endings are their own.
+ */
+export function pathsOf(flow, { inner = false } = {}) {
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const out = [];
-  const ends = (blocks) => { const last = byId.get((blocks || []).at(-1)?.id); return !!last && (last.kind === 'stop' || last.kind === 'end'); };
-  const walk = (blocks, when) => {
+  // "It did not already end": one entry for a path that can end inside a question, a loop, or a handler. Its lines say where.
+  const notEnded = (lines) => {
+    const at = [...new Set(lines.filter((l) => l != null))].sort((a, b) => a - b);
+    const where = at.length ? ` on line ${at.join(' or ')}` : '';
+    return { question: `Did it already end${where}?`, answer: 'No', says: `it did not already end${where}` };
+  };
+  // Walks one list. Gives back { over, when, ends }: over = 'ended' (nothing after this list on its path runs), 'left' (a
+  // break or continue), or null; when = the answers that hold after it; ends = the lines where a path inside it ended.
+  const walk = (blocks, when, nested = false) => {
+    const ends = [];
+    const start = when;
+    let over = null;
     for (const b of blocks || []) {
       const n = byId.get(b.id);
+      // After an ending, only a place a jump leads to (a C label) is reached again.
+      if (over) {
+        if (!/^The "\w+" part starts here$/.test(n?.text ?? '')) continue;
+        over = null;
+        when = [...start, { question: 'Does a jump lead here?', answer: 'Yes', says: 'a jump leads here' }];
+      }
+      if (n && n.kind !== 'start') out.push({ node: n, when, ...(nested ? { nested: true } : {}) });
       // Nothing after a Stop or an answer on the same path can happen: those steps are not endings.
-      if (out.ended?.has(blocks)) break;
-      if (n && n.kind !== 'start') out.push({ node: n, when });
-      if (n && (n.kind === 'stop' || n.kind === 'end')) (out.ended ||= new Set()).add(blocks);
+      if (n && (n.kind === 'stop' || n.kind === 'end')) { over = 'ended'; ends.push(n.line ?? null); continue; }
+      if (n?.jump) { over = 'left'; ends.push(n.line ?? null); continue; }
       const q = n?.text ?? '';
       const yes = { question: q, answer: 'Yes', ...(n?.holds ? { says: n.holds.yes } : {}) };
       const no = { question: q, answer: 'No', ...(n?.holds ? { says: n.holds.no } : {}) };
-      walk(b.yes, [...when, yes]);
-      walk(b.no, [...when, no]);
-      walk(b.each, [...when, { question: q, answer: 'For each' }]);
-      for (const c of b.cases || []) walk(c.blocks, [...when, { question: q, answer: c.label }]);
-      // An inner function's steps end only that function: not one of this action's endings.
-      if (!b.nested) walk(b.body, when);
-      for (const h of b.handlers || []) { const hn = byId.get(h.id); walk(h.blocks, [...when, { question: (hn?.text ?? '').replace(/\?$/, ''), answer: 'Yes' }]); }
-      if (b.always) walk(b.always.blocks, when);
-      // A question whose one side ends the path (a Stop or an answer) guards everything after it: what follows only
-      // happens on the other side. "Gives back org" happens when "Is org set?" is Yes, not always.
       if (n?.kind === 'decision' && (b.yes || b.no)) {
-        const yesEnds = ends(b.yes), noEnds = ends(b.no);
-        if (yesEnds && !noEnds) when = [...when, no];
-        else if (noEnds && !yesEnds) when = [...when, yes];
+        // A question whose one side ends the path guards everything after it: what follows only happens on the other
+        // side. "Gives back org" happens when "Is org set?" is Yes, not always.
+        const y = walk(b.yes, [...when, yes], nested), o = walk(b.no, [...when, no], nested);
+        ends.push(...y.ends, ...o.ends);
+        if (y.over && o.over) over = y.over === 'ended' && o.over === 'ended' ? 'ended' : 'left';
+        else if (y.over) when = o.when;
+        else if (o.over) when = y.when;
+        else if (y.ends.length || o.ends.length) when = [...when, notEnded([...y.ends, ...o.ends])];
+        continue;
       }
+      // Several ways on from here (cases, a handler): what follows runs on every way that did not end.
+      const ways = [];
+      if (b.cases) {
+        for (const c of b.cases) ways.push(walk(c.blocks, [...when, { question: q, answer: c.label }], nested));
+        // (With no "Otherwise", a value that matches no case carries on.)
+        if (!b.cases.some((c) => /^(Otherwise|If none is ready yet|Default)\b/i.test(c.label))) ways.push({ over: null, when, ends: [], rest: true });
+      }
+      if (b.each) {
+        // A break or continue leaves only the loop; a Stop or an answer inside it ends the whole path.
+        const e = walk(b.each, [...when, { question: q, answer: 'For each' }], nested);
+        const hard = e.ends.filter((l) => l != null && endingLines(b.each).has(l));
+        ends.push(...hard);
+        if (hard.length) when = [...when, notEnded(hard)];
+      }
+      if (b.body) {
+        // An inner function's steps end only that function: not one of this action's endings.
+        if (b.nested) { if (inner) walk(b.body, [...when, { question: q, answer: 'When it runs', says: 'the inner function runs' }], true); }
+        else ways.push({ ...walk(b.body, when, nested), body: true });
+      }
+      for (const h of b.handlers || []) { const hn = byId.get(h.id); ways.push(walk(h.blocks, [...when, { question: (hn?.text ?? '').replace(/\?$/, ''), answer: 'Yes' }], nested)); }
+      const always = b.always ? walk(b.always.blocks, when, nested) : null;
+      if (always) ends.push(...always.ends);
+      if (ways.length) {
+        const inside = ways.flatMap((w) => w.ends);
+        ends.push(...inside);
+        const on = ways.filter((w) => !w.over);
+        if (!on.length) over = ways.every((w) => w.over === 'ended') ? 'ended' : 'left';
+        else if (on.length === 1 && ways.length > 1 && !on[0].rest) when = on[0].body ? [...on[0].when, notEnded(ways.filter((w) => w.over).flatMap((w) => w.ends))] : on[0].when;
+        else if (ways.length === 1) when = on[0].when;
+        else if (inside.length) when = [...when, notEnded(inside)];
+      }
+      if (always?.over) over = always.over;
     }
+    return { over, when, ends };
+  };
+  const endingLines = (blocks) => {
+    const lines = new Set();
+    const go = (list) => {
+      for (const b of list || []) {
+        const n = byId.get(b.id);
+        if (n && (n.kind === 'stop' || n.kind === 'end')) lines.add(n.line ?? null);
+        go(b.yes); go(b.no); go(b.each); if (!b.nested) go(b.body);
+        for (const c of b.cases || []) go(c.blocks);
+        for (const h of b.handlers || []) go(h.blocks);
+        go(b.always?.blocks);
+      }
+    };
+    go(blocks);
+    return lines;
   };
   walk(flow.blocks, []);
   return out;
@@ -1012,7 +1115,8 @@ function ruleAnswers(rule) {
 }
 
 /**
- * The exact limits of a rule with one number fact, found by running it on every whole number around each limit:
+ * The exact limits of a rule with one number fact, found by running it at each limit and the whole number on each side of it
+ * (between two limits the answer cannot change):
  * [{ from, to, answer }] where from/to are null for "or less" / "or more". Only when every limit is a whole number,
  * so the ranges are exact rather than approximate.
  */
@@ -1020,10 +1124,10 @@ function ruleRanges(rule) {
   if (rule.inputs.length !== 1 || rule.inputs[0].kind === 'yesno') return null;
   const id = rule.inputs[0].id;
   const limits = rule.rules.flatMap((r) => r.conditions).filter((c) => c.input === id && typeof c.value === 'number').map((c) => c.value);
-  if (!limits.length || !limits.every(Number.isInteger)) return null;
-  const lo = Math.min(...limits) - 1, hi = Math.max(...limits) + 1;
+  if (!limits.length || !limits.every((x) => Number.isSafeInteger(x - 1) && Number.isSafeInteger(x + 1))) return null;
+  const points = [...new Set(limits.flatMap((x) => [x - 1, x, x + 1]))].sort((a, b) => a - b);
   const ranges = [];
-  for (let v = lo; v <= hi; v++) {
+  for (const v of points) {
     let outcome;
     try { outcome = answerWords(explainPlain(rule, { [id]: v }).outcome); } catch { return null; }
     const last = ranges.at(-1);
@@ -1032,6 +1136,27 @@ function ruleRanges(rule) {
   ranges[0].from = null;
   ranges.at(-1).to = null;
   return { fact: rule.inputs[0].label.replace(/^the /, ''), ranges };
+}
+
+/**
+ * Each of those ranges in words that are true for every number, not only whole ones ("7 or less", "more than 7"):
+ * the rule is run halfway between two ranges, to see which of them a number in between belongs to.
+ */
+function rangeWords(rule, limits) {
+  const id = rule.inputs[0].id, rs = limits.ranges;
+  const upTo = rs.slice(0, -1).map((r) => {
+    let mid = null;
+    try { mid = answerWords(explainPlain(rule, { [id]: r.to + 0.5 }).outcome); } catch { /* said as a whole number */ }
+    return { at: r.to, isLess: mid === r.answer }; // isLess: the numbers just above r.to have r's answer too
+  });
+  return rs.map((r, i) => {
+    const before = upTo[i - 1], after = upTo[i];
+    const from = before && (before.isLess ? `${before.at + 1} or more` : `more than ${before.at}`);
+    const to = after && (after.isLess ? `less than ${after.at + 1}` : `${after.at} or less`);
+    if (!from || !to) return from ?? to ?? 'any';
+    if (r.from === r.to && before.isLess && !after.isLess) return `exactly ${r.from}`;
+    return before.isLess && !after.isLess ? `${before.at + 1} to ${after.at}` : `${from}, and ${to}`;
+  });
 }
 
 /** What a link adds to the member it points at: another file, or the request or event it sends. */
@@ -1046,14 +1171,18 @@ function linkFacts(l, other, member) {
 }
 
 function detailsFacts(model, member) {
-  const paths = pathsOf(member.flow);
+  // (What an inner function changes is changed too; only its endings are its own.)
+  const everyPath = pathsOf(member.flow, { inner: true });
+  const paths = everyPath.filter((p) => !p.nested);
   const memberOf = (id) => model.members.find((m) => m.id === id);
   const inputs = member.youGive.map((label) => {
-    const re = new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-    const lines = [...new Set(paths.filter((p) => re.test(p.node.text) && p.node.line).map((p) => p.node.line))];
+    // (Where a value came from — "(in the address)", "the … header" — is not part of its name.)
+    const name = words(label.replace(/ \((?:in the address|sent in the request)\)$/, '').replace(/^the (.+) header$/, '$1').replace(/^\*+/, ''));
+    const re = new RegExp(`(?<![\\w$])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i');
+    const lines = [...new Set(everyPath.filter((p) => p.node.line && [p.node.text, words(p.node.text), p.node.detail ? words(p.node.detail) : ''].some((t) => re.test(t))).map((p) => p.node.line))];
     return { label, lines, ...(member.inputKinds?.[label] ? { kind: member.inputKinds[label] } : {}) };
   });
-  const changes = paths.filter((p) => p.node.kind !== 'decision' && p.node.kind !== 'stop' && p.node.kind !== 'end' && (p.node.does === 'save' || p.node.does === 'send' || (CHANGES.test(p.node.text) && /'s\b|\bto\b|\bfrom\b/.test(p.node.text))))
+  const changes = everyPath.filter((p) => p.node.kind !== 'decision' && p.node.kind !== 'stop' && p.node.kind !== 'end' && (p.node.does === 'save' || p.node.does === 'send' || (CHANGES.test(p.node.text) && /'s\b|\bto\b|\bfrom\b/.test(p.node.text))))
     .map((p) => ({ text: p.node.text, line: p.node.line ?? null, does: p.node.does, when: p.when }));
   const stops = paths.filter((p) => p.node.kind === 'stop').map((p) => {
     // `Stop: Error: "the code's message"`, or `Stop: Refused by the database: why` (a reason Thunder words itself,
@@ -1076,7 +1205,7 @@ function detailsFacts(model, member) {
   const answers = member.rule ? ruleAnswers(member.rule) : null;
   const limits = member.rule ? ruleRanges(member.rule) : null;
   const openQuestions = (member.rule?.needsReview ?? []).filter((q) => !/^No examples yet/.test(q));
-  return { inputs, changes, stops, givesBack, reliesOn, ...(answers ? { answers } : {}), ...(limits ? { limits } : {}), openQuestions };
+  return { inputs, changes, stops, givesBack, reliesOn, ...(answers ? { answers } : {}), ...(limits ? { limits, limitWords: rangeWords(member.rule, limits) } : {}), openQuestions };
 }
 
 /** One reading level of a screen (a React or Angular component): the same five levels as any member. */

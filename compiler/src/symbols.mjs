@@ -86,6 +86,7 @@ function coreOccurrences(coreFiles) {
     if (s.k === 'keep' || s.k === 'store') values.add(s.name);
     if (s.k === 'set' && s.target?.k === 'name') values.add(s.target.name);
     if (s.k === 'each') for (const v of s.vars ?? []) values.add(v.name);
+    if (s.k === 'range' && s.v) values.add(s.v.name);
     if (s.k === 'record' && s.alts) for (const a of s.alts) altRecords.set(a.name, [...(altRecords.get(a.name) ?? []), s.name]);
   }
   for (const r of results) {
@@ -160,7 +161,7 @@ function coreOccurrences(coreFiles) {
           if (n.target?.k === 'name') { nameRef(n.target, true); skip.add('target'); }
           break;
         case 'keep': case 'store':
-          add({ id: `value:${n.name}`, kind: 'value', name: n.name, text: n.text, line: n.line, col: n.col, def: true });
+          add({ id: `value:${n.name}`, kind: 'value', name: n.name, text: n.text, line: n.line, col: n.col, def: true, ...(n.k === 'store' ? { store: true } : {}) });
           break;
         case 'each':
           for (const v of n.vars ?? []) nameRef({ ...v, line: n.line }, true);
@@ -189,7 +190,13 @@ function coreOccurrences(coreFiles) {
 
 const MISSION_BLOCKS = /^(decision|lifecycle|data|service|event|api|scenario|property|capability|component|interface|command|database|artifact|evaluation|metric|outcome|persona|experience|pattern|release|result|learning)\s+([A-Za-z_][\w]*)\s*$/;
 const FIELD_BLOCKS = new Set(['input', 'output', 'data']);
-const PROSE_BLOCKS = new Set(['goal', 'why', 'note', 'guarantees', 'never', 'assumptions', 'risks', 'problem', 'evidence', 'scope', 'non_goal', 'question', 'unknown', 'assumption', 'title', 'customer', 'persona', 'owner']);
+const PROSE_BLOCKS = new Set(['goal', 'why', 'note', 'guarantee', 'guarantees', 'never', 'verify', 'target', 'style', 'use', 'for', 'assumptions', 'risks', 'problem', 'evidence', 'scope', 'non_goal', 'question', 'unknown', 'assumption', 'title', 'customer', 'persona', 'owner']);
+
+// Blocks of sentences that can also hold a condition ("amount >= 0") or a name on its own line: only those are uses.
+const MIXED_BLOCKS = new Set(['constraints', 'requires', 'outcome', 'invariant', 'always', 'eventually', 'until', 'demonstrates']);
+const isCondition = (text) => /[<>]=?|[!=]=/.test(text) || /^\s*-?\s*[A-Za-z_]\w*\s*$/.test(text);
+/** Words a mission's lines are written with: a name that is one of them would change what the line says. */
+const MISSION_WORDS = new Set(['and', 'or', 'not', 'in', 'is', 'true', 'false', 'null', 'when', 'return', 'default', 'otherwise', 'rule', 'inputs', 'given', 'expect', 'events', 'case', 'scenario', 'because', 'verify', 'mission']);
 
 /** A mission line with its text and comments blanked out, so only code words remain (columns kept). */
 const codeOnly = (line) => {
@@ -207,7 +214,8 @@ const codeOnly = (line) => {
 function missionOccurrences(file) {
   const lines = file.source.replace(/\r\n?/g, '\n').split('\n');
   const decls = new Map(); // name -> { line, col, kind }
-  let block = null, prose = false;
+  const ruleLines = []; // every "rule X": { name, line, col, decision }
+  let block = null, decision = null;
   lines.forEach((raw, i) => {
     const text = codeOnly(raw);
     if (!text.trim()) return;
@@ -216,29 +224,46 @@ function missionOccurrences(file) {
       const head = text.trim();
       const word = head.split(/\s+/)[0];
       block = FIELD_BLOCKS.has(head) ? head : MISSION_BLOCKS.test(head) ? word : word;
-      prose = PROSE_BLOCKS.has(word);
       const m = MISSION_BLOCKS.exec(head);
+      decision = word === 'decision' && m ? m[2] : null;
       if (m && !decls.has(m[2])) decls.set(m[2], { line: i + 1, col: raw.indexOf(m[2], raw.indexOf(m[1]) + m[1].length) + 1, kind: m[1] });
       if (word === 'data' && m) block = 'data';
       return;
     }
     const rule = /^\s+rule\s+([A-Za-z_]\w*)\s*$/.exec(text);
-    if (rule && block === 'decision' && !decls.has(rule[1])) decls.set(rule[1], { line: i + 1, col: text.indexOf(rule[1], text.indexOf('rule') + 4) + 1, kind: 'rule' });
+    if (rule && block === 'decision') {
+      const col = text.indexOf(rule[1], text.indexOf('rule') + 4) + 1;
+      ruleLines.push({ name: rule[1], line: i + 1, col, decision });
+      if (!decls.has(rule[1])) decls.set(rule[1], { line: i + 1, col, kind: 'rule' });
+    }
     const field = /^\s+([A-Za-z_]\w*)\s*:/.exec(text);
     if (field && FIELD_BLOCKS.has(block) && !decls.has(field[1])) decls.set(field[1], { line: i + 1, col: text.indexOf(field[1]) + 1, kind: `${block} field` });
   });
+  // A rule's name that several decisions use belongs to each decision on its own.
+  const shared = new Set(ruleLines.filter((r) => decls.get(r.name)?.kind === 'rule' && ruleLines.some((x) => x.name === r.name && x.decision !== r.decision)).map((r) => r.name));
   const occ = [];
-  block = null; prose = false;
+  const used = new Set(); // every name written in the mission's code, declared or not (a decision's bare inputs, answers)
+  let prose = false;
+  block = null;
   lines.forEach((raw, i) => {
     const text = codeOnly(raw);
-    if (!/^\s/.test(raw) && text.trim()) prose = PROSE_BLOCKS.has(text.trim().split(/\s+/)[0]);
-    // Prose: a block of sentences, a "because" line, and a case or scenario's own title.
-    if (prose || /^\s*(?:because|case|scenario)\b/.test(text)) return;
+    const top = !/^\s/.test(raw) && text.trim();
+    if (top) { block = text.trim().split(/\s+/)[0]; prose = PROSE_BLOCKS.has(block); }
+    // Prose: a block of sentences, a "because" or "verify" line, and a case or scenario's own title.
+    const named = /^\s*(?:verify\s+)?(?:test|property|decision|lifecycle|evaluation)\s+[A-Za-z_]\w*\s*$/.test(text); // "verify test FlagDecision" names it
+    if (!named && (top ? !MISSION_BLOCKS.test(text.trim()) && prose : prose || /^\s*(?:because|verify|case|scenario)\b/.test(text))) return;
+    if (!named && !top && MIXED_BLOCKS.has(block) && !isCondition(text)) return;
     for (const m of text.matchAll(/[A-Za-z_]\w*/g)) {
+      used.add(m[0]);
       const d = decls.get(m[0]);
       if (!d) continue;
       const col = m.index + 1;
-      occ.push({ id: `mission:${file.path}:${m[0]}`, kind: 'mission', what: d.kind, name: m[0], text: m[0], path: file.path, line: i + 1, col, length: m[0].length, def: d.line === i + 1 && d.col === col, written: m[0] });
+      if (shared.has(m[0])) {
+        const r = ruleLines.find((x) => x.name === m[0] && x.line === i + 1 && x.col === col);
+        if (r) occ.push({ id: `mission:${file.path}:${r.decision}.${m[0]}`, kind: 'mission', what: 'rule', name: m[0], text: m[0], path: file.path, line: i + 1, col, length: m[0].length, def: true, written: m[0], used });
+        continue;
+      }
+      occ.push({ id: `mission:${file.path}:${m[0]}`, kind: 'mission', what: d.kind, name: m[0], text: m[0], path: file.path, line: i + 1, col, length: m[0].length, def: d.line === i + 1 && d.col === col, written: m[0], used });
     }
   });
   return occ;
@@ -266,6 +291,9 @@ export function symbolAt(files, path, { line, col }, index = symbolIndex(files))
   const definitions = here.kind === 'local' || here.kind === 'value' ? defs.slice(0, 1) : defs;
   return { id: here.id, kind: here.kind, what: KIND_WORDS[here.kind] ?? here.what, name: here.name, at: here, definitions, references: all };
 }
+
+/** Why a stored list is not renamed: its saved items are kept under its name. */
+export const STORED = (name) => `${name} is a stored list: its items are saved in the data folder under that name, so renaming it here would leave them behind. Go to definition and find references still work.`;
 
 const article = (w) => `${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`;
 const loc = (o) => ({ path: o.path, line: o.line, col: o.col, length: o.length });
@@ -308,9 +336,12 @@ export function renameAt(files, path, pos, newName) {
   if (!s) return { ok: false, problem: 'There is no name here that Thunder can rename: put the cursor on a function, data type, alternative, value, or input (in a mission: a decision, rule, field, or other named block).' };
   const endpoint = s.references.find((o) => o.endpoint)?.endpoint;
   if (endpoint) return { ok: false, problem: `${s.at.written} is what callers send to ${endpoint}, so renaming it here would change the API. Go to definition and find references still work.` };
+  const stored = s.references.find((o) => o.store);
+  if (stored) return { ok: false, problem: STORED(stored.written) };
   const wanted = String(newName ?? '').trim().replace(/\s+/g, ' ');
   if (s.kind === 'mission') {
     if (!/^[A-Za-z_]\w*$/.test(wanted)) return { ok: false, problem: `"${wanted}" can't be a name in a mission: use one word of letters, digits, and _ (like ${s.name}).` };
+    if (MISSION_WORDS.has(wanted)) return { ok: false, problem: `A name can't be the word "${wanted}", because it belongs to Thunder.` };
   } else {
     if (!/^[\p{L}_][\p{L}\p{N}_]*(?: [\p{L}_][\p{L}\p{N}_]*)*$/u.test(wanted)) return { ok: false, problem: `"${wanted}" can't be a name: use words of letters and digits, separated by spaces.` };
     if (/^(?:a|an|the) /i.test(wanted)) return { ok: false, problem: `Thunder skips "a", "an", and "the" at the start of a name, so "${wanted}" would not be the name you see.` };
@@ -319,12 +350,15 @@ export function renameAt(files, path, pos, newName) {
   }
   const key = s.kind === 'mission' ? wanted : wanted.toLowerCase();
   if (key === s.name) return { ok: false, problem: `It is already called ${s.at.written}.` };
+  // A value may have a data type's name ("Receive order as Order").
+  const apart = (a, b) => (a === 'type') !== (b === 'type') && [a, b].some((k) => ['value', 'local', 'input'].includes(k));
   // Already used? Global names clash with every global name; an input or local value with its function's names.
   const scopeOf = (o) => (o.kind === 'local' || o.kind === 'input' ? o.id.split(':').slice(0, 3).join(':') : o.kind === 'mission' ? `mission:${o.path}` : 'global');
-  const clash = index.occurrences.find((o) => o.name === key && o.def && (o.kind === 'mission' ? scopeOf(o) === scopeOf(s.at) : s.kind === 'mission' ? false : scopeOf(o) === 'global' || scopeOf(o) === scopeOf(s.at)));
+  const clash = index.occurrences.find((o) => o.name === key && o.def && (o.kind === 'mission' ? scopeOf(o) === scopeOf(s.at) : s.kind === 'mission' || apart(o.kind, s.kind) ? false : scopeOf(o) === 'global' || scopeOf(o) === scopeOf(s.at)));
+  if (!clash && s.kind === 'mission' && s.at.used.has(key)) return { ok: false, problem: `"${wanted}" is already used in ${s.at.path}. Choose another name.` };
   if (clash) return { ok: false, problem: `"${wanted}" is already the name of ${article(KIND_WORDS[clash.kind] ?? clash.what)} (${clash.path}, line ${clash.line}). Choose another name.` };
 
-  const edits = s.references.map((o) => ({ ...loc(o), newText: cased(wanted, o.written) + (o.plural ? 's' : '') }));
+  const edits = s.references.map((o) => ({ ...loc(o), newText: s.kind === 'mission' ? wanted : cased(wanted, o.written) + (o.plural ? 's' : '') }));
   // Check: the renamed files must not have more problems than before.
   if (s.kind !== 'mission') {
     const before = problems(files);

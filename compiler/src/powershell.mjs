@@ -1079,7 +1079,12 @@ function makeReader(src) {
       const a = argsOf(list.slice(1));
       const msg = a.named.message ? sayValue(a.named.message) : a.pos[0] ? sayValue(a.pos[0]) : null;
       const text = msg ? msg.replace(/^"|"$/g, '') : null;
-      const stops = STOP_ON_ERROR || /stop/i.test(a.named.erroraction?.map((x) => x.text).join('') ?? '');
+      // -ErrorAction on the call itself wins over $ErrorActionPreference.
+      const own = Object.entries(a.named).find(([k]) => k === 'ea' || (k.length > 5 && 'erroraction'.startsWith(k)))?.[1];
+      const action = own?.map((x) => x.text).join('').replace(/^['"]|['"]$/g, '').toLowerCase();
+      if (action != null && !/^(stop|continue|silentlycontinue|ignore|inquire|break|suspend)$/.test(action)) return [{ kind: 'call', says: `Reports an error${text ? `: "${text}"` : ''}, and stops or carries on as ${own.map((x) => x.text).join('')} says`, ...base(s, e) }];
+      if (/^(silentlycontinue|ignore)$/.test(action ?? '')) return [{ kind: 'call', says: `Raises an error that is not shown${text ? `: "${text}"` : ''}, and carries on`, ...base(s, e) }];
+      const stops = action != null ? action === 'stop' : STOP_ON_ERROR;
       if (text) errors.set(text, errors.get(text) ?? lineAt(head0.at));
       return [stops ? { kind: 'fail', says: `Fails with an error${text ? `: "${text}"` : ''}`, error: 'an error', ...(text ? { message: text } : {}), ...base(s, e) } : { kind: 'call', says: `Reports an error${text ? `: "${text}"` : ''} and carries on`, ...base(s, e) }];
     }
@@ -1250,11 +1255,14 @@ const fixedOf = (toks) => {
 function decisionOf(r, from, to, subjectNames) {
   const stmts = r.splitStatements ? splitStatements(r.toks, from, to) : [];
   const toks = r.toks;
-  const valueOfBlock = (a, b) => {
+  // Without `return`, a value written in a branch is output and the function carries on: only the last statement's
+  // branches may leave it out.
+  const valueOfBlock = (a, b, mustReturn = false) => {
     const st = splitStatements(toks, a, b);
     if (st.length !== 1) return null;
     let [x, y] = st[0];
     if (/^return$/i.test(toks[x].text)) x++;
+    else if (mustReturn) return null;
     return fixedOf(toks.slice(x, y));
   };
   const rules = [];
@@ -1278,7 +1286,7 @@ function decisionOf(r, from, to, subjectNames) {
           const blk = blockAt(toks[p].match + 1, e);
           if (!blk) { ok = false; break; }
           const cond = condJs(toks.slice(p + 1, toks[p].match));
-          const val = valueOfBlock(blk[0], blk[1]);
+          const val = valueOfBlock(blk[0], blk[1], !isLast);
           if (!cond || !val) { ok = false; break; }
           local.push({ cond, result: val, line: r.lineAt(toks[i].at) });
           i = nextTok(blk[1] + 1, e);

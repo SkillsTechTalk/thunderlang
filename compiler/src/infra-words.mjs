@@ -3,11 +3,14 @@
 // -> "the secret NPM_TOKEN", `0 2 * * *` -> "every day at 02:00 UTC". Unknown commands are kept ("Runs `x`"), never
 // dropped; a secret is only ever named. Walks text character by character: no regex here can backtrack.
 
+import { hideInText } from './infra-cloud.mjs';
+
 export const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 export const lc = (s) => (s && !/^[A-Z]{2}|^[A-Z][a-z]*[A-Z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 export const listWords = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')}${xs.length > 2 ? ',' : ''} and ${xs.at(-1)}`);
 export const orWords = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')}${xs.length > 2 ? ',' : ''} or ${xs.at(-1)}`);
-const short = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Text shown on one line, with any secret it spells out left out. */
+const short = (text, n = 80) => { const s = hideInText(text); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 
 /** Names that hold secrets: passwords, tokens, keys, credentials. */
 export const SECRET_NAME = /(pass(word|wd)?|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential|auth|pwd)(?![a-z])/i;
@@ -203,7 +206,7 @@ function clause(n, negate = false) {
 
 /**
  * An `if:` condition as a question a person can answer with Yes or No. `always: true` means it runs even after a
- * failure (not a question at all); `known: false` means Thunder could not read it, and the question quotes the code.
+ * failure (not a question at all); `unlessCancelled` means it does not run once the run is cancelled (`!cancelled()`); `known: false` means Thunder could not read it, and the question quotes the code.
  */
 export function conditionQuestion(raw) {
   const src = String(raw).trim().replace(/^\$\{\{\s*/, '').replace(/\s*\}\}$/, '');
@@ -212,14 +215,15 @@ export function conditionQuestion(raw) {
   if (tree.call && /^always$/i.test(tree.call)) return { always: true, known: true };
   // `always() && x`, `!cancelled() && x`: runs even after a failure, when x.
   const parts = tree.and ? flatAnd(tree) : [tree];
-  const always = parts.some((p) => (p.call && /^always$/i.test(p.call)) || (p.not?.call && /^cancelled$/i.test(p.not.call)));
+  const unlessCancelled = parts.some((p) => p.not?.call && /^cancelled$/i.test(p.not.call));
+  const always = unlessCancelled || parts.some((p) => p.call && /^always$/i.test(p.call));
   const rest = parts.filter((p) => !(p.call && /^always$/i.test(p.call)) && !(p.not?.call && /^cancelled$/i.test(p.not.call)) && !(p.call && /^success$/i.test(p.call)));
-  if (!rest.length) return always ? { always: true, known: true } : { question: 'Did every earlier step work?', known: true };
+  if (!rest.length) return always ? { always: true, known: true, ...(unlessCancelled ? { unlessCancelled } : {}) } : { question: 'Did every earlier step work?', known: true };
   // Each part asked on its own, then joined: "Is the branch main, and was it started by a push?"
   const ask = (p) => (p.or ? flatOr(p).map((x) => ask(x)).map((q, k) => (k ? lc(q) : q)).join(', or ') : questionOf(clause(p)).replace(/\?$/, ''));
   const qs = rest.map(ask);
   const question = `${qs.map((q, k) => (k ? lc(q) : q)).join(', and ')}?`;
-  return { question, known: true, ...(always ? { evenAfterFailure: true } : {}) };
+  return { question, known: true, ...(always ? { evenAfterFailure: true } : {}), ...(unlessCancelled ? { unlessCancelled } : {}) };
 }
 const flatAnd = (n) => (n.and ? n.and.flatMap(flatAnd) : [n]);
 const flatOr = (n) => (n.or ? n.or.flatMap(flatOr) : [n]);
@@ -405,6 +409,7 @@ export function commandSays(cmd) {
     else if (/GITHUB_STEP_SUMMARY/.test(t)) tail = 'summary';
     else if (r.op.includes('>') && !/^\/dev\/(null|stderr|stdout)$|^&\d$/.test(t) && t) tail = tail || `file:${t}`;
   }
+  let wrote = false; // the sentence already says where the output goes
   let [tool0, ...args] = words; // eslint-disable-line prefer-const
   if (tool0 === '[' || tool0 === '[[' || tool0 === 'test') return { kind: 'check', says: `Checks: ${lc(shellQuestion(text))}` };
   if (!tool0) return { kind: 'call', says: `Runs \`${short(text)}\`` };
@@ -502,7 +507,7 @@ export function commandSays(cmd) {
       case 'git': return gitWords(args);
       case 'gh': return sub === 'release' && args[1] === 'create' ? 'Makes a GitHub release' : sub === 'pr' && args[1] === 'create' ? 'Opens a pull request' : `Runs the GitHub command gh ${args.slice(0, 2).join(' ')}`;
       case 'curl': case 'wget': { const url = args.find((a) => /^https?:\/\//i.test(a)); const sends = args.some((a, i) => (a === '-X' && /^(POST|PUT|PATCH|DELETE)$/i.test(args[i + 1] ?? '')) || a === '-d' || a === '--data' || a.startsWith('--data')); return url ? `${sends ? 'Sends a request to' : 'Downloads from'} ${hostOf(url)}` : 'Downloads a file'; }
-      case 'cat': if (tail === 'summary') return "Adds text to the run's summary"; if (tail === 'output' || tail === 'env') return 'Saves values for later steps'; return args.length ? `Shows ${listWords(args.filter((a) => !a.startsWith('-')))}` : null;
+      case 'cat': if (tail === 'summary') return "Adds text to the run's summary"; if (tail === 'output' || tail === 'env') return 'Saves values for later steps'; if (!args.length && tail.startsWith('file:')) { const to = tail.slice(5); wrote = true; return `${/<<(?!<)/.test(text) ? 'Writes the text written here' : 'Writes what it is given'} to ${to}`; } return args.length ? `Shows ${listWords(args.filter((a) => !a.startsWith('-')))}` : null;
       case 'mkdir': return `Makes the folder ${listWords(pkgList(args))}`;
       case 'cd': case 'pushd': return `Goes into the folder ${args[0] ?? 'home'}`;
       case 'popd': return 'Goes back to the folder it was in';
@@ -538,7 +543,7 @@ export function commandSays(cmd) {
     const code = Number(sub ?? 0);
     return code ? { kind: 'fail', says: `Fails: the step stops with exit code ${code}`, error: `exit code ${code}` } : { kind: 'return', says: 'Finishes here, successfully' };
   }
-  if (r) return out(r);
+  if (r) return wrote ? said(r) : out(r);
   // A script in the repository: ./scripts/deploy.sh -> "Runs scripts/deploy.sh".
   if (/^\.{0,2}\//.test(tool0) || /\.(sh|ps1|py|js|mjs|rb|bash)$/.test(tool0)) return out(`Runs ${scriptName(tool0)}`);
   return said(`Runs \`${short(text)}\``);
@@ -663,7 +668,7 @@ export function logicalLines(text, firstLine) {
       if (t.endsWith('\\') && !t.endsWith('\\\\')) { cur.text += `${t.slice(0, -1).trim()} `; continue; }
       cur.text += t;
     }
-    const doc = /<<-?\s*["']?([A-Za-z_]\w*)["']?/.exec(cur.text.replace(/'[^']*'|"[^"]*"/g, (m) => (/<</.test(m) ? '' : m)));
+    const doc = /(?<!<)<<(?!<)-?\s*["']?([A-Za-z_]\w*)["']?/.exec(cur.text.replace(/'[^']*'|"[^"]*"/g, (m) => (/<</.test(m) ? '' : m)));
     if (doc) {
       // The heredoc body is text the command is given, not commands.
       while (i + 1 < lines.length && lines[i + 1].trim() !== doc[1]) i++;
@@ -714,7 +719,7 @@ export function shellSteps(text, firstLine) {
       stmts.push({ text: l.text, line: l.line, fn: true });
       continue;
     }
-    const parts = l.heredoc ? [{ text: l.text, op: null }] : splitCommands(l.text);
+    const parts = splitCommands(l.text);
     for (let k = 0; k < parts.length; k++) {
       let p = parts[k].text;
       let kw;
@@ -733,6 +738,17 @@ export function shellSteps(text, firstLine) {
   }
   // Skip heredoc bodies: a command with `<<WORD` swallows lines up to WORD.
   let i = 0;
+  // An if with its elifs and else is one step; `fi` closes the whole chain, so what follows comes after it.
+  const ifStep = (s) => {
+    const q = shellQuestion(s.text.replace(/^(if|elif)\s+/, ''));
+    if (stmts[i]?.text === 'then') i++;
+    const step = { kind: 'branch', says: q, code: s.text, line: s.line, children: block(['elif', 'else', 'fi']) };
+    const next = stmts[i];
+    if (next && next.text.split(/\s+/)[0] === 'elif') { i++; step.otherwise = [ifStep(next)]; return step; }
+    if (next?.text === 'else') { i++; step.otherwise = block(['fi']); }
+    if (stmts[i]?.text === 'fi') i++;
+    return step;
+  };
   const block = (stops) => {
     const out = [];
     while (i < stmts.length) {
@@ -756,16 +772,7 @@ export function shellSteps(text, firstLine) {
         out.push({ kind: 'branch', says: q, code: `${s.text} ${s.op} ${s.next}`, line: s.line, children: [{ kind: r.kind, says: r.says, code: s.next, line: s.line, ...(r.kind === 'fail' ? { error: 'The job fails' } : {}), ...(/^Runs `/.test(r.says) ? { unknownCommand: true } : {}) }] });
         continue;
       }
-      if (head === 'if' || head === 'elif') {
-        const q = shellQuestion(s.text.replace(/^(if|elif)\s+/, ''));
-        if (stmts[i]?.text === 'then') i++;
-        const step = { kind: 'branch', says: q, code: s.text, line: s.line, children: block(['elif', 'else', 'fi']) };
-        if (stmts[i]?.text.startsWith('elif')) step.otherwise = block(['fi']);
-        else if (stmts[i]?.text === 'else') { i++; step.otherwise = block(['fi']); }
-        if (stmts[i]?.text === 'fi') i++;
-        out.push(step);
-        continue;
-      }
+      if (head === 'if') { out.push(ifStep(s)); continue; }
       if (head === 'for' || head === 'while' || head === 'until') {
         const m = /^for\s+(\w+)\s+in\s+(.*)$/.exec(s.text);
         if (stmts[i]?.text === 'do') i++;

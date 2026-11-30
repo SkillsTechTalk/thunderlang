@@ -1,5 +1,5 @@
 name: 'Thunder Review'
-description: 'Say what a pull request does, in plain sentences, in one pull request comment. Deterministic: no AI, nothing leaves your CI, no code from the pull request is run.'
+description: 'Say what a pull request does, in plain sentences, in one pull request comment. Deterministic: no AI, and nothing leaves your CI. Code is read, not run (Thunder programs run on the Thunder engine only).'
 author: 'Skills Tech Talk'
 branding:
   icon: 'zap'

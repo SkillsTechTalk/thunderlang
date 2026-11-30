@@ -300,7 +300,7 @@ Screen "Shop"
 ### Build it as a React app
 
 `thunder build --target react` writes `generated/react/`: `<program>.tsx` (one function component per screen, each
-`Remember` a `useState`, each `When pressed` a function), `main.tsx`, `index.html`, `thunder_runtime.mjs` (the
+`Remember` a `useState`, each `When pressed` a function), `main.tsx` (`start_app.tsx` when the program is `main.thunder`), `index.html`, `thunder_runtime.mjs` (the
 Thunder engine's value and screen code, so the app means exactly what the engine means), `thunder.css` (calm defaults,
 light and dark), `package.json`, and `tsconfig.json`. Run it with `cd generated/react && npm install && npm run dev`
 (Vite), and check its types with `npm run typecheck`. Every line ends with its Thunder line, `// thunder:N` or
@@ -702,7 +702,7 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC406, TC407 | screens built for a target other than React (or React with no screen), and a step that can't run on a press |
 | TC501 | divided by zero |
 | TC502 | nothing used where a value was needed |
-| TC503 | a missing map entry or list position |
+| TC503 | a missing map entry or list position, or a name whose `Set` line has not run |
 | TC506 | values of different kinds mixed while running |
 | TC507 | `Stop with` |
 | TC508 | library code used through `Use` failed (`Python code used by this line failed: …`, or `JavaScript code …`) |

@@ -162,6 +162,8 @@ export interface IntentSeed {
   };
 }
 export function liftSource(source: string, opts?: { language?: string; file?: string; seeds?: IntentSeed[] }): Record<string, unknown>;
+/** Every function in a source, each as its own candidate intent. */
+export function liftAll(source: string, opts?: { language?: string; file?: string; publicOnly?: boolean }): Record<string, unknown>;
 export function liftRepo(files: Array<{ file: string; source: string }>, opts?: { language?: string }): Record<string, unknown>;
 export function languageForFile(file: string): string;
 export function inferIntent(facts: unknown, opts?: unknown): Record<string, unknown>;
@@ -604,7 +606,68 @@ export const INTENT_AI_EVENTS: string[];
 export function makeEvent(type: string, fields?: Record<string, unknown>): Record<string, unknown>;
 
 // Language Server
-export function startLspServer(opts?: { readable?: NodeJS.ReadableStream; writable?: NodeJS.WritableStream }): void;
+/** A stream to read messages from and one to write them to (Node's own streams fit). */
+export interface MessageStreams { readable?: { on(event: 'data', listener: (chunk: any) => void): unknown }; writable?: { write(chunk: any): unknown } }
+export function startLspServer(opts?: MessageStreams): void;
+export function startMcpServer(opts?: MessageStreams): void;
+export const MCP_TOOLS: string[];
+export function autocorrectSource(source: string): { fixed: string; changes: Array<{ line: number; from: string; to: string; rule: string; safety: string }> };
+export function getCodeActions(source: string, diagnostics?: unknown[]): unknown[];
+export function renderLensDoc(ast: IntentAst, lens: string): string;
+export function liftAll(source: string, opts?: { language?: string; file?: string; publicOnly?: boolean }): unknown[];
+export function exprToCode(src: string, opts?: { inputs?: unknown[]; dialect?: string; money?: Record<string, unknown>; currencies?: Record<string, unknown> }): string;
+export function exprToCSharp(src: string, opts?: Record<string, unknown>): string;
+export function exprToJava(src: string, opts?: Record<string, unknown>): string;
+
+// The ledger (intent-ledger-v1): a hash-chained history
+export const LEDGER_SCHEMA: string;
+export const ENTRY_TYPES: string[];
+export interface LedgerEntry { seq: number; type: string; subject: string | null; actor: string | null; at: string | null; note: string | null; data: Record<string, any>; prev: string | null; hash: string }
+export interface Ledger { schema: string; entries: LedgerEntry[]; head: string | null }
+export interface LedgerInput { type?: string; subject?: string | null; actor?: string | null; at?: string | null; note?: string | null; data?: Record<string, unknown> }
+export function emptyLedger(): Ledger;
+export function record(ledger: Ledger | null | undefined, entry: LedgerInput): Ledger;
+export function recordAll(ledger: Ledger | null | undefined, entries: LedgerInput[]): Ledger;
+export function verifyLedger(ledger: Ledger): { valid: boolean; brokenAt: number | null; reason?: string };
+export function explain(ledger: Ledger, subject: string): Record<string, unknown>;
+export function history(ledger: Ledger, subject?: string): LedgerEntry[];
+export function whyBuilt(ledger: Ledger, subject?: string): LedgerEntry[];
+export function approvalsFor(ledger: Ledger, subject?: string): LedgerEntry[];
+export function correctionsFor(ledger: Ledger, subject?: string): LedgerEntry[];
+export function acceptedRisks(ledger: Ledger): LedgerEntry[];
+export function staleLessons(ledger: Ledger): LedgerEntry[];
+type RecordEntry = (ledger: Ledger | null | undefined, entry: LedgerInput) => Ledger;
+export const recordIntentVersion: RecordEntry;
+export const recordLedgerDecision: RecordEntry;
+export const recordAssumption: RecordEntry;
+export const recordApproval: RecordEntry;
+export const recordRejection: RecordEntry;
+export const recordCorrection: RecordEntry;
+export const recordRiskAcceptance: RecordEntry;
+export const recordVerification: RecordEntry;
+export const recordFinding: RecordEntry;
+export const recordLessonVersion: RecordEntry;
+
+// The AI event log (intent-ai-events-v1)
+export const EVENT_LOG_SCHEMA: string;
+export interface EventLog { schema: string; events: Array<Record<string, any>> }
+export function emptyEventLog(): EventLog;
+export function recordEvent(log: EventLog | null | undefined, event: Record<string, unknown>): EventLog;
+export function parseEventLog(jsonl: string): EventLog;
+export function serializeEventLog(log: EventLog): string;
+export function eventsFor(log: EventLog, implementationId: string): Array<Record<string, any>>;
+export function eventsOfType(log: EventLog, type: string): Array<Record<string, any>>;
+export function timeline(log: EventLog, implementationId: string): Array<{ type: string; at: string | null; by: string | null; from: string | null; to: string | null }>;
+
+// Guardian, simulator, and evidence events
+export const GUARDIAN_SCHEMA: string;
+export const SIMULATE_SCHEMA: string;
+export function guardianReport(beforeFiles: Array<{ file: string; source: string }>, afterFiles: Array<{ file: string; source: string }>): Record<string, any>;
+export function simulateChange(baseFiles: Array<{ file: string; source: string }>, proposedFiles: Array<{ file: string; source: string }>): Record<string, any>;
+export function toEvidenceEvents(proof: unknown): Array<Record<string, any>>;
+export function verifyDiffToEvidence(verdict: unknown, ctx?: Record<string, unknown>): any;
+export function conformToEvidence(report: unknown, ctx?: Record<string, unknown>): any;
+export function driftToEvidence(report: unknown, ctx?: Record<string, unknown>): any;
 
 // Formatter
 export function formatSource(source: string): string;
@@ -629,7 +692,7 @@ export const RETENTION: string[];
 export const REVIEW_STATUS: string[];
 export const APPROVAL_STATUS: string[];
 export const NODE_FIELDS: string[];
-export interface IntentIRNode extends IntentGraphNode { provenance: string; confidence?: string | null; evidence?: unknown[]; }
+export interface IntentIRNode extends Omit<IntentGraphNode, 'confidence'> { provenance: string; confidence?: string | null; evidence?: unknown[]; }
 export interface IntentIR { schema: string; embeds: string; missionId: string | null; nodes: IntentIRNode[]; relationships: Array<{ from: string; type: string; to: string }>; }
 export function validateIR(ir: unknown): { valid: boolean; errors: Array<{ path: string; message: string }> };
 export function graphToIR(graph: IntentGraph, opts?: { provenance?: string }): IntentIR;

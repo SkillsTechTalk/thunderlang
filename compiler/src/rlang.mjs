@@ -537,8 +537,8 @@ function verbStep(call) {
     case 'group_by': return { kind: 'set', says: `Groups the rows by ${colsOf(args)}` };
     case 'ungroup': return { kind: 'set', says: 'Stops grouping the rows' };
     case 'arrange': return { kind: 'set', says: `Sorts the rows by ${listWords(args.map((a) => { const c = callOf(at0(a.toks)); return c?.bare === 'desc' ? `${sayValue(c.args[0]?.toks ?? []) ?? '…'}, highest first` : sayValue(a.toks) ?? '…'; }))}` };
-    case 'head': case 'slice_head': { const n = args.find((a) => a.name === 'n') ?? plain[bare === 'head' ? 1 : 0]; return { kind: 'set', says: `Takes the first ${n ? sayValue(n.toks) : bare === 'head' ? '6' : '1'} rows` }; }
-    case 'tail': case 'slice_tail': { const n = args.find((a) => a.name === 'n') ?? plain[bare === 'tail' ? 1 : 0]; return { kind: 'set', says: `Takes the last ${n ? sayValue(n.toks) : '6'} rows` }; }
+    case 'head': case 'slice_head': { const n = args.find((a) => a.name === 'n') ?? plain[0]; return { kind: 'set', says: `Takes the first ${n ? sayValue(n.toks) : bare === 'head' ? '6' : '1'} rows` }; }
+    case 'tail': case 'slice_tail': { const n = args.find((a) => a.name === 'n') ?? plain[0]; return { kind: 'set', says: `Takes the last ${n ? sayValue(n.toks) : '6'} rows` }; }
     case 'slice_max': case 'slice_min': { const n = args.find((a) => a.name === 'n'); return { kind: 'set', says: `Takes the ${n ? sayValue(n.toks) : '1'} rows with the ${bare === 'slice_max' ? 'highest' : 'lowest'} ${plain[0] ? sayValue(plain[0].toks) : 'value'}` }; }
     case 'left_join': case 'inner_join': case 'right_join': case 'full_join': case 'merge': { const by = args.find((a) => a.name === 'by'); const other = plain[0] ? sayValue(plain[0].toks) : 'the other table'; return { kind: 'call', callee: 'find', says: `${bare === 'inner_join' ? 'Keeps only the rows that match' : 'Adds the matching rows from'} ${other}${by ? `, by ${sayValue(by.toks)}` : ''}` }; }
     case 'anti_join': return { kind: 'call', callee: 'filter', says: `Keeps only the rows with no match in ${plain[0] ? sayValue(plain[0].toks) : 'the other table'}` };
@@ -848,7 +848,7 @@ function makeReader(src) {
         const x = at0(args[0]?.toks ?? []);
         return [{ kind: 'fail', says: `Fails with an input-type error${what?.t === 'str' || typeof what?.value === 'string' ? ` (${x.length === 1 ? rWords(x[0].text) : 'the value'} is not ${what.value})` : ''}`, error: 'an input-type error', ...base(s, e) }];
       }
-      if (bare === 'stop' || bare === 'abort' || bare === 'cli_abort' || bare === 'stopf' || bare === 'ui_abort' || /^(?:abort_\w+|\w+_abort|stop_\w+)$/.test(bare)) {
+      if (bare === 'stop' || bare === 'abort' || bare === 'cli_abort' || bare === 'stopf' || bare === 'ui_abort' || /^(?:abort_(?!if|unless|when|on)\w+|\w+_abort|stop_(?:vctrs|incompatible\w*|subscript\w*|lossy\w*|scalar\w*|missing\w*|names?_\w+|input_\w+))$/.test(bare)) {
         // Only cli_abort fills in {…}; stop() and rlang's abort() show their text as written.
         const parts = args.filter((a) => !a.name || a.name === 'message').map((a) => ({ ...a, name: null }));
         const one = at0(parts[0]?.toks ?? []);
@@ -861,6 +861,9 @@ function makeReader(src) {
         const says = isVar ? `Fails with the error in ${rWords(one[0].text)}` : single ? `Fails with the error ${/^the result of /.test(single) ? single.replace(/^the result of /, 'made by ') : `in ${single}`}` : `Fails with ${name}${msg ? `: "${msg}"` : ''}`;
         return [{ kind: 'fail', says, error: name, ...(msg ? { message: msg } : {}), ...base(s, e) }];
       }
+      // httr::stop_for_status(response) stops only when the request failed. (Another name that starts with stop_ may stop
+      // something else, a server or a timer: only the ones rlang and vctrs define always fail.)
+      if (bare === 'stop_for_status' || bare === 'resp_check_status') return [{ kind: 'check', says: `Checks the status of ${a0 ?? 'the response'} (an HTTP error stops it)`, ...base(s, e) }];
       if (bare === 'deprecate_stop') {
         const what = at0(args[1]?.toks ?? [])[0]?.value;
         // lifecycle writes the message; Thunder says what it is about, without inventing its text.
@@ -891,7 +894,13 @@ function makeReader(src) {
       if (bare === 'switch') return [switchStep(call, s, e, ctx)];
       if (/^(lapply|sapply|vapply|map|walk|map_chr|map_dbl|map_int|map_lgl|map_dfr|Map|mapply|purrr::walk)$/.test(bare)) { const l = loopOfApply(call, s, e, ctx); if (l) return [l]; }
       if (bare === 'test_that') { const name = at0(args[0]?.toks ?? [])[0]?.value; if (name) tests.push({ name, line: lineAt(toks[s].at) }); return []; }
-      if (bare === 'return' || bare === 'invisible') { const r = returnStep(v, s, e); return r ? [r] : []; }
+      if (bare === 'return' || bare === 'invisible') {
+        // return(x |> filter(ok)): the pipeline's steps, then the result given back.
+        const given = args.length === 1 ? at0(args[0].toks) : [];
+        if (given.length && pipeline(given)) return exprSteps(given, s, e, { ...ctx, last: true });
+        const r = returnStep(v, s, e);
+        return [r ?? { kind: 'other', says: code(s, e), ...base(s, e) }];
+      }
       if (/^(setGeneric|setValidity|setMethod)$/.test(bare)) {
         if (bare === 'setMethod') {
           const name = at0(args[0]?.toks ?? [])[0]?.value;

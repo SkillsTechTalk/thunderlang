@@ -52,7 +52,9 @@ A changed `.thunder` program is compared rule by rule, with the rest of its proj
    either side: $49.99, $50.00, $50.01) and the usual edges. The answers that differ are grouped: another kind of
    answer ("now a review Refund instead of an approved Refund"), or the same kind with a field that changed ("its
    reason is now …"). When one input decides it, the range of values tried is given ("when amount is from $50.00 to
-   $99.99"). This is tested evidence on the inputs it tried, not a proof.
+   $99.99"). What is said, and what is left in the records and lists given to it, count as part of the answer. This is
+   tested evidence on the inputs it tried, not a proof; when some of the code's numbers were left out, or every input
+   failed in both versions, it says so.
 4. **Tests that reach a change run before and after.** One that passed and fails now is the first thing in the review.
 
 What runs, and what can't: the program's functions and tests, on the Thunder engine inside the review. They cannot

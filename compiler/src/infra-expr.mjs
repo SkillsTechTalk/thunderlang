@@ -309,7 +309,15 @@ export class Parser {
   forHead() {
     this.next(); // for
     const vars = [];
-    if (this.is('(')) { this.next(); while (!this.is(')')) { const v = this.next(); if (v.k === 'id') vars.push(v.v); } this.next(); }
+    if (this.is('(')) {
+      const open = this.next();
+      while (!this.is(')')) {
+        const v = this.next();
+        if (v.k === 'eof') throw new ParseError('The names of a for are not closed', this.lineOf(open));
+        if (v.k === 'id') vars.push(v.v);
+      }
+      this.next();
+    }
     else { vars.push(this.next().v); while (this.is(',')) { this.next(); vars.push(this.next().v); } }
     const kw = this.next();
     if (kw.k !== 'id' || kw.v !== 'in') throw new ParseError('Expected "in" in a for expression', this.lineOf(kw));

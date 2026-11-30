@@ -101,7 +101,7 @@ export function ThunderMap({ map }: { map: TMap }) {
         </div>)}</div>
       </section>}
 
-      {item && <ItemView map={map} item={item} onOpen={open} />}
+      {item && <ItemView key={item.id} map={map} item={item} onOpen={open} />}
     </div>
 
     {/* Focus: where a person should look first. */}
@@ -131,7 +131,8 @@ function ItemView({ map, item, onOpen }: { map: TMap; item: MapItem; onOpen: (id
   const [values, setValues] = useState<Record<string, number | boolean | string>>(initial);
   const source = map.sources[item.file] ?? "";
   const lines = source.split("\n");
-  const end = (() => { const next = Object.values(map.items).filter(i => i.file === item.file && i.line > item.line).map(i => i.line).sort((a, b) => a - b)[0]; return (next ?? lines.length + 1) - 1; })();
+  // The next item that is not inside this one: an error this function raises is part of it.
+  const end = (() => { const next = Object.values(map.items).filter(i => i.file === item.file && i.line > item.line && i.kind !== "error").map(i => i.line).sort((a, b) => a - b)[0]; return (next ?? lines.length + 1) - 1; })();
   const snippet = lines.slice(item.line - 1, end).join("\n").trimEnd();
 
   return <section aria-labelledby="item-level" className="space-y-4">

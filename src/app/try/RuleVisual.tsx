@@ -13,12 +13,16 @@ export function RequestWords({ model, values }: { model: PlainModel; values: Rec
 /** The answer to one request, and the checks that decided it, as readable sentences. */
 export function AnswerView({ model, values, explanation, context }: { model: PlainModel; values: Record<string, number | boolean | string>; explanation: PlainExplanation; context: string }) {
   const decided = explanation.ruleIndex >= 0;
+  const matched = decided ? explanation.rules[explanation.ruleIndex] : null;
+  const because = !matched ? "Because a rule above did not fit, so “otherwise” decides:"
+    : matched.checks.length < 2 ? "Because this is true:"
+      : matched.join === "any" ? "Because at least one of these is true:" : "Because all of these are true:";
   const rules = decided ? [explanation.rules[explanation.ruleIndex]] : explanation.rules;
   return <div>
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg text-white">
       <RequestWords model={model} values={values} /> <span aria-hidden="true" className="text-haze-400">→</span><span className="sr-only">gets</span> <Outcome>{explanation.outcome ?? "No answer"}</Outcome>
     </p>
-    <p className="mt-2 text-sm text-haze-300">{decided ? "Because all of these are true:" : "Because a rule above did not fit, so “otherwise” decides:"}</p>
+    <p className="mt-2 text-sm text-haze-300">{because}</p>
     <ul className="mt-1 space-y-1 text-[15px]">
       {rules.flatMap(r => r.checks.map((c, i) => <li key={`${r.outcome}-${i}`} className="flex gap-2">
         <span aria-hidden="true" className={c.ok ? "text-emerald-300" : "text-red-300"}>{c.ok ? "✓" : "✗"}</span>

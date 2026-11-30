@@ -720,6 +720,8 @@ class Parser {
     const fam = this.fam, lang = this.lang;
     for (;;) {
       const t = this.peek();
+      // `(a?.b).c`: the brackets end the part that is skipped when `a` is missing, so they are kept.
+      if (t.t !== 'eof' && !node.grouped && GROUPED.has(node) && optionalChain(node) && (t.t === 'tpl' || /^(?:\.|\(|\[|\?\.|&\.|->)$/.test(t.v))) node.grouped = true;
       if (t.t === 'eof' || t.t === 'block') {
         if (t.t === 'block' && this.trailingBlockOk(node, t)) { this.next(); node = this.withTrailing(node, { kind: 'lambda', params: [], body: { kind: 'block' } }); continue; }
         break;
@@ -1303,7 +1305,8 @@ class Parser {
     this.noIf = true;
     const clauses = [];
     while (this.isId('for') || (this.isId('async') && this.isId('for', 1))) {
-      if (this.isId('async')) this.next();
+      const waits = this.isId('async');
+      if (waits) this.next();
       this.next();
       const targets = [];
       while (!this.isId('in')) { if (this.peek().t === 'eof') fail('for without in'); if (this.isOp(',')) { this.next(); continue; } targets.push(this.expr(8.5)); }
@@ -1311,7 +1314,7 @@ class Parser {
       const iter = this.expr(2);
       const conds = [];
       while (this.isId('if')) { this.next(); conds.push(this.expr(2)); }
-      clauses.push({ targets, iter, ...(conds.length ? { conds } : {}) });
+      clauses.push({ targets, iter, ...(conds.length ? { conds } : {}), ...(waits ? { async: true } : {}) });
     }
     this.noIf = false;
     return { kind: 'comprehension', form, item, clauses };
@@ -1401,6 +1404,8 @@ const flatName = (n) => (n.kind === 'name' ? n.name : n.kind === 'member' ? (fla
 // Nodes written in brackets, while reading: `(a < b) < c` is not a Python chain, `-(1)` not the literal -1. The
 // tree itself has no brackets (its shape is the reading order).
 const GROUPED = new WeakSet();
+/** Whether a value is reached through ?. (so all of it is skipped when that part is missing). */
+const optionalChain = (n) => { for (let x = n; x && /^(?:member|index|call)$/.test(x.kind) && !(x.grouped && x !== n); x = x.object ?? x.callee) if (x.optional) return true; return false; };
 // ── Public: expressions and statements ───────────────────────────────────────────────────────────────────────
 
 const CACHE = new Map();
@@ -1438,7 +1443,7 @@ const code = (text) => ({ kind: 'code', text: String(text).replace(/\s+/g, ' ').
 export function parseStatement(text, language = '') {
   const src = String(text ?? '').trim();
   if (!src) return code('');
-  return cached(`s\u0001${language}\u0001${src.length > 600 ? `${src.length}\u0001${src.slice(0, 300)}\u0001${src.slice(-300)}` : src}`, () => {
+  return cached(`s\u0001${language}\u0001${src}`, () => {
     try { return statement(new Parser(src, language)); } catch (e) { if (e instanceof Fail) return code(headOf(src)); throw e; }
   });
 }
@@ -1915,11 +1920,12 @@ function forHeader(p) {
     for (;; o++) { const t = p.peek(o); if (t.t === 'eof' || t.t === 'block' || (t.t === 'op' && t.v === '{')) break; if (t.t === 'id' && t.v === 'range') hasRange = true; if (t.t === 'op' && t.v === ';') semis++; }
     if (hasRange) {
       const targets = [];
-      if (!p.isId('range')) { while (!p.isOp(':=') && !p.isOp('=')) { if (p.peek().t === 'eof') fail('range'); if (p.isOp(',')) { p.next(); continue; } targets.push(p.expr(8.5)); } p.next(); }
+      let reuse = false; // `for i = range xs` sets a variable that is already there
+      if (!p.isId('range')) { while (!p.isOp(':=') && !p.isOp('=')) { if (p.peek().t === 'eof') fail('range'); if (p.isOp(',')) { p.next(); continue; } targets.push(p.expr(8.5)); } reuse = p.isOp('='); p.next(); }
       p.next(); // range
       const iterable = p.expr(0);
       p.noBrace = false;
-      return headerEnd(p, { kind: 'loop', form: 'each', targets, iterable, range: true });
+      return headerEnd(p, { kind: 'loop', form: 'each', targets, iterable, range: true, ...(reuse ? { reuse: true } : {}) });
     }
     if (semis === 2) {
       const init = p.isOp(';') ? null : simpleStatement(p);
@@ -1946,7 +1952,8 @@ function forHeader(p) {
     return headerEnd(p, { kind: 'loop', form: 'each', targets, iterable });
   }
   // C family: for (init; test; update) / for (const x of xs) / for (x in xs) / for (Type x : xs) / foreach (var x in xs)
-  if (p.isId('await')) { p.next(); }
+  const awaits = p.isId('await');
+  if (awaits) p.next();
   p.eat('(');
   let semi = false;
   for (let o = 0, d = 0; ; o++) { const t = p.peek(o); if (t.t === 'eof') break; if (t.t === 'op') { if ('([{'.includes(t.v)) d++; else if (')]}'.includes(t.v)) { if (d === 0) break; d--; } else if (t.v === ';' && d === 0) { semi = true; break; } } }
@@ -1994,7 +2001,7 @@ function forHeader(p) {
   p.next();
   const iterable = p.expr(0);
   p.eat(')');
-  return headerEnd(p, { kind: 'loop', form: 'each', targets, iterable, ...(form !== 'of' && form !== ':' && isJs(lang) ? { keys: true } : {}), ...(declare ? { declare } : {}), ...(type ? { type } : {}) });
+  return headerEnd(p, { kind: 'loop', form: 'each', targets, iterable, ...(form !== 'of' && form !== ':' && isJs(lang) ? { keys: true } : {}), ...(declare ? { declare } : {}), ...(type ? { type } : {}), ...(awaits ? { async: true } : {}) });
 }
 
 function pyWith(p) {
@@ -2109,6 +2116,7 @@ const NEUTRAL_OP = { '===': '===', '!==': '!==', '==': '==', '!=': '!=', '<>': '
  */
 export function sayFull(n, outer = 0) {
   if (!n) return '';
+  if (n.grouped && outer === 12) return `(${sayFull(n)})`;
   const wrap = (s, p) => (p < outer ? `(${s})` : s);
   switch (n.kind) {
     case 'code': return `\`${n.text}\``;
@@ -2229,7 +2237,9 @@ export function detailParts(step) {
         break;
       }
       const args = core.args.filter((a) => !(a.kind === 'lambda' && a.body.kind === 'block'));
-      if (args.length && args.some((a) => missingFrom(said, a))) parts.push({ label: 'with', text: args.map((a) => sayFull(a)).join(', ') });
+      // (An empty text, list, or object has no words to look for: it is always added, so save("") is not save().)
+      const wordless = (a) => !/[\p{L}\p{N}]/u.test(sayFull(a));
+      if (args.length && args.some((a) => missingFrom(said, a) || (wordless(a) && !said.includes(sayFull(a))))) parts.push({ label: 'with', text: args.map((a) => sayFull(a)).join(', ') });
       for (const a of core.args) if (a.kind === 'lambda' && a.body.kind === 'block' && a.params.length && missingFrom(said, { kind: 'array', items: a.params.map((x) => ({ kind: 'name', name: x })) })) parts.push({ label: 'each step gets', text: a.params.join(', ') });
       if (core.init) parts.push({ label: 'filled with', text: core.init.map((x) => (x.key ? `${sayFull(x.key)} = ${sayFull(x.value)}` : sayFull(x.value))).join(', ') });
       break;
@@ -2321,7 +2331,7 @@ export function renderExpr(n, lang) {
   const P = RP[fam];
   const r = (x, min) => {
     const [s, p] = one(x);
-    return p < min ? `(${s})` : s;
+    return p < min || (x.grouped && min >= P.postfix) ? `(${s})` : s;
   };
   const strOf = (node) => {
     if (fam === 'py' && node.bytes) return node.raw;
@@ -2440,7 +2450,7 @@ export function renderExpr(n, lang) {
       }
       case 'comprehension': {
         if (fam !== 'py') no('comprehension');
-        const clauses = x.clauses.map((c) => ` for ${c.targets.map((t) => renderExpr(t, lang)).join(', ')} in ${r(c.iter, P.or)}${(c.conds || []).map((k) => ` if ${r(k, P.or)}`).join('')}`).join('');
+        const clauses = x.clauses.map((c) => `${c.async ? ' async' : ''} for ${c.targets.map((t) => renderExpr(t, lang)).join(', ')} in ${r(c.iter, P.or)}${(c.conds || []).map((k) => ` if ${r(k, P.or)}`).join('')}`).join('');
         const head = x.form === 'dict' ? `${renderExpr(x.key, lang)}: ${renderExpr(x.item, lang)}` : renderExpr(x.item, lang);
         return [x.form === 'list' ? `[${head}${clauses}]` : x.form === 'dict' || x.form === 'set' ? `{${head}${clauses}}` : `(${head}${clauses})`, 99];
       }
@@ -2533,10 +2543,10 @@ export function renderStatement(n, lang) {
     }
     case 'loop': {
       if (n.form === 'each') {
-        if (fam === 'py') return block(`for ${n.targets.map(R).join(', ')} in ${n.iterable.kind === 'array' && n.iterable.form === 'tuple' ? n.iterable.items.map(R).join(', ') : R(n.iterable)}`);
-        if (fam === 'go') { if (!n.range) no('each'); return block(`for ${n.targets.length ? `${n.targets.map(R).join(', ')} := ` : ''}range ${R(n.iterable)}`); }
+        if (fam === 'py') return block(`${n.async ? 'async ' : ''}for ${n.targets.map(R).join(', ')} in ${n.iterable.kind === 'array' && n.iterable.form === 'tuple' ? n.iterable.items.map(R).join(', ') : R(n.iterable)}`);
+        if (fam === 'go') { if (!n.range) no('each'); return block(`for ${n.targets.length ? `${n.targets.map(R).join(', ')} ${n.reuse ? '=' : ':='} ` : ''}range ${R(n.iterable)}`); }
         if (n.type) no('typed loop');
-        return block(`for (${n.declare ? `${n.declare} ` : ''}${n.targets.map(R).join(', ')} ${n.keys ? 'in' : 'of'} ${R(n.iterable)})`);
+        return block(`for ${n.async ? 'await ' : ''}(${n.declare ? `${n.declare} ` : ''}${n.targets.map(R).join(', ')} ${n.keys ? 'in' : 'of'} ${R(n.iterable)})`);
       }
       if (n.form === 'while') return fam === 'go' ? block(`for ${R(n.test)}`) : fam === 'py' ? block(`while ${R(n.test)}`) : block(`while (${R(n.test)})`);
       if (n.form === 'forever') { if (fam === 'go') return block('for'); return no('forever'); }

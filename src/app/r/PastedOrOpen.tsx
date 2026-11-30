@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { focus } from "@/components/thunder/ThunderParts";
-import { buildSharePath, isReadablePath, parseGitHubUrl, parsePastedFragment, type ShareLevel } from "@/lib/share-link.mjs";
+import { buildSharePath, isReadablePath, parseGitHubUrl, parsePastedFragment, pastedFileName, type ShareLevel } from "@/lib/share-link.mjs";
 import { makePastedLink } from "@/lib/share-messages";
+import { detectLanguage } from "../../../compiler/src/read.mjs";
 import { SharedView } from "./SharedView";
 
 type Pasted = { state: "checking" } | { state: "none" } | { state: "error"; reason: string } | { state: "ready"; code: string; file: string; fn: string | null; level: ShareLevel };
@@ -34,7 +35,7 @@ export function PastedOrOpen({ examples }: { examples: { href: string; label: st
           <span className="font-medium text-white">Shared code{pasted.file ? `: ${pasted.file}` : ""}.</span> This code came inside the link itself, after the #, and was read here in your browser.
           It was never sent to thunderlang.dev, and Thunder can&apos;t say where it came from.
         </p>
-        <SharedView source={pasted.code} file={pasted.file || "shared-code"} fn={pasted.fn} level={pasted.level}
+        <SharedView source={pasted.code} file={pasted.file || pastedFileName(detectLanguage(pasted.code))} fn={pasted.fn} level={pasted.level}
           makeLink={(v) => makePastedLink({ code: pasted.code, file: pasted.file, fn: v.fn, level: v.level })} />
       </div>
     );

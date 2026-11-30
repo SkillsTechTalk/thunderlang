@@ -35,6 +35,7 @@ import { readCode } from './read.mjs';
 import { readableLanguage } from './read-repo.mjs';
 import { parseExpr, parseStatement, parseStatementSpans, renderExpr, renderStatement, sameExpr, normalizeExpr, nodesOf, sayFull, blockEnd } from './meaning.mjs';
 import { sameMeaning, nameKey } from './same.mjs';
+import { codeTokens, bodyEnd } from './code-tokens.mjs';
 import { flowOf } from './model.mjs';
 
 export const WRITE_STEPS_SCHEMA = 'thunder-write-steps-v1';
@@ -272,18 +273,18 @@ function exprFrom(input, language, what = 'expression') {
   if (typeof input !== 'string') return literalOf(input, language);
   let said = null;
   const words = () => (said ??= thunderTree(input, language, wordsSource, wordsScope));
-  if (looksThunder(input) && words().tree) return words().tree;
+  if (looksThunder(input) && words().tree) return known(words().tree, language);
   for (const l of PARSE_ORDER(language)) {
     const t = parseExpr(input, l);
     if (t && t.kind !== 'code' && !misreadIs(t)) return known(adapt(t, language), language);
   }
-  if (words().tree) return words().tree;
+  if (words().tree) return known(words().tree, language);
   if (said?.unknown) refuse(`The ${what} "${input}" could not be read: ${said.error}`);
   refuse(`The ${what} "${input}" could not be read${said?.error ? ` (${said.error})` : ''}. Write it in Thunder's words, for example "days is more than 10 and not member's vip", or as code.`);
 }
 /** A tree written as code, refused when it uses a name the code does not have (it would fail when run). */
-function known(tree, language) {
-  const word = unknownName(tree, language, wordsSource, wordsScope);
+function known(tree, language, adding = null) {
+  const word = unknownName(tree, language, wordsSource, wordsScope, adding);
   if (word) refuse(`It cannot be written: ${unknownNameReason(word, wordsScope)}`);
   return tree;
 }
@@ -300,18 +301,25 @@ function adapt(tree, language) {
   return t;
 }
 /** A statement a person wrote, as a tree for this file. */
-function statementFrom(input, language) {
+function statementFrom(input, language, adding = null) {
   if (input && typeof input === 'object' && input.kind) return input;
   if (typeof input !== 'string' || !input.trim()) refuse('Say the new step as code, for example notify(order.customer).');
   const said = thunderStep(input, language, wordsSource, wordsScope);
-  if (said?.tree) return said.tree;
+  if (said?.tree) return known(said.tree, language, adding);
+  if (said?.local) {
+    // A name the code does not have yet: the step makes it, as the language makes a new name.
+    const value = renderExpr(said.value, language);
+    const t = parseStatement(language === 'go' ? `${said.local} := ${value}` : `let ${said.local} = ${value};`, language);
+    if (t && t.kind !== 'code') return t;
+    refuse(`The step "${input}" could not be written in ${langName(language)}. Write it as code.`);
+  }
   if (said?.error) refuse(`The step "${input}" could not be read: ${said.error}`);
   for (const l of PARSE_ORDER(language)) {
     const t = parseStatement(input, l);
     if (t && t.kind !== 'code') {
       const a = adapt(t, language);
       try { renderStatement(a, language); } catch { continue; /* try the next reading */ }
-      return known(a, language);
+      return known(a, language, adding);
     }
   }
   refuse(`The step "${input}" could not be read as one statement.`);
@@ -587,7 +595,7 @@ function stopTree(ctx, error, message) {
     // Neither imported: "errors" is added to the file's imports (shown in the patch).
     if (!pkg) ctx.goImport = 'errors';
     const msg = pkg === 'fmt.Errorf' ? literalOf(message.replace(/%/g, '%%'), language).raw : text;
-    return statementFrom(`return ${[...zeros, `${pkg ?? 'errors.New'}(${msg})`].join(', ')}`, language);
+    return statementFrom(`return ${[...zeros, `${pkg ?? 'errors.New'}(${msg})`].join(', ')}`, language, ctx.goImport);
   }
   needsAi(`Stops are written for TypeScript, JavaScript, Python, and Go; this file is ${langName(language)}.`);
 }
@@ -989,7 +997,9 @@ function docstringBefore(L, a) {
   for (let i = a - 2; i >= 0; i--) {
     const t = L[i].trim();
     if (!t || t.startsWith('#')) continue;
-    return /['"]$/.test(t);
+    // The def line itself is not a docstring, whatever its comment or a default ends with.
+    const code = t.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|#.*$/g, (x, q) => q ?? '').trim();
+    return !code.endsWith(':') && /['"]$/.test(t);
   }
   return false;
 }
@@ -1192,6 +1202,13 @@ function opRename(ctx, edit) {
       if (!ctx.state.read(path)) continue;
       for (const at of identifierSites(src, from, 0, src.length, ctx.state.read(path).language)) sites.push({ path, at });
     }
+    // `s.foo(1)` may be this function or another with the same name on something else: not told apart, so not renamed.
+    for (const [path, src] of ctx.state.files) {
+      if (!ctx.state.read(path)) continue;
+      const toks = codeTokens(src, ctx.state.read(path).language);
+      const at = toks.findIndex((t, i) => (t.t === from && /^(\?\.|\.|!\.|::|->)$/.test(toks[i - 1]?.t ?? '')) || (t.k === 'str' && t.t.slice(1, -1) === from && path === ctx.path));
+      if (at >= 0) needsAi(`${path} also uses ${toks[at].k === 'str' ? `the text ${toks[at].t}` : `${toks[at - 2]?.t ?? ''}${toks[at - 1].t}${from}`}, and the writer cannot tell whether that is this ${from}.`);
+    }
     // Go's doc comment starts with the function's name by convention ("// CanRefund says …"): it follows the name.
     const docLine = linesOf(ctx.source)[item.line - 2];
     const doc = language === 'go' && docLine != null ? docLine.match(new RegExp(`^(\\s*//\\s*)${from}\\b`)) : null;
@@ -1229,6 +1246,7 @@ function opRename(ctx, edit) {
     ctx.replaceText(s, s + from.length, shorthand ? `${from}: ${to}` : to);
   }
   ctx.shape = renameShape(ctx.shape, from, to);
+  if (isInput) ctx.renamesInput = { from, to };
   if (isInput) ctx.expectInputs = (item.inputs || []).map((p) => (p.name === from ? to : p.name));
   return `Renamed ${from} to ${to} in ${item.name} (${keep.length} place${keep.length === 1 ? '' : 's'})`;
 }
@@ -1331,11 +1349,11 @@ function applyEdit(state, edit) {
       for (const s of mine) src = src.slice(0, s.at) + to + src.slice(s.at + from.length);
       files.set(path, src);
     }
-    return { files, plan: { renameFunction: { from, to }, member: { path: m.path, key: m.key, name: to, shape: renameShape(ctx.shape, from, to) } }, says };
+    return { files, plan: { renameFunction: { from, to }, goImport: ctx.goImport ?? null, member: { path: m.path, key: m.key, name: to, shape: renameShape(ctx.shape, from, to) } }, says };
   }
   return {
     files,
-    plan: { member: { path: m.path, key: m.key, name: m.item.name, shape: ctx.shape, inputs: ctx.expectInputs ?? null, returns: ctx.expectReturns ?? null } },
+    plan: { goImport: ctx.goImport ?? null, member: { path: m.path, key: m.key, name: m.item.name, renames: ctx.renamesInput ?? null, shape: ctx.shape, inputs: ctx.expectInputs ?? null, returns: ctx.expectReturns ?? null } },
     says: reworded(says, ctx.treeEdits, { path: m.path, source, language: m.language }, m.item),
   };
 }
@@ -1348,10 +1366,17 @@ function reworded(says, treeEdits, f, member) {
   const items = membersOf(reading).filter((it) => !member || it.name === member.name);
   const mine = member && items.length > 1 ? [items.reduce((b, it) => (Math.abs(it.line - member.line) < Math.abs(b.line - member.line) ? it : b))] : items;
   const now = [];
+  // The steps of one kind on one line, in order: an edited step is the same one in that order after the edit.
+  const onLine = (roots, step) => {
+    const out = [];
+    const walk = (list) => (list || []).forEach((s) => { if (s.line === step.line && (!step.kind || s.kind === step.kind)) out.push(s); walk(s.children); walk(s.otherwise); (s.handlers || []).forEach((h) => walk(h.steps)); walk(s.always?.steps); });
+    for (const it of roots) walk(it.steps);
+    return out;
+  };
   for (const t of treeEdits) {
-    let hit = null;
-    const walk = (list) => (list || []).forEach((s) => { if (hit) return; if (s.line === t.step.line && (!t.step.kind || s.kind === t.step.kind)) { hit = s; return; } walk(s.children); walk(s.otherwise); });
-    for (const it of mine) walk(it.steps);
+    const was = member ? onLine([member], t.step) : [], is = onLine(mine, t.step);
+    const at = was.indexOf(t.step);
+    const hit = at >= 0 && was.length === is.length ? is[at] : is.length === 1 ? is[0] : null;
     if (hit?.says && hit.says !== t.step.says && !now.includes(hit.says)) now.push(hit.says);
   }
   return now.length ? `${says}; it now reads ${now.map((x) => `"${x}"`).join(', ')}` : says;
@@ -1400,6 +1425,62 @@ function maskSteps(steps, line) {
 const hasInner = (shape, names) => (shape || []).some((s) => (s.e?.kind === 'function' && names.has(s.e.name)) || hasInner(s.c, names) || hasInner(s.o, names) || hasInner(s.a, names) || (s.h || []).some((h) => hasInner(h.c, names)));
 const maskInner = (shape, names) => (shape || []).map((s) => (s.e?.kind === 'function' && names.has(s.e.name) ? { e: { kind: 'code', text: `(the edited function ${s.e.name})` }, c: [] } : { ...s, c: maskInner(s.c, names), ...(s.o ? { o: maskInner(s.o, names) } : {}), ...(s.a ? { a: maskInner(s.a, names) } : {}), ...(s.h ? { h: s.h.map((h) => ({ ...h, c: maskInner(h.c, names) })) } : {}) }));
 
+const lastLine = (source, item, language) => Math.max(memberEnd(item), (language === 'go' ? bodyEnd(linesOf(source), item.line, 'go') : functionEndLine(source, item, language)) ?? 0);
+const noLines = (t) => !['nl', 'indent', 'dedent'].includes(t.k);
+const shown = (toks, i) => toks.slice(Math.max(0, i - 2), i + 4).map((t) => t.t.trim() || ' ').join(' ');
+
+/** What differs in the rest of a file: everything outside the edited functions (and added ones), token by token. */
+function restDifference(before, after, language, masks, renamed, goImport) {
+  const rest = (src, ranges) => linesOf(src).filter((l, i) => l.trim() && !(ranges || []).some(([a, b]) => a <= i + 1 && i + 1 <= b)).join('\n');
+  let x = rest(before, masks?.before), y = rest(after, masks?.after);
+  if (goImport) {
+    // The one import the change adds: the imports are compared as a list, then left out.
+    const imports = (s) => [...s.matchAll(/^\s*(?:import\s+)?((?:[\w.]+\s+)?"[^"]+")\s*$/gm)].map((m) => m[1]);
+    const want = [...new Set([...imports(x), `"${goImport}"`])].sort().join(), got = imports(y).sort().join();
+    if (want !== got) return 'its imports are not the ones it had and the one this change needs';
+    const drop = (s) => s.replace(/^\s*import\s*\(\s*$[\s\S]*?^\s*\)\s*$/gm, '').replace(/^\s*import\s+.*$/gm, '').split('\n').filter((l) => l.trim()).join('\n');
+    x = drop(x); y = drop(y);
+  }
+  const a = codeTokens(x, language), b = codeTokens(y, language);
+  const to = (t) => (renamed ? t.split(new RegExp(`(?<![\\w$])${renamed.from.replace(/\$/g, '\\$')}(?![\\w$])`)).join(renamed.to) : t);
+  if (a.exact != null || b.exact != null) return (a.exact ?? x) === (b.exact ?? y) || to(a.exact ?? x) === (b.exact ?? y) ? null : 'its text there is not the same';
+  const n = Math.max(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const same = a[i] && b[i] && a[i].k === b[i].k && (a[i].t === b[i].t || (renamed && to(a[i].t) === b[i].t)) && !a[i].gap === !b[i].gap;
+    if (!same) return `\`${shown(a, i)}\` became \`${shown(b, i)}\``;
+  }
+  return null;
+}
+
+/** What differs in how an edited function is declared, apart from what its edits ask for (an input, an answer type). */
+function headDifference(o, n, plan) {
+  const so = signatureRange(o.source, o.item, o.language), sn = signatureRange(n.source, n.item, n.language);
+  if (!so || !sn) return null;
+  const text = (src, lang) => codeTokens(src, lang).filter(noLines).map((t) => t.t).join(' ');
+  const lineStart = (x) => lineStarts(x.source)[x.item.line - 1];
+  const named = (x, s) => text(x.source.slice(lineStart(x), s.open), x.language).replace(new RegExp(`(^| )${x.item.name.replace(/\$/g, '\\$')}$`), '$1(name)');
+  if (named(o, so) !== named(n, sn)) return 'how it is declared changed';
+  const params = (x, s) => splitTop(x.source.slice(s.open + 1, s.close)).map((p) => text(p, x.language)).filter(Boolean);
+  let po = params(o, so), pn = params(n, sn);
+  for (const r of [plan.renames ?? []].flat()) po = po.map((p) => p.split(' ').map((w) => (w === r.from ? r.to : w)).join(' '));
+  if (plan.inputs) {
+    // Inputs the change adds or removes were checked by name; the ones that stay must be written as they were.
+    const key = (p) => p.replace(/^(\.\.\.|\*\*?) /, '').split(/[ ]/)[0];
+    const kept = (list, other) => list.filter((p) => other.some((q) => key(q) === key(p)));
+    [po, pn] = [kept(po, pn), kept(pn, po)];
+  }
+  if (po.join(', ') !== pn.join(', ')) return `its inputs read "${pn.join(', ')}", not "${po.join(', ')}"`;
+  if (plan.returns) return null;
+  // After the inputs, up to where the body starts: an answer type.
+  const tail = (x, s) => {
+    const toks = codeTokens(x.source.slice(s.close + 1, s.close + 2000), x.language).filter(noLines);
+    const end = toks.findIndex((t) => (x.language === 'python' ? t.t === ':' : t.t === '{' || t.t === '=>'));
+    return end < 0 ? null : toks.slice(0, end).map((t) => t.t).join(' ');
+  };
+  const to = tail(o, so), tn = tail(n, sn);
+  return to != null && tn != null && to !== tn ? 'what it says it gives back changed' : null;
+}
+
 /**
  * Prove a change: `before` and `after` are Maps path -> source; `plans` say what each edit intended. Returns
  * { ok, edited: { status, checks[] }, unchanged: { status, checked, items[] }, problems[] }.
@@ -1409,6 +1490,7 @@ export function proveChange(before, after, plans) {
   const edited = { status: 'proven', checks: [] };
   const readOf = (files, path) => { const src = files.get(path); try { return readFile({ path, source: src }); } catch (e) { return { error: e.message }; } };
   const editedKeys = new Set(); // path|key in the after files
+  const masked = new Map(); // path -> the lines of the edited and added functions, left out of the comparison of the rest
   const ranges = new Map(); // path -> [{ before: [first, last], after: [first, last] }] of the edited functions
   const renamed = plans.find((p) => p.renameFunction)?.renameFunction;
   // Several edits to one function: each edit's plan was made on the code after the edits before it, so only the last
@@ -1417,9 +1499,12 @@ export function proveChange(before, after, plans) {
   const last = new Map();
   for (const p of plans) {
     if (p.added) continue;
-    const k = `${p.member.path}|${p.member.key}`;
+    // A function renamed earlier in this change is the same function: its key is the one it had before.
+    const was = renamed && p.member.key.split('#')[0] === renamed.to ? p.member.key.replace(/^[^#]+/, renamed.from) : p.member.key;
+    const name = renamed && (p.member.name === renamed.from || p.member.name === renamed.to) ? renamed.to : p.member.name;
+    const k = `${p.member.path}|${was}`;
     const prev = last.get(k)?.member;
-    last.set(k, { ...p, member: { ...p.member, inputs: p.member.inputs ?? prev?.inputs, returns: p.member.returns ?? prev?.returns } });
+    last.set(k, { ...p, member: { ...p.member, key: was, name, renames: [...(prev?.renames ?? []), ...(p.member.renames ? [p.member.renames] : [])], inputs: p.member.inputs ?? prev?.inputs, returns: p.member.returns ?? prev?.returns } });
   }
   plans = [...plans.filter((p) => p.added), ...last.values()];
   for (const p of plans) {
@@ -1432,13 +1517,15 @@ export function proveChange(before, after, plans) {
       const d = firstShapeDifference(p.added.shape, stepShape(it.item.steps));
       if (d) problems.push(`${p.added.name}: ${d}.`);
       if (JSON.stringify(it.item.inputs.map((x) => x.name)) !== JSON.stringify(p.added.inputs)) problems.push(`${p.added.name} takes ${it.item.inputs.map((x) => x.name).join(', ') || 'nothing'}, not ${p.added.inputs.join(', ') || 'nothing'}.`);
+      if (!masked.has(p.added.path)) masked.set(p.added.path, { before: [], after: [] });
+      masked.get(p.added.path).after.push([it.item.line, lastLine(after.get(p.added.path), it.item, r.language)]);
       edited.checks.push({ member: p.added.name, file: p.added.path, result: d ? 'different' : 'exact', steps: p.added.shape.length });
       continue;
     }
     const mm = p.member;
     const r = readOf(after, mm.path);
     if (r.error) { problems.push(`${mm.path} could not be read after the change: ${r.error}`); continue; }
-    const key = renamed ? mm.key.replace(/^[^#]+/, mm.name) : mm.key;
+    const key = renamed && mm.name === renamed.to ? mm.key.replace(/^[^#]+/, mm.name) : mm.key;
     const it = memberKeys(r.reading).find((x) => x.key === key);
     editedKeys.add(`${mm.path}|${key}`);
     if (!it) { problems.push(`${mm.name} is no longer read from ${mm.path} after the change.`); edited.checks.push({ member: mm.name, file: mm.path, result: 'missing' }); continue; }
@@ -1448,9 +1535,16 @@ export function proveChange(before, after, plans) {
     const inputsOk = !mm.inputs || (Array.isArray(mm.inputs) ? JSON.stringify(gotInputs) === JSON.stringify(mm.inputs) : gotInputs.includes(mm.inputs.added) && JSON.stringify(gotInputs.filter((x) => x !== mm.inputs.added)) === JSON.stringify(mm.inputs.was));
     if (!inputsOk) problems.push(`${mm.name} takes ${it.item.inputs.map((x) => x.name).join(', ')} after the change, not ${Array.isArray(mm.inputs) ? mm.inputs.join(', ') : [...mm.inputs.was, mm.inputs.added].join(', ')}.`);
     if (mm.returns && String(it.item.returns ?? '').replace(/\s+/g, '') !== String(mm.returns).replace(/\s+/g, '') && !String(it.item.returns ?? '').includes(String(mm.returns).replace(/^\(|\)$/g, ''))) problems.push(`${mm.name} gives back ${it.item.returns ?? 'nothing declared'} after the change, not ${mm.returns}.`);
-    edited.checks.push({ member: mm.name, file: mm.path, result: d ? 'different' : 'exact', steps: mm.shape.length });
+    edited.checks.push({ member: mm.name, file: mm.path, line: it.item.line, result: d ? 'different' : 'exact', steps: mm.shape.length });
     const rb = readOf(before, mm.path);
     const old = !rb.error && memberKeys(rb.reading).find((x) => x.key === mm.key);
+    if (old) {
+      const h = headDifference({ source: before.get(mm.path), item: old.item, language: rb.language }, { source: after.get(mm.path), item: it.item, language: r.language }, mm);
+      if (h) { problems.push(`${mm.name}: ${h}.`); edited.checks.at(-1).result = 'different'; }
+      if (!masked.has(mm.path)) masked.set(mm.path, { before: [], after: [] });
+      masked.get(mm.path).before.push([old.item.line, lastLine(before.get(mm.path), old.item, rb.language)]);
+      masked.get(mm.path).after.push([it.item.line, lastLine(after.get(mm.path), it.item, r.language)]);
+    }
     if (old) { if (!ranges.has(mm.path)) ranges.set(mm.path, []); ranges.get(mm.path).push({ before: [old.item.line, memberEnd(old.item)], after: [it.item.line, memberEnd(it.item)] }); }
   }
   if (problems.length) edited.status = 'failed';
@@ -1467,6 +1561,8 @@ export function proveChange(before, after, plans) {
   for (const path of touched) {
     const a = readOf(before, path), b = readOf(after, path);
     if (a.error || b.error) { problems.push(`${path} could not be read ${a.error ? 'before' : 'after'} the change.`); continue; }
+    const rest = restDifference(before.get(path), after.get(path), a.language, masked.get(path), renamed, plans.find((p) => p.goImport)?.goImport ?? null);
+    if (rest) problems.push(`${path} changed outside ${[...editedKeys].filter((k) => k.startsWith(`${path}|`)).map((k) => k.split('|')[1].split('#')[0]).join(', ') || 'the edited function'}: ${rest}.`);
     const olds = memberKeys(a.reading), news = memberKeys(b.reading);
     const newByKey = new Map(news.map((x) => [x.key, x]));
     for (const o of olds) {
@@ -1511,7 +1607,7 @@ export function proveChange(before, after, plans) {
     const sm = sameMeaning(strip(before, 'old'), strip(after, 'new'));
     const editedNames = new Set([...editedKeys].map((k) => nameKey(k.split('|')[1].split('#')[0])));
     for (const it of sm.items) {
-      if (editedNames.has(nameKey(it.name))) continue;
+      if (editedNames.has(nameKey(it.name)) || it.name === '(outside functions)') continue; // (the code outside is compared above, exactly)
       const mine = items.find((x) => nameKey(x.name) === nameKey(it.name) && (it.old?.line == null || x.line === it.old.line)) ?? items.find((x) => nameKey(x.name) === nameKey(it.name));
       if (mine?.holds || mine?.within) continue; // `same` compares it whole, with the edited function in or around it
       if (it.status !== 'same') {
@@ -1659,16 +1755,22 @@ export function thunderWrite(files, edits, options = {}) {
   if (options.candidate) {
     const after = new Map(original);
     for (const [p, s] of Object.entries(options.candidate)) after.set(p, s);
-    let plans = null;
-    try { plans = planOnly(original, list); } catch { plans = null; }
+    let plans = null, why = null;
+    try { plans = planOnly(original, list); } catch (err) {
+      if (!err.refused && !err.needsAi) throw err;
+      why = err.message;
+    }
     const proof = plans ? proveChange(original, after, plans) : proveChange(original, after, []);
     const patch = [...after.keys()].map((p) => unifiedDiff(p, original.get(p) ?? '', after.get(p))).join('');
-    const ok = proof.ok || (!plans && proof.unchanged.status === 'same');
+    // Without the intended steps, nothing says the requested change was made: it is not written.
+    const ok = !!plans && proof.ok;
     return {
       ...base, status: ok ? 'written' : 'refused', author: 'ai', label: 'AI-written', patch, files: Object.fromEntries(after), before, after: firstMember ? thunderOf(after, firstMember) : null,
       proof: { ...proof, ...(plans ? {} : { edited: { status: 'not-checked', checks: [], note: 'The intended steps could not be worked out for this edit, so the edited function is shown for a person to check.' } }) },
-      says: ok ? `AI-written: ${list.map(describeEdit).join(' ')} ${plans ? 'Checked: the edited steps read exactly as intended, and nothing else in the file changed meaning.' : 'Checked: nothing else in the file changed meaning; the edited function needs a person to read it.'}` : `The AI-written change does not do what the edit says: ${proof.problems.join(' ')}`,
-      ...(ok ? {} : { reason: proof.problems.join(' ') }),
+      says: ok ? `AI-written: ${list.map(describeEdit).join(' ')} Checked: the edited steps read exactly as intended, and nothing else in the file changed meaning.`
+        : !plans ? `Thunder cannot check that the AI-written change does what the edit says: ${why} A person needs to read it.`
+          : `The AI-written change does not do what the edit says: ${proof.problems.join(' ')}`,
+      ...(ok ? {} : { reason: plans ? proof.problems.join(' ') : why }),
     };
   }
 
@@ -1729,6 +1831,11 @@ export function followLine(before, after, n, { start = false } = {}) {
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
   let q = 0;
   while (q < a.length - p && q < b.length - p && a[a.length - 1 - q] === b[b.length - 1 - q]) q++;
+  // Lines equal to their neighbours can be lined up in more than one way (the same step added beside itself): when the
+  // two ways put this line in different places, it cannot be told which one it is.
+  let back = 0;
+  while (back < a.length && back < b.length && a[a.length - 1 - back] === b[b.length - 1 - back]) back++;
+  if (a.length !== b.length && n <= p && n > a.length - back) return null;
   if (n <= p) return n;
   // Where something starts (a function's first line) stays put when everything above it is unchanged, even if the
   // line itself was rewritten (an input added to its signature).

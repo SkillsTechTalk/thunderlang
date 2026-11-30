@@ -17,15 +17,15 @@ export function pageMeta({
     description,
     alternates: { canonical },
     openGraph: {
-      title: `${title} | ThunderLang`,
+      title: `${title} | ThunderLang™`,
       description,
       url: `${siteConfig.url}${path === "/" ? "" : path}`,
-      siteName: "ThunderLang",
+      siteName: "ThunderLang™",
       type: "website",
     },
     twitter: {
       card: "summary_large_image",
-      title: `${title} | ThunderLang`,
+      title: `${title} | ThunderLang™`,
       description,
       creator: siteConfig.twitter,
     },

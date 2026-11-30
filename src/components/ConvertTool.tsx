@@ -22,13 +22,13 @@ export function ConvertTool({ mode, from, to, example }: { mode: "convert" | "ex
   const result = useMemo(() => {
     if (mode === "explain") {
       const r = explain(deferred, from);
-      return { ok: r.ok, output: r.text, status: r.ok ? "" : r.problem, warnings: [] as string[], partial: false };
+      return { ok: r.ok, output: r.text, status: r.ok ? "" : r.problem, warnings: [] as string[], partial: false, rest: "" };
     }
     const r = convert(deferred, from, to!);
     const warnings = r.notTranslated.map((n: { fn: string; line: number; why: string }) => `${n.fn ? `${n.fn}, ` : ""}line ${n.line}: not translated. ${n.why}`);
     const status = !r.ok ? r.problems.slice(0, 4).join("\n")
       : from === "python" ? `${r.exact} of ${r.total} function${r.total === 1 ? "" : "s"} converted exactly.` : "Thunder understands this program.";
-    return { ok: r.ok, output: r.output, status, warnings, partial: r.ok && r.exact < r.total };
+    return { ok: r.ok, output: r.output, status, warnings, partial: r.ok && (r.exact < r.total || warnings.length > 0), rest: r.exact < r.total ? "The rest stop with a clear error if they run:" : "Code outside the functions was not all converted:" };
   }, [deferred, mode, from, to]);
 
   const copy = async () => {
@@ -50,7 +50,7 @@ export function ConvertTool({ mode, from, to, example }: { mode: "convert" | "ex
         </div>
         <div id="convert-status" aria-live="polite" className="mt-3 text-sm">
           {result.ok && !result.partial && result.status && <p className="text-emerald-300">✓ {result.status}</p>}
-          {result.ok && result.partial && <p className="text-amber-200">{result.status} The rest stop with a clear error if they run:</p>}
+          {result.ok && result.partial && <p className="text-amber-200">{result.status} {result.rest}</p>}
           {!result.ok && <div className="whitespace-pre-line rounded-lg border border-amber-300/30 bg-amber-300/5 p-3 text-amber-100">{result.status || "Nothing to show yet."}</div>}
           {result.warnings.length > 0 && <ul className="mt-2 list-disc space-y-1 pl-5 text-amber-100">{result.warnings.slice(0, 6).map((w: string, i: number) => <li key={i}>{w}</li>)}</ul>}
         </div>

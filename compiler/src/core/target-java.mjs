@@ -16,6 +16,7 @@
 //   - there are no default inputs, so a function with defaults gets one short overload per number of inputs.
 
 import { percentDecimal } from './target-python.mjs';
+import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A Java string literal for any text (non-ASCII kept; control characters and lone surrogates escaped). */
@@ -38,15 +39,20 @@ export function javaString(s) {
 }
 
 const RESERVED = new Set(('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var yield record sealed permits non-sealed exports module requires '
-  + 'T F FILE main thunderMain THUNDER_TESTS Object String BigInteger Runnable java app thunder').split(' '));
+  + 'T F FILE main thunderMain THUNDER_TESTS Object String BigInteger Runnable java app thunder '
+  // Methods every Java class already has: a static method can't take their place.
+  + 'wait notify notifyAll clone finalize getClass hashCode toString equals').split(' '));
 /** A Java name for a Thunder (Python) name: the same, unless Java or the generated code owns it. */
 export const id = (py) => (RESERVED.has(py) ? `${py}_` : py);
+
+/** Classes the generated code uses by their short names: a file's own class is never one of them. */
+const OWNED_CLASSES = new Set('T ThunderRuntime RunTests Object String BigInteger Runnable RuntimeException Boolean Integer Long Math System Thread Throwable Exception Override'.split(' '));
 
 /** The Java class for a module: main -> Main, tests_greet -> TestsGreet. */
 export function javaClassName(module) {
   const name = String(module).split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join('') || 'Program';
   const safe = /^[0-9]/.test(name) ? `M${name}` : name;
-  return ['T', 'ThunderRuntime', 'RunTests'].includes(safe) ? `${safe}Module` : safe;
+  return OWNED_CLASSES.has(safe) ? `${safe}Module` : safe;
 }
 
 /** Thunder expression kinds the Java code writes as a boolean (a real Java condition). */
@@ -67,7 +73,7 @@ function* nodesOf(n) {
 /** The names a lambda in this body uses: the conditions of "where", the high end of "between", an Expect that fails. */
 function capturedNames(body) {
   const out = new Set();
-  const take = (e) => { for (const n of nodesOf(e)) if (n.k === 'name' && n.ref?.py && !['subject', 'elem', 'elemField', 'elemKey'].includes(n.ref.kind)) out.add(n.ref.py); };
+  const take = (e) => { for (const n of nodesOf(e)) if (n.k === 'name' && n.ref?.py && !['subject', 'elem', 'elemField', 'elemKey', 'const', 'store', 'module', 'func', 'record'].includes(n.ref.kind)) out.add(n.ref.py); };
   const visitExpr = (e) => {
     for (const n of nodesOf(e)) {
       if (n.k === 'where') take(n.cond);
@@ -127,7 +133,8 @@ class Gen {
 
   module() {
     const own = (s) => !this.info.imported?.has(s);
-    const C = this.cls;
+    // A record with the file's own name would hide the class's short name.
+    const C = [...this.info.records, ...this.info.consts].some((x) => id(x.py) === this.cls) ? `${this.pkg}.${this.cls}` : this.cls;
     this.ind = 1;
     for (const r of this.info.records.filter(own)) { this.blank(); this.record(r); }
     const consts = this.info.consts.filter(own);
@@ -179,7 +186,7 @@ class Gen {
       'import java.math.BigInteger;',
       'import thunder.T;',
       '',
-      `public final class ${C} {`,
+      `public final class ${this.cls} {`,
       `    static final String FILE = ${javaString(this.source)};`,
     ];
     return `${head.join('\n')}\n${this.out.join('\n').replace(/\n{3,}/g, '\n\n')}\n}\n`;
@@ -219,7 +226,7 @@ class Gen {
       this.emit('}');
     }
     const captured = capturedNames(f.body);
-    for (const p of f.params) for (const rule of p.rules ?? []) for (const n of nodesOf(rule.rule.cond)) if (n.k === 'between' || n.k === 'where') for (const m of nodesOf(n)) if (m.k === 'name' && m.ref?.py) captured.add(m.ref.py);
+    for (const p of f.params) for (const rule of p.rules ?? []) for (const n of nodesOf(rule.rule.cond)) if (n.k === 'between' || n.k === 'where') for (const m of nodesOf(n)) if (m.k === 'name' && m.ref?.py && ['var', 'param'].includes(m.ref.kind)) captured.add(m.ref.py);
     const boxedParams = f.params.filter((p) => captured.has(p.py));
     this.emit(`public static Object ${name}(${f.params.map((p) => `Object ${boxedParams.includes(p) ? `$in_${p.py}` : id(p.py)}`).join(', ')}) {`, f.line);
     this.ind++;
@@ -242,8 +249,10 @@ class Gen {
     this.ind++;
     const locals = [...this.localsOf(body)].filter((n) => !params.includes(n));
     const plain = locals.filter((n) => !this.boxed.has(n)), boxes = locals.filter((n) => this.boxed.has(n));
-    if (plain.length) this.emit(`Object ${plain.map((n) => `${id(n)} = null`).join(', ')};`);
-    for (const n of boxes) this.emit(`final T.Box ${id(n)} = new T.Box(null);`);
+    const unset = markUnset(body, params);
+    const start = (n) => (unset.has(n) ? 'T.NOT_GIVEN' : 'null');
+    if (plain.length) this.emit(`Object ${plain.map((n) => `${id(n)} = ${start(n)}`).join(', ')};`);
+    for (const n of boxes) this.emit(`final T.Box ${id(n)} = new T.Box(${start(n)});`);
     for (const [code, line] of pre) this.emit(code, line);
     this.block(body, isVoid);
     if (!isVoid && blockCompletes(body)) this.emit('return null;');
@@ -385,7 +394,7 @@ class Gen {
       case 'add': case 'remove': this.addRemove(s); return;
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? 'T.add' : 'T.sub';
-        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${this.lv(py)}, ${this.x(s.e)})`); return; }
+        if (s.target.k === 'name') { const py = s.target.ref?.py ?? 'unknown'; this.assign(s, py, `${op}(${s.target.maybeUnset ? this.x(s.target) : this.lv(py)}, ${this.x(s.e)})`); return; }
         const v = this.fresh('v');
         this.line(L, `{ Object ${v} = ${op}(${this.x(s.target)}, ${this.x(s.e)}); ${this.storeCode(s.target, v)} }`);
         return;
@@ -508,8 +517,8 @@ class Gen {
         if (r.kind === 'elemKey') return `T.getField(${ctx.item}, ${javaString(r.key)})`;
         if (r.kind === 'elem') return ctx.item;
         const py = r.py ?? e.name.replace(/ /g, '_');
-        if (this.boxed.has(py)) return `${id(py)}.v`;
-        return this.global(py);
+        const name = this.boxed.has(py) ? `${id(py)}.v` : this.global(py);
+        return e.maybeUnset ? `T.wasSet(${name}, ${javaString(py)})` : name;
       }
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       case 'new': return `T.newRecord(${[this.global(e.py), ...e.fields.flatMap((f) => [javaString(f.py), sub(f.e)])].join(', ')})`;

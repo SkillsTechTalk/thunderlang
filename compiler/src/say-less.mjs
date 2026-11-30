@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -149,7 +149,7 @@ const IDIOM = [
   [/^(?:reversed|reverse)$/, /rev|Reverse|reverse/i],
 ];
 // Words whose presence in the words adds a negation that is part of a form, not a claim about the code.
-const FORM_NEGATIONS = /\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
+const FORM_NEGATIONS = /^Sends back \d{3} (?:Not Found|Not Acceptable|Method Not Allowed|Not Implemented|Not Extended|HTTP Version Not Supported)\b|\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
 
 /** Every word of the code's names, values, and text. */
 function codeWordSet(code) {
@@ -172,6 +172,12 @@ const IDIOM_EXTRA = new Set([
   [/^(?:module|loads)$/, /^\s*(?:from\s+\S+\s+)?import\s/],
   [/^package$/, /^\s*from\s+\.\w*\s+import\s/],
   [/^(?:called|here)$/, /^\s*(?:from\s+\S+\s+)?import\s.*\bas\b/],
+  // What JavaScript's Math calls give, said for exactly these calls.
+  [/^rounded$/, /\bMath\.(?:floor|ceil|round)\(/],
+  [/^down$/, /\bMath\.floor\(/],
+  [/^up$/, /\bMath\.ceil\(/],
+  [/^absolute$/, /\bMath\.abs\(/],
+  [/^(?:without|fraction)$/, /\bMath\.trunc\(/],
 ]);
 IDIOM.push(...IDIOM_EXTRA);
 const IDIOM_OF = new Map();
@@ -264,7 +270,10 @@ function textSkeleton(t, words = false, open = false) {
     if ((c === '$' && (n === '{' || n === '(')) || (c === '#' && n === '{') || (c === '\\' && n === '(')) {
       const open = n, close = open === '{' ? '}' : ')';
       let d = 0, j = i + 1;
-      for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
+      // (JavaScript: the value closes at its own brace; one inside a text in it is text.)
+      const own = open === '{' && c === '$' && /^(?:javascript|typescript)$/.test(currentLang) ? closeOf(s, i + 1) : -1;
+      if (own > 0) j = own;
+      else for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
       out += '\u0001'; i = j; continue;
     }
     if (c === '{' && /[\w$.}:]/.test(n ?? '')) {
@@ -315,7 +324,7 @@ function exactIn(inner, code, open) {
   return true;
 }
 
-const STATUS_NAMES = { 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 409: 'conflict', 410: 'gone', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 422: 'unprocessable', 429: 'toomanyrequests', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable' };
+const STATUS_NAMES = { 201: 'created', 202: 'accepted', 204: 'nocontent', 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 406: 'notacceptable', 408: 'requesttimeout', 409: 'conflict', 410: 'gone', 411: 'lengthrequired', 412: 'preconditionfailed', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 416: 'rangenotsatisfiable', 417: 'expectationfailed', 418: 'teapot', 421: 'misdirectedrequest', 422: 'unprocessable', 423: 'locked', 424: 'faileddependency', 425: 'tooearly', 426: 'upgraderequired', 428: 'preconditionrequired', 429: 'toomanyrequests', 431: 'requestheaderfieldstoolarge', 451: 'unavailableforlegalreasons', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable', 504: 'gatewaytimeout', 507: 'insufficientstorage', 508: 'loopdetected', 511: 'networkauthenticationrequired' };
 /** An HTTP status the code writes by name (`Abort(.notFound)`, `NotFoundException`). */
 const statusNamed = (n, text) => !!STATUS_NAMES[n] && String(text).toLowerCase().replace(/[^a-z]/g, '').includes(STATUS_NAMES[n]);
 
@@ -818,7 +827,7 @@ function callKept(step, tree, says, code, lang) {
     if (!callees.length) return WHY.form;
     const objects = [];
     for (const n of nodesOf(core)) if (n.kind === 'call' && n.callee.kind === 'member' && n.callee.object?.kind === 'name') objects.push(n.callee.object.name);
-    if (!callees.some((c) => sameWords(c, named) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
+    if (!callees.some((c) => sameWords(c, named) || callNamed(c, named, code) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
     // The words name the statement's main call: a call written inside a negation or condition is not "Calls X".
     if (core.kind === 'logic' || core.kind === 'not' || core.kind === 'compare' || core.kind === 'conditional') return WHY.form;
   } else if (!['shell', 'powershell', 'r', 'sql'].includes(lang) || lang === 'r') {
@@ -1072,7 +1081,7 @@ function valueKept(v, says, code, lang) {
   const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from)/.exec(says);
   if (m) {
     const callees = chainCallees(v);
-    if (!callees.some((c) => sameWords(c, m[1]))) return M('L464');
+    if (!callees.some((c) => callNamed(c, m[1], code))) return M('L464');
     return null;
   }
   const cond = coreOf(v);
@@ -1093,7 +1102,9 @@ function valueKept(v, says, code, lang) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);
-    if (name && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
+    // (`Math.floor(a)` is said by what it gives, "a rounded down": checked name by name.)
+    const math = core.callee?.kind === 'member' && core.callee.object?.name === 'Math' && namesKept(core, says);
+    if (name && !math && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
   }
   if (core && core.kind === 'binary' && ARITH.has(core.op) && arithCount(core) > (said.match(/\b(?:plus|minus|times|divided|multiplied|remainder|shifted|joined|followed|added|bits?|mod)\b|[-+*/%&|^~]|<<|>>/g) || []).length + (/\bbuilt from its parts\b|\btext\b/.test(said) ? 9 : 0)) return M('L473');
   return null;
@@ -1387,10 +1398,17 @@ function closeIdx(s, open) {
 /** A whole region (a block whose structure is uncertain) shown as one piece of code. */
 function regionAsCode(s, why) {
   keepOriginal(s);
+  // The whole region's lines, not its header alone: what is inside it is shown too.
+  const inside = [...everyStep([s])].map(endOf).filter((x) => x != null);
+  const from = s.span?.startLine ?? s.line, to = Math.max(s.span?.endLine ?? from, ...inside);
+  if (currentLines && from >= 1 && to > from) {
+    const whole = currentLines.slice(from - 1, to).join(' ').replace(/\s+/g, ' ').trim();
+    if (squash(whole).includes(squash(String(s.code ?? '').replace(/…$/, '')))) s.code = whole;
+  }
   const head = String(s.code ?? s.says ?? '').replace(/\s+/g, ' ').trim();
   for (const k of ['children', 'otherwise', 'handlers', 'always']) delete s[k];
   s.kind = 'other';
-  s.says = asCodeWords(head);
+  s.says = asCodeWords(head, Infinity);
   s.explained = false;
   s.notExplainedWhy = why;
   delete s.jump;
@@ -1537,15 +1555,16 @@ function checkInputs(item, lang, srcLines) {
   const at = Math.max(0, (item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
-  if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^[$@&*]+/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);
+  if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);
   item.inputs = item.inputs.filter((p) => {
     const n = String(p.name ?? '');
-    const bare = n.replace(/^[$@&*]+/, '').replace(/\.\.\.$/, '');
+    // (`...items`, a rest parameter, takes everything else it is given.)
+    const bare = n.replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '');
     // A destructured parameter (`{ userId, name }`): every name in it is in the signature.
     if (/^[{[(][^]*[}\])]$/.test(bare)) { const names = bare.match(/[A-Za-z_]\w*/g) || []; if (names.length && names.every((x) => ids.has(x))) return true; item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
-    if (!/^[A-Za-z_][\w.]*$/.test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
+    if (!(lang === 'javascript' || lang === 'typescript' ? /^[A-Za-z_$][\w$.]*$/ : /^[A-Za-z_][\w.]*$/).test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
     if ((lang === 'c' || lang === 'cpp') && /^[A-Z][A-Z0-9_]{2,}$/.test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
-    if (!ids.has(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
+    if (!ids.has(bare.replace(/\$/g, ''))) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
     return true;
   });
 }
@@ -1581,7 +1600,7 @@ export function sayLess(reading, source) {
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }
     it.totalSteps = total;
     it.explainedSteps = explained;
-    if (it.stepsReadable != null) it.stepsReadable = Math.round((it.steps.filter((x) => x.explained !== false).length / it.steps.length) * 100) / 100;
+    if (it.stepsReadable != null) it.stepsReadable = Math.round((explained / total) * 100) / 100; // every step counts, inside questions and loops too
   }
   return reading;
 }

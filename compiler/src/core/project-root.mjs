@@ -1,7 +1,7 @@
 // Where a Thunder Core project starts: the nearest thunder.toml. Its own small file so the thunder command can
 // find a project (for example to word a "no such file" message) without loading the whole of Thunder Core.
 import { existsSync, statSync } from 'node:fs';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, relative, sep } from 'node:path';
 
 export const PROJECT_FILE = 'thunder.toml';
 
@@ -15,4 +15,11 @@ export function findProjectRoot(start) {
     if (up === dir) return null;
     dir = up;
   }
+}
+
+/** Is this file in a project's src/ or tests/? Then it is a program, whatever its first line is. */
+export function inProjectSource(path) {
+  const full = resolve(path);
+  const root = findProjectRoot(full);
+  return !!root && ['src', 'tests'].includes(relative(root, full).split(sep)[0]) && relative(root, full).includes(sep);
 }
