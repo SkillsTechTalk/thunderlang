@@ -300,7 +300,8 @@ function sayCodeConditionInner(cond) {
   // A bare yes/no property reads as a sentence: `order.refunded` -> "order is refunded", `!user.isAdmin` -> "user is not admin".
   const prop = c.match(/^(not\s+|!)?(?:self\.|this\.)?([A-Za-z_]\w*)\.([A-Za-z_]\w*)(\(\))?$/);
   const plural = (w, call) => !call && !/ /.test(w) && /[^sui]s$/.test(w) && w.length > 3;
-  if (prop && plural(words(prop[3]), !!prop[4])) return `${words(prop[2])} ${prop[1] ? 'has no' : 'has'} ${words(prop[3])}`;
+  // (Only where an empty list counts as no: in JavaScript, Ruby, and the rest an empty list is still there.)
+  if (prop && /^(?:python|php)$/.test(LANG || 'python') && plural(words(prop[3]), !!prop[4])) return `${words(prop[2])} ${prop[1] ? 'has no' : 'has'} ${words(prop[3])}`;
   const yesNo = (w, call) => /^(is|has|can|should|was) /.test(w) || (!call && (/ed$/.test(w) || /^(active|valid|open|empty|ready|visible|available|enabled|required|admin|public|private|paid|due|overdue|eligible|blocked)$/.test(w)));
   if (prop && yesNo(words(prop[3]), !!prop[4])) {
     const neg = !!prop[1];
@@ -813,19 +814,47 @@ const CHAIN = [
   { re: /\.(?:sort|sorted|OrderBy|sortBy|sort_by)\s*[({]/, say: (src) => `${src}, sorted` },
   { re: /\.(?:join|Join|joinToString)\s*[({]/, say: (src) => `${src} joined into text` },
 ];
-/** "items.filter(x => …).map(…)" -> "one for each item in items" (the last collection step wins). */
+/** What may follow the last collection step without changing what the value is: `.toList()`, `.collect(…)`, `?`. */
+const CHAIN_END = /^(?:\s*\.\s*(?:toList|ToList|toArray|ToArray|to_a|to_list|collect|toSet|ToSet|asIterable|ToListAsync|ToArrayAsync)\s*(?:::<[^()]*>)?\s*(?:\([^()]*(?:\([^()]*\))?[^()]*\))?)*\s*\??\s*;?$/;
+/**
+ * "items.filter(x => …)" -> "the items in items that match". Only the chain's own steps count: a method called inside a
+ * callback (`items.map(x => x.tags.some(…))`) is not a step of the chain. One step, or a filter followed by a map or
+ * a sort; any other chain is left to the general reading.
+ */
 function sayChain(value) {
   // In Rust, `.map` straight on a value (not on `.iter()`) is on an Option or a Result: it changes the value if
   // there is one; it does not go through items.
   if (FN_CONTEXT?.language === 'rust' && !/\.(?:iter|into_iter|iter_mut|chars|bytes|lines|split\w*|keys|values|windows|chunks)\(\)/.test(value) && /\.(?:map|filter|and_then|find)\s*\(/.test(value)) return null;
-  let hit = null, first = null;
-  for (const c of CHAIN) { const m = value.match(c.re); if (m && (!hit || m.index > hit.index)) hit = { index: m.index, c }; if (m && (first == null || m.index < first)) first = m.index; }
-  if (!hit) return null;
+  // The brackets' insides (callbacks and arguments) and texts are blanked: what is left is the chain itself.
+  const top = chainOnly(value);
+  const hits = [];
+  for (const c of CHAIN) for (const m of top.matchAll(new RegExp(c.re.source, 'g'))) hits.push({ index: m.index, open: m.index + m[0].length - 1, c });
+  if (!hits.length) return null;
+  hits.sort((x, y) => x.index - y.index);
   // The items are the source's only when the first collection step comes straight after a plain name or path: in
   // `Orderer.Prioritize(list, r).Select(…)` they are what Prioritize gives back, not the orderer's.
-  const src = value.slice(0, first).replace(/^await\s+/, '').replace(/\.(?:iter|into_iter|stream|asSequence|values|keys|entries)\(\)$/, '');
+  const src = value.slice(0, hits[0].index).replace(/^await\s+/, '').replace(/\.(?:iter|into_iter|stream|asSequence|values|keys|entries)\(\)$/, '');
   if (!/^[A-Za-z_$#][\w$#.]*$/.test(src)) return null;
-  return hit.c.say(words(src.split('.').pop().replace(/^#/, '')));
+  // (The last step's brackets close at the end: what is done with its result, `.length`, `[0]`, `+ 1`, is not it.)
+  const end = closeOf(value, hits[hits.length - 1].open);
+  if (end < 0 || !CHAIN_END.test(value.slice(end + 1))) return null;
+  const name = words(src.split('.').pop().replace(/^#/, ''));
+  const last = hits[hits.length - 1].c;
+  if (hits.length === 1) return last.say(name);
+  const KEEPS = CHAIN[2], MAKES = CHAIN[0];
+  if (hits.slice(0, -1).every((h) => h.c === KEEPS) && (last === MAKES || last === KEEPS)) return last === MAKES ? `one for each item in ${name} that matches` : last.say(name);
+  return null;
+}
+/** The value with the inside of every bracket group and every text blanked (same length). */
+function chainOnly(value) {
+  let out = '', depth = 0;
+  const t = blankText(value);
+  for (const c of t) {
+    if (')]}'.includes(c)) depth--;
+    out += depth > 0 ? ' ' : c;
+    if ('([{'.includes(c)) depth++;
+  }
+  return out;
 }
 
 const HTTP_STATUS = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 410: 'Gone', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
@@ -2080,6 +2109,11 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if ((m = head.match(/^([\w$.]+)\.(?:remove|Remove|discard|delete|pop)\(\s*([\w$]+)\s*\)/)) && !/^(?:db|session|repo|conn|cursor)\b/.test(m[1])) {
     const owner = m[1].split('.').filter((p) => !/^(self|this)$/.test(p));
     const where = owner.length > 1 ? `${words(owner[owner.length - 2])}'s ${words(owner[owner.length - 1])}` : words(owner[0] || m[1]);
+    // Python `pop(i)` takes out what is at a position or a key (`items.pop(0)` is not the value 0); Java's and Kotlin's
+    // `remove(0)` with a number is a position too, and with a name it can be either.
+    const pop = /\.pop\(/.test(head);
+    if (pop || (/^\d+$/.test(m[2]) && /\.(?:remove|Remove)\(/.test(head) && LANG !== 'python')) return { kind: 'call', says: `Removes the item at ${words(m[2])} from ${where}`, code, callee: m[1] };
+    if (/^(?:java|kotlin)$/.test(LANG) && /\.remove\(/.test(head)) return { kind: 'call', says: `Calls remove`, code, callee: `${m[1]}.remove` };
     return { kind: 'call', says: `Removes ${words(m[2])} from ${where}`, code, callee: m[1] };
   }
   if ((m = head.match(/^([\w$.]+)\.(?:append|push|add|Add|insert|appendleft|extend)\(\s*([\w$.]*)\s*\)?/)) && !/^(?:db|session|repo|conn|cursor)\b/.test(m[1])) {

@@ -45,3 +45,30 @@ test('F224, F250: what is done with a value after its TypeScript type stays', ()
   // Taking this type away would change what is multiplied: the code is shown.
   assert.match(one('const x = value + other as number * 2;'), /^`/);
 });
+
+test('F017: a method called inside a callback is not a step of the outer chain', () => {
+  const one = (stmt) => said(js(stmt), 'javascript')[0];
+  assert.doesNotMatch(one('return items.map((x) => x.tags.some((t) => t.ok));'), /whether any/);
+  assert.equal(one('return items.map((x) => x.tags);'), 'Returns one for each item in items');
+  assert.equal(one('const r = items.map((x) => x.tags.filter((t) => t.ok));'), 'Works out r: one for each item in items');
+  assert.equal(one('return items.filter((x) => x.tags.some((t) => t.ok));'), 'Returns the items in items that match');
+  // Mapping only what a filter kept is not "one for each item".
+  assert.doesNotMatch(one('return items.filter((x) => x.ok).map((x) => x.id);'), /^Returns one for each item in items$/);
+  // What is done with the result is not dropped.
+  assert.doesNotMatch(one('return items.map((x) => x.id)[0];'), /one for each/);
+});
+
+test('F042: "has no items" only where an empty list counts as no', () => {
+  for (const lang of ['javascript', 'typescript']) {
+    const s = said(js('if (!order.items) return fail(a);\nif (order.items) go(a);\nreturn b.c();'), lang);
+    assert.ok(!s.some((x) => /has (?:no )?items/.test(x)), s.join('\n'));
+    assert.match(s[0], /^If the order's items is not set$/);
+  }
+  assert.match(said(py('if not order.items:\n    go(a)'), 'python')[0], /^If order has no items$/);
+});
+
+test('F063: pop(i) removes what is at i, not the value i', () => {
+  assert.ok(!said(py('items.pop(i)\nitems.pop(0)\norder.pop(key)'), 'python').some((s) => /Removes (?:i|0|key) from/.test(s)));
+  assert.equal(said(py('order.pop(key)'), 'python')[0], 'Removes the item at key from order');
+  assert.ok(!said(cls('void f(List<String> items, int i) {\n  items.remove(0);\n  items.remove(i);\n}'), 'java').some((s) => /Removes/.test(s) && !/item at/.test(s)));
+});
