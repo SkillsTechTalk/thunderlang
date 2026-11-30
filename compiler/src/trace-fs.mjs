@@ -51,12 +51,12 @@ export function gitChanges(repo, base) {
   const b = baseOf(dir, base);
   if (!b) return { base: null, changes: [], why: base ? `${repo.name} has no commit ${base}` : `${repo.name} is not a git repository with commits` };
   const prefix = (git(dir, ['rev-parse', '--show-prefix'])?.trim() ?? '');
-  const diff = git(dir, ['diff', '--unified=0', '--no-color', '--no-renames', b, '--', '.']) ?? '';
+  const diff = git(dir, ['-c', 'core.quotePath=false', 'diff', '--unified=0', '--no-color', '--no-ext-diff', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', b, '--', '.']) ?? '';
   const byFile = new Map();
   let cur = null;
   for (const line of diff.split('\n')) {
     let m;
-    if ((m = line.match(/^diff --git a\/(.+) b\/(.+)$/))) { cur = { file: m[2], ranges: [], status: 'changed' }; byFile.set(cur.file, cur); }
+    if ((m = line.match(/^diff --git "?a\/(.+?)"? "?b\/(\1)"?$/))) { cur = { file: m[2].replace(/\\(["\\])/g, '$1'), ranges: [], status: 'changed' }; byFile.set(cur.file, cur); }
     else if (cur && line.startsWith('new file mode')) cur.status = 'added';
     else if (cur && line.startsWith('deleted file mode')) cur.status = 'removed';
     else if (cur && (m = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/))) {
@@ -66,7 +66,7 @@ export function gitChanges(repo, base) {
       cur.ranges.push(n === 0 ? [start + 0.5, start + 0.5] : [start, start + n - 1]);
     }
   }
-  for (const f of (git(dir, ['ls-files', '--others', '--exclude-standard', '--', '.']) ?? '').split('\n').filter(Boolean)) {
+  for (const f of (git(dir, ['ls-files', '--others', '--exclude-standard', '-z', '--', '.']) ?? '').split('\0').filter(Boolean)) {
     const file = prefix + f;
     if (!byFile.has(file)) byFile.set(file, { file, ranges: [], status: 'added' });
   }
