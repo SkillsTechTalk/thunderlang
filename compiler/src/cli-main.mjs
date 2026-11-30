@@ -912,9 +912,11 @@ function main() {
         const r = pythonToCore(readFileSync(file, 'utf8'));
         if (args.json) { console.log(JSON.stringify(r, null, 2)); return; }
         console.log(paintThunder(r.core.trimEnd()));
-        const all = [...r.module.notTranslated, ...r.functions.flatMap((f) => f.notTranslated)];
+        const all = r.functions.flatMap((f) => f.notTranslated);
+        const outside = r.module.notTranslated;
         const exact = r.functions.filter((f) => f.exact);
         console.error(`\nthunder read --as-core: ${exact.length} of ${r.functions.length} function${r.functions.length === 1 ? '' : 's'} printed exactly as Thunder Core${all.length ? `; ${all.length} line${all.length === 1 ? '' : 's'} not translated (each stops with a clear error if it runs)` : ''}.`);
+        for (const n of outside) console.error(`  outside the functions${n.line ? `, line ${n.line}` : ''}: not translated: ${n.why}`);
         for (const f of r.functions.filter((x) => !x.exact)) console.error(`  ${f.name}: not safely editable: ${f.notTranslated.map((n) => `line ${n.line}: ${n.why}`).join('; ')}`);
         const assumes = r.functions.flatMap((f) => f.assumptions.map((a) => `${f.name}, line ${a.line}: ${a.says}`));
         for (const a of assumes) console.error(`  assumes: ${a}`);

@@ -132,3 +132,8 @@ test('formatting never changes meaning: the same tree, the same output, the same
   assert.ok(expanded >= 2, 'some programs were reshaped');
   if (process.env.THUNDER_FORMAT_COUNT) console.log(`formatted ${programs.length} programs, ${expanded} reshaped`);
 });
+
+test('a comment stays with the data type under it', () => {
+  const text = 'Say "hi"\n\n# What can happen.\nA Refund is one of:\n  Approved\n  Declined with reason as text\n';
+  assert.equal(formatCore(text), text);
+});

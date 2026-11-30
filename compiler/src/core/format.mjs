@@ -188,7 +188,7 @@ function wrapCondition(code, indent, ts, comment, width) {
 function spacing(text) {
   const lines = text.replace(/\n$/, '').split('\n');
   if (lines.length === 1 && !lines[0]) return '';
-  const isDefinition = (l) => /^(?:To\b.*:|Test\b.*:|An?\b.*\bhas:)\s*(?:#.*)?$/i.test(l);
+  const isDefinition = (l) => /^(?:To\b.*:|Test\b.*:|An?\b.*\b(?:has|is one of):)\s*(?:#.*)?$/i.test(l);
   const isComment = (l) => /^\s*#/.test(l);
   const out = [];
   let inDefinition = false;

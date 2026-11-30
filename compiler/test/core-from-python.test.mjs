@@ -283,3 +283,15 @@ test('Python defaults: fixed values are read as "(… if not given)"; a list or 
   assert.match(pythonToCore('def f(xs=[]):\n    return xs\n').functions[0].notTranslated[0].why, /a list or a dict, which Python makes once and shares between calls/);
   assert.match(pythonToCore('def g(x, b=len("x")):\n    return x\n').functions[0].notTranslated[0].why, /computed, not a fixed value/);
 });
+
+test('code that runs at the top level of a Python file is named, never dropped quietly (S2-23)', () => {
+  const src = ['"""About this file."""', 'import os', 'from json import (', '    loads,', ')', 'RATE = 2', 'NAMES = [', "'a', # (", ']',
+    '@staticmethod', 'def f(a):', '    return a * RATE', '', 'print(f(2))', 'for i in range(3):', '    print(i)', 'else:', '    print(9)', 'SIZE: int = 4',
+    'os.environ["A"] = \\', '"1"', "'''", 'print(1)', "'''", 'if __name__ == "__main__":', '    f(3)', ''].join('\n');
+  const r = pythonToCore(src);
+  const lines = r.module.notTranslated.map((n) => n.line).filter((n) => n !== 7); // (line 7, a list over several lines, is named on its own)
+  assert.deepEqual(lines, [14, 15, 19, 20, 25], JSON.stringify(r.module.notTranslated));
+  for (const n of lines) assert.match(r.core, new RegExp(`Not translated \\(line ${n}\\)`));
+  assert.ok(compileCore(r.core).ok, r.core);
+  assert.deepEqual(pythonToCore('"""One."""\nRATE = 2\n\ndef f(a):\n    return a * RATE\n').module.notTranslated, []);
+});
