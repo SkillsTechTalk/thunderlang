@@ -307,3 +307,57 @@ test('F066: the performance test reports peak memory in real megabytes', () => {
   const peak = JSON.parse(r.stdout).peakMemoryMB;
   assert.ok(peak > 20 && peak < 4000, `${peak} MB`);
 });
+
+// ── trace ──
+import { buildTrace, traceImpact } from '../src/trace.mjs';
+import { readRepoDir, gitChanges } from '../src/trace-fs.mjs';
+import { createMcpHandler } from '../src/mcp.mjs';
+const server = (body) => `import express from 'express';\nconst app = express();\n${body}`;
+const GET_ORDER = "app.get('/api/orders/:id', async (req, res) => {\n  res.json({ id: req.params.id });\n});\n";
+const CALLER = { 'src/api.ts': 'export async function load(id) {\n  return fetch(`${process.env.API}/api/orders/${id}`);\n}\n' };
+const under = (root, name, files) => { const d = join(root, name); put(d, files); git(d, 'init', '-q'); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'base'); return d; };
+const impact = (...dirs) => { const repos = dirs.map((d) => readRepoDir(d)); return traceImpact(buildTrace(repos), repos.flatMap((r) => gitChanges(r, 'HEAD').changes)); };
+
+test('F173: a removed test file never removes a route', () => {
+  const root = temp();
+  const orders = under(root, 'orders', { 'src/a.ts': 'export const a = 1;\n', 'tests/server.test.ts': server(GET_ORDER) });
+  const web = under(root, 'web', CALLER);
+  rmSync(join(orders, 'tests'), { recursive: true });
+  assert.deepEqual(impact(orders, web).findings, []);
+});
+
+test('F175: a route moved to another file, or with its parameter renamed, is not removed', () => {
+  const root = temp();
+  const orders = under(root, 'orders', { 'src/server.ts': server(GET_ORDER) });
+  const web = under(root, 'web', CALLER);
+  put(orders, { 'src/server.ts': server(''), 'src/orders.ts': server(GET_ORDER.replace(/:id/, ':orderId').replace('params.id', 'params.orderId')) });
+  assert.ok(!impact(orders, web).findings.some((f) => f.kind === 'route-removed'));
+  put(orders, { 'src/orders.ts': 'export const none = 1;\n' });
+  const gone = impact(orders, web).findings.find((f) => f.kind === 'route-removed');
+  assert.equal(gone.risk, 'high');
+});
+
+test('F176: a route with no fixed part is never linked to another repository', () => {
+  const mem = (name, files) => ({ name, sha: null, files: Object.entries(files).map(([path, source]) => ({ path, source })) });
+  const t = buildTrace([mem('site', { 'src/s.ts': server("app.get('/:slug', async (req, res) => {\n  res.send('x');\n});\n") }), mem('web', { 'src/api.ts': 'export async function load() {\n  return fetch(`${process.env.API}/orders`);\n}\n' })]);
+  assert.deepEqual(t.links.filter((l) => l.kind === 'http'), []);
+  assert.match(t.notLinked.find((n) => n.call === 'GET /orders').why, /no fixed part could handle it \(site: GET \/:slug\)/);
+});
+
+test('F174: intent_trace never answers "no impact" when nothing could be compared', () => {
+  const root = temp();
+  const orders = under(root, 'orders', { 'src/server.ts': server(GET_ORDER) });
+  const plain = join(root, 'plain');
+  put(plain, CALLER);
+  const ask = (args) => createMcpHandler()({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'intent_trace', arguments: args } });
+  const bad = ask({ paths: [orders], diff: true, base: 'no-such-branch' });
+  assert.ok(bad.error || bad.result.isError, JSON.stringify(bad).slice(0, 300));
+  assert.match(JSON.stringify(bad), /orders has no commit no-such-branch/);
+  assert.match(JSON.stringify(ask({ paths: [plain], diff: true })), /Nothing could be compared: plain is not a git repository/);
+  const some = JSON.parse(ask({ paths: [orders, plain], diff: true }).result.content[0].text);
+  assert.deepEqual(some.notCompared.map((x) => x.repo), ['plain']);
+  assert.match(some.text, /Not compared: plain is not a git repository/);
+  const cli = spawnSync(process.execPath, [CLI, 'trace', 'impact', '--diff', '--base', 'no-such-branch', orders], { encoding: 'utf8' });
+  assert.equal(cli.status, 2);
+  assert.match(cli.stderr, /nothing could be compared/);
+});

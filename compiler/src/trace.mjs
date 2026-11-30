@@ -120,12 +120,13 @@ export function linkRepos(read) {
         notLinked.push({ kind: 'http', call, from, why: GENERIC_PATHS.has(q.path) ? `every service has ${q.path}, so matching it to one repository would be a guess` : `${q.path} has no fixed part to match on` });
         continue;
       }
-      const matches = [];
+      const matches = [], open = [];
       for (const other of read) {
         if (other === repo) continue;
         for (const r of other.routes) {
           const score = methodOk(r.method, q.method) ? pathMatch(r.segs, q.segs) : -1;
-          if (score >= 0) matches.push({ other, r, score });
+          // A route with no fixed part (/:slug) answers any address of that shape: linking it would be a guess.
+          if (score >= 0) (distinctive(r.segs) ? matches : open).push({ other, r, score });
         }
       }
       const best = Math.max(-1, ...matches.map((x) => x.score));
@@ -135,6 +136,8 @@ export function linkRepos(read) {
         links.push({ kind: 'http', method: q.method, path: q.path, route: `${r.method} ${r.path}`, base: q.base, from, to: end(other, r) });
       } else if (top.length > 1) {
         notLinked.push({ kind: 'http', call, from, why: `${top.length} routes match equally (${top.map((x) => `${x.other.name}: ${x.r.method} ${x.r.path}`).join('; ')}), so none is chosen` });
+      } else if (open.length) {
+        notLinked.push({ kind: 'http', call, from, why: `only ${open.length === 1 ? 'a route' : 'routes'} with no fixed part could handle it (${open.map((x) => `${x.other.name}: ${x.r.method} ${x.r.path}`).join('; ')}), so linking it would be a guess` });
       } else notLinked.push({ kind: 'http', call, from, why: q.base === 'this app' ? `no route Thunder read, in this repository or the others traced, handles ${call}` : `no route Thunder read in the traced repositories handles ${call}` });
     }
     for (const p of repo.publishes) {
@@ -299,14 +302,16 @@ export function traceImpact(trace, changes) {
       }
     }
     // Removed: what the file offered before and no longer offers.
-    if (c.before) {
-      const nowRoutes = new Set(repo.routes.filter((r) => r.file === c.file).map((r) => `${r.method} ${r.path}`));
+    // (A test's fake routes and events were never offered. A route that moved to another file is still offered.)
+    if (c.before && !isTestFile(c.file)) {
+      const same = (a, b) => a.length === b.length && lower(a).every((s, i) => s === lower(b)[i]);
+      const stillOffered = (r) => repo.routes.some((x) => (x.method === r.method || methodOk(x.method, r.method)) && same(x.segs, r.segs));
       for (const r of c.before.routes || []) {
-        if (nowRoutes.has(`${r.method} ${r.path}`)) continue;
+        if (stillOffered(r)) continue;
         const callers = [];
         for (const other of trace.repos) {
           if (other.name === repo.name) continue;
-          for (const q of other.requests) if (methodOk(r.method, q.method) && pathMatch(r.segs, q.segs) >= 0 && distinctive(q.segs) && !GENERIC_PATHS.has(q.path)) callers.push({ ...end(other, q), how: `still sends ${q.method} ${q.path}` });
+          for (const q of other.requests) if (methodOk(r.method, q.method) && pathMatch(r.segs, q.segs) >= 0 && distinctive(q.segs) && distinctive(r.segs) && !GENERIC_PATHS.has(q.path)) callers.push({ ...end(other, q), how: `still sends ${q.method} ${q.path}` });
         }
         findings.push({ risk: callers.length ? 'high' : 'low', kind: 'route-removed', says: callers.length ? `${r.method} ${r.path} was removed, but ${count(callers.length, 'caller')} in other repositories still ${callers.length === 1 ? 'sends' : 'send'} it` : `${r.method} ${r.path} was removed; no traced repository calls it`, at: { repo: repo.name, file: c.file, line: r.line, label: r.label, cite: `${cite(repo, r)} (before the change)` }, dependents: callers });
       }
