@@ -218,3 +218,42 @@ test('F080 F081 F083: comments before IF, quoted text, RETURN, and CALL', () => 
   // MySQL writes quoted text with double quotes too.
   assert.deepEqual(stepsOf('a.sql', "CREATE PROCEDURE pay(IN s VARCHAR(10))\nBEGIN\n IF s = \"A OR B\" OR s = 'it\\'s NOT x' THEN\n  DELETE FROM carts;\n END IF;\nEND;")[0][0], 'If s is "A OR B" or s is "it\'s NOT x"');
 });
+
+const lib = (call) => sayLibraryCall(call)?.says ?? null;
+test('F098 F131: Django lookups are said as what they compare', () => {
+  assert.equal(lib('User.objects.filter(age__gt=18)'), 'Finds the users whose age is more than 18');
+  assert.equal(lib("User.objects.get(name__icontains='x')"), 'Finds the user whose name contains "x" (capitals do not matter)');
+  assert.equal(lib('User.objects.exclude(age__lte=18, active=True)'), 'Finds the users except those whose age is at most 18 and marked active');
+  assert.equal(lib('User.objects.filter(profile__age__gte=3, b__isnull=True, c__in=[1, 2])'), "Finds the users whose profile's age is at least 3 and b is empty and c is one of 1, 2");
+  assert.equal(lib("User.objects.filter(author__name='x')"), 'Finds the users whose author\'s name is "x"');
+  // A lookup or a condition Thunder does not read is said to be there.
+  assert.equal(lib('User.objects.filter(created__year=2020)'), 'Finds the users matching a condition not read here');
+  assert.equal(lib('User.objects.filter(Q(age__gt=18) | Q(b=1))'), 'Finds the users matching a condition not read here');
+  // What the chain ends with is what happens.
+  assert.deepEqual(sayLibraryCall('User.objects.filter(age__gt=18).delete()'), { says: 'Removes the users whose age is more than 18', does: 'save' });
+  assert.equal(lib('User.objects.filter(a=1).filter(b=2)'), null);
+});
+
+test('F099: an Entity Framework chain is said as what its last call does', () => {
+  assert.deepEqual(sayLibraryCall('await db.Users.Where(u => u.Old).ExecuteDeleteAsync()'), { says: 'Removes the users marked old', does: 'save' });
+  assert.deepEqual(sayLibraryCall('db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(s => s.SetProperty(u => u.A, 1))'), { says: 'Changes the users whose id is id', does: 'save' });
+  assert.equal(lib('db.Users.Where(u => u.Age > 3 && u.Active).CountAsync()'), 'Counts the users marked active, and matching a condition not read here');
+  assert.equal(lib('db.Users.Where(u => u.A == 1 || u.B == 2).ToListAsync()'), 'Finds the users matching a condition not read here');
+  assert.equal(lib('db.Users.FirstOrDefaultAsync(u => u.Id == id)'), 'Finds the first user whose id is id, if there is one');
+  assert.equal(lib('db.Users.Where(u => u.Old).DoSomething()'), null);
+});
+
+test('F100: session.get(Model, id) and session.delete(record) are the database, session.get(url) is a request', () => {
+  assert.equal(lib('session.get(User, user_id)'), 'Finds the user whose id is user id');
+  assert.equal(lib('self.session.get(models.User, 3, options=[x])'), 'Finds the user whose id is 3');
+  assert.equal(lib('session.delete(user)'), 'Marks user to be removed');
+  assert.equal(lib('session.get(url, params=p)'), 'Sends a GET request to the URL');
+  assert.equal(lib('session.delete(url)'), 'Sends a DELETE request to the URL');
+  assert.equal(lib('requests.get(url)'), 'Sends a GET request to the URL');
+});
+
+test('F268: a call written as the value for GetOrAdd runs every time', () => {
+  assert.equal(lib('cache.GetOrAdd(key, ChargeCard())'), 'the entry for key in cache, or the result of charge card if it is missing (charge card runs every time)');
+  assert.match(lib('cache.GetOrAdd(key, k => ChargeCard())'), /made by charge card if it is missing/);
+  assert.match(lib('cache.GetOrAdd(key, new Lazy<Task<T>>(() => Place(request)))'), /made by place if it is missing/);
+});

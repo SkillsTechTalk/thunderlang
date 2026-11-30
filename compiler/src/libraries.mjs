@@ -48,20 +48,81 @@ function valueWords(v) {
   if (/^[A-Za-z_][\w.]*$/.test(t)) return words(parts.at(-1) ?? t);
   return 'a worked-out value';
 }
-/** Conditions from an object literal or keyword arguments: { id, email: e } / id=x, email=e -> "whose id is id and email is e". */
-function whoseFrom(text) {
+// Django's field lookups: age__gt=18 -> "age is more than 18". A lookup not listed here is not read.
+const LOOKUPS = {
+  exact: (v) => `is ${v}`, iexact: (v) => `is ${v} (capitals do not matter)`, gt: (v) => `is more than ${v}`, gte: (v) => `is at least ${v}`, lt: (v) => `is less than ${v}`, lte: (v) => `is at most ${v}`,
+  contains: (v) => `contains ${v}`, icontains: (v) => `contains ${v} (capitals do not matter)`, startswith: (v) => `starts with ${v}`, istartswith: (v) => `starts with ${v} (capitals do not matter)`, endswith: (v) => `ends with ${v}`, iendswith: (v) => `ends with ${v} (capitals do not matter)`,
+};
+const OTHER_LOOKUPS = new Set(['range', 'date', 'year', 'iso_year', 'month', 'day', 'week', 'week_day', 'iso_week_day', 'quarter', 'time', 'hour', 'minute', 'second', 'regex', 'iregex', 'contained_by', 'overlap', 'has_key', 'has_keys', 'has_any_keys', 'len', 'search', 'trigram_similar', 'unaccent']);
+/** A Django condition with a lookup in its name, in words; null when the lookup is not read. */
+function lookupWords(key, value) {
+  const path = key.split('__');
+  const field = (p) => (p.length > 1 ? `${p.slice(0, -1).map(words).join("'s ")}'s ${words(p.at(-1))}` : words(p[0]));
+  const last = path.at(-1);
+  if (path.length > 2 && path.slice(1, -1).some((p) => OTHER_LOOKUPS.has(p))) return null;
+  if (OTHER_LOOKUPS.has(last)) return null;
+  if (last === 'isnull') return /^true$/i.test(value) ? `${field(path.slice(0, -1))} is empty` : /^false$/i.test(value) ? `${field(path.slice(0, -1))} is set` : null;
+  if (last === 'in') {
+    const list = /^[[({]/.test(value) ? splitTop(inside(value, 0) ?? '').map(valueWords) : null;
+    return `${field(path.slice(0, -1))} is one of ${list ? list.join(', ') : valueWords(value)}`;
+  }
+  return LOOKUPS[last] ? `${field(path.slice(0, -1))} ${LOOKUPS[last](valueWords(value))}` : `${field(path)} is ${valueWords(value)}`;
+}
+/** Said when a condition is there but Thunder does not read it, so it is never taken to be missing. */
+const UNREAD = 'a condition not read here';
+/**
+ * Conditions from an object literal or keyword arguments: { id, email: e } / id=x, email=e -> "whose id is id and email
+ * is e". A condition it cannot read is said to be there. `values: true` reads a new record's values instead.
+ */
+function whoseFrom(text, { values = false } = {}) {
   const t = String(text || '').trim();
   const body = /^\{/.test(t) ? inside(t, 0) ?? '' : t;
-  const parts = splitTop(body).map((p) => {
+  const all = splitTop(body);
+  const parts = all.map((p) => {
     const kv = p.match(/^["']?([A-Za-z_]\w*)["']?\s*(?::|=>|=(?!=))\s*(.+)$/s);
     if (kv) {
       const v = kv[2].trim();
       if (/^\{/.test(v)) return null; // nested operators ({ gt: 3 }) are not read here
-      return `${words(kv[1].replace(/__(\w+)$/, ''))} is ${valueWords(v)}`;
+      if (/[^_]__[^_]/.test(kv[1])) return lookupWords(kv[1], v);
+      return `${words(kv[1])} is ${valueWords(v)}`;
     }
     return /^[A-Za-z_]\w*$/.test(p) ? `${words(p)} is ${words(p)}` : null;
-  }).filter(Boolean);
-  return parts.length ? `whose ${parts.join(' and ')}` : '';
+  });
+  const read = parts.filter(Boolean);
+  const unread = !values && read.length < parts.length;
+  if (!read.length) return unread ? `matching ${UNREAD}` : '';
+  return `whose ${read.join(' and ')}${unread ? `, and matching ${UNREAD}` : ''}`;
+}
+/** The calls chained after position `at`: ".filter(x).count()" -> [{ name, args }]; null when that is not all there is. */
+function chainAfter(text, at) {
+  const out = [];
+  let rest = text.slice(at).trim();
+  while (rest) {
+    const m = rest.match(/^\??\.\s*([A-Za-z_]\w*)\s*(?:<[\w<>,. ]*>\s*)?\(/);
+    if (!m) return null;
+    const args = inside(rest, m[0].length - 1);
+    if (args == null) return null;
+    out.push({ name: m[1], args });
+    rest = rest.slice(m[0].length + args.length + 1).trim();
+  }
+  return out;
+}
+/** A C# lambda's condition as words: u => u.Active && u.Id == id -> "whose id is id and marked active". */
+function lambdaWhose(args) {
+  if (!args.trim()) return '';
+  const m = args.trim().match(/^\(?\s*(\w+)\s*\)?\s*=>\s*(.+)$/s);
+  if (!m || /\|\|/.test(m[2])) return `matching ${UNREAD}`;
+  const marks = [], kv = [];
+  let unread = false;
+  for (const p of m[2].split('&&').map((x) => x.trim())) {
+    const eq = p.match(new RegExp(`^${m[1]}\\.(\\w+)\\s*==\\s*([\\w.]+|"[^"]*")$`));
+    const flag = p.match(new RegExp(`^(!?)\\s*${m[1]}\\.(\\w+)$`));
+    if (eq) kv.push(`${eq[1]}=${eq[2]}`);
+    else if (flag) marks.push(`${flag[1] ? 'not ' : ''}marked ${words(flag[2])}`);
+    else unread = true;
+  }
+  const said = [kv.length ? whoseFrom(kv.join(', ')) : '', ...marks].filter(Boolean).join(' and ');
+  return unread ? (said ? `${said}, and matching ${UNREAD}` : `matching ${UNREAD}`) : said;
 }
 /** `where: { … }` inside a Prisma/Sequelize options object. */
 function whereOf(args) {
@@ -96,7 +157,13 @@ const CATALOG = [
   // ── HTTP clients ──
   { re: /^fetch\s*\(/, say: (m, c) => { const a = splitTop(inside(c, c.indexOf('(')) ?? ''); const method = (a[1]?.match(/method\s*:\s*["'`](\w+)/i) || [])[1]?.toUpperCase() ?? 'GET'; return { says: `Sends a ${method} request to ${URL_WORDS(a[0])}`, does: 'ask' }; } },
   { re: /^(?:axios|http|httpClient|client|api|ky|got|superagent|request)\s*\.\s*(get|post|put|patch|delete|head)\s*\(/i, say: (m, c) => ({ says: `Sends a ${m[1].toUpperCase()} request to ${URL_WORDS(splitTop(inside(c, c.indexOf('(')) ?? '')[0])}`, does: 'ask' }) },
-  { re: /^(?:requests|httpx|session|self\.session|aiohttp\.ClientSession\(\))\s*\.\s*(get|post|put|patch|delete)\s*\(/, say: (m, c) => ({ says: `Sends a ${m[1].toUpperCase()} request to ${URL_WORDS(splitTop(inside(c, c.indexOf('(')) ?? '')[0])}`, does: 'ask' }) },
+  { re: /^(requests|httpx|session|self\.session|aiohttp\.ClientSession\(\))\s*\.\s*(get|post|put|patch|delete)\s*\(/, say: (m, c) => {
+    const open = c.indexOf('(', m[0].length - 1), a = splitTop(inside(c, open) ?? '');
+    // A database session (SQLAlchemy) has get(Model, id) and delete(record) too: those are read below.
+    if (/session$/.test(m[1]) && m[2] === 'get' && /^(?:\w+\.)*[A-Z]\w*$/.test(a[0] ?? '') && a.length > 1 && !/^\w+\s*=(?!=)/.test(a[1])) return null;
+    if (/session$/.test(m[1]) && m[2] === 'delete' && /^[A-Za-z_][\w.]*$/.test(a[0] ?? '') && !/(?:url|uri|endpoint|path|link|href|address)$/i.test(a[0])) return null;
+    return { says: `Sends a ${m[2].toUpperCase()} request to ${URL_WORDS(a[0])}`, does: 'ask' };
+  } },
   { re: /^(?:this\.)?(?:_?[Hh]ttp(?:Client)?|_?client|\w*HttpClient|_?\w+Client)\s*\.\s*(Get|Post|Put|Patch|Delete)(?:AsJson|FromJson|String)?Async\s*\(/, say: (m, c) => ({ says: `Sends a ${m[1].toUpperCase()} request to ${URL_WORDS(splitTop(inside(c, c.indexOf('(')) ?? '')[0])}`, does: 'ask' }) },
   { re: /^(?:restTemplate|webClient)\s*\.\s*(get|post|put|delete|patch)(?:ForObject|ForEntity)?\s*\(/, say: (m, c) => ({ says: `Sends a ${m[1].toUpperCase()} request to ${URL_WORDS(splitTop(inside(c, c.indexOf('(')) ?? '')[0])}`, does: 'ask' }) },
   { re: /^http\s*\.\s*(Get|Post|Head)\s*\(/, say: (m, c) => ({ says: `Sends a ${m[1].toUpperCase()} request to ${URL_WORDS(splitTop(inside(c, c.indexOf('(')) ?? '')[0])}`, does: 'ask' }) },
@@ -111,6 +178,11 @@ const CATALOG = [
   { re: /^(?:this\.)?(_?[A-Za-z]\w*)\s*\.\s*GetOrAdd\s*\(/, say: (m, c) => {
     const args = splitTop(inside(c, c.indexOf('(', m.index + m[0].length - 1)) ?? '');
     if (args.length !== 2) return null;
+    // A call written there runs before GetOrAdd is called, every time; only a function (or a Lazy) waits until it is missing.
+    const waits = /^(?:async\s+|static\s+)*(?:\w+|\([^()]*\))\s*=>|^(?:async\s+)?delegate\b|^new\s+Lazy\b/.test(args[1]);
+    const now = !waits && args[1].match(/^(?:await\s+)?((?:\w+\.)*\w+)\s*(?:<[^()]*>)?\(/);
+    if (!waits && !now && /\(/.test(args[1])) return null;
+    if (now) return { says: `the entry for ${valueWords(args[0])} in ${words(m[1])}, or the result of ${words(now[1].split('.').pop())} if it is missing (${words(now[1].split('.').pop())} runs every time)`, does: 'find', value: true };
     const made = [...args[1].matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].map((x) => x[1]).filter((x) => !/^(?:new|Lazy|Task|ValueTask)$/.test(x)).pop();
     return { says: `the entry for ${valueWords(args[0])} in ${words(m[1])}, made${made ? ` by ${words(made)}` : ''} if it is missing (a later call with the same ${valueWords(args[0]).replace(/^the [\w ]+'s /, '')} gets that same entry)`, does: 'find', value: true };
   } },
@@ -128,13 +200,24 @@ const CATALOG = [
   { re: /^([A-Z]\w*)\s*(?:\.|::)\s*where\s*\(\s*["']([\w.]+)["']\s*,\s*(?:["'](?:=|==)["']\s*,\s*)?([^)]+?)\s*\)\s*(?:->|\.)\s*(first|get|firstOrFail|count|exists)\s*\(\s*\)$/, say: (m) => ({ says: `${{ first: 'Finds the first', firstOrFail: 'Finds the first', get: 'Finds the', count: 'Counts the', exists: 'Checks whether there are' }[m[4]]} ${m[4] === 'first' || m[4] === 'firstOrFail' ? words(m[1]) : plural(words(m[1]))} whose ${words(m[2])} is ${valueWords(m[3])}${m[4] === 'firstOrFail' ? ' (stops if there is none)' : ''}`, does: 'find' }) },
   { re: /^([A-Z]\w*)\s*\.\s*(findAll|where|all|filter)\s*\(/, say: (m, c) => ({ says: `Finds the ${plural(words(m[1]))} ${whereOf(inside(c, c.indexOf('(')) ?? '') || whoseFrom(inside(c, c.indexOf('(')) ?? '')}`.trim(), does: 'find' }) },
   // A model class (not a language built-in: Object.create makes an object, it saves nothing).
-  { re: /^(?!(?:Object|Array|Promise|Symbol|Reflect|Proxy|JSON|Math|Date|Error|URL|String|Number|Map|Set|WeakMap|Stream|Path|Paths|File|Files|Thread|Task|Channel|Pattern|List|Collections|Optional|Executors|Duration|Instant|UUID|Uri|Logger|Http\w*|Request|Response|Headers|Blob|Intl|React|Vue|Ember|Ext|Class)\b)([A-Z]\w*)\s*(?:\.|::)\s*(create|insert|insertMany|bulkCreate|create!)\s*\((?!\s*\))/, say: (m, c) => { const w = whoseFrom(inside(c, c.indexOf('(')) ?? '').replace(/^whose /, ''); return { says: `Saves a new ${words(m[1])}${w ? ` with ${w.replace(/ is /g, ' ').replace(/ and /g, ', ')}` : ''}`, does: 'save' }; } },
+  { re: /^(?!(?:Object|Array|Promise|Symbol|Reflect|Proxy|JSON|Math|Date|Error|URL|String|Number|Map|Set|WeakMap|Stream|Path|Paths|File|Files|Thread|Task|Channel|Pattern|List|Collections|Optional|Executors|Duration|Instant|UUID|Uri|Logger|Http\w*|Request|Response|Headers|Blob|Intl|React|Vue|Ember|Ext|Class)\b)([A-Z]\w*)\s*(?:\.|::)\s*(create|insert|insertMany|bulkCreate|create!)\s*\((?!\s*\))/, say: (m, c) => { const w = whoseFrom(inside(c, c.indexOf('(')) ?? '', { values: true }).replace(/^whose /, ''); return { says: `Saves a new ${words(m[1])}${w ? ` with ${w.replace(/ is /g, ' ').replace(/ and /g, ', ')}` : ''}`, does: 'save' }; } },
   { re: /^([A-Z]\w*)\s*\.\s*(updateOne|updateMany|findByIdAndUpdate|findOneAndUpdate|update_all)\s*\(/, say: (m) => ({ says: `Changes ${/Many|all/.test(m[2]) ? `the ${plural(words(m[1]))}` : `a ${words(m[1])}`}`, does: 'save' }) },
   { re: /^([A-Z]\w*)\s*\.\s*(deleteOne|deleteMany|findByIdAndDelete|destroy|destroy_all|delete_all)\s*\(/, say: (m) => ({ says: `Removes ${/Many|all/.test(m[2]) ? `the ${plural(words(m[1]))}` : `a ${words(m[1])}`}`, does: 'save' }) },
   { re: /^([A-Z]\w*)\s*\.\s*(countDocuments|count)\s*\(/, say: (m) => ({ says: `Counts the ${plural(words(m[1]))}`, does: 'find' }) },
   { re: /^([A-Z]\w*)\.objects\s*\.\s*(get|filter|exclude|create|all|count|get_or_create|update_or_create)\s*\(/, say: (m, c) => {
     const thing = words(m[1]), args = inside(c, c.indexOf('(', m.index + m[0].length - 1)) ?? '', whose = whoseFrom(args);
     const S = { get: `Finds the ${thing} ${whose}`, filter: `Finds the ${plural(thing)} ${whose}`, exclude: `Finds the ${plural(thing)} except those ${whose}`, create: `Saves a new ${thing}`, all: `Finds all the ${plural(thing)}`, count: `Counts the ${plural(thing)}`, get_or_create: `Finds the ${thing} ${whose}, or saves a new one`, update_or_create: `Changes the ${thing} ${whose}, or saves a new one` };
+    // What the chain ends with is what happens: filter(…).delete() removes.
+    const chain = chainAfter(c, m[0].length + args.length + 1);
+    if (!chain) return null;
+    if (chain.length && /^(filter|exclude|all)$/.test(m[2])) {
+      const end = chain.at(-1).name;
+      if (chain.some((x) => !/^(all|order_by|reverse|distinct|select_related|prefetch_related|only|defer|using|iterator|values|values_list|first|last|count|exists|delete|update|select_for_update)$/.test(x.name))) return null;
+      const said = S[m[2]].replace(/^Finds (?:all )?/, '');
+      const E = { delete: `Removes ${said}`, update: `Changes ${said}`, count: `Counts ${said}`, exists: `Checks whether there are any of ${said}`, first: `Finds the first of ${said}`, last: `Finds the last of ${said}` };
+      if (m[2] === 'all' && E[end]) return { says: `${E[end].replace(/(Removes|Changes|Counts) /, '$1 all ')}`.trim(), does: /^(delete|update)$/.test(end) ? 'save' : 'find' };
+      if (E[end]) return { says: E[end].trim(), does: /^(delete|update)$/.test(end) ? 'save' : 'find' };
+    }
     return { says: S[m[2]].trim(), does: /^(get|filter|exclude|all|count)$/.test(m[2]) ? 'find' : 'save' };
   } },
   // ── SQLAlchemy ──
@@ -142,7 +225,7 @@ const CATALOG = [
   { re: /^(?:self\.)?(?:db\.)?session\s*\.\s*(add|add_all|delete|merge)\s*\(\s*([\w.]+)/, say: (m) => ({ says: `${{ add: 'Adds', add_all: 'Adds', delete: 'Marks', merge: 'Adds' }[m[1]]} ${valueWords(m[2])} ${m[1] === 'delete' ? 'to be removed' : 'to be saved'}`, does: 'save' }) },
   { re: /^(?:self\.)?(?:db\.)?session\s*\.\s*commit\s*\(\s*\)$/, say: () => ({ says: 'Saves the changes to the database', does: 'save' }) },
   { re: /^(?:self\.)?(?:db\.)?session\s*\.\s*rollback\s*\(\s*\)$/, say: () => ({ says: 'Throws away the unsaved changes', does: 'save' }) },
-  { re: /^(?:self\.)?(?:db\.)?session\s*\.\s*(?:get)\s*\(\s*([A-Z]\w*)\s*,\s*(.+)\)$/, say: (m) => ({ says: `Finds the ${words(m[1])} whose id is ${valueWords(m[2])}`, does: 'find' }) },
+  { re: /^(?:self\.)?(?:db\.)?session\s*\.\s*(?:get)\s*\(\s*(?:\w+\.)*([A-Z]\w*)\s*,\s*(.+)\)$/, say: (m) => ({ says: `Finds the ${words(m[1])} whose id is ${valueWords(splitTop(m[2])[0])}`, does: 'find' }) },
   // ── Spring Data / JPA / repositories ──
   { re: /^(?:this\.)?(\w*[Rr]epo(?:sitory)?)\s*\.\s*(findById|getById|getReferenceById|existsById|deleteById|findAll|save|saveAll|delete|deleteAll|count|(?:find|get|read|query|search|stream|count|exists|delete|remove)(?:All|First|Top\d*|One)?By\w+)\s*\(/, say: (m, c) => {
     const thing = words(m[1].replace(/^_/, '').replace(/[Rr]epo(?:sitory)?$/, '')) || 'item', args = inside(c, c.indexOf('(', m.index + m[0].length - 1)) ?? '';
@@ -155,12 +238,22 @@ const CATALOG = [
   { re: /^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*(\w+)\s*\.\s*(Add|AddAsync|Remove|Update|AddRange|RemoveRange)\s*\(\s*([\w.]+)/, say: (m) => ({ says: `${/Add/.test(m[2]) ? 'Adds' : /Remove/.test(m[2]) ? 'Marks' : 'Marks'} ${valueWords(m[3])} ${/Add/.test(m[2]) ? `to be saved in ${words(m[1])}` : /Remove/.test(m[2]) ? 'to be removed' : 'as changed'}`, does: 'save' }) },
   { re: /^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*SaveChanges(?:Async)?\s*\(/, say: () => ({ says: 'Saves the changes to the database', does: 'save' }) },
   { re: /^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*(\w+)\s*\.\s*FindAsync\s*\(\s*(.+?)\s*\)$|^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*(\w+)\s*\.\s*Find\s*\(\s*(.+?)\s*\)$/, say: (m) => ({ says: `Finds the ${singular(words(m[1] ?? m[3]))} whose id is ${valueWords(m[2] ?? m[4])}`, does: 'find' }) },
-  { re: /^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*(\w+)\s*(?:\.\s*(?:Include|AsNoTracking)\s*\([^)]*\)\s*)*\.\s*(Where|FirstOrDefault(?:Async)?|First(?:Async)?|SingleOrDefault(?:Async)?|Single(?:Async)?|Any(?:Async)?|Count(?:Async)?|ToList(?:Async)?)\s*\(\s*(?:\w+\s*=>\s*)?(.*?)\)/, say: (m) => {
-    const thing = words(m[1]), cond = (m[3] || '').replace(/\b\w+\.(\w+)\s*==\s*/g, '$1=').replace(/&&/g, ',');
-    const whose = cond ? whoseFrom(cond) : '';
-    const v = m[2].replace(/Async$/, '');
-    const S = { Where: `Finds the ${thing} ${whose}`, FirstOrDefault: `Finds the first ${singular(thing)} ${whose}, if there is one`, First: `Finds the first ${singular(thing)} ${whose}`, SingleOrDefault: `Finds the ${singular(thing)} ${whose}, if there is one`, Single: `Finds the ${singular(thing)} ${whose}`, Any: `Checks whether there are ${thing} ${whose}`, Count: `Counts the ${thing} ${whose}`, ToList: `Finds all the ${thing}` };
-    return { says: S[v].replace(/\s+,/, ',').trim(), does: 'find' };
+  { re: /^(?:_?(?:context|db|dbContext|ctx))\s*\.\s*(\w+)(?=\s*\.\s*(?:Include|AsNoTracking|AsQueryable|OrderBy(?:Descending)?|Where|FirstOrDefault(?:Async)?|First(?:Async)?|SingleOrDefault(?:Async)?|Single(?:Async)?|Any(?:Async)?|Count(?:Async)?|ToList(?:Async)?|Execute(?:Delete|Update)(?:Async)?)\s*\()/, say: (m, c) => {
+    const chain = chainAfter(c, m[0].length);
+    if (!chain) return null;
+    const shape = /^(Include|ThenInclude|AsNoTracking|AsTracking|AsQueryable|AsSplitQuery|IgnoreQueryFilters|OrderBy|OrderByDescending|ThenBy|ThenByDescending|Select|Skip|Take|Distinct)$/;
+    const ends = /^(FirstOrDefault|First|SingleOrDefault|Single|Any|Count|ToList|ToArray|ExecuteDelete|ExecuteUpdate)$/;
+    const name = (x) => x.name.replace(/Async$/, '');
+    if (chain.some((x, k) => !shape.test(x.name) && x.name !== 'Where' && !(ends.test(name(x)) && k === chain.length - 1))) return null;
+    const last = ends.test(name(chain.at(-1))) ? chain.at(-1) : null;
+    const v = last ? name(last) : 'Where';
+    const thing = words(m[1]);
+    // The condition is in Where(…) or in the last call itself (First(x => …)); more than one is not read.
+    const conds = [...chain.filter((x) => x.name === 'Where'), ...(last && /^(First|Single|Any|Count)/.test(v) ? [last] : [])].map((x) => x.args).filter((x) => x.trim() && !/^\w*(?:ct|token)$/i.test(x.trim()));
+    const whose = conds.length > 1 ? `matching ${conds.length} conditions not read here` : lambdaWhose(conds[0] ?? '');
+    const S = { Where: `Finds the ${thing} ${whose}`, FirstOrDefault: `Finds the first ${singular(thing)} ${whose}, if there is one`, First: `Finds the first ${singular(thing)} ${whose}`, SingleOrDefault: `Finds the ${singular(thing)} ${whose}, if there is one`, Single: `Finds the ${singular(thing)} ${whose}`, Any: `Checks whether there are ${thing} ${whose}`, Count: `Counts the ${thing} ${whose}`, ToList: `Finds ${whose ? 'the' : 'all the'} ${thing} ${whose}`, ExecuteDelete: `Removes ${whose ? 'the' : 'all the'} ${thing} ${whose}`, ExecuteUpdate: `Changes ${whose ? 'the' : 'all the'} ${thing} ${whose}` };
+    S.ToArray = S.ToList;
+    return { says: S[v].replace(/\s+,/, ',').trim(), does: /^Execute/.test(v) ? 'save' : 'find' };
   } },
   // ── GORM / database/sql (Go) ──
   { re: /^(?:\w+\.)?(?:db|DB|tx|gormDB)\s*\.\s*(First|Find|Take|Last)\s*\(\s*&?(\w+)(?:\s*,\s*(.+))?\)/, say: (m) => ({ says: `Finds ${m[1] === 'Find' ? 'the' : `the ${m[1] === 'Last' ? 'last' : 'first'}`} ${words(m[2])}${m[3] ? ` whose id is ${valueWords(m[3])}` : ''}`, does: 'find' }) },
