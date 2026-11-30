@@ -11,6 +11,7 @@
 //   Rust/Go tail forms: if cond { X } else { Y }, if cond { return X }
 // Conditions may use comparisons, &&/||/!, and/or/not, parentheses, literals, and inputs or fields.
 import { sayLess, certainlyYesNo } from './say-less.mjs';
+import { splitLogic } from './faithful.mjs';
 import { sqlItems, sqlTemplateReason } from './sql.mjs';
 import { readDockerfile } from './infra-docker.mjs';
 import { readWorkflow } from './infra-gha.mjs';
@@ -254,7 +255,7 @@ function parseParams(raw, language) {
 /**
  * A TypeScript signature head after ")": `: <type>` read with balanced <>, {}, (), [] (so `Promise<{ a: 1 }>` is whole),
  * then the body marker (=>, { or ;). Returns a match-like array [whole, type, , , marker] or null when there is no
- * ": type" (the regular pattern handles that).
+ * ": type" (the regular pattern handles that), or undefined when the text ended before the type did.
  */
 function balancedReturnHead(after) {
   const lead = after.match(/^\s*:/);
@@ -266,17 +267,55 @@ function balancedReturnHead(after) {
     if (c === '<' || c === '(' || c === '[') depth++;
     else if (c === '>' || c === ')' || c === ']') depth--;
     // (At the top, a "{" with no type before it, or after | or &, starts an object type: `): { ok: boolean } {`.)
-    else if (c === '{') { if (depth === 0 && !/^$|[|&]$/.test(after.slice(lead[0].length, i).trim())) break; depth++; }
+    else if (c === '{') { if (depth === 0 && !/^$|[|&?:]$|\bis$/.test(after.slice(lead[0].length, i).trim())) break; depth++; }
     else if (c === '}') depth--;
     else if (c === ';' && depth === 0) break;
     else if (c === '"' || c === "'" || c === '`') { const q = c; i++; while (i < after.length && after[i] !== q) i++; }
   }
+  if (i >= after.length) return undefined;
   const type = after.slice(lead[0].length, i).trim();
   const tail = after.slice(i).match(/^\s*(?:throws\s+[\w.,\s]+)?\s*(=>|\{|;)/);
   if (!type || !tail) return null;
   const whole = after.slice(0, i) + tail[0];
   const m = [whole, type, undefined, undefined, tail[1]];
   return m;
+}
+
+/** balancedReturnHead at a place in the source: a short window first, and more only while the type is still open. */
+function returnHeadAt(src, from) {
+  for (let size = 4000; ; size *= 10) {
+    const typed = balancedReturnHead(src.slice(from, from + size));
+    if (typed !== undefined) return typed;
+    if (from + size >= src.length) return null;
+  }
+}
+
+/**
+ * TypeScript declarations with a type: `const f: (a: { x: number; y: string }) => void = …`. The type is read with its
+ * brackets balanced, so a `;` or `=>` inside it does not end it. Gives [{ index, name, nameAt, eq }] (eq: the `=`).
+ */
+function typedDeclarations(clean) {
+  const out = [];
+  const re = /(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*:/g;
+  let m;
+  while ((m = re.exec(clean))) {
+    let depth = 0, eq = -1;
+    const from = m.index + m[0].length;
+    for (let i = from; i < clean.length && i < from + 40000; i++) {
+      const c = clean[i];
+      if (c === '"' || c === "'" || c === '`') { i = skipString(clean, i); continue; }
+      if (c === '=' && clean[i + 1] === '>') { i++; continue; }
+      if (c === '<' || c === '(' || c === '[' || c === '{') depth++;
+      else if (c === '>' || c === ')' || c === ']' || c === '}') { if (--depth < 0) break; }
+      else if (depth) continue;
+      else if (c === '=') { eq = i; break; }
+      else if (c === ';' || c === ',') break;
+      // (`let a: T` on a line of its own, without a semicolon, ends there.)
+      else if (c === '\n' && /[\w$>)\]}"'`]\s*$/.test(clean.slice(Math.max(from, i - 40), i)) && !/^\s*(?:[|&=.<[?:]|is\b|extends\b)/.test(clean.slice(i, i + 200))) break;
+    }
+    if (eq > 0) out.push({ index: m.index, name: m[1], nameAt: m.index + m[0].indexOf(m[1], m[0].search(/\s/)), eq });
+  }
+  return out;
 }
 
 /** Type words that are never a C parameter's name (an unnamed parameter is only its type). */
@@ -305,9 +344,11 @@ function findFunctions(src, language) {
   const fns = [];
   if (language === 'python') {
     const lines = src.split('\n');
+    const inString = pyStringLines(lines);
     let decorators = [];
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
+      if (inString[i]) continue; // text inside a triple-quoted string is never a function
       // Decorators: `@router.get(` can run over several lines (FastAPI keyword arguments); keep each one whole.
       if (/^\s*@/.test(l)) {
         const { text, end } = pyBalanced(lines, i, l.indexOf('@'));
@@ -326,12 +367,22 @@ function findFunctions(src, language) {
       if (inline) body.push({ text: inline, line: head.endLine + 1, indent: indent + 4 });
       for (let j = head.endLine + 1; j < lines.length; j++) {
         const t = lines[j];
+        // Inside a triple-quoted string nothing is a comment, and its indentation says nothing. A docstring keeps its
+        // lines (read past as one); any other string stays part of the statement it is written in.
+        if (inString[j]) {
+          const last = body[body.length - 1];
+          if (!last) continue;
+          const code = pyNoComment(t, inString[j]).trim();
+          if (last.doc) { if (code) body.push({ text: code, line: j + 1, indent: last.indent, doc: true }); }
+          else { last.text += `\n${code}`; last.endLine = j + 1; }
+          continue;
+        }
         if (!t.trim() || /^\s*#/.test(t)) continue;
         const ind = t.match(/^\s*/)[0].length;
         if (ind <= indent) break;
         const code = pyNoComment(t).trim();
         if (!code) continue;
-        body.push({ text: code, line: j + 1, indent: ind });
+        body.push({ text: code, line: j + 1, indent: ind, ...(/^[rbuf]{0,2}(?:"""|''')/i.test(code) ? { doc: true } : {}) });
       }
       const doc = inline ? null : pyDocstring(lines, head.endLine + 1);
       fns.push({ name: start[2], line: i + 1, params: parseParams(head.params, language), returns: head.returns, pyBody: body, ...(decorators.length ? { decorators } : {}), ...(doc ? { doc } : {}) });
@@ -346,8 +397,8 @@ function findFunctions(src, language) {
   const patterns = {
     typescript: [
       /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*(?:<[^>]*>)?\s*\(/g,
-      // The type annotation stops at the end of its statement (";"), or `let a: T;` would name the next line's function.
-      /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::[^=;]+)?=\s*(?:async\s*)?(?:<[^>]*>)?\(/g,
+      // (One with a type, `const f: Handler = (…) =>`, is found by typedDeclarations.)
+      /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:<[^>]*>)?\(/g,
       /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<[^>]*>)?\s*\(/gm,
     ],
     go: [/func\s+(?:\([^)]*\)\s*)?(\w+)\s*(?:\[[^\]]*\])?\s*\(/g],
@@ -362,10 +413,16 @@ function findFunctions(src, language) {
   // C# and Java: words inside text (`$"known bug (fails as expected) {name}"`) are never a method, and neither is a
   // lambda passed as an argument (`Check("…", async () => { … })`).
   const inText = (language === 'csharp' || language === 'java') ? textRanges(src) : null;
-  for (const re of patterns[language] || []) {
-    let m;
+  // `const f: Type = (…) => …`: the same match the plain form gives, with the type stepped over.
+  const typedMatches = language === 'typescript' || language === 'javascript' ? typedDeclarations(stripCommentsKeepLayout(src)).map((d) => {
+    const lead = src.slice(d.eq).match(/^=\s*(?:async\s*)?(?:<[^>]*>)?\(/);
+    return lead && Object.assign([src.slice(d.index, d.eq + lead[0].length), d.name], { index: d.index, nameAt: d.nameAt });
+  }).filter(Boolean) : [];
+  for (const re of [...(patterns[language] || []), ...typedMatches]) {
+    let m, typedDone = false;
     re.lastIndex = 0;
-    while ((m = re.exec(src))) {
+    while ((m = Array.isArray(re) ? (typedDone ? null : re) : re.exec(src))) {
+      typedDone = true;
       const name = m[1];
       const open = src.indexOf('(', m.index + m[0].length - 1);
       if (KEYWORDS_NOT_FN.has(name) || open < 0) continue;
@@ -377,7 +434,7 @@ function findFunctions(src, language) {
       const after = src.slice(close + 1, close + 1 + 4000);
       // TypeScript return types can hold braces and generics (`: Promise<{ ok: boolean }>`): read them balanced, so
       // the body's "{" is the one after the type, not a brace inside it.
-      const typed = (language === 'typescript' || language === 'javascript') ? balancedReturnHead(after) : null;
+      const typed = (language === 'typescript' || language === 'javascript') ? returnHeadAt(src, close + 1) : null;
       const head = typed ?? (language === 'kotlin'
         // (The return type stays on the signature's line: an abstract `fun f(): T` with no body never runs on into
         // the next declarations.)
@@ -386,7 +443,7 @@ function findFunctions(src, language) {
       if (!head || head[4] === ';') continue;
       // `const d = (await res.json()) as {...}` is a value, not a function: a const/let/var only declares a
       // function when its parameter list is followed by `=>`.
-      if (/\(\?:const\|let\|var\)/.test(re.source) && head[4] !== '=>') continue;
+      if ((Array.isArray(re) || /\(\?:const\|let\|var\)/.test(re.source)) && head[4] !== '=>') continue;
       if (language === 'kotlin' && head[4] === '=') {
         // Kotlin expression body: fun f(x: Int) = when (x) { ... } / = if (...) "A" else "B" / = "A"
         const markerAt = close + 1 + head[0].length - 1;
@@ -401,7 +458,7 @@ function findFunctions(src, language) {
       }
       const key = `${name}@${m.index}`;
       // The function's line is where its name is, not where a multi-line match began.
-      const fnLine = lineAt(src, m.index + m[0].lastIndexOf(name));
+      const fnLine = lineAt(src, m.nameAt ?? m.index + m[0].lastIndexOf(name));
       if (seen.has(name + ':' + fnLine)) continue;
       seen.add(name + ':' + fnLine);
       // (A Rust `where` clause is a constraint on the types, not part of what comes back.)
@@ -476,8 +533,8 @@ function findFunctions(src, language) {
         }
         const expr = src.slice(from, end).trim();
         if (!expr) continue;
-        // (Read as `return <expr>`: the body starts 7 characters early so every line number stays right.)
-        fns.push({ name: `${method} ${m[2]}`, line: lineAt(src, m.index), params: [], returns: null, bodyStart: from - 7, body: `return ${expr};`, route: { method, path: m[2] }, expressionBody: true });
+        // (Read through a stand-in `return <expr>`; its offsets are shifted back to the expression itself.)
+        fns.push({ name: `${method} ${m[2]}`, line: lineAt(src, m.index), params: [], returns: null, bodyStart: from, body: `return ${expr};`, exprBody: expr.length, route: { method, path: m[2] }, expressionBody: true });
         continue;
       }
       const bc = matchClose(src, brace);
@@ -520,7 +577,7 @@ function findFunctions(src, language) {
 // step that uses it. Names: the name it is assigned to, else `<parent> › callback at line N`.
 
 /** What the code just before a function says about it: assigned to `lhs`, a key of an object, or an argument. */
-function jsContext(clean, at) {
+function jsContext(clean, at, declared) {
   // (Scanned backwards by hand: a regex anchored at the end of a long slice is slow on big files.)
   const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
   let i = at - 1;
@@ -528,6 +585,7 @@ function jsContext(clean, at) {
   if (clean.slice(i - 4, i + 1) === 'async' && !/[\w$]/.test(clean[i - 5] || '')) { i -= 5; while (i >= 0 && isSpace(clean[i])) i--; }
   let m;
   if (clean[i] === '=' && !/[=!<>+\-*/%&|^?]/.test(clean[i - 1] || '')) {
+    if (declared?.has(i)) return { kind: 'assign', lhs: declared.get(i), local: true };
     const seg = clean.slice(Math.max(0, i - 160), i);
     if ((m = seg.match(/(?:^|[^\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]{1,120})?$/))) return { kind: 'assign', lhs: m[1], local: true };
     if ((m = seg.match(/([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*|\[[^\]\n]{1,60}\])*)\s*$/))) return { kind: 'assign', lhs: m[1].replace(/\s+/g, '') };
@@ -559,6 +617,7 @@ const TEST_CALLS = /^(?:describe|it|test|context|suite|specify|before|after|befo
 
 function jsMoreFunctions(src, fns) {
   const clean = stripCommentsKeepLayout(src);
+  const declared = new Map(typedDeclarations(clean).map((d) => [d.eq, d.name]));
   const known = new Set(fns.map((f) => f.bodyStart));
   const found = [];
   const add = (fnIdx, paramsOpen, paramsClose, arrowParam, bo) => {
@@ -580,11 +639,11 @@ function jsMoreFunctions(src, fns) {
     const close = matchClose(src, open);
     if (close < 0) continue;
     const after = clean.slice(close + 1, close + 400);
-    const typed = balancedReturnHead(after);
+    const typed = returnHeadAt(clean, close + 1);
     const head = typed ? typed[0] : (after.match(/^\s*\{/) || [''])[0];
     if (!head.endsWith('{')) continue;
     const bo = close + head.length;
-    const ctx = jsContext(clean, m.index);
+    const ctx = jsContext(clean, m.index, declared);
     if (m[1]) {
       // Named: already an item; record what it is assigned to (`res.json = function json`, `Foo.prototype.bar = function bar`).
       const f = fns.find((x) => x.bodyStart === bo + 1);
@@ -613,8 +672,9 @@ function jsMoreFunctions(src, fns) {
         else {
           // A typed return: find the ":" at depth 0 going back, then the ")".
           let d = 0;
-          for (k = j; k >= Math.max(0, j - 300); k--) {
+          for (k = j; k >= Math.max(0, j - 4000); k--) {
             const c = clean[k];
+            if (c === '>' && clean[k - 1] === '=') { k--; continue; } // a function type's own arrow
             if (c === '>' || c === ']' || c === ')' || c === '}') d++;
             else if (c === '<' || c === '[' || c === '(' || c === '{') d--;
             else if (c === ':' && d === 0) break;
@@ -639,7 +699,7 @@ function jsMoreFunctions(src, fns) {
     if (lead) s -= lead[0].length;
     // A call written `fn(x) => {` is not an arrow function's parameters: the "(" must not follow a name.
     if (pOpen >= 0) { const prev = clean.slice(Math.max(0, s - 40), s).replace(/\s+$/, ''); if (/[\w$]$/.test(prev) && !/\b(?:async|return|await|yield|default|in|of|case)$/.test(prev)) continue; }
-    const ctx = jsContext(clean, s);
+    const ctx = jsContext(clean, s, declared);
     // `const f = (…) => {` is already an item (found with its name).
     if (ctx.kind === 'assign' && ctx.local && fns.some((x) => x.name === ctx.lhs && x.line === lineAt(src, s))) continue;
     const f = add(s, pOpen, pClose, paramText, bo);
@@ -867,6 +927,15 @@ function cContainer(header) {
 /** Lines that can carry the start of a C signature above the name: a return type, a template, a macro. */
 const C_SIG_LINE = /^\s*[\w<>:,*&\s]+$/;
 
+/** True when a header ends inside a C++ constructor's member list, at a member still waiting for its value. */
+function inMemberList(header) {
+  if (header.length >= 4000) return false;
+  const at = header.search(/\)\s*(?:noexcept\s*(?:\([^()]*\)\s*)?)?(?:try\s*)?:(?!:)/);
+  if (at < 0) return false;
+  const list = header.slice(header.indexOf(':', at) + 1);
+  return /^\s*(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*(?:\s*<[^{}()]*>)?\s*$/.test(splitTop(list.replace(/<[^<>{}()]*>/g, (t) => t.replace(/,/g, ' ')), ',').pop());
+}
+
 /** C and C++ function definitions, found by walking scopes: file, namespaces, extern "C", classes and structs. */
 function findCFunctions(code, language) {
   const masked = maskCode(code);
@@ -884,6 +953,8 @@ function findCFunctions(code, language) {
     while (stmtStart < i && /\s/.test(masked[stmtStart])) stmtStart++;
     const header = masked.slice(stmtStart, i);
     const close = closeIn(masked, i);
+    // C++ `A(int x) : count{x}, name{n} { … }`: a member's braces hold its first value; the body comes after the list.
+    if (language === 'cpp' && close > 0 && inMemberList(header)) { i = close; continue; }
     const head = header.length < 4000 ? cHead(header, language, stack[stack.length - 1]) : null;
     if (head && close > 0) {
       const nameAt = stmtStart + head.nameAt;
@@ -1030,9 +1101,14 @@ function isPlumbing(p, params, fn) {
   if (/^(self|this|cls)$/i.test(p.name)) return true;
   const web = !!fn.route || params.some((x) => /^(?:req|res|reply|ctx|c|w|r|next)$/.test(x.name) || /HttpRequest|HttpResponse|ResponseWriter|NextFunction|HttpContext|ServerRequest|FastifyRequest|FastifyReply|NextRequest|HttpServletRequest/.test(String(x.type || '')));
   const t = String(p.type || '');
+  // (A typed `request` is the framework's only when its type is: a `CreateOrderRequest` is what the caller sends.)
+  if (FRAMEWORK_TYPE.test(t.replace(/^[^A-Za-z]+/, ''))) return true;
+  if (t && /^(?:request|response)$/i.test(p.name) && !/\b(?:Request|Response)\b/.test(t)) return /^(?:any|unknown|object|dict)$/i.test(t) ? web : PLUMBING_TYPE.test(t);
   if (/^(?:request|response)$/i.test(p.name) || (t && /^(?:Request|Response)(?:\s*\|.*)?$|\|\s*(?:Request|Response)\b/.test(t) && !/Http|Servlet|Fastify|Next/.test(t))) return web;
   return t ? PLUMBING_TYPE.test(t) : PLUMBING.test(p.name);
 }
+/** A web framework's own request, response, or context type, by its name. */
+const FRAMEWORK_TYPE = /^(?:[\w]+(?:\.|::|\\))*(?:I?Http(?:Servlet)?(?:Request|Response)(?:Base|Message|Data)?|HttpContext|Server(?:Http)?(?:Request|Response)(?:Interface)?|(?:Fastify|Next(?:Api)?|Express|WSGI|ASGI|Koa|Hono|APIGateway\w*|Auth\w*)(?:Request|Reply|Response)|RequestWith\w+|IncomingMessage|ResponseWriter|NextFunction)(?![\w])/;
 const PLUMBING_TYPE = /\b(Session|AsyncSession|DbContext|Connection|HttpRequest|HttpResponse|Request|Response|Context|ResponseWriter|CancellationToken|ILogger|Logger|NextFunction)\b/;
 
 const allSteps = (steps) => (steps || []).flatMap((s) => [s, ...allSteps(s.children), ...allSteps(s.otherwise), ...(s.handlers || []).flatMap((h) => allSteps(h.steps)), ...allSteps(s.always?.steps)]);
@@ -1138,8 +1214,11 @@ function pyDocstring(lines, from) {
 function cleanDoc(text) {
   const para = [];
   for (const raw of String(text).split('\n')) {
-    const t = raw.replace(/^\s*(\*|\/\/\/?|#)?\s?/, '').trim();
-    if (/^(@\w+|:(param|return|rtype|raises|type)\b|(Args|Arguments|Parameters|Returns|Raises|Yields|Example|Examples|Note|Notes)\s*:|<\/?(summary|param|returns)\b)/i.test(t)) break;
+    // (C#: the summary's own tags are not words; the other tags start sections of their own.)
+    const tagged = raw.replace(/^\s*(\*|\/\/\/?|#)?\s?/, '').trim();
+    const t = tagged.replace(/^<summary>\s*|\s*<\/summary>$/gi, '').replace(/<(?:see|seealso|paramref|typeparamref)\s+(?:cref|name|langword)="([^"]*)"\s*\/>/gi, '$1');
+    if (!t && tagged) { if (para.length) break; continue; }
+    if (/^(@\w+|:(param|return|rtype|raises|type)\b|(Args|Arguments|Parameters|Returns|Raises|Yields|Example|Examples|Note|Notes)\s*:|<\/?(summary|param|typeparam|returns|remarks|exception|example|value|inheritdoc)\b)/i.test(t)) break;
     if (!t) { if (para.length) break; continue; }
     para.push(t.replace(/<\/?summary>/g, ''));
   }
@@ -1881,7 +1960,10 @@ function splitStatements(body, baseLine) {
         if (depth === 0) {
           // An if/else chain continues past a closing brace, and so do `do { … } while (…)` and a Go function
           // called where it is written (`go func() { … }()`). Only the next few characters matter.
-          const next = src.slice(i + 1, i + 40);
+          // (Comments are blanked to spaces, so a long one between `}` and `else` is only space to step over.)
+          let nx = i + 1;
+          while (nx < src.length && /\s/.test(src[nx])) nx++;
+          const next = src.slice(nx === i + 1 || src[nx] !== '(' ? nx : i + 1, nx + 10);
           const goes = /^\s*else\b/.test(next) || (/^(?:do|repeat)\b/.test(prefix) && /^\s*while\b/.test(next)) || (/^\(/.test(next) && /^(?:go\s+|defer\s+)?func\s*\(/.test(prefix));
           if (!goes) { i++; break; }
         }
@@ -2263,10 +2345,32 @@ function readPythonBody(body, inputs) {
 
 const RB_OPENER = /^(if|unless|while|until|case|begin|for|def|class|module)\b/;
 const rbCodeOnly = (l) => l.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""').replace(/(^|\s)#.*$/, '$1');
-/** A Python line without its trailing # comment. Outside a string, # always starts a comment in Python. */
-export function pyNoComment(l) {
+/** For each Python line, the triple quote it starts inside (`"""` or `'''`), or null when it starts as code. */
+function pyStringLines(lines) {
+  const out = [];
+  let open = null;
+  for (const l of lines) {
+    out.push(open);
+    for (let i = 0; i < l.length; i++) {
+      const c = l[i];
+      if (open) { if (c === '\\') i++; else if (l.startsWith(open, i)) { i += 2; open = null; } continue; }
+      if (c === '#') break;
+      if (c !== '"' && c !== '\'') continue;
+      if (l.startsWith(c.repeat(3), i)) { open = c.repeat(3); i += 2; } else i = skipString(l, i);
+    }
+  }
+  return out;
+}
+
+/**
+ * A Python line without its trailing # comment. Outside a string, # always starts a comment in Python. `open`: the
+ * triple quote the line starts inside, when it does.
+ */
+export function pyNoComment(l, open = null) {
   for (let i = 0; i < l.length; i++) {
     const c = l[i];
+    if (open) { if (c === '\\') i++; else if (l.startsWith(open, i)) { i += 2; open = null; } continue; }
+    if ((c === '"' || c === '\'') && l.startsWith(c.repeat(3), i)) { open = c.repeat(3); i += 2; continue; }
     if (c === '"' || c === '\'') { i = skipString(l, i); continue; }
     if (c === '#') return l.slice(0, i).replace(/\s+$/, '');
   }
@@ -2945,10 +3049,11 @@ const SCRIPT_NOTES = {
  * A question about something missing is asked the positive way, with "not:" in front, so the picture asks "Does the
  * file exist?" and puts the Stop on No: "If there is no file x" -> "If not: the file x exists".
  */
-const positiveAsk = (says) => String(says)
+const positiveAsk = (says) => (splitLogic(says.replace(/"[^"]*"|`[^`]*`/g, 'Q').replace(/'/g, ''))?.terms.length === 1 ? positiveOne(says) : says);
+const positiveOne = (says) => says
   .replace(/^If there is no (file|folder) (.+)$/, 'If not: the $1 $2 exists')
   .replace(/^If (?!not: )(.+) does not exist$/, 'If not: $1 exists');
-const dropConds = (steps) => { for (const s of steps || []) { delete s.cond; if (s.kind === 'branch' && s.says) s.says = positiveAsk(s.says); dropConds(s.children); dropConds(s.otherwise); for (const h of s.handlers || []) dropConds(h.steps); if (s.always) dropConds(s.always.steps); } };
+const dropConds = (steps) => { for (const s of steps || []) { delete s.cond; if (s.kind === 'branch' && s.says) s.says = positiveAsk(String(s.says)); dropConds(s.children); dropConds(s.otherwise); for (const h of s.handlers || []) dropConds(h.steps); if (s.always) dropConds(s.always.steps); } };
 
 /** A reading for a language with its own module (shell.mjs, powershell.mjs, rlang.mjs). */
 function scriptReading(lang, src, file, detected) {

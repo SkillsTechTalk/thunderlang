@@ -3025,6 +3025,7 @@ function joinContinued(lines, { braces = true } = {}) {
     for (let i = 0; i < t.length; i++) {
       const c = t[i];
       if (c === '#') break;
+      if ((c === '"' || c === "'") && t.startsWith(c.repeat(3), i)) { const e = t.indexOf(c.repeat(3), i + 3); i = e < 0 ? t.length : e + 2; continue; }
       if (c === '"' || c === "'") { const q = c; for (i++; i < t.length && t[i] !== q; i++) if (t[i] === '\\') i++; continue; }
       if (c === '(' || c === '[' || (braces && c === '{')) depth++;
       else if (c === ')' || c === ']' || (braces && c === '}')) depth = Math.max(0, depth - 1);
