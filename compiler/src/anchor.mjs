@@ -115,7 +115,7 @@ export function editStep({ source, language, file = '', functionName, line = nul
   };
 }
 
-/** Anchoring report for every function: coverage and whether each step's span matches its statement. */
+/** Anchoring report for every function (coverage is null when there is none): coverage and whether each step's span matches its statement. */
 export function anchorReport(source, { language, file = '' } = {}) {
   const reading = readCode(source, { language, file });
   const functions = reading.items.filter((i) => i.anchor).map((f) => ({
@@ -124,5 +124,5 @@ export function anchorReport(source, { language, file = '' } = {}) {
   }));
   const total = functions.reduce((n, f) => n + f.codeLines, 0);
   const covered = functions.reduce((n, f) => n + Math.round(f.coverage * f.codeLines), 0);
-  return { schema: ANCHOR_SCHEMA, language: reading.language, functions, coverage: total ? Math.round((covered / total) * 1000) / 1000 : 1 };
+  return { schema: ANCHOR_SCHEMA, language: reading.language, functions, coverage: total ? Math.round((covered / total) * 1000) / 1000 : null };
 }

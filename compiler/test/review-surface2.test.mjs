@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { fileKind } from '../src/core/kind.mjs';
 import { compileCore } from '../src/core/index.mjs';
+import { formatCore } from '../src/core/format.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
@@ -54,4 +55,66 @@ test('S2-01: every valid program is still a program', () => {
     'title page with "x"\nrelease\n\nTo title page:\n  Receive t\n  say t\n\nTo release:\n  say 2\n',
   ];
   for (const p of programs) { const c = compileCore(p, { file: 'a.thunder' }); assert.ok(c.ok, p + JSON.stringify(c.diagnostics)); assert.equal(fileKind(p).kind, 'program', p); }
+});
+
+test('S2-28: check on a folder checks programs as programs; mission reports leave them out', () => {
+  inDir({ 'Refund.thunder': `mission X\n${MISSION}`, 'loose.thunder': 'say "x"\n', 'app/thunder.toml': '[project]\nname = "a"\n', 'app/src/main.thunder': 'To greet:\n  Give "hi"\n\nsay greet\n', 'app/tests/t.thunder': 'Test "hi":\n  Expect greet to be "hi"\n', 'bad/broken.thunder': 'say missing thing\n' }, (dir) => {
+    const ok = thunder(['check', 'app', '--json'], dir);
+    assert.equal(ok.status, 0);
+    const all = JSON.parse(thunder(['check', '.', '--json'], dir).stdout);
+    const by = Object.fromEntries(all.files.map((f) => [f.file, f]));
+    assert.deepEqual(Object.keys(by).sort(), ['Refund.thunder', 'app/src/main.thunder', 'app/tests/t.thunder', 'bad/broken.thunder', 'loose.thunder']);
+    for (const f of ['Refund.thunder', 'app/src/main.thunder', 'app/tests/t.thunder', 'loose.thunder']) assert.equal(by[f].ok, true, f);
+    assert.equal(by['bad/broken.thunder'].ok, false);
+    assert.equal(by['loose.thunder'].kind, 'program');
+    assert.ok(!existsSync(join(dir, 'app', 'generated')), 'check writes nothing');
+    const sarif = JSON.parse(thunder(['check', '.', '--format', 'sarif'], dir).stdout);
+    assert.deepEqual([...new Set(sarif.runs[0].results.filter((r) => r.level === 'error').map((r) => r.locations[0].physicalLocation.artifactLocation.uri))], ['bad/broken.thunder']);
+    assert.match(thunder(['report', '.'], dir).stdout, /1 mission\(s\) in 1 file\(s\)/);
+    assert.match(thunder(['atlas', '.'], dir).stdout, /1 mission\(s\)/);
+    for (const c of ['prove', 'evidence', 'proof']) { const r = thunder([c, 'loose.thunder'], dir); assert.equal(r.status, 2, c); assert.match(r.stderr, /is a program, not a mission/); assert.equal(r.stdout, ''); }
+    const wide = `A Trade has:\n  Symbol is text\n  Quantity is number\n  Price is money\n  Note is text\n\nSet t to a Trade with symbol "AAA" and quantity 10 and price $5 and note "a longer note than most notes are, to pass the width"\nsay t's note\n`;
+    writeFileSync(join(dir, 'loose.thunder'), wide);
+    assert.equal(thunder(['fmt', '.', '--write'], dir).status, 0);
+    assert.notEqual(formatCore(wide), wide);
+    assert.equal(readFileSync(join(dir, 'loose.thunder'), 'utf8'), formatCore(wide));
+  });
+});
+
+test('S2-02: a closed pipe ends the command, also when errors go to the same pipe', { skip: process.platform === 'win32' }, () => {
+  inDir({ 'bad.thunder': `${'say missing thing\n'.repeat(4000)}` }, (dir) => {
+    const r = spawnSync('/bin/sh', ['-c', `"${process.execPath}" "${CLI}" check bad.thunder 2>&1 | true`], { cwd: dir, timeout: 60000, encoding: 'utf8' });
+    assert.equal(r.error, undefined, 'it stopped by itself');
+  });
+});
+
+test('S2-15, S2-16, S2-20: names every object has, aliases, format on a mission, and --help', () => {
+  inDir({ 'M.thunder': `mission X\n${MISSION}` }, (dir) => {
+    for (const c of ['constructor', 'toString', '__proto__']) { const r = thunder([c], dir); assert.equal(r.status, 2, c); assert.match(r.stderr, /there is no command/); }
+    for (const c of ['plain', 'ai', 'completions', 'hover', 'version', 'help', '12factor']) { const r = thunder(['help', c], dir); assert.equal(r.status, 0, c + r.stderr); }
+    assert.equal(thunder(['format', 'M.thunder', '--check'], dir).status, 0);
+    const h = thunder(['read', '--help'], dir);
+    assert.equal(h.status, 0); assert.match(h.stdout, /read <file\|dir>/);
+  });
+});
+
+test('S2-13: anchor never says 100% of a file it did not read', () => {
+  inDir({ 'a.txt': 'hello\n', 'e.ts': 'const a = 1;\n', 'M.thunder': `mission X\n${MISSION}` }, (dir) => {
+    for (const f of ['a.txt', 'M.thunder']) { const r = thunder(['anchor', f], dir); assert.equal(r.status, 2, f); assert.match(r.stderr, /not code Thunder reads/); }
+    const r = thunder(['anchor', 'e.ts'], dir);
+    assert.match(r.stdout, /no functions/); assert.doesNotMatch(r.stdout, /100%/);
+  });
+});
+
+test('S2-27: color never changes the words', async () => {
+  const { paintReading, paintSentences } = await import('../src/term-reading.mjs');
+  const { plain } = await import('../src/term.mjs');
+  for (const l of ['  ✓ the minutes when open is over 30  (it is 40)', '  ✗ age otherwise', '  ◆ Is it when open?', 'Inputs: a, Takes b', '  ■ High when x', '  - If a when b']) {
+    assert.equal(plain(paintReading(l, true)), l);
+    assert.equal(plain(paintSentences(l, true)), l);
+  }
+  inDir({ 'w.py': 'def fee(minutes_when_open):\n    if minutes_when_open > 30:\n        return "high"\n    return "low"\n' }, (dir) => {
+    const a = ['try', 'w.py', '--with', 'minutes_when_open=40'];
+    assert.equal(plain(thunder(a, dir, { NO_COLOR: '', FORCE_COLOR: '1' }).stdout), thunder(a, dir).stdout);
+  });
 });
