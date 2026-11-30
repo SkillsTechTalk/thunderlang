@@ -91,3 +91,63 @@ test('F273: a check on one model does not guard another model queried with the s
   assert.equal(verdict(`${CHECK} await prisma.invoice.delete({ where: { id } }); res.json({ ok: true });`), 'guarded');
   assert.equal(verdict(`${CHECK} await prisma.invoiceLine.deleteMany({ where: { invoiceId: id } }); res.json({ ok: true });`), 'guarded');
 });
+
+// ── why ──
+import { explainRun, renderWhy, renderFull, renderStep } from '../src/why.mjs';
+const span = (id, { parent, s = 0, e = s + 1, attrs = {}, error, name } = {}) => ({ traceId: 'a'.repeat(32), spanId: id, parentSpanId: parent, name: name ?? id, startTimeUnixNano: String(1e18 + s * 1e6), endTimeUnixNano: String(1e18 + e * 1e6), attributes: Object.entries(attrs).map(([key, v]) => ({ key, value: typeof v === 'number' ? { intValue: v } : { stringValue: v } })), status: error ? { code: 2, message: error } : {} });
+const runOf = (...spans) => ({ resourceSpans: [{ scopeSpans: [{ spans }] }] });
+const tool = (name, args) => ({ 'gen_ai.operation.name': 'execute_tool', 'gen_ai.tool.name': name, ...(args ? { 'gen_ai.tool.call.arguments': JSON.stringify(args) } : {}) });
+
+test('F197: a failed top step whose retry worked is a run that finished', () => {
+  const r = explainRun(runOf(span('a1', { s: 0, attrs: tool('search_web'), error: 'timed out' }), span('a2', { s: 5, attrs: tool('search_web') })));
+  assert.equal(r.status, 'finished-with-problems');
+  assert.match(r.steps[0].outcome, /^it worked on the second try/);
+  // Wrapped in plain spans, the same; a retry that also failed still stopped.
+  const wrapped = explainRun(runOf(span('w1', { s: 0, error: 'timed out' }), span('a1', { parent: 'w1', s: 0, attrs: tool('search_web'), error: 'timed out' }), span('w2', { s: 5 }), span('a2', { parent: 'w2', s: 5, attrs: tool('search_web') })));
+  assert.equal(wrapped.status, 'finished-with-problems');
+  assert.equal(explainRun(runOf(span('a1', { s: 0, attrs: tool('search_web'), error: 'timed out' }), span('a2', { s: 5, attrs: tool('search_web'), error: 'timed out' }))).status, 'stopped');
+  // A failed agent that recovered from a first try inside it still stopped.
+  assert.equal(explainRun(runOf(span('g', { s: 0, e: 20, attrs: { 'gen_ai.operation.name': 'invoke_agent' }, error: 'gave up' }), span('a1', { parent: 'g', s: 1, attrs: tool('search_web'), error: 'timed out' }), span('a2', { parent: 'g', s: 5, attrs: tool('search_web') }))).status, 'stopped');
+});
+
+test('F198: a secret in a web address, a path, a message or JSON inside a string is hidden everywhere', () => {
+  const key = 'S3CR3Tvalue99';
+  const r = explainRun(runOf(
+    span('h1', { s: 0, name: `GET /v1?api_key=${key}`, attrs: { 'http.request.method': 'GET', 'url.full': `https://user:${key}@api.example.com/v1/sk-${key}abcdef?q=shoes&api_key=${key}&access_token=${key}&key=${key}#token=${key}` }, error: `Could not open https://api.example.com/?token=${key}` }),
+    span('t1', { s: 5, attrs: tool('post_note', { url: `https://x.example.com/?sig=${key}`, body: JSON.stringify({ password: key }) }) })));
+  for (const text of [renderWhy(r), renderFull(r), renderStep(r, 1), renderStep(r, 2), JSON.stringify(r)]) assert.ok(!text.includes(key), text);
+  assert.match(JSON.stringify(r), /q=shoes/);
+});
+
+test('F199: the same tool with other arguments is another step, not a retry', () => {
+  const r = explainRun(runOf(span('a1', { s: 0, attrs: tool('refund_payment', { order: 1 }), error: 'timed out' }), span('a2', { s: 5, attrs: tool('refund_payment', { order: 2 }) })));
+  assert.equal(r.steps.length, 2);
+  assert.deepEqual(r.changes.map((c) => c.worked), [false, true]);
+  assert.equal(explainRun(runOf(span('a1', { s: 0, attrs: tool('refund_payment', { order: 1 }), error: 'timed out' }), span('a2', { s: 5, attrs: tool('refund_payment', { order: 1 }) }))).steps.length, 1);
+  const db = (q) => ({ 'db.system': 'postgresql', 'db.query.text': q });
+  assert.equal(explainRun(runOf(span('a1', { s: 0, attrs: db('DELETE FROM a WHERE id=1'), error: 'x' }), span('a2', { s: 5, attrs: db('DELETE FROM a WHERE id=2') }))).steps.length, 2);
+});
+
+test('F200: a known change inside a step Thunder cannot judge is still a change', () => {
+  const r = explainRun(runOf(span('t', { s: 0, e: 9, attrs: tool('frobnicate') }), span('h', { parent: 't', s: 1, attrs: { 'http.request.method': 'POST', 'url.full': 'https://pay.example.com/v1' } })), { allow: ['read'] });
+  assert.deepEqual(r.changes.map((c) => c.kind), ['change']);
+  assert.deepEqual(r.notAllowed.map((c) => c.kind), ['change']);
+  assert.equal(r.unknown.length, 1);
+});
+
+test('F204: a plain span that declares what it does is kept, and --allow sees it', () => {
+  const r = explainRun(runOf(span('x', { s: 0, name: 'wipe', attrs: { 'thunder.effect': 'delete' } }), span('m', { s: 5, attrs: { 'gen_ai.operation.name': 'chat', 'thunder.effect': 'money' } })), { allow: ['read'] });
+  assert.deepEqual(r.notAllowed.map((c) => c.kind), ['delete', 'money']);
+  assert.equal(explainRun(runOf(span('x', { attrs: { 'thunder.effect': 'launch' } }))).unknown.length, 1);
+  assert.equal(explainRun(runOf(span('x', { attrs: { 'thunder.effect': 'none' } }))).steps.length, 0);
+});
+
+test('F205: --allow looks inside allowed steps', () => {
+  const inside = (attrs, allow) => explainRun(runOf(span('t', { s: 0, e: 9, attrs: tool('send_email') }), span('w', { parent: 't', s: 1, e: 8 }), span('h', { parent: 'w', s: 2, attrs })), { allow }).notAllowed.map((c) => c.kind);
+  assert.deepEqual(inside({ 'http.request.method': 'DELETE', 'url.full': 'https://x.example.com/a' }, ['send']), ['delete']);
+  assert.deepEqual(inside({ 'db.system': 'postgresql', 'db.query.text': 'DELETE FROM users' }, ['read', 'send']), ['delete']);
+  assert.deepEqual(inside(tool('refund_payment'), ['read', 'send']), ['money']);
+  // The POST that sends the email is the sending, and what it read on the way is part of it.
+  assert.deepEqual(inside({ 'http.request.method': 'POST', 'url.full': 'https://x.example.com/a' }, ['send']), []);
+  assert.deepEqual(inside({ 'http.request.method': 'GET', 'url.full': 'https://x.example.com/a' }, ['send']), []);
+});
