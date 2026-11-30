@@ -23,7 +23,7 @@ better from release to release ([Specification V1](./spec.md) describes it). The
 - A Thunder source file ends in `.thunder`. Its **kind** is decided by a fixed rule: inside a project (a folder with
   `thunder.toml`, or below one) or with `--core`, it is a program. Otherwise its first line that is not blank or a
   comment decides: a mission keyword in lowercase, with at most a name after it (`mission Checkout`), makes a
-  mission; any other line makes a program; a file that could be either (an empty file) is a mission.
+  mission, and so does a longer line that starts with one when the file goes on with mission blocks; any other line makes a program; a file that could be either (an empty file) is a mission.
 - A **project** is a folder with `thunder.toml`. Programs are in `src/`, tests in `tests/`; a file in `tests/` sees
   every name its project's `src/` defines.
 - **The language version** is written in `thunder.toml`:
