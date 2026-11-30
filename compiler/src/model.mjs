@@ -1034,6 +1034,27 @@ function ruleRanges(rule) {
   return { fact: rule.inputs[0].label.replace(/^the /, ''), ranges };
 }
 
+/**
+ * Each of those ranges in words that are true for every number, not only whole ones ("7 or less", "more than 7"):
+ * the rule is run halfway between two ranges, to see which of them a number in between belongs to.
+ */
+function rangeWords(rule, limits) {
+  const id = rule.inputs[0].id, rs = limits.ranges;
+  const upTo = rs.slice(0, -1).map((r) => {
+    let mid = null;
+    try { mid = answerWords(explainPlain(rule, { [id]: r.to + 0.5 }).outcome); } catch { /* said as a whole number */ }
+    return { at: r.to, isLess: mid === r.answer }; // isLess: the numbers just above r.to have r's answer too
+  });
+  return rs.map((r, i) => {
+    const before = upTo[i - 1], after = upTo[i];
+    const from = before && (before.isLess ? `${before.at + 1} or more` : `more than ${before.at}`);
+    const to = after && (after.isLess ? `less than ${after.at + 1}` : `${after.at} or less`);
+    if (!from || !to) return from ?? to ?? 'any';
+    if (r.from === r.to && before.isLess && !after.isLess) return `exactly ${r.from}`;
+    return before.isLess && !after.isLess ? `${before.at + 1} to ${after.at}` : `${from}, and ${to}`;
+  });
+}
+
 /** What a link adds to the member it points at: another file, or the request or event it sends. */
 function linkFacts(l, other, member) {
   const out = {};
@@ -1076,7 +1097,7 @@ function detailsFacts(model, member) {
   const answers = member.rule ? ruleAnswers(member.rule) : null;
   const limits = member.rule ? ruleRanges(member.rule) : null;
   const openQuestions = (member.rule?.needsReview ?? []).filter((q) => !/^No examples yet/.test(q));
-  return { inputs, changes, stops, givesBack, reliesOn, ...(answers ? { answers } : {}), ...(limits ? { limits } : {}), openQuestions };
+  return { inputs, changes, stops, givesBack, reliesOn, ...(answers ? { answers } : {}), ...(limits ? { limits, limitWords: rangeWords(member.rule, limits) } : {}), openQuestions };
 }
 
 /** One reading level of a screen (a React or Angular component): the same five levels as any member. */

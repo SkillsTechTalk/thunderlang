@@ -471,3 +471,18 @@ test('F201: every row of a required status table carries its capability mark, in
   assert.equal(statusMarkProblems('# x\n', opts).length, 1);
   assert.match(statusMarkProblems(table('| A | Planned <!-- capability:a --> |'), opts)[0][1], /marks a as "Available"/);
 });
+
+// ── details ──
+import { readLevel } from '../src/model.mjs';
+test('F071: the limits of a rule are said in words that hold for fractional numbers too', () => {
+  const words = (body) => { const m = thunderModel([{ path: 'a.py', source: `def fee(total: float) -> str:\n${body}` }]); const v = readLevel(m, 'details', m.members[0].id); return v.limitWords.map((w, i) => `${w}: ${v.limits.ranges[i].answer}`); };
+  assert.deepEqual(words('    if total <= 10:\n        return "Full"\n    if total < 50:\n        return "Half"\n    return "Free"\n'), ['10 or less: Full', 'more than 10, and less than 50: Half', '50 or more: Free']);
+  assert.deepEqual(words('    if total >= 50:\n        return "Free"\n    if total == 10:\n        return "Ten"\n    return "Full"\n'), ['less than 10: Full', 'exactly 10: Ten', 'more than 10, and less than 50: Full', '50 or more: Free']);
+});
+
+// ── drawing kit ──
+test('F279: the kit\'s --tl-* defaults are not set on the cards, so a value on any ancestor reaches them', () => {
+  const css = readFileSync(new URL('../src/react/reading.css', import.meta.url), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+  const declares = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /--tl-(surface|border|text|focus|radius|c-)[\w-]*\s*:/.test(m[2])).map((m) => m[1].trim());
+  assert.deepEqual(declares, [':where(:root, :host)', ':where(.tl-light)']); // :where has no weight: anything set by the page wins
+});

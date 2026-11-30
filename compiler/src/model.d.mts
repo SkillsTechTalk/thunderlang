@@ -105,6 +105,8 @@ export interface LevelView {
   answers?: { answer: string; when: string }[];
   /** Details, for a rule with one whole-number fact: its exact limits, found by running it. from/to null = "or less"/"or more". */
   limits?: { fact: string; ranges: { from: number | null; to: number | null; answer: string }[] };
+  /** The ranges of limits in words that hold for every number ("7 or less", "more than 7"), in the same order. */
+  limitWords?: string[];
   /** Details: questions the code can't answer (what a number means, why the rule exists). */
   openQuestions?: string[];
   // Text
