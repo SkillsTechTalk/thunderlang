@@ -3,6 +3,7 @@
 // package.json into the image", "Installs what it needs (npm ci)", "Opens port 3000", "Starts with npm start". The
 // image it makes is a Resource that knows what it starts from, its ports, its user, how it starts, and its settings
 // (a value only when the file writes it, never a secret's). Deterministic, browser-safe, line by line.
+import { hideInText } from './infra-cloud.mjs';
 import { shellSteps, commandSays, listWords, lc, cap, SECRET_NAME } from './infra-words.mjs';
 
 const BUILT = 'worked out when it is built';
@@ -42,12 +43,11 @@ export function dockerInstructions(src) {
     const ins = { op: m[1].toUpperCase(), args: m[2].trim(), line, endLine: i + 1, ...(comments.length ? { doc: comments.join(' ') } : {}) };
     comments = [];
     // Heredocs: RUN <<EOF … EOF, COPY <<EOF /path … EOF.
-    const hd = /<<-?\s*["']?([A-Za-z_]\w*)["']?/.exec(ins.args);
-    if (hd && (ins.op === 'RUN' || ins.op === 'COPY' || ins.op === 'ADD')) {
+    for (const hd of ins.op === 'RUN' || ins.op === 'COPY' || ins.op === 'ADD' ? ins.args.matchAll(/(?<!<)<<(?!<)-?\s*["']?([A-Za-z_]\w*)["']?/g) : []) {
       const body = [];
       const bodyLine = i + 2;
       while (++i < lines.length && lines[i].trim() !== hd[1]) body.push(lines[i]);
-      ins.heredoc = { word: hd[1], body: body.join('\n'), line: bodyLine };
+      ins.heredoc ??= { word: hd[1], mark: hd[0], body: body.join('\n'), line: bodyLine };
       ins.endLine = i + 1;
     }
     out.push(ins);
@@ -160,7 +160,10 @@ export function readDockerfile(src, file = 'Dockerfile') {
         }
         case 'RUN': {
           const ex = execForm(rest);
-          if (ins.heredoc) { steps.push(...shellSteps(ins.heredoc.body, ins.heredoc.line)); break; }
+          // `RUN <<EOF` (or `RUN bash <<EOF`) runs the lines of its heredoc. Given to another command, the heredoc is only text.
+          const runs = ins.heredoc && rest.replace(ins.heredoc.mark, ' ').trim();
+          if (ins.heredoc && /^(?:(?:\/\S*\/)?(?:ba|da|z|k|a)?sh(?:\s+-\w+)*)?$/.test(runs) && !/^#!(?!.*\b(?:ba|da|z|k|a)?sh\b)/.test(ins.heredoc.body)) { steps.push(...shellSteps(ins.heredoc.body, ins.heredoc.line)); break; }
+          if (ins.heredoc && !runs) { steps.push({ kind: 'other', says: `Runs a script written here (${ins.heredoc.body.split('\n')[0].slice(2).trim()})`, code, line: ins.line }); break; }
           const inner = shellSteps(ex.text, ins.line).map((st) => ({ ...st, code: st.code ?? code }));
           if (f.mount && /type=secret/.test(String(f.mount))) { const id = /id=([\w-]+)/.exec(String(f.mount))?.[1]; if (id) setting(id, 'secret', ins.line, true); inner.forEach((st) => { st.says += id ? ` (uses the secret ${id})` : ' (uses a secret)'; }); }
           steps.push(...inner);
@@ -171,7 +174,7 @@ export function readDockerfile(src, file = 'Dockerfile') {
           const computed = hasVar(p.value ?? '');
           setting(p.key, computed ? 'computed' : 'literal', ins.line, secret);
           if (secret && p.value && !computed) fact('secret-in-plain-env', `ENV ${p.key} has its value written in the Dockerfile, where anyone with the image can read it.`, ins.line);
-          steps.push(step(secret ? `Sets ${p.key} (its value is written here, not shown)` : `Sets ${p.key} to ${p.value ?? 'nothing'}${computed ? ` (${BUILT})` : ''}`, 'set'));
+          steps.push(step(secret ? `Sets ${p.key} (its value is written here, not shown)` : `Sets ${p.key} to ${p.value == null ? 'nothing' : hideInText(p.value)}${computed ? ` (${BUILT})` : ''}`, 'set'));
         } break;
         case 'ARG': for (const p of pairs(ins.args)) {
           setting(p.key, 'parameter', ins.line);
@@ -184,12 +187,12 @@ export function readDockerfile(src, file = 'Dockerfile') {
         case 'HEALTHCHECK': {
           if (/^NONE$/i.test(rest)) { steps.push(step('Turns off health checks')); break; }
           const c = /^CMD\s+(.*)$/i.exec(rest);
-          const how = c ? execForm(c[1]).text.replace(/\s*\|\|\s*exit\s+1\s*$/, '') : rest;
+          const how = hideInText(c ? execForm(c[1]).text.replace(/\s*\|\|\s*exit\s+1\s*$/, '') : rest);
           steps.push(step(`Checks its health with ${how}${f.interval ? ` every ${f.interval}` : ''}`, 'check'));
           break;
         }
-        case 'CMD': cmd = { ins, text: execForm(rest).text }; break;
-        case 'ENTRYPOINT': entry = { ins, text: execForm(rest).text }; break;
+        case 'CMD': cmd = { ins, text: hideInText(execForm(rest).text) }; break;
+        case 'ENTRYPOINT': entry = { ins, text: hideInText(execForm(rest).text) }; break;
         case 'LABEL': steps.push(step(`Labels the image with ${listWords(pairs(ins.args).map((p) => p.key))}`)); break;
         case 'SHELL': steps.push(step(`Uses ${execForm(rest).text} to run later commands`)); break;
         case 'STOPSIGNAL': steps.push(step(`Stops when it gets the signal ${rest}`)); break;
@@ -225,6 +228,7 @@ export function readDockerfile(src, file = 'Dockerfile') {
     const knows = [];
     const know = (name, label, kind, line, extra = {}) => knows.push({ name, label, kind, start: null, line, ...extra });
     know('starts-from', 'Starts from', imageWords(base.from), base.line, hasVar(base.from) ? { computed: true } : {});
+    const fromScratch = base.from.toLowerCase() === 'scratch';
     let user = null, workdir = null, cmd = null, entry = null, health = null;
     const ports = [], env = new Map(), volumes = [];
     for (const k of chain) for (const ins of stages[k].ins) {
@@ -232,23 +236,23 @@ export function readDockerfile(src, file = 'Dockerfile') {
       if (ins.op === 'USER') user = { v: rest, line: ins.line };
       else if (ins.op === 'WORKDIR') workdir = { v: rest, line: ins.line };
       else if (ins.op === 'EXPOSE') for (const p of rest.split(/\s+/).filter(Boolean)) ports.push({ v: p, line: ins.line });
-      else if (ins.op === 'CMD') cmd = { v: execForm(rest).text, line: ins.line };
-      else if (ins.op === 'ENTRYPOINT') entry = { v: execForm(rest).text, line: ins.line };
+      else if (ins.op === 'CMD') cmd = { v: hideInText(execForm(rest).text), line: ins.line };
+      else if (ins.op === 'ENTRYPOINT') entry = { v: hideInText(execForm(rest).text), line: ins.line };
       else if (ins.op === 'HEALTHCHECK') health = { v: rest, line: ins.line };
       else if (ins.op === 'VOLUME') volumes.push({ v: execForm(rest).exec ? execForm(rest).parts.join(', ') : rest, line: ins.line });
       else if (ins.op === 'ENV') for (const p of pairs(ins.args)) env.set(p.key, { v: p.value, line: ins.line });
     }
     if (workdir) know('works-in', 'Works in', workdir.v, workdir.line);
     if (ports.length) know('opens', ports.length === 1 ? 'Opens port' : 'Opens ports', listWords(ports.map((p) => p.v.replace(/\/tcp$/i, ''))), ports[0].line);
-    know('runs-as', 'Runs as', user ? userWords(user.v) : 'root, the user that can do anything (it has no USER line)', user?.line ?? null);
-    if (!user || /^(root|0)(:.*)?$/.test(user.v)) fact('runs-as-root', user ? `The image runs as ${user.v}, the user that can do anything.` : 'The image runs as root, the user that can do anything: its last stage has no USER line.', user?.line ?? stages.at(-1).line);
+    know('runs-as', 'Runs as', user ? userWords(user.v) : fromScratch ? 'root, the user that can do anything (it has no USER line)' : 'the user its base image sets, often root (it has no USER line)', user?.line ?? null);
+    if (!user || /^(root|0)(:.*)?$/.test(user.v)) fact('runs-as-root', user ? `The image runs as ${user.v}, the user that can do anything.` : fromScratch ? 'The image runs as root, the user that can do anything: its last stage has no USER line.' : `The image may run as root, the user that can do anything: its last stage has no USER line, so ${base.from} decides.`, user?.line ?? stages.at(-1).line);
     if (entry || cmd) know('starts-with', 'Starts with', entry && cmd ? `${entry.v}, given ${cmd.v}` : (entry ?? cmd).v, (entry ?? cmd).line);
-    if (health && !/^NONE$/i.test(health.v)) know('health', 'Checks its health with', (/^CMD\s+(.*)$/i.exec(health.v)?.[1] ?? health.v).replace(/\s*\|\|\s*exit\s+1\s*$/, ''), health.line);
+    if (health && !/^NONE$/i.test(health.v)) know('health', 'Checks its health with', hideInText(/^CMD\s+(.*)$/i.exec(health.v)?.[1] ?? health.v).replace(/\s*\|\|\s*exit\s+1\s*$/, ''), health.line);
     for (const v of volumes) know('volume', 'Keeps in a volume', v.v, v.line);
     for (const [k, v] of env) {
       const secret = SECRET_NAME.test(k);
       const computed = hasVar(v.v ?? '');
-      know(k, k, secret ? 'a secret setting (its value is not shown)' : computed ? `a setting, ${BUILT}` : `a setting: ${v.v ?? 'nothing'}`, v.line, { setting: true, ...(computed ? { computed: true } : {}), ...(secret ? { secret: true } : {}) });
+      know(k, k, secret ? 'a secret setting (its value is not shown)' : computed ? `a setting, ${BUILT}` : `a setting: ${v.v == null ? 'nothing' : hideInText(v.v)}`, v.line, { setting: true, ...(computed ? { computed: true } : {}), ...(secret ? { secret: true } : {}) });
     }
     const path = String(file).replace(/\\/g, '/');
     const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')).split('/').pop() : '';

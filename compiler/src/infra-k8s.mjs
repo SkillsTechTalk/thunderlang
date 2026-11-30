@@ -8,7 +8,7 @@
 // Deterministic, browser-safe; reads the file, not the cluster.
 import { parseYamlDocs, get, entry, list, scalar } from './yaml.mjs';
 import { cronWords, listWords, cap } from './infra-words.mjs';
-import { topoOrder } from './infra-cloud.mjs';
+import { topoOrder, hideInText } from './infra-cloud.mjs';
 import { parseImage, imageShort, imageWords, imageNotPinned, cpuWords, memWords, isSecretName, secretLiteral, servicesNamed, commandText, hasVar } from './infra-containers.mjs';
 
 const STARTS = 'worked out when it starts';
@@ -60,7 +60,8 @@ function selectorOf(n) {
 }
 const matches = (sel, labels) => Object.keys(sel).length > 0 && Object.entries(sel).every(([k, v]) => labels?.[k] === v);
 
-const short = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Text shown on one line, with any secret it spells out left out. */
+const short = (text, n = 80) => { const s = hideInText(text); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const seconds = (n) => (n === 1 ? '1 second' : `${n} seconds`);
 
 /** A health check in words: "a web request to /_healthz on port 8080, every 10 seconds". */

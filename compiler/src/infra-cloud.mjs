@@ -171,11 +171,12 @@ const secretList = (key) => isSecretKey(key) || (/s$/i.test(String(key ?? '')) &
 export function hideInText(text) {
   const placeholder = (v) => /^["']?(?:\$|%|<|«|…)/.test(v);
   return String(text)
-    .replace(/(:\/\/[^\s:/@]*:)([^\s@/]+)@/g, (m, k, v) => (placeholder(v) ? m : `${k}…@`))
-    .replace(/(\s(?:-u|--user)[\s=]["']?[^\s:"']+:)([^\s"']+)/g, (m, k, v) => (placeholder(v) ? m : `${k}…`))
+    .replace(/\b(mysql\w{0,10}\s[^|;&\n]{0,200}?-p)([^\s"';|&]+)/g, (m, k, v) => (placeholder(v) ? m : `${k}…`))
+    .replace(/(:\/\/[^\s:/@]{0,200}:)([^\s@/]{1,200})@/g, (m, k, v) => (placeholder(v) ? m : `${k}…@`))
+    .replace(/(\s(?:-u|--user)[\s=]["']?[^\s:"']{1,200}:)([^\s"']+)/g, (m, k, v) => (placeholder(v) ? m : `${k}…`))
     .replace(/\b((?:Bearer|Basic) )([\w.~+/=-]{4,})/g, '$1…')
-    .replace(/(--?[\w-]+)(\s+)("[^"]*"|'[^']*'|[^\s;,&"'}|-][^\s;,&"'}|]*)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m))
-    .replace(/([\w.-]+)(["']?\s*(?:[!=]=|[:=])\s*)("[^"]*"|'[^']*'|[^\s;,&"'}|]+)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m));
+    .replace(/(--?[\w-]{1,80})(\s{1,20})("[^"]*"|'[^']*'|[^\s;,&"'}|-][^\s;,&"'}|]*)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m))
+    .replace(/([\w.-]{1,80})(["']?\s{0,20}(?:[!=]=|[:=])\s{0,20})("[^"]*"|'[^']*'|[^\s;,&"'}|]+)/g, (m, k, sep, v) => (isSecretKey(k) && !placeholder(v) ? `${k}${sep}…` : m));
 }
 const hidden = (n) => ({ t: 'str', s: n.s, e: n.e, line: n.line, v: HIDDEN, template: false, parts: [], hidden: true });
 /** Every literal string under a node, left out. */

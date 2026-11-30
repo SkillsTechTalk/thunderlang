@@ -6,13 +6,14 @@
 // from depends_on, is one Steps card. Deterministic, browser-safe; reads the file, not what is running.
 import { parseYamlDocs, get, entry, text, list, scalar } from './yaml.mjs';
 import { listWords, orWords, cap } from './infra-words.mjs';
-import { topoOrder } from './infra-cloud.mjs';
+import { topoOrder, hideInText } from './infra-cloud.mjs';
 import { imageShort, imageWords, imageNotPinned, cpuWords, memWords, isSecretName, secretLiteral, servicesNamed, commandText, hasVar } from './infra-containers.mjs';
 
 const STARTS = 'worked out when it starts';
 const str = (n) => { const v = scalar(n); return v == null ? undefined : String(v); };
 const lineOf = (n, key, fallback) => entry(n, key)?.line ?? fallback;
-const short = (s, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** Text shown on one line, with any secret it spells out left out. */
+const short = (text, n = 80) => { const s = hideInText(text); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
 const varsIn = (s) => { const out = []; const re = /\$\{([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)/g; let m; while ((m = re.exec(String(s)))) { const v = m[1] ?? m[2]; if (!out.includes(v)) out.push(v); } return out; };
 const later = (s) => { const vs = varsIn(s); return `${STARTS}${vs.length && vs.length <= 2 ? `, from the variable${vs.length === 1 ? '' : 's'} ${listWords(vs)}` : ''}`; };
 
@@ -62,7 +63,7 @@ function testWords(n) {
   if (n?.t === 'seq') {
     const xs = list(n).map(str);
     if (xs[0] === 'NONE') return null;
-    return commandText(xs[0] === 'CMD' || xs[0] === 'CMD-SHELL' ? xs.slice(1) : xs);
+    return hideInText(commandText(xs[0] === 'CMD' || xs[0] === 'CMD-SHELL' ? xs.slice(1) : xs));
   }
   return str(n) ?? '';
 }
@@ -168,7 +169,7 @@ export function readCompose(src, file = 'compose.yaml') {
       know('Builds on', `the service ${str(get(ex, 'service')) ?? str(ex)}${str(get(ex, 'file')) ? ` in ${str(get(ex, 'file'))}` : ''}`, lineOf(s, 'extends'));
     }
     const ent = get(s, 'entrypoint'), cmd = get(s, 'command');
-    const cmdText = (n) => (n?.t === 'seq' ? commandText(list(n).map(str)) : str(n));
+    const cmdText = (n) => (n?.t === 'seq' ? hideInText(commandText(list(n).map(str))) : str(n) && hideInText(str(n)));
     if (ent || cmd) know('Starts with', short([cmdText(ent), cmdText(cmd)].filter(Boolean).join(' '), 120), lineOf(s, ent ? 'entrypoint' : 'command'));
     const deploy = get(s, 'deploy');
     const replicas = str(get(deploy, 'replicas')) ?? str(get(s, 'scale'));

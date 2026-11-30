@@ -83,3 +83,46 @@ resource a 'Microsoft.Web/sites@2022-09-01' = {
   const facts = model({ 'm.tf': tf }).facts.filter((f) => f.kind === 'secret-in-plain-config').map((f) => f.says);
   for (const k of ['admin_password', 'db_password', 'api_key']) assert.ok(facts.some((f) => f.includes(k)), `${k} is named as written in the file`);
 });
+
+test('Secrets spelled out in commands and addresses are left out of what is shown (Compose, Kubernetes, Dockerfile, GitHub Actions)', () => {
+  const files = {
+    'compose.yaml': 'services:\n  a:\n    image: x\n    command: run --password=LEAK1 --token LEAK2\n    environment:\n      URL: postgres://me:LEAK3@db/x\n    healthcheck: { test: ["CMD","curl","-u","me:LEAK4","http://x"] }\n',
+    'k.yaml': 'apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: d }\nspec:\n  selector: { matchLabels: { app: x } }\n  template:\n    metadata: { labels: { app: x } }\n    spec:\n      containers:\n        - name: c\n          image: a:1\n          args: ["--password=LEAK1"]\n          env:\n            - { name: URL, value: "postgres://me:LEAK3@db/x" }\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: { name: cm }\ndata: { conf: "password=LEAK5" }\n',
+    Dockerfile: 'FROM a\nENV URL=postgres://me:LEAK2@db/x\nRUN mysql -pLEAK7 && npm config set //r/:_authToken=LEAK8\nCMD ["x","--password","LEAK9"]\n',
+    '.github/workflows/a.yml': 'on: push\njobs:\n  a:\n    runs-on: u\n    steps:\n      - run: deploy --token LEAK7 --region eu --token2 $TOKEN\n',
+  };
+  for (const [file, src] of Object.entries(files)) {
+    const m = model({ [file]: src });
+    assert.deepEqual(holding([m.things, m.settings, m.members, m.things.map((t) => modelText(m, t.id))], 'LEAK'), [], file);
+  }
+  assert.ok(holding(model(files), '--region eu').length, 'the rest of the command is still shown');
+});
+
+const GHA = (steps, jobIf = '') => `on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n${jobIf}    steps:\n${steps}`;
+test('F094: !cancelled() is said as a limit, not as always()', () => {
+  const s = stepsOf('.github/workflows/a.yml', GHA("      - if: ${{ !cancelled() }}\n        run: ./up.sh\n      - if: always()\n        run: ./al.sh\n      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}\n        run: ./d.sh\n", '    if: ${{ !cancelled() }}\n'));
+  assert.deepEqual(s, [
+    'Runs on ubuntu-latest (even if an earlier job failed, but not if the run was cancelled)',
+    'Runs up.sh (even if an earlier step failed, but not if the run was cancelled)',
+    'Runs al.sh (even if an earlier step failed)',
+    ['Is the branch main?', ['Runs d.sh (even if an earlier step failed, but not if the run was cancelled)']],
+  ]);
+});
+
+test('F095: a heredoc given to another command is text, not commands', () => {
+  const s = stepsOf('Dockerfile', "FROM node:22\nRUN cat <<EOF > /etc/app.conf\nrm -rf /data\nnpm install\nEOF\nRUN <<EOF\nnpm ci\nEOF\nRUN cat > /x.sh <<'EOF' && chmod +x /x.sh\necho hi\nEOF\nRUN python3 <<EOF\nprint(1)\nEOF\nCOPY <<A <<B /etc/\none\nA\nUSER two\nB\nRUN bash <<EOF\nnpm test\nEOF\nRUN <<EOF\n#!/usr/bin/env python3\nprint(1)\nEOF\n");
+  assert.deepEqual(s, ['Starts from node:22', 'Writes the text written here to /etc/app.conf', 'Installs what it needs (npm ci)', 'Writes the text written here to /x.sh', 'Lets /x.sh run as a program', 'Runs `python3 <<EOF`', s[6], 'Runs the tests', 'Runs a script written here (/usr/bin/env python3)']);
+  assert.ok(!JSON.stringify(s).includes('USER two'));
+});
+
+test('F096: what follows an if/elif chain comes after it, not on its No side', () => {
+  const script = 'if [ -f a ]; then\n            npm ci\n          elif [ -f b ]; then\n            yarn\n          fi\n          npm run build\n';
+  assert.deepEqual(stepsOf('.github/workflows/a.yml', GHA(`      - run: |\n          ${script}`)), ['Runs on ubuntu-latest', ['Does the file a exist?', ['Installs what it needs (npm ci)'], [['Does the file b exist?', ['Installs what it needs (yarn)']]]], 'Builds it']);
+});
+
+test('F097: with no USER line the base image decides who it runs as', () => {
+  const at = (src) => { const r = read('Dockerfile', src).infra; return [r.things[0].knows.find((k) => k.name === 'runs-as').kind, r.facts.find((f) => f.kind === 'runs-as-root')?.says]; };
+  assert.deepEqual(at('FROM gcr.io/distroless/nodejs22:nonroot\nCOPY . .\n'), ['the user its base image sets, often root (it has no USER line)', 'The image may run as root, the user that can do anything: its last stage has no USER line, so gcr.io/distroless/nodejs22:nonroot decides.']);
+  assert.match(at('FROM scratch\nCOPY a /a\n')[0], /^root/);
+  assert.match(at('FROM node\nUSER root\n')[0], /^root/);
+});
