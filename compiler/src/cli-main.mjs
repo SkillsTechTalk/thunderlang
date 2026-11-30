@@ -39,7 +39,7 @@ let versionsNear, versionSays, versionFilesFor, collectReadableFiles, readableFi
     buildImplementationPrompt, resolveState, productionGate, adoptRegion, parseMarkers, contractHash,
     implementationHash, recordDecision, approvalFor, emptyApprovals, makeEvent, parseEventLog,
     serializeEventLog, recordEvent, timeline;
-const LAZY = { __proto__: null,
+const LAZY = {
   './language-versions.mjs': (m) => ({ versionsNear, versionSays } = m),
   './read-repo-fs.mjs': (m) => ({ versionFilesFor, collectReadableFiles } = m),
   './read-repo.mjs': (m) => ({ readableFile, readRepo, searchRepo, groupByFile } = m),
@@ -145,7 +145,7 @@ const LAZY = { __proto__: null,
   './ai-events.mjs': (m) => ({ parseEventLog, serializeEventLog, recordEvent, timeline } = m),
 };
 // The modules each command can reach. A command that is not listed loads them all.
-const COMMAND_MODULES = { __proto__: null,
+const COMMAND_MODULES = {
   "": [22, 32, 47, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
   "--help": [22, 32, 47, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
   "--version": [3, 22, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
