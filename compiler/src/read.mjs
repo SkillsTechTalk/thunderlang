@@ -3547,9 +3547,14 @@ function bodySteps(fn, lang, code, names, srcLines = []) {
 export function readCode(source, opts = {}) {
   let src = String(source ?? '');
   const lang = src.length > 400000 ? null : readingLang(src, opts);
-  // Windows line ends: a shell `\\` at the end of a line carries on to the next one. (Their steps are placed by line,
-  // so nothing moves.)
-  if (SCRIPT_READERS[lang] && src.includes('\r\n')) src = src.replace(/\r\n/g, '\n');
+  // Windows line ends are read as plain ones (a shell `\\` at the end of a line carries on to the next one; Kotlin and
+  // Ruby end statements at the line's end), and each step's place is given back in the text as it was sent.
+  const windows = lang && src.includes('\r\n') ? src : null;
+  if (windows) src = windows.replace(/\r\n/g, '\n');
+  // (Set before anything looks at the text: how a quote ends must not depend on which file was read before this one.)
+  READING_RUST = lang === 'rust';
+  READING_PHP = lang === 'php';
+  READING_JS = lang === 'javascript' || lang === 'typescript';
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
   const held = lang ? maskLiterals(src, lang) : src;
   let reading;
@@ -3564,7 +3569,34 @@ export function readCode(source, opts = {}) {
     for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
   }
   // What the code means in the version it is written in is settled last, on the code itself.
-  return applyVersion(held === src ? reading : unmask(reading), source, opts);
+  const read = applyVersion(held === src ? reading : unmask(reading), source, opts);
+  if (windows) placeInWindowsText(read, windows);
+  return read;
+}
+
+/** Move each step's place (its span) from the text with plain line ends to the same place in the text as it was sent. */
+function placeInWindowsText(reading, text) {
+  const ends = []; // (where each \r\n is, in the text with plain line ends)
+  for (let at = text.indexOf('\r\n'); at >= 0; at = text.indexOf('\r\n', at + 2)) ends.push(at - ends.length);
+  const moved = (pos) => {
+    let lo = 0, hi = ends.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < pos) lo = mid + 1; else hi = mid; }
+    return pos + lo;
+  };
+  const done = new Set();
+  const walk = (x) => {
+    if (!x || typeof x !== 'object' || done.has(x)) return;
+    done.add(x);
+    if (Array.isArray(x)) { for (const y of x) walk(y); return; }
+    const { span } = x;
+    if (span && !done.has(span) && typeof span.start === 'number') {
+      done.add(span);
+      span.start = moved(span.start);
+      if (typeof span.end === 'number') span.end = moved(span.end);
+    }
+    for (const y of Object.values(x)) walk(y);
+  };
+  walk(reading?.items);
 }
 
 /** The language a source is read as: the one named (by any of its names), else the one it looks like. */

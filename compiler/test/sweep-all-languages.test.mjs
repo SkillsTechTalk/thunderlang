@@ -98,3 +98,33 @@ test('code nested too deeply is refused in words, and a very long condition is r
   const deep = compileCore(`say 1\nSet x to ${'('.repeat(20000)}1${')'.repeat(20000)}`);
   assert.deepEqual([deep.ok, deep.diagnostics.map((d) => [d.code, d.line])], [false, [['TC105', 2]]]);
 });
+
+test('Windows line ends change no reading, and each step is found at its own place in the text', () => {
+  const code = {
+    kotlin: 'fun f(a: Int): Int {\n    var ms = a / 1_000L\n    val client = base\n        .newBuilder()\n        .build()\n    return ms\n}\n',
+    ruby: 'def f(a)\n  b = a + 1\n\n  # note\n  puts b\n  b\nend\n',
+    swift: 'func f() {\n    var a: String?\n    var b: Int?\n    go(a, b)\n}\n',
+    rust: 'fn f(a: &str) {\n    panic!("one \\\n        two");\n}\n',
+    typescript: 'const f = (\n  a: number,\n  b: string,\n) => {\n  run(a)\n  return b\n}\n',
+    python: 'def f(a):\n    b = a + 1\n    run(b)\n    return b\n',
+  };
+  const placed = (r, src) => { const out = []; const walk = (x) => { if (!x || typeof x !== 'object') return; if (x.span?.exact === 'offset') out.push(src.slice(x.span.start, x.span.end).replace(/\r/g, '')); for (const y of Object.values(x)) walk(y); }; walk(r.items); return out; };
+  const plain = (r) => JSON.stringify(r, (k, v) => ((k === 'start' || k === 'end') && typeof v === 'number' ? undefined : v));
+  for (const [language, src] of Object.entries(code)) {
+    const win = src.replace(/\n/g, '\r\n');
+    const a = readCode(src, { language }), b = readCode(win, { language });
+    assert.equal(plain(b), plain(a), language);
+    assert.deepEqual(placed(b, win), placed(a, src), language);
+  }
+});
+
+test('a reading does not depend on which language was read before it', () => {
+  const rust = 'fn f() {\n    for body in [r#"{"foo":"bar"}"#, "{\\"foo\\":\\"bar\\"} \\t\\r\\n"] {\n        go(body);\n    }\n}\n';
+  const others = { javascript: 'const a = `x${y}`;\nfunction f() { return `"`; }', php: '<?php\nfunction f($a) { return "x$a"; }', python: "def f(a):\n    return '''x'''", go: 'package p\nfunc f() int { return 1 }' };
+  const first = JSON.stringify(readCode(rust, { language: 'rust' }));
+  for (const [language, src] of Object.entries(others)) {
+    const before = JSON.stringify(readCode(src, { language }));
+    assert.equal(JSON.stringify(readCode(rust, { language: 'rust' })), first, `rust after ${language}`);
+    assert.equal(JSON.stringify(readCode(src, { language })), before, `${language} after rust`);
+  }
+});
