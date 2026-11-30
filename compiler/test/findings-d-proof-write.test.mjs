@@ -340,3 +340,112 @@ test('codegen: an amount is read from its own digits (F178)', () => {
   assert.equal(exprToCode('m >= 12.5', opts), '(m >= 1250n)');
   assert.equal(exprToCode('m >= -.5', opts), '(m >= -50n)');
 });
+
+// ── The command line ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('repo: --max-files is read (F010)', () => {
+  const dir = folder({ 'a.py': 'def a(x):\n    return x\n', 'b.py': 'def b(x):\n    return x\n', 'c.py': 'def c(x):\n    return x\n' });
+  const r = cli(dir, 'repo', '.', '--max-files', '1', '--json');
+  assert.match(JSON.stringify(JSON.parse(r.stdout)), /More than 1 files|"files":1\b|skipped/);
+  assert.match(cli(dir, 'repo', '.', '--max-files', '1').stdout, /^1 file/m);
+  assert.equal(cli(dir, 'repo', '.', '--max-files', 'x').status, 2);
+});
+
+test('thunderize: unsupported files are listed, and nothing is written without --out (F050, F051)', () => {
+  const dir = folder({ 'a.py': 'def a(x):\n    return x\n', 'm.scala': 'object M', '.intent/a.py.thunder-text': 'mine' });
+  for (const a of [['--json'], []]) {
+    const r = cli(dir, 'thunderize', '.', ...a);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /m\.scala/);
+    assert.equal(readFileSync(join(dir, '.intent', 'a.py.thunder-text'), 'utf8'), 'mine');
+    assert.ok(!existsSync(join(dir, '.intent', 'APP.thunder-text')));
+  }
+  assert.equal(cli(dir, 'thunderize', '.', '--out', 'out').status, 0);
+  assert.ok(existsSync(join(dir, 'out', 'APP.thunder-text')));
+});
+
+test('same: a folder with unread code does not exit 0 (F052)', () => {
+  const py = 'def a(x: int):\n    if x > 1:\n        return "A"\n    return "B"\n';
+  const dir = folder({ 'old/a.py': py, 'old/m.scala': 'one', 'new/a.py': py, 'new/m.scala': 'two' });
+  const r = cli(dir, 'same', 'old', 'new');
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /not read +m\.scala/);
+  assert.equal(cli(dir, 'same', 'old', 'old').status, 0);
+});
+
+test('review: from a subfolder, untracked files are read, and *.py means any folder (F113, F157)', () => {
+  const dir = folder({ 'app/in.py': 'def a(x):\n    return x\n', 'top.py': 'def t(x):\n    return x\n' });
+  const git = (...a) => { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q'); git('config', 'user.email', 'test@example.com'); git('config', 'user.name', 'Test'); git('config', 'commit.gpgsign', 'false');
+  git('add', '-A'); git('commit', '-qm', 'one');
+  writeFileSync(join(dir, 'app', 'new.py'), 'def fresh(x):\n    wipe(x)\n    return x\n');
+  writeFileSync(join(dir, 'above.py'), 'def above(x):\n    wipe(x)\n    return x\n');
+  writeFileSync(join(dir, 'app', 'in.py'), 'def a(x):\n    return x + 2\n');
+  const at = (cwd, ...a) => { const r = cli(cwd, 'review', 'HEAD', '--json', ...a); assert.equal(r.status, 0, r.stderr); return [...new Set(JSON.parse(r.stdout).items.map((i) => i.where.file))].sort(); };
+  assert.deepEqual(at(join(dir, 'app')), ['above.py', 'app/in.py', 'app/new.py']);
+  assert.deepEqual(at(dir, '--paths', '*.py'), ['above.py', 'app/in.py', 'app/new.py']);
+  assert.deepEqual(at(dir, '--paths', 'app/**'), ['app/in.py', 'app/new.py']);
+  assert.deepEqual(at(join(dir, 'app'), '--paths', '*.py'), ['app/in.py', 'app/new.py']);
+});
+
+test('write: a failing --test command fails the run with --json too, and the file is put back (F140, F148)', () => {
+  const src = 'def f(a):\n    x = a + 1\n    return x\n';
+  const dir = folder({ 'a.py': src });
+  const edit = JSON.stringify({ op: 'setValue', member: 'f', step: 'line:2', from: 1, to: 3 });
+  for (const a of [['--json'], ['--json', '--apply'], []]) {
+    const r = cli(dir, 'write', 'a.py', '--edit', edit, '--test', 'exit 3', ...a);
+    assert.equal(r.status, 1, a.join(' '));
+    assert.equal(readFileSync(join(dir, 'a.py'), 'utf8'), src);
+  }
+  assert.equal(cli(dir, 'write', 'a.py', '--edit', edit, '--test', 'exit 0', '--json').status, 0);
+  // A file that is not UTF-8 is refused, not rewritten with other characters damaged.
+  const bytes = Buffer.concat([Buffer.from(src), Buffer.from([0x23, 0x20, 0xe9, 0x0a])]);
+  writeFileSync(join(dir, 'l.py'), bytes);
+  assert.equal(cli(dir, 'write', 'l.py', '--edit', edit, '--apply').status, 2);
+  assert.ok(readFileSync(join(dir, 'l.py')).equals(bytes));
+});
+
+test('read --access --json exits 1 when a route is unguarded (F269)', () => {
+  const dir = folder({ 'app/api/orders/[id]/route.ts': 'export async function GET(req, { params }) {\n  const o = await db.order.findUnique({ where: { id: params.id } });\n  return Response.json(o);\n}\n' });
+  const r = cli(dir, 'read', '.', '--access', '--json');
+  assert.equal(JSON.parse(r.stdout).summary.unguarded, 1);
+  assert.equal(r.status, 1);
+});
+
+test('the 12factor alias is a command (F203)', () => {
+  const dir = folder({ 'a.intent': 'mission X\n\ngoal\n  a\n' });
+  const r = cli(dir, '12factor', 'a.intent', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(JSON.parse(r.stdout).factors.length > 5);
+});
+
+test('doctor: another thunder that comes first on PATH is said (F202)', { skip: process.platform === 'win32' }, () => {
+  const dir = folder({ 'first/thunder': '#!/bin/sh\n', 'mine/real.mjs': '' });
+  chmodSync(join(dir, 'first', 'thunder'), 0o755); chmodSync(join(dir, 'mine', 'real.mjs'), 0o755);
+  symlinkSync(join(dir, 'mine', 'real.mjs'), join(dir, 'mine', 'thunder'));
+  const old = process.env.PATH;
+  const check = (...dirs) => {
+    process.env.PATH = [...dirs.map((d) => join(dir, d)), old].join(delimiter);
+    try { return doctor({ version: '0', cliPath: join(dir, 'mine', 'real.mjs'), cwd: dir }).checks.map((c) => c.what); } finally { process.env.PATH = old; }
+  };
+  assert.ok(check('first', 'mine').some((w) => /Another thunder comes first/.test(w)));
+  assert.ok(check('mine', 'first').some((w) => /thunder is on your PATH/.test(w)));
+});
+
+test('write across folders: a write that fails part way leaves every file as it was (F277)', () => {
+  const py = 'def fee(total: float) -> str:\n    if total >= 20:\n        return "Free"\n    return "Standard"\n';
+  const dir = folder({ 'one/fee.py': py, 'two/fee.py': py });
+  writeFileSync(join(dir, 'break.mjs'), `import fs from 'node:fs';\nimport { syncBuiltinESMExports } from 'node:module';\nconst real = fs.writeFileSync;\nlet broke = false;\nfs.writeFileSync = (p, d, ...r) => { if (!broke && /two.fee\\.py$/.test(String(p))) { broke = true; real(p, String(d).slice(0, 10)); throw new Error('disk full'); } return real(p, d, ...r); };\nsyncBuiltinESMExports();\n`);
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(join(dir, 'break.mjs')).href, CLI, 'write', 'one', 'two', '--decision', 'one/fee.py:fee', '--rule', '1', '--when', 'total >= 25', '--write'], { cwd: dir, encoding: 'utf8' });
+  assert.match(r.stderr, /disk full/);
+  assert.equal(r.status, 1);
+  for (const p of ['one', 'two']) assert.equal(readFileSync(join(dir, p, 'fee.py'), 'utf8'), py, p);
+});
+
+test('write: -w on one file is the one-file command (F278)', () => {
+  const py = 'def fee(total: float) -> str:\n    if total >= 20:\n        return "Free"\n    return "Standard"\n';
+  const dir = folder({ 'fee.py': py });
+  const r = cli(dir, 'write', 'fee.py', '--decision', 'fee', '--rule', '1', '--when', 'total >= 25', '-w');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(dir, 'fee.py'), 'utf8'), py.replace('20', '25'));
+});

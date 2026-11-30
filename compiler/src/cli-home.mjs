@@ -9,7 +9,7 @@ import { findPython, findProjectRoot } from './core/project.mjs';
 import { paint, useColor } from './term.mjs';
 
 /** The commands `thunder` understands besides those listed in the full help (kept in sync by a test). */
-export const EXTRA_COMMANDS = ['doctor', 'completion', 'plain', 'ai', 'coverage', 'completions', 'hover', 'format', 'help', 'version', 'mission', 'why', 'trace', 'passport', 'graph', 'proof', 'build'];
+export const EXTRA_COMMANDS = ['doctor', 'completion', 'plain', 'ai', 'coverage', 'completions', 'hover', 'format', 'help', 'version', 'mission', 'why', 'trace', 'passport', 'graph', 'proof', 'build', '12factor'];
 
 /** Every command name: the ones the full help lists, plus EXTRA_COMMANDS. */
 export function knownCommands(fullHelp) {
@@ -182,7 +182,8 @@ export function doctor({ version, cliPath, cwd = process.cwd(), env = process.en
   const hits = onPath('thunder');
   const mine = cliPath ? real(cliPath) : null;
   if (!hits.length) add(false, 'thunder is not on your PATH', 'A new terminal may say "command not found: thunder"', 'Install it for this shell: npm install -g @skillstech/thunderlang');
-  else if (mine && !hits.some((h) => real(h) === mine)) add('warn', 'Another thunder comes first on your PATH', real(hits[0]), 'Check which one you want with: which -a thunder');
+  // (The first one on PATH is the one that runs, whatever comes later.)
+  else if (mine && real(hits[0]) !== mine) add('warn', 'Another thunder comes first on your PATH', real(hits[0]), 'Check which one you want with: which -a thunder');
   else add(true, 'thunder is on your PATH');
 
   // nvm installs global commands per Node version: switching versions (an .nvmrc in a folder) can lose `thunder`.
