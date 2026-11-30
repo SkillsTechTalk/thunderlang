@@ -11,6 +11,9 @@ nothing.** Each line says who would notice.
 - **`Set p to …` forgets which alternative `p` is**, also in the next round of a loop, so a field only some alternatives
   have must be checked again (TC216); it was read as nothing. Noticed by: programs that replace a value inside its case
   and read such a field there. Check it again, or use a new name.
+- **A date written in a program must be a date** (TC305): `date "2024-02-30"` is refused before the program runs.
+  Noticed by: programs with a wrong date on a line that never ran, and Python programs with a week date
+  (`date "2024-W01-1"`) or spaces around it. `date "20240105"` now also works on Python 3.10.
 
 # 2.1.2
 

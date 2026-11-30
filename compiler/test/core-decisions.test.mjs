@@ -199,4 +199,16 @@ test('CORE2-15: Set forgets which alternative a value is, so its fields are chec
   assert.equal(runBoth(`${paid([AGAIN, 'If p is paid:', '  Give p\'s amount', 'Give "now open"'])}say f with a paid Payment with amount $1, [a paid Payment with amount $2], 1\n`).out, 'now open');
 });
 
+// ── 29: dates written in a program ───────────────────────────────────────────────────────────────────────────────
+
+test('CORE2-29: a date in a program that is not a date is refused before it runs', () => {
+  for (const bad of ['2024-02-30', '2023-02-29', '2024-13-01', '2024-00-10', '2024-W01-1', ' 2024-01-02 ', '2024-1-2', '0000-01-01', 'soon', '', '2024-01-02T00:00']) {
+    const d = problem(`When 1 is 2:\n  say date "${bad}"\n`);
+    assert.deepEqual([d?.code, d?.line, d?.message], ['TC305', 2, `"${bad}" is not a date.`], bad);
+  }
+  assert.match(problem('Set day to 1\nsay date "2024-01-{day}"\n').hint, /put the text in parentheses: \("2026-01-\{day\}" as date\)/);
+  assert.deepEqual(problems('When someone calls GET /on/{d}:\n  Receive d as date\n  Give d\nTest "t":\n  Expect calling GET /on/2024-02-30 to be date "2024-02-29"\n'), ['TC305 5']);
+  assert.equal(runBoth('say date "2024-02-29"\nsay date "20240229"\nsay date "2024-0229"\nsay "2024-02-30" as date\nIf this fails:\n  say error\n').out, '2024-02-29\n2024-02-29\n2024-02-29\nthe text "2024-02-30" is not a date (write it as YYYY-MM-DD).');
+});
+
 csharpAgrees(test);

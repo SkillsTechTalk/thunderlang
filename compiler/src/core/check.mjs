@@ -7,6 +7,7 @@
 // checks them (for example, Money refuses to be added to a plain number).
 
 import { diag, closest } from './diagnostics.mjs';
+import { PyDate } from './engine-values.mjs';
 import { RESERVED, LIST_ACTIONS, STATEMENT_WORDS } from './parser.mjs';
 
 const T = (k, extra = {}) => ({ k, ...extra });
@@ -851,7 +852,10 @@ class Checker {
         Object.assign(e, this.altTest(e.e, r, e.alt, false, line));
         return T('bool');
       }
-      case 'today': case 'date': return T('date');
+      case 'date':
+        if (!PyDate.parse(e.text)) this.err('TC305', line, `"${e.text}" is not a date.`, e.hole ? 'A date written with date "…" is fixed. To make one from a value, put the text in parentheses: ("2026-01-{day}" as date).' : 'Write it as YYYY-MM-DD, a day that is in the calendar: date "2026-11-27".');
+        return T('date');
+      case 'today': return T('date');
       case 'paren': return this.ex(e.e, sc, o);
       case 'list': {
         if (!e.items) return T('map', { key: UNKNOWN, of: UNKNOWN });

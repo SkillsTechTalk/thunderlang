@@ -416,7 +416,7 @@ test('CORE2-32, 02: "Depending on" with no case to test builds and runs on every
 });
 
 test('CORE2-29: a date that is not one is said in Thunder words when the line runs', () => {
-  const r = runBoth('say date "2024-02-29"\nsay date "2024-02-30"\nIf this fails:\n  say "! {error}"\nsay date "2023-02-29"\n');
+  const r = runBoth('say date "2024-02-29"\nsay "2024-02-30" as date\nIf this fails:\n  say "! {error}"\nsay "2023-02-29" as date\n');
   assert.equal(r.out, '2024-02-29\n! the text "2024-02-30" is not a date (write it as YYYY-MM-DD).');
   assert.match(r.err, /line 5: the text "2023-02-29" is not a date \(write it as YYYY-MM-DD\)\.  \[TC509\]/);
 });

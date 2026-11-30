@@ -559,7 +559,7 @@ export class ExprParser {
     }
     if (w === 'read' && isWord(s.peek(1), 'file')) { s.i += 2; return { k: 'readFile', path: this.unary(s, o), line }; }
     if (w === 'today' && !this.names.known.has('today')) { s.next(); return { k: 'today', line }; }
-    if (w === 'date' && s.peek(1)?.t === 'str') { s.next(); const str = s.next(); return { k: 'date', text: str.parts.join(''), line }; }
+    if (w === 'date' && s.peek(1)?.t === 'str') { s.next(); const str = s.next(); const hole = str.parts.some((p) => typeof p !== 'string'); return { k: 'date', text: str.parts.map((p) => (typeof p === 'string' ? p : '{…}')).join(''), ...(hole ? { hole } : {}), line }; }
     if (RESERVED.has(w)) s.fail(`"${t.text}" is a Thunder word and can't start a value here.`, null, 'TC105');
 
     const run = this.wordRun(s);

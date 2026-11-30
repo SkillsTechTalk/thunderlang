@@ -152,8 +152,8 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 
 - `say` writes a line to standard output; every test above checks it.
 - `read file "…"` reads a file relative to the folder the program runs in.
-- `today` is the local date. Dates written in a program are checked (`date "2023-02-29"` is not a date). There is
-  no time of day.
+- `today` is the local date. Dates written in a program are checked before it runs (`date "2023-02-29"` is not a
+  date, TC305). There is no time of day.
 - **Stored lists** (`Store … as a list of …`) are kept in `data/<name>.json`, in one format on every engine that has
   them. Only a program that finishes saves; one that stops with a problem saves nothing; tests start empty and never
   save. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
@@ -167,7 +167,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 |---|---|
 | `core-engine.test.mjs` | "the example programs and their tests (examples/core) agree on both engines" (reads a file); both engines agree: "dates" |
 | `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
-| `core-decisions.test.mjs` | "CORE2-05…" |
+| `core-decisions.test.mjs` | "CORE2-05…", "CORE2-29…" |
 | `core-http.test.mjs` | "tests call endpoints directly, the same on every engine"; "calling another service: … failures in words"; "every other target refuses endpoints and calls to other services (TC411)" |
 
 ## Not covered by a cross-target test yet

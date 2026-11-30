@@ -411,9 +411,8 @@ class Gen {
       }
       case 'today': this.needDate = true; return A('date.today()');
       case 'date':
-        if (!PyDate.parse(e.text) && !e.text.includes('W')) return A(`${this.R('to_date')}(${py(e.text)})`); // not a date: said when the line runs
         this.needDate = true;
-        return A(`date.fromisoformat(${py(e.text)})`);
+        return A(`date.fromisoformat(${py(PyDate.parse(e.text).iso())})`); // (Python before 3.11 reads only YYYY-MM-DD)
       case 'str': return A(this.str(e, ctx));
       case 'list': return A(e.items ? `[${e.items.map((i) => sub(i).c).join(', ')}]` : '{}');
       case 'map': return A('{}');
