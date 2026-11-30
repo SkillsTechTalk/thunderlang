@@ -2,6 +2,7 @@
 // choices), and members (actions, rules, steps, setup) with their flow as a graph, links between them, source lines,
 // and everything Thunder could not read. Thunder pictures and Thunder Text are projections of this model; nothing in
 // them may say more than the model does. Browser-safe: takes [{ path, source }].
+import { sameNamespace } from './infra-k8s.mjs';
 import { readScreens, screenText } from './screens.mjs';
 import { readCode, INFRA_LANGUAGES } from './read.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
@@ -402,7 +403,7 @@ function nestedIds(blocks) {
 }
 
 /** Turn steps into nodes and edges. Deterministic; nothing is added that the steps do not say. */
-export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map() } = {}) {
+export function flowOf(steps, { start = 'Start', memberIndex = new Map(), memberLabel = new Map(), takes = [] } = {}) {
   const nodes = [], edges = [];
   let n = 0;
   const node = (kind, text, extra = {}) => {
@@ -422,11 +423,13 @@ export function flowOf(steps, { start = 'Start', memberIndex = new Map(), member
   // A method called on some other object (`console.error(…)`, `other.fillBuffer(…)`) is not this file's member.
   const usesOf = (st) => {
     for (const c of String(st.code || '').matchAll(/(?:\b(?:self|this)\.|(?<![\w$.]))([A-Za-z_]\w*)\s*\(/g)) {
+      // (A name it is given, `save` in `go(save)`, is not the member with that name.)
+      if (takes.includes(c[1]) && !/^(?:self|this)\./.test(c[0])) continue;
       const id = memberIndex.get(c[1].toLowerCase());
       if (id) return id;
     }
     // Shell and PowerShell call a function without parentheses: the step names it as its callee.
-    if (st.callee && /^[\w-]+$/.test(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
+    if (st.callee && /^[\w-]+$/.test(st.callee) && !takes.includes(st.callee)) return memberIndex.get(String(st.callee).toLowerCase()) ?? null;
     return null;
   };
   // A question is asked by a rule's own name only when the condition is that call and nothing else
@@ -653,6 +656,14 @@ function youGiveOf(item) {
   return given;
 }
 
+/** The names one input brings in: `x`, or each name a pattern takes apart (`{ save, b: c, d = 1 }` -> save, c, d). */
+const inputNames = (name) => {
+  const t = String(name ?? '').trim();
+  if (!/^[{[]/.test(t)) return [t.replace(/^[.*&$]+/, '')].filter(Boolean);
+  return t.slice(1).replace(/[}\]]\s*$/, '').split(',').map((p) => /([\w$]+)\s*[}\]]*$/.exec(p.replace(/=.*$/s, '').trim())?.[1]).filter(Boolean);
+};
+/** The type a Go method is written for, from its first line: `func (a *Acc) Add(` -> "Acc". */
+const goReceiver = (src, line) => (/^func\s*\(\s*\w*\s*\*?\s*(\w+)(?:\[[^\]]*\])?\s*\)/.exec(src.split('\n', line)[line - 1] ?? '') || [])[1] ?? null;
 const dirOf = (p) => (String(p).includes('/') ? String(p).slice(0, String(p).lastIndexOf('/')) : '');
 
 /**
@@ -680,11 +691,11 @@ function resolveAcrossFiles(pending, things, links, linkKeys) {
     if (p.language === 'terraform') { add(p, byDirAddr.get(`${p.dir}|${to}`)); continue; }
     if (typeof to === 'string' && to.startsWith('image:')) { const hit = byAddr.get(to); if (hit?.length === 1) add(p, hit[0].id); continue; }
     if (p.l.selector) {
-      const hits = resources.filter((t) => t.podLabels && (t.podLabels.ns ?? null) === (p.l.namespace ?? null) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
+      const hits = resources.filter((t) => t.podLabels && sameNamespace(t.podLabels.ns, p.l.namespace) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
       for (const t of oneDir(hits, p.dir)) add(p, t.id);
       continue;
     }
-    const hits = oneDir(byAddr.get(to) ?? [], p.dir);
+    const hits = p.l.sameFolder ? (byAddr.get(to) ?? []).filter((t) => dirOf(t.file) === p.dir) : oneDir(byAddr.get(to) ?? [], p.dir);
     if (hits.length === 1) add(p, hits[0].id);
   }
 }
@@ -755,11 +766,14 @@ export function thunderModel(files, { name = 'app' } = {}) {
         ...(kind === 'rule' ? { yesNo: [...(item.rules || []).map((r) => r.result), item.otherwise?.result].every((r) => r == null || /^(true|false)$/i.test(r)) } : {}),
         // How sure: of the steps Thunder read, how many it put into words (the rest are shown as code, not explained).
         ...(item.totalSteps != null ? { explainedSteps: item.explainedSteps, totalSteps: item.totalSteps } : {}),
-        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}),
+        _steps: item.steps || [], _item: item, ...(item.qualifier && !owner ? { _qualifier: item.qualifier } : {}), ...(language === 'go' && !owner ? { _receiver: goReceiver(f.source, item.line) } : {}),
       };
       if (owner) owner.can.push(m.id);
       // How many values it takes (not shown; used to tell overloads apart when a call is linked across files).
       Object.defineProperty(m, 'arity', { value: (item.inputs || []).filter((p) => !/^(self|this|cls)$/.test(p.name)).length, enumerable: false });
+      // The names it takes (not shown; a name it takes is not the import or the instance of the same name).
+      Object.defineProperty(m, 'takes', { value: (item.inputs || []).flatMap((p) => inputNames(p.name)), enumerable: false });
+      Object.defineProperty(m, 'takesTypes', { value: new Map((item.inputs || []).filter((p) => /^[A-Z][\w$]*$/.test(p.type ?? '')).map((p) => [p.name, p.type])), enumerable: false });
       if (kind === 'not-read') unknowns.push({ id: m.id, file: f.path, line: item.line, why: 'Thunder cannot explain this function yet; its code is shown instead.' });
       return m;
     });
@@ -768,7 +782,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
     const labels = new Map(fileMembers.map((m) => [m.id, m.label]));
     for (const m of fileMembers) {
       const start = m.when ?? (m.youGive.length ? `You give it: ${m.youGive.join(', ')}` : 'Start');
-      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels });
+      m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels, takes: m.takes });
       if (m.when) { const s0 = m.flow.nodes.find((nd) => nd.kind === 'start'); if (s0) s0.does = 'when'; }
       for (const nd of m.flow.nodes) if (nd.uses && nd.uses !== m.id) links.push({ from: m.id, to: nd.uses, kind: 'uses', node: nd.id });
       delete m._steps; delete m._item;
@@ -814,8 +828,11 @@ export function thunderModel(files, { name = 'app' } = {}) {
   for (const t of things) if (t.kind !== 'choices') thingsNamed.set(t.name, [...(thingsNamed.get(t.name) || []), t]);
   for (const mem of members) {
     const q = mem._qualifier;
+    const r = mem._receiver;
     delete mem._qualifier;
-    const found = q && !mem.owner ? thingsNamed.get(q) : null;
+    delete mem._receiver;
+    // (A Go method may be in any file of its package: the same folder.)
+    const found = mem.owner ? null : q ? thingsNamed.get(q) : r ? (thingsNamed.get(r) ?? []).filter((t) => /\.go$/.test(t.file) && dirOf(t.file) === dirOf(mem.file)) : null;
     if (!found || found.length !== 1) continue;
     const t = found[0];
     mem.owner = t.id;

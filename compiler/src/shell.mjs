@@ -1079,11 +1079,17 @@ function makeStepper(src) {
     const ops = n.rest.map((r) => r.op);
     const isTest = (x) => x.type === 'arith' || (x.type === 'simple' && /^(\[\[?|test)$/.test(x.words[0] ?? ''));
     // `test && a || b` is the shell's if/else, but only when `a` cannot fail (b runs when a fails, too).
-    const cannotFail = (x) => x.type === 'simple' && (!x.words.length || /^(?:echo|printf|:|true|return|exit|break|continue|unset|local|export)$/.test(x.words[0]));
+    // (A write to a file, an assignment from a command's output, or printf given a value it must read as a number can fail.)
+    const cannotFail = (x) => x.type === 'simple' && x.redirs.every((r) => r.fd || /^&?\d$|^\/dev\/(?:null|stderr|stdout)$/.test(String(r.target)) || /^<</.test(r.op)) && (!x.words.length
+      ? x.assigns.every((v) => !/\$\(|`/.test(withoutSingleQuoted(v)))
+      : x.words[0] === 'printf' ? /^(?:'(?:[^'%]|%[%sbq])*'|"(?:[^"%$`]|%[%sbq])*"|(?:[\w\\]|%[%sbq])+)$/.test(x.words[1] ?? '')
+        : /^(?:echo|:|true|return|exit|break|continue|unset|local|export)$/.test(x.words[0]));
     if (ops.length === 2 && ops[0] === '&&' && ops[1] === '||' && isTest(chain[0]) && cannotFail(chain[1])) {
       const kids = steps([chain[1]]), other = steps([chain[2]]);
       return [branch(`If ${nodeCond(chain[0], false)}`, n, kids, { otherwise: other })];
     }
+    // When `a` can fail, `b` runs on both sides: shown as code rather than as an if/else that is not there.
+    if (ops.length === 2 && ops[0] === '&&' && ops[1] === '||' && isTest(chain[0]) && !isTest(chain[1])) return [{ kind: 'other', says: codeOf(n), ...base(n) }];
     // Mixed: the shell groups from the left, so `a && b || c` runs c when a or b failed. One change of operator at
     // the end is said as a condition on the whole group; anything more mixed is shown as code.
     if (new Set(ops).size > 1) {
