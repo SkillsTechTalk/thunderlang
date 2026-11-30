@@ -331,7 +331,7 @@ impl Dec {
         let d = match places { Some(p) => self.round_half_even(-p), None => self.clone() };
         let digits = d.c.digits();
         let n = digits.len() as i64;
-        let dot = d.e + n;
+        let dot = if d.is_zero() && d.e > 0 { n } else { d.e + n }; // 0E+1 is 0
         let (mut ip, fp) = if dot < 0 { ("0".to_string(), format!("{}{}", "0".repeat((-dot) as usize), digits)) }
             else if dot > n { (format!("{}{}", digits, "0".repeat((dot - n) as usize)), String::new()) }
             else { (if dot == 0 { "0".to_string() } else { digits[..dot as usize].to_string() }, digits[dot as usize..].to_string()) };
@@ -849,15 +849,23 @@ pub fn modulo(a: Value, b: Value) -> Value {
     let x = if let Money(m) = &a { m.clone() } else { to_dec(&a) };
     let y = if let Money(m) = &b { m.clone() } else { to_dec(&b) };
     if y.is_zero() { divided_by_zero() }
+    if let (Int(m), Int(n)) = (&a, &b) {
+        let r = m.divrem(n).1;
+        return Int(if !r.is_zero() && y.s == (r.cmp(&big(0)) == Ordering::Greater) { r.add(n) } else { r });
+    }
     let mut r = Dec::rem(&x, &y);
     if !r.is_zero() && r.s != (y.s && !y.is_zero()) { r = Dec::add(&r, &y); }
     if money { return Money(r); }
-    if is_int(&a) && is_int(&b) { Int(r.to_bigint()) } else { Dec(r) }
+    Dec(r)
 }
 
 /// round_to(x, places).
 pub fn round_to(x: Value, places: Value) -> Value {
-    let p = match &places { Dec(d) => d.to_bigint().to_i64().unwrap_or(0), _ => as_big(&places).to_i64().unwrap_or(0) };
+    let whole = match &places { Dec(d) if d.is_integral() => Some(d.to_bigint()), Int(n) => Some(n.clone()), Bool(_) => Some(as_big(&places)), _ => None };
+    let p = match whole.and_then(|n| n.to_i64()) {
+        Some(p) if (-999999..=999999).contains(&p) => p,
+        _ => kind_mismatch(format!("\"round\" needs a whole number of places (at most 999999), but it is {}.", describe(&places))),
+    };
     if let Money(m) = &x { return Money(m.quantize_half_up(-p)); }
     if is_int(&x) { return x; }
     let d = to_dec(&x).quantize_half_up(-p);

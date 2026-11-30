@@ -217,7 +217,7 @@ public class ThunderRuntime {
       Dec d = this;
       if (places != null) d = d.roundHalfEven(-places);
       String digits = d.c.toString();
-      int dot = d.e + digits.length();
+      int dot = (d.c.signum() == 0 && d.e > 0 ? 0 : d.e) + digits.length(); // 0E+1 is 0
       String ip, fp;
       if (dot < 0) { ip = "0"; fp = "0".repeat(-dot) + digits; }
       else if (dot > digits.length()) { ip = digits + "0".repeat(dot - digits.length()); fp = ""; }
@@ -596,16 +596,22 @@ public class ThunderRuntime {
     Dec x = money ? ((Money) a).amount : toDec(a);
     Dec y = b instanceof Money ? ((Money) b).amount : toDec(b);
     if (y.isZero()) throw DividedByZero("You divided by zero.");
+    if (a instanceof BigInteger && b instanceof BigInteger) {
+      BigInteger n = ((BigInteger) a).remainder((BigInteger) b);
+      return n.signum() != 0 && (n.signum() < 0) != (((BigInteger) b).signum() < 0) ? n.add((BigInteger) b) : n;
+    }
     Dec r = Dec.rem(x, y);
     if (!r.isZero() && (r.s == 1) != (y.s == 1 && !y.isZero())) r = Dec.add(r, y);
     if (money) return new Money(r);
-    return a instanceof BigInteger && b instanceof BigInteger ? r.toBigInt() : r;
+    return r;
   }
 
   /** round_to(x, places). */
   public static Object roundTo(Object x) { return roundTo(x, BigInteger.ZERO); }
   public static Object roundTo(Object x, Object places) {
-    int p = asBig(places instanceof Dec ? ((Dec) places).toBigInt() : places).intValue();
+    BigInteger n = places instanceof Dec && ((Dec) places).isIntegral() ? ((Dec) places).toBigInt() : places instanceof BigInteger || places instanceof Boolean ? asBig(places) : null;
+    if (n == null || n.abs().compareTo(BigInteger.valueOf(999999)) > 0) throw KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + ".");
+    int p = n.intValue();
     if (x instanceof Money) return new Money(((Money) x).amount.quantizeHalfUp(-p));
     if (x instanceof BigInteger) return x;
     Dec d = toDec(x).quantizeHalfUp(-p);

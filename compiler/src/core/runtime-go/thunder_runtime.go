@@ -420,6 +420,9 @@ func (d *Dec) toFixed(places int, group bool) string {
 	}
 	digits := x.C.String()
 	dot := x.E + len(digits)
+	if x.isZero() && x.E > 0 { // 0E+1 is 0
+		dot = len(digits)
+	}
 	var ip, fp string
 	switch {
 	case dot < 0:
@@ -1222,6 +1225,15 @@ func Modulo(a, b V) V {
 	if y.isZero() {
 		panic(DividedByZero("You divided by zero."))
 	}
+	if na, ok := a.(*big.Int); ok {
+		if nb, ok := b.(*big.Int); ok {
+			n := new(big.Int).Rem(na, nb)
+			if n.Sign() != 0 && (n.Sign() < 0) != (nb.Sign() < 0) {
+				n.Add(n, nb)
+			}
+			return n
+		}
+	}
 	r := decRem(x, y)
 	if !r.isZero() && (r.S == 1) != (y.S == 1 && !y.isZero()) {
 		r = decAdd(r, y)
@@ -1229,21 +1241,29 @@ func Modulo(a, b V) V {
 	if money {
 		return &Money{r}
 	}
-	if isInt(a) && isInt(b) {
-		return r.toBigInt()
-	}
 	return r
+}
+
+// placesOf is a number of decimal places: a whole number a program can work with.
+func placesOf(places V) int {
+	n, ok := places.(*big.Int)
+	if d, isDec := places.(*Dec); isDec && d.isIntegral() {
+		n, ok = d.toBigInt(), true
+	}
+	if b, isBool := places.(bool); isBool {
+		n, ok = asBig(b), true
+	}
+	if !ok || n.CmpAbs(big.NewInt(999999)) > 0 {
+		panic(KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + "."))
+	}
+	return int(n.Int64())
 }
 
 // RoundTo is round_to(x, places).
 func RoundTo(x V, places ...V) V {
 	p := 0
 	if len(places) > 0 {
-		pv := places[0]
-		if d, ok := pv.(*Dec); ok {
-			pv = d.toBigInt()
-		}
-		p = int(asBig(pv).Int64())
+		p = placesOf(places[0])
 	}
 	if m, ok := x.(*Money); ok {
 		return &Money{m.Amount.quantizeHalfUp(-p)}

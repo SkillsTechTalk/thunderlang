@@ -19,7 +19,7 @@ import traceback
 from contextlib import contextmanager
 from dataclasses import fields, is_dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation, localcontext
 
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)  # whole numbers have no limit
@@ -210,21 +210,47 @@ def modulo(a, b):
     y = b.amount if isinstance(b, Money) else _decimal(b)
     if y == 0:
         raise DividedByZero("You divided by zero.")
-    r = x % y
+    if isinstance(a, int) and isinstance(b, int):
+        return int(a) % int(b)
+    with localcontext() as exact:  # the remainder needs as many digits as the numbers have
+        exact.prec = max(28, _digits(x, y))
+        r = x % y
+    r = +r
     if r != 0 and (r < 0) != (y < 0):
         r += y
     if money:
         return Money(r)
-    return int(r) if isinstance(a, int) and isinstance(b, int) else r
+    return r
+
+
+def _digits(x, y):
+    """Digits enough to work exactly with both numbers."""
+    top = max(x.adjusted(), y.adjusted())
+    return top - min(x.as_tuple().exponent, y.as_tuple().exponent) + 2
+
+
+def _places(places):
+    """A number of decimal places: a whole number a program can work with."""
+    n = int(places) if isinstance(places, Decimal) and places == places.to_integral_value() else places
+    if not isinstance(n, int) or not -999999 <= n <= 999999:
+        raise KindMismatch('"round" needs a whole number of places (at most 999999), but it is %s.' % _describe(places))
+    return int(n)
+
+
+def _rounded(d, places):
+    with localcontext() as exact:
+        exact.prec = max(28, d.adjusted() + places + 3)
+        return d.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
 
 
 def round_to(x, places=0):
     """Rounds half away from zero (2.5 -> 3, -2.5 -> -3), the way people round by hand."""
+    places = _places(places)
     if isinstance(x, Money):
-        return Money(x.amount.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+        return Money(_rounded(x.amount, places))
     if isinstance(x, int) and not isinstance(x, bool):
         return x
-    d = _decimal(x).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    d = _rounded(_decimal(x), places)
     return int(d) if places == 0 else d
 
 

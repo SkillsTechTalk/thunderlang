@@ -162,7 +162,7 @@ export class Dec {
     let d = this;
     if (places != null) d = d.roundHalfEven(-places);
     const digits = d.c.toString();
-    const dot = d.e + digits.length;
+    const dot = (d.c === 0n && d.e > 0 ? 0 : d.e) + digits.length; // 0E+1 is 0
     let ip, fp;
     if (dot < 0) { ip = '0'; fp = '0'.repeat(-dot) + digits; }
     else if (dot > digits.length) { ip = digits + '0'.repeat(dot - digits.length); fp = ''; }
@@ -481,15 +481,22 @@ export function modulo(a, b) {
   const x = money ? a.amount : toDec(a);
   const y = b instanceof Money ? b.amount : toDec(b);
   if (y.isZero()) throw DividedByZero('You divided by zero.');
+  if (typeof a === 'bigint' && typeof b === 'bigint') { const n = a % b; return n !== 0n && (n < 0n) !== (b < 0n) ? n + b : n; }
   let r = Dec.rem(x, y);
   if (!r.isZero() && (r.s === 1) !== (y.s === 1 && !y.isZero())) r = Dec.add(r, y);
   if (money) return new Money(r);
-  return typeof a === 'bigint' && typeof b === 'bigint' ? r.toBigInt() : r;
+  return r;
 }
 
+/** A number of decimal places: a whole number a program can work with. */
+function placesOf(places) {
+  const n = places instanceof Dec && places.isIntegral() ? places.toBigInt() : typeof places === 'boolean' ? asBig(places) : places;
+  if (typeof n !== 'bigint' || n > 999999n || n < -999999n) throw KindMismatch(`"round" needs a whole number of places (at most 999999), but it is ${describe(places)}.`);
+  return Number(n);
+}
 /** round_to(x, places). */
 export function roundTo(x, places = 0n) {
-  const p = Number(asBig(places instanceof Dec ? places.toBigInt() : places));
+  const p = placesOf(places);
   if (x instanceof Money) return new Money(x.amount.quantizeHalfUp(-p));
   if (typeof x === 'bigint') return x;
   const d = toDec(x).quantizeHalfUp(-p);

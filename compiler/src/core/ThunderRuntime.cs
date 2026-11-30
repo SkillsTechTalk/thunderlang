@@ -145,7 +145,7 @@ namespace Thunder
             var d = this;
             if (places != null) d = d.RoundHalfEven(-places.Value);
             var digits = d.c.ToString();
-            int dot = d.e + digits.Length;
+            int dot = (d.c.IsZero && d.e > 0 ? 0 : d.e) + digits.Length; // 0E+1 is 0
             string ip, fp;
             if (dot < 0) { ip = "0"; fp = new string('0', -dot) + digits; }
             else if (dot > digits.Length) { ip = digits + new string('0', dot - digits.Length); fp = ""; }
@@ -690,16 +690,22 @@ namespace Thunder
             var x = money ? ((Money)a).amount : toDec(a);
             var y = b is Money mb ? mb.amount : toDec(b);
             if (y.IsZero()) throw DividedByZero("You divided by zero.");
+            if (a is BigInteger na && b is BigInteger nb)
+            {
+                var n = BigInteger.Remainder(na, nb);
+                return !n.IsZero && (n.Sign < 0) != (nb.Sign < 0) ? n + nb : n;
+            }
             var r = Dec.Rem(x, y);
             if (!r.IsZero() && (r.s == 1) != (y.s == 1 && !y.IsZero())) r = Dec.Add(r, y);
             if (money) return new Money(r);
-            return a is BigInteger && b is BigInteger ? (object)r.ToBigInt() : r;
+            return r;
         }
-        public static object roundTo(object x, object places = null)
+        public static object roundTo(object x) => roundTo(x, BigInteger.Zero);
+        public static object roundTo(object x, object places)
         {
-            if (places == null) places = BigInteger.Zero;
-            var pb = places is Dec pd ? pd.ToBigInt() : asBig(places);
-            int p = (int)pb;
+            BigInteger? pb = places is Dec pd && pd.IsIntegral() ? pd.ToBigInt() : places is BigInteger || places is bool ? asBig(places) : (BigInteger?)null;
+            if (pb == null || BigInteger.Abs(pb.Value) > 999999) throw KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + ".");
+            int p = (int)pb.Value;
             if (x is Money m) return new Money(m.amount.QuantizeHalfUp(-p));
             if (x is BigInteger) return x;
             var d = toDec(x).QuantizeHalfUp(-p);

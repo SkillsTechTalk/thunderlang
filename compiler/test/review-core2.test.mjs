@@ -386,4 +386,28 @@ test('CORE2-20: the Refund Desk refuses a refund of nothing or less', () => {
   assert.match(readFileSync(join(HERE, '..', '..', 'examples', 'apps', 'refund-desk', 'tests', 'desk-tests.thunder'), 'utf8'), /amount -\$50 to fail with "Refund more than \$0\."/);
 });
 
+test('CORE2-27: round and mod give the exact answer for numbers of any length', () => {
+  const r = runBoth(`say round $99999999999999999999999999999
+say 99999999999999999999999999999 mod 2.5
+say round 1234567890123456789012345.678 to 4 places
+say round (12345678901234567890123456789012345 / 1)
+say 12345678901234567890123456789012345 mod 99999999999999999999999999999999999
+say -12345678901234567890123456789012345 mod 99999999999999999999999999999999999
+say 7 mod -3
+say -7 mod 3
+say -7.5 mod 2
+say $100000000000000000000000000000.75 mod $2
+`);
+  assert.deepEqual(r.out.split('\n'), ['$100,000,000,000,000,000,000,000,000,000.00', '1.5', '1234567890123456789012345.678', '12345678901234567890123456790000000',
+    '12345678901234567890123456789012345', '87654321098765432109876543210987654', '-2', '2', '0.5', '$0.75']);
+});
+
+test('CORE2-28: round to a negative number of places, or to something that is not a number of places', () => {
+  const tried = (p) => `say round 2.5 to ${p} places\nIf this fails:\n  say "! {error}"\n`;
+  const r = runBoth(`A R has:\n  N is number\nTo pass:\n  Receive v\n  Give v\nSet n to 2\nsay round 2.5 to -1 places\nsay round 1234.5 to -2 places\nsay "{round 0.4 to -3 places} {round -0.4 to -1 places}"\n${['(pass with (a R with n 1))', '(pass with nothing)', '(pass with "a")', '(pass with 1.5)', '(pass with 1000000000)'].map(tried).join('')}say round 2.55 to (pass with 2.0 / 2) places\n`);
+  const why = (what) => `! "round" needs a whole number of places (at most 999999), but it is ${what}.`;
+  assert.deepEqual(r.out.split('\n').slice(0, 3), ['0', '1200', '0 -0']);
+  assert.deepEqual(r.out.split('\n').slice(3), [why('a value (R)'), why('nothing'), why('the text "a"'), why('the number 1.5'), why('the number 1000000000'), '2.6']);
+});
+
 csharpAgrees(test);
