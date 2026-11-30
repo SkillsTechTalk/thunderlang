@@ -5,6 +5,9 @@
 import { LEVELS } from './visual.mjs';
 import { readLevel } from './model.mjs';
 
+/** A path or name as one shell word: quoted only when it holds something a shell would read. */
+const arg = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
+const focusArg = (s) => (/["$`\\!]/.test(String(s)) ? arg(s) : `"${s}"`);
 const squash = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const at = (file, lines) => (file ? `${file}${lines?.[0] ? `:${lines[0]}` : ''}` : '');
 const lineNote = (n) => (n?.line ? `  (line ${n.line})` : '');
@@ -54,6 +57,7 @@ function flowLines(flow) {
         L.push(`${pad}    ${label} →`);
         walk(xs, `${pad}        `);
       };
+      for (const c of b.cases || []) branch(/^When it is /.test(c.label) ? c.label.replace(/^W/, 'w') : c.label, c.blocks);
       if (b.yes || b.no) { branch('yes', b.yes); branch('no', b.no); }
       if (b.each) walk(b.each, `${pad}    `);
       if (b.body) walk(b.body, `${pad}    `);
@@ -113,14 +117,17 @@ function renderScreen(r, next) {
   return null;
 }
 
-export function renderLevel(r, { sources = {}, file = 'file' } = {}) {
-  if (r.scope === 'screen' && r.level !== 'original') return renderScreen(r, (lv) => `thunder read ${file} --level ${lv} --focus "${r.title}"`);
+/** `model` (optional): the model the level came from, so a next command names one thing when two share a name. */
+export function renderLevel(r, { sources = {}, file = 'file', model = null } = {}) {
+  // The name a person can type; the id when that name is not this one thing's alone.
+  const nameFor = (x) => { const label = String(x.label).replace(/\?$/, ''); return model && x.id && findFocus(model, label).id !== x.id ? x.id : label; };
+  if (r.scope === 'screen' && r.level !== 'original') return renderScreen(r, (lv) => `thunder read ${arg(file)} --level ${lv} --focus ${focusArg(nameFor({ id: r.id, label: r.title }))}`);
   const L = [`${r.name} · ${r.title}${r.file && r.scope !== 'app' ? `  (${at(r.file, r.lines)})` : ''}`, r.question, ''];
-  const next = (lv, focus) => `thunder read ${file} --level ${lv}${focus ? ` --focus "${focus}"` : ''}`;
+  const next = (lv, focus) => `thunder read ${arg(file)} --level ${lv}${focus ? ` --focus ${focusArg(nameFor(focus))}` : ''}`;
 
   if (r.needsFocus) {
     L.push(r.says, '');
-    for (const c of r.choose.slice(0, 20)) L.push(`  ${next(r.level, c.label.replace(/\?$/, ''))}`);
+    for (const c of r.choose.slice(0, 20)) L.push(`  ${next(r.level, c)}`);
     if (r.choose.length > 20) L.push(`  …and ${r.choose.length - 20} more`);
     return L.join('\n');
   }
@@ -139,8 +146,8 @@ export function renderLevel(r, { sources = {}, file = 'file' } = {}) {
     if (r.permissions?.length) L.push(`Permissions: ${r.permissions.length}`);
     if (r.screens?.length) { L.push('Screens'); for (const x of r.screens) L.push(`  ${x.label} (${x.role === 'page' ? 'page, ' : x.role === 'part' ? 'part, ' : ''}${x.framework === 'react' ? 'React' : 'Angular'}${x.selector ? ` <${x.selector}>` : ''})${x.uses.length ? `: shows ${x.uses.join(', ')}` : ''}`); }
     if (r.unknowns?.length) L.push(`Not read: ${r.unknowns.length} part${r.unknowns.length === 1 ? '' : 's'} Thunder could not explain (see --level details)`);
-    const first = r.screens?.[0] ? { label: r.screens[0].label } : r.things[0]?.can[0] ?? loose[0];
-    if (first) L.push('', `Next: ${next('flow', first.label.replace(/\?$/, ''))}`);
+    const first = r.screens?.[0] ? { id: r.screens[0].id, label: r.screens[0].label } : r.things[0]?.can[0] ?? loose[0];
+    if (first) L.push('', `Next: ${next('flow', first)}`);
     return L.join('\n').trimEnd();
   }
 
@@ -152,13 +159,13 @@ export function renderLevel(r, { sources = {}, file = 'file' } = {}) {
     if (r.youGetBack) L.push(`You get back: ${typeof r.youGetBack === 'string' ? r.youGetBack : r.youGetBack.label ?? JSON.stringify(r.youGetBack)}`);
     if (r.uses?.length) L.push(`Uses:         ${list(r.uses.map((u) => u.label))}`);
     if (r.usedBy?.length) L.push(`Used by:      ${list(r.usedBy.map((u) => u.label))}`);
-    L.push('', `Next: ${next('flow', r.title.replace(/\?$/, ''))}`);
+    L.push('', `Next: ${next('flow', { id: r.id, label: r.title })}`);
     return L.join('\n');
   }
 
   if (r.level === 'flow') {
     L.push(...flowLines(r.flow));
-    L.push('', `Next: ${next('details', r.title.replace(/\?$/, ''))}`);
+    L.push('', `Next: ${next('details', { id: r.id, label: r.title })}`);
     return L.join('\n');
   }
 

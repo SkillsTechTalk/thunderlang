@@ -1387,10 +1387,17 @@ function closeIdx(s, open) {
 /** A whole region (a block whose structure is uncertain) shown as one piece of code. */
 function regionAsCode(s, why) {
   keepOriginal(s);
+  // The whole region's lines, not its header alone: what is inside it is shown too.
+  const inside = [...everyStep([s])].map(endOf).filter((x) => x != null);
+  const from = s.span?.startLine ?? s.line, to = Math.max(s.span?.endLine ?? from, ...inside);
+  if (currentLines && from >= 1 && to > from) {
+    const whole = currentLines.slice(from - 1, to).join(' ').replace(/\s+/g, ' ').trim();
+    if (squash(whole).includes(squash(String(s.code ?? '').replace(/…$/, '')))) s.code = whole;
+  }
   const head = String(s.code ?? s.says ?? '').replace(/\s+/g, ' ').trim();
   for (const k of ['children', 'otherwise', 'handlers', 'always']) delete s[k];
   s.kind = 'other';
-  s.says = asCodeWords(head);
+  s.says = asCodeWords(head, Infinity);
   s.explained = false;
   s.notExplainedWhy = why;
   delete s.jump;
@@ -1425,6 +1432,20 @@ function valueTarget(s) {
   if (s.kind !== 'branch') return null;
   const m = /^\s*(?:(?:val|var|let|const|auto|my|local)\s+)?([A-Za-z_$][\w$.]*)\s*(?::[^=]+)?=\s*(?:when|switch|match|case|if|select)\b/.exec(String(s.code ?? ''));
   return m ? m[1] : null;
+}
+
+/**
+ * A response sent by a call (`res.json(x)`, Koa's `ctx.body = x`, Gin's `c.JSON(…)`) does not end the function: without
+ * a `return`, the code after it runs too. When something follows, it is a step that sends, not an answer or a Stop.
+ */
+const SENDS = /^(?:await\s+)?(?:res|reply|response|resp|ctx\.response)\s*\.|^ctx\.body\s*=(?!=)/;
+const sendsAndGoesOn = (s, lang) => (s.kind === 'return' || s.kind === 'fail') && (/^(?:javascript|typescript)$/.test(lang) ? SENDS.test(String(s.code ?? '').trim()) : lang === 'go' && /^c\s*\.\s*(?!Abort)[A-Z]\w*\s*\(/.test(String(s.code ?? '').trim()));
+const isBareReturn = (s) => !!s && /^\s*return\s*;?\s*$/.test(String(s.code ?? ''));
+function asSend(s) {
+  if (s.explained === false) { s.kind = 'other'; delete s.restates; delete s.codeWords; s.says = asCodeWords(s.code); return; }
+  s.kind = 'call';
+  s.sendsBack = true;
+  s.says = String(s.says).replace(/^(?:Returns|Fails with) /, 'Sends back ');
 }
 
 function sayLessList(list, ctx, depth, top) {
@@ -1474,23 +1495,27 @@ function sayLessList(list, ctx, depth, top) {
       if (s.code !== before && (s.kind === 'other' || s.restates)) s.says = asCodeWords(s.code);
       if (!s.notExplainedWhy) s.notExplainedWhy = s.restates && s.kind === 'return' && s.expr && s.expr.kind !== 'code' ? WHY.form : s.expr?.kind === 'code' ? WHY.unparsed : WHY.form;
     }
+    // (`followed`: something runs after this step on its own path.)
+    const next = list[i + 1];
+    const followed = isBareReturn(next) ? false : next && !/^(?:break)\b/.test(next.jump ?? '') ? true : !!ctx.followed;
+    if (followed && sendsAndGoesOn(s, ctx.lang)) asSend(s);
     // The last thing a function does: the last step, and (inside it) the last step of each of its sides and cases.
     // `return when (x) { … }` / `return x switch { … }`: each case's value is what the function gives back.
     if (!s.children && !s.otherwise && !s.handlers && !s.always) { if (isEnding(s) && s.kind !== 'other') { ended = true; endedImplicit = i === 0 && s.kind === 'return' && !/^\s*return\b/.test(String(s.code ?? '')); } continue; }
     const valueOf = /^\s*return\s+(?:when|switch|match|if|case)\b|^\s*return\s+\S.*\b(?:switch|match)\s*\{|^\s*=\s*(?:when|if)\b/.test(String(s.code ?? ''));
     const lastPath = ((ctx.lastPath || top) && i === list.length - 1) || (s.kind === 'check' && s.caseLabel && ctx.armsLast) || valueOf;
     const armsLast = s.kind === 'branch' && lastPath;
-    const inner = { ...ctx, lastPath, armsLast, exprValue: ctx.exprValue || valueOf, ...(valueTarget(s) ? { valueTarget: valueTarget(s) } : {}) };
+    const inner = { ...ctx, followed: followed || s.kind === 'loop' || (s.kind === 'try' && !!s.always?.steps?.length), lastPath, armsLast, exprValue: ctx.exprValue || valueOf, ...(valueTarget(s) ? { valueTarget: valueTarget(s) } : {}) };
     // A "loop" that is a call with a callback (`lapply(files, function(path) …)`, `items.forEach(…)`): a return inside
     // it ends the callback, not the function, so it is not drawn as the function's ending.
     if (s.kind === 'loop' && !/^\s*(?:for|foreach|while|until|do|loop|repeat)\b/.test(String(s.code ?? '')) && s.children) {
       for (const k of everyStep(s.children)) if ((k.kind === 'return' || k.kind === 'fail') && !k.nested) regionAsCode(k, WHY.structure);
     }
     // An inner function (a callback, a lambda) is a function of its own: its last step is its own value.
-    if (s.children) sayLessList(s.children, s.nested ? { ...ctx, lastPath: false, armsLast: false, exprValue: false, inLambda: true } : inner, depth + 1, !!s.nested);
+    if (s.children) sayLessList(s.children, s.nested ? { ...ctx, followed: false, lastPath: false, armsLast: false, exprValue: false, inLambda: true } : inner, depth + 1, !!s.nested);
     if (s.otherwise) sayLessList(s.otherwise, inner, depth + 1, false);
     for (const h of s.handlers || []) sayLessList(h.steps, inner, depth + 1, false);
-    if (s.always) sayLessList(s.always.steps, { ...ctx, lastPath: false }, depth + 1, false);
+    if (s.always) sayLessList(s.always.steps, { ...ctx, followed, lastPath: false }, depth + 1, false);
     // Nothing follows an ending in the same list (a step after `return` means the structure was misread).
     if (isEnding(s) && s.kind !== 'other') ended = true;
   }
@@ -1537,15 +1562,16 @@ function checkInputs(item, lang, srcLines) {
   const at = Math.max(0, (item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
-  if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^[$@&*]+/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);
+  if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);
   item.inputs = item.inputs.filter((p) => {
     const n = String(p.name ?? '');
-    const bare = n.replace(/^[$@&*]+/, '').replace(/\.\.\.$/, '');
+    // (`...items`, a rest parameter, takes everything else it is given.)
+    const bare = n.replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '');
     // A destructured parameter (`{ userId, name }`): every name in it is in the signature.
     if (/^[{[(][^]*[}\])]$/.test(bare)) { const names = bare.match(/[A-Za-z_]\w*/g) || []; if (names.length && names.every((x) => ids.has(x))) return true; item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
-    if (!/^[A-Za-z_][\w.]*$/.test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
+    if (!(lang === 'javascript' || lang === 'typescript' ? /^[A-Za-z_$][\w$.]*$/ : /^[A-Za-z_][\w.]*$/).test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
     if ((lang === 'c' || lang === 'cpp') && /^[A-Z][A-Z0-9_]{2,}$/.test(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
-    if (!ids.has(bare)) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
+    if (!ids.has(bare.replace(/\$/g, ''))) { item.inputsDropped = (item.inputsDropped ?? 0) + 1; return false; }
     return true;
   });
 }
