@@ -863,7 +863,7 @@ function main() {
         if (focus.error) throw new Error(focus.error);
         const r = readLevel(model, args.level, focus.id);
         if (args.json) { console.log(JSON.stringify(r, null, 2)); return; }
-        console.log((args.level === 'original' ? paint : paintReading)(renderLevel(r, { sources: Object.fromEntries(files.map((f) => [f.path, f.source])), file })));
+        console.log((args.level === 'original' ? paint : paintReading)(renderLevel(r, { sources: Object.fromEntries(files.map((f) => [f.path, f.source])), file, model })));
         return;
       }
       if (args.access) {
