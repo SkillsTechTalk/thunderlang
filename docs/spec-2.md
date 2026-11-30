@@ -370,7 +370,7 @@ From 2.0.0 on:
    feature, a new target), never the other way round.
 2. **A fix to a bug in a meaning rule is not a new meaning.** When an engine or target differs from
    [What Thunder means](./meaning.md), the engine is fixed, not the rule; the fix is listed in the release notes.
-   Never rules are checked on each step of a `For each` that counts with their name, since 2.0 checked them only on
+   Each `Test` starts with empty stored lists. Never rules are checked on each step of a `For each` that counts with their name, since 2.0 checked them only on
    `Set`, `Add`, and the like. When the only fix is to say the problem before running, a program that could not do what it says is refused.
    Refused since 2.0 as such fixes:
    - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).

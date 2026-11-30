@@ -286,4 +286,25 @@ test('CORE2-33: a name the program calls "new total" is not changed by the check
   assert.equal(runBoth('Never allow total to be more than 10\nSet new total to 1\nSet total to 5\nFor each total from 2 to 3:\n  say total\nsay new total\n').out, '2\n3\n1');
 });
 
+// ── 19: stored lists between Test blocks ─────────────────────────────────────────────────────────────────────────
+
+/** Results' tests on every target that keeps stored lists: what they print, the same everywhere. */
+const storeTests = (results) => {
+  const ways = { engine: trim(testWithEngine({ results })), ...(PY.error ? {} : { python: trim(runPython(results, { tests: true })) }), ...(TS.error ? {} : { typescript: runCompiledTypeScript(results, { tests: true }) }), ...(GO.error ? {} : { go: runCompiledGo(results, { tests: true }) }) };
+  for (const [name, got] of Object.entries(ways)) assert.deepEqual(got, ways.engine, name);
+  return ways.engine;
+};
+
+test('CORE2-19: stored lists are empty at the start of each Test, on every target that has them', () => {
+  const src = 'A Habit has:\n  Name is text\nStore habits as a list of Habit\nTo start:\n  Receive name\n  Add a Habit with name name to habits\n  Give the count of habits\n';
+  const two = 'Test "one":\n  Expect start with "a" to be 1\n  Expect start with "b" to be 2\nTest "stops":\n  Expect start with "a" to be 1\n  Expect 1 to be 2\nTest "two":\n  Expect habits to be empty\n  Expect start with "a" to be 1\n';
+  const r = storeTests(compiled(src + two).map((x) => ({ ...x, kind: 'src' })));
+  assert.match(r.out, /^PASS  one[^]*FAIL  stops[^]*PASS  two[^]*3 tests: 2 passed, 1 failed$/);
+  // In a project, a test file sees the stored lists of src/.
+  const main = { ...compileCore(`${src}Test "in src":\n  Expect start with "a" to be 1\n`, { file: 'src/main.thunder' }), module: 'main', kind: 'src' };
+  const tests = { ...compileCore(two.replace('Test "stops":\n  Expect start with "a" to be 1\n  Expect 1 to be 2\n', '').replace('  Expect habits to be empty\n', ''), { file: 'tests/t.thunder', imported: [main], srcModules: ['main'] }), module: 't', kind: 'test' };
+  assert.deepEqual(tests.diagnostics, []);
+  assert.match(storeTests([main, tests]).out, /3 tests: 3 passed, 0 failed$/);
+});
+
 csharpAgrees(test);

@@ -24,6 +24,8 @@ nothing.** Each line says who would notice.
 - **A Never rule on the name a `For each` counts with is checked on each step**, on every target. Noticed by: programs
   that count past a rule with a watched name; they stop with TC504. Also fixed: on Python, setting a watched name
   `total` changed a name of yours called `new total`.
+- **Stored lists are empty at the start of each `Test`**, on every target. Noticed by: test files whose later `Test`
+  blocks rely on what earlier ones stored; put the steps they need in the block.
 
 # 2.1.2
 

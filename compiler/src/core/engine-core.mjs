@@ -638,7 +638,9 @@ class Engine {
     (mod.stores ?? []).forEach((st, i) => this.dataFiles.save(storeFile(st.s), texts[i]));
   }
 
+  /** One Test block. Stored lists are empty when it starts, whatever the ones before it stored. */
   runTest(mod, t) {
+    for (const st of mod.stores ?? []) st.list.length = 0;
     const frame = { file: mod.file, line: t.line };
     this.withFrame(frame, () => {
       const env = { mod, locals: new Map(), frame };

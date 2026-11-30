@@ -1543,6 +1543,8 @@ def run_tests(modules):
     for module in modules:
         source = getattr(module, "THUNDER_SOURCE", module.__name__)
         for name, test, line in getattr(module, "THUNDER_TESTS", []):
+            for store in _STORES:  # each Test starts with empty stored lists
+                store[-1].clear()
             try:
                 test()
             except Exception as error:  # noqa: BLE001

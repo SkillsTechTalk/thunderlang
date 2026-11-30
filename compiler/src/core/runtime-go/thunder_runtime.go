@@ -3554,6 +3554,9 @@ func RunTests(suites []Suite) {
 		passed, failed := 0, 0
 		for _, s := range suites {
 			for _, t := range s.Tests {
+				for _, st := range stores { // each Test starts with empty stored lists
+					st.items.Items = []V{}
+				}
 				if err := Try(t.Run); err != nil {
 					failed++
 					Say(fmt.Sprintf("FAIL  %s (%s, line %d)", t.Title, s.File, t.Line))

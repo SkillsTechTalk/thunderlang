@@ -521,7 +521,7 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
   saved by 2.0.0 (`"1,500.00"`) is still read. A JSON number is read exactly, where a number fits. A value that does
   not fit its field stops the save (TC509), and no file is changed. A file Thunder cannot read is reported at the
   `Store` line with the item and field (TC509), nothing runs, and the file is left as it was.
-- **Tests** start with an empty store and never save, so `thunder test` never touches your data.
+- **Tests.** Each `Test` starts with an empty store and never saves, so `thunder test` never touches your data.
 - **Targets.** Python, compiled TypeScript, compiled Go, and the Thunder engine read and write the same file, byte
   for byte, so a program can move between them. Other targets refuse a stored list for now (TC410). In the browser playground a
   stored list lives only while the page is open.

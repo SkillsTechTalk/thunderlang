@@ -201,6 +201,7 @@ export function runTests(modules) {
   let passed = 0, failed = 0;
   for (const [file, tests] of modules) {
     for (const [title, fn, line] of tests) {
+      for (const st of STORES) st.items.length = 0; // each Test starts with empty stored lists
       try { fn(); passed++; say(\`PASS  \${title} (\${file}, line \${line})\`); }
       catch (e) { failed++; say(\`FAIL  \${title} (\${file}, line \${line})\`); say(\`      \${describeError(asPyErr(e))}\`); }
     }
