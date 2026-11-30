@@ -4,6 +4,7 @@
 // plus language, folder, kind, and how completely each item was read.
 // Pure and browser-safe: callers pass { path, source } pairs (the CLI reads them from disk, the
 // browser from a folder the person picks; nothing is uploaded). Deterministic, no AI.
+import { versionsNear } from './language-versions.mjs';
 import { readCode, looksCpp } from './read.mjs';
 import { readableFormat } from './file-formats.mjs';
 import { byText } from './text-order.mjs';
@@ -84,7 +85,7 @@ const topFolder = (path) => {
  * supported languages, inside dependency/build folders, generated, or too large are listed in
  * `skipped` with the reason, never silently dropped.
  */
-export function readRepo(files, { maxFileBytes = 400000, maxFiles = 5000 } = {}) {
+export function readRepo(files, { maxFileBytes = 400000, maxFiles = 5000, versionFiles = files?.versionFiles } = {}) {
   const items = [], fileSummaries = [], skipped = [];
   let considered = 0;
   for (const f of files || []) {
@@ -97,11 +98,11 @@ export function readRepo(files, { maxFileBytes = 400000, maxFiles = 5000 } = {})
     if (source.length > maxFileBytes || (f.size ?? 0) > maxFileBytes) { skipped.push({ path, reason: `Larger than ${Math.round(maxFileBytes / 1000)} KB.` }); continue; }
     if (looksGenerated(source)) { skipped.push({ path, reason: 'Looks generated or minified.' }); continue; }
     let reading;
-    try { reading = readCode(source, { language, file: path }); }
+    try { reading = readCode(source, { language, file: path, versions: versionFiles?.length ? versionsNear(path, versionFiles) : undefined }); }
     catch (e) { skipped.push({ path, reason: e instanceof Error ? e.message : 'Could not be read.' }); continue; }
     if (reading.skipped) { skipped.push({ path, reason: reading.skipped }); continue; }
     for (const it of reading.items) items.push({ ...it, id: `${path}#${it.id}`, file: path, language });
-    fileSummaries.push({ path, language, counts: reading.counts });
+    fileSummaries.push({ path, language, counts: reading.counts, ...(reading.version ? { version: reading.version } : {}) });
   }
   return { schema: READ_REPO_SCHEMA, ...summarize(items, fileSummaries), skipped };
 }

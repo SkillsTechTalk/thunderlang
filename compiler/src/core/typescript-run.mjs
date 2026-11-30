@@ -79,9 +79,16 @@ export function typescriptRunner({ nodeVersion = process.versions.node, searchFr
   if (maj > 23 || (maj === 23 && min >= 6)) return { args: [] };
   if ((maj === 22 && min >= 6) || maj === 23) return { args: ['--experimental-strip-types'] };
   const here = dirname(fileURLToPath(import.meta.url));
+  let tooNew = null;
   for (const from of [...searchFrom, ...(searchDefaults ? [process.cwd(), here] : [])]) {
-    try { const req = createRequire(join(from, 'x.js')); return { ts: req(req.resolve('typescript')) }; } catch { /* not there */ }
+    try {
+      const req = createRequire(join(from, 'x.js'));
+      const ts = req(req.resolve('typescript'));
+      if (typeof ts.transpileModule === 'function') return { ts };
+      tooNew ??= ts.version; // TypeScript 7 has no JavaScript API to remove types with
+    } catch { /* not there */ }
   }
+  if (tooNew) return { error: `Running TypeScript needs Node.js 22.6 or newer (this is Node ${nodeVersion}). The typescript package here is ${tooNew}, which can check types but not run TypeScript; version 5 or 6 can (npm install typescript@6). "thunder build --target typescript" works without either.` };
   return { error: `Running TypeScript needs Node.js 22.6 or newer (this is Node ${nodeVersion}), or the typescript package (npm install typescript). "thunder build --target typescript" works without either.` };
 }
 
@@ -119,7 +126,9 @@ export function typecheckTypeScript(outDir, { searchFrom = [] } = {}) {
   const here = dirname(fileURLToPath(import.meta.url));
   for (const from of [outDir, ...searchFrom, process.cwd(), here]) {
     let tsc;
-    try { tsc = createRequire(join(from, 'x.js')).resolve('typescript/bin/tsc'); } catch { continue; }
+    // (TypeScript 7 no longer lets a package ask for bin/tsc by name, so it is found next to package.json.)
+    try { tsc = join(dirname(createRequire(join(from, 'x.js')).resolve('typescript/package.json')), 'bin', 'tsc'); } catch { continue; }
+    if (!existsSync(tsc)) continue;
     const r = spawnSync(process.execPath, [tsc, '-p', join(outDir, 'tsconfig.json')], { encoding: 'utf8' });
     return { ok: r.status === 0, output: `${r.stdout}${r.stderr}`.trim() };
   }
