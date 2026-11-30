@@ -2619,6 +2619,8 @@ function pathEnds(list) {
     return !!last.otherwise?.length && pathEnds(last.children) && pathEnds(last.otherwise);
   }
   if (last.kind === 'try') return pathEnds(last.always?.steps) || (pathEnds(last.children) && (last.handlers || []).every((h) => pathEnds(h.steps)));
+  // (A loop with no end of its own goes on past itself only through a break: not claimed either way.)
+  if (last.kind === 'loop') return /^(?:while\s*\(\s*(?:true|1)\s*\)|for\s*\(\s*;\s*;)/.test(String(last.code || ''));
   // (A statement shown as code, or a call that ends the program.)
   return /(?:^|[;{}\s])(?:return\b[^;]*|throw\b[^;]*|break|continue)\s*;?\s*\}?\s*$|^(?:process\.exit|System\.exit|exit|die)\s*\(/.test(String(last.code || '').trim());
 }
@@ -2877,8 +2879,9 @@ export function stepsFrom(statements) {
 export function settleResponses(steps, followed = false) {
   const bareReturn = (st) => st.kind === 'return' && /^return\s*;?$/.test(String(st.code || '').trim());
   (steps || []).forEach((st, i) => {
-    const after = steps.slice(i + 1).find((x) => !(x.jump === 'break'));
-    const goesOn = after ? !bareReturn(after) : followed;
+    // (Cases stand side by side: the next case does not run after this one, unless this one carries on into it.)
+    const after = steps.slice(i + 1).find((x) => !(x.jump === 'break') && !(st.caseLabel && x.caseLabel));
+    const goesOn = st.caseLabel && /carries on into the next case$/.test(st.says) ? true : after ? !bareReturn(after) : followed;
     const sent = st.response || st.redirect || (st.kind === 'fail' && st.status);
     if (goesOn && sent && (st.kind === 'return' || st.kind === 'fail') && !/^(?:return|throw|raise|abort|halt)\b/.test(String(st.code || '').trim())) {
       if (st.kind === 'fail') { if (!SENDS_ERROR.test(String(st.code || ''))) return; st.says = st.says.replace(/^Fails with /, 'Sends back '); st.kind = 'call'; }
@@ -3340,7 +3343,7 @@ function withoutRubyLiterals(code) {
   return out;
 }
 /** The triple quote a Python line leaves open (`s = """abc`), starting inside `open` when a line before left one; or null. */
-function tripleLeftOpen(text, open = null) {
+export function tripleLeftOpen(text, open = null) {
   for (let i = 0; i < text.length; i++) {
     if (open) { const e = text.indexOf(open, i); if (e < 0) return open; i = e + 2; open = null; continue; }
     const c = text[i];
@@ -3361,6 +3364,7 @@ function joinContinued(lines, { braces = true } = {}) {
   let open = null, depth = 0, triple = null;
   for (const l of lines) {
     const t = String(l.text);
+    if (l.doc && !open) { out.push(l); continue; } // a docstring, already one entry
     if (open) { open.text += `\n${t}`; open.endLine = l.endLine ?? l.line; }
     else { open = { ...l }; depth = 0; }
     let back = false;
@@ -3394,7 +3398,7 @@ export function indentStatements(body, { depthKey = 'indent' } = {}) {
     if (inDoc) { docEntry.endLine = l.line; if (t.includes(inDoc)) inDoc = null; continue; }
     const q = (t.match(/^[rbuf]{0,2}("""|''')/) || [])[1];
     // Docstrings are kept as one entry so they count as read (skipped as documentation, not dropped).
-    if (q) { const doc = { ...l, text: q, endLine: l.line }; kept.push(doc); if (t.slice(t.indexOf(q) + 3).includes(q) === false) { inDoc = q; docEntry = doc; } continue; }
+    if (q) { const doc = { ...l, text: q, endLine: l.line, doc: true }; kept.push(doc); if (t.slice(t.indexOf(q) + 3).includes(q) === false) { inDoc = q; docEntry = doc; } continue; }
     kept.push(l);
     if (depthKey === 'indent') inText = tripleLeftOpen(t);
   }

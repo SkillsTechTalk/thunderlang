@@ -252,3 +252,13 @@ test('F062: operators inside a compared text are text', () => {
   }
   assert.equal(said(js('if (a === "") { go(b); }'), 'javascript')[0], 'If a is empty');
 });
+
+test('F023: a Python text whose lines start at the margin does not end the function', () => {
+  assert.deepEqual(said('def f(a):\n    q = """select (\n  from x # all of it\n"""\n    run(q)\n    return q\n', 'python').slice(1), ['Calls run (with q)', 'Returns q']);
+  assert.deepEqual(said('def f(a):\n    """Says what it does.\n\n    # a heading\n    if x: y\n    """\n    run(a)\n', 'python'), ['Calls run (with a)']);
+});
+
+test('F089: cases stand side by side, a loop goes round again', () => {
+  assert.deepEqual(said('function h(req, res) {\n  switch (a) {\n    case 1:\n      res.json(a);\n      break;\n    default:\n      res.status(400).end();\n  }\n}\n', 'javascript').filter((s) => /Returns|Sends|Fails/.test(s)), ['Returns a', 'Fails with 400 Bad Request']);
+  assert.deepEqual(said('function h(req, res) {\n  for (const x of items) {\n    res.json(x);\n  }\n}\n', 'javascript')[1], 'Sends back x');
+});

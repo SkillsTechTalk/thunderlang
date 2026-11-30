@@ -20,7 +20,7 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement } from './steps.mjs';
+import { stepsFrom, settleResponses, tripleLeftOpen, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
@@ -328,14 +328,18 @@ function findFunctions(src, language) {
       const body = [];
       const inline = pyNoComment(head.after).trim();
       if (inline) body.push({ text: inline, line: head.endLine + 1, indent: indent + 4 });
+      // A text over several lines ("""…""") can start its lines anywhere, and "#" in it is text.
+      let inText = null;
       for (let j = head.endLine + 1; j < lines.length; j++) {
         const t = lines[j];
+        if (inText) { if (t.trim()) body.push({ text: t.trim(), line: j + 1, indent: Math.max(indent + 1, t.match(/^\s*/)[0].length) }); inText = tripleLeftOpen(t, inText); continue; }
         if (!t.trim() || /^\s*#/.test(t)) continue;
         const ind = t.match(/^\s*/)[0].length;
         if (ind <= indent) break;
         const code = pyNoComment(t).trim();
         if (!code) continue;
         body.push({ text: code, line: j + 1, indent: ind });
+        inText = tripleLeftOpen(code);
       }
       const doc = inline ? null : pyDocstring(lines, head.endLine + 1);
       fns.push({ name: start[2], line: i + 1, params: parseParams(head.params, language), returns: head.returns, pyBody: body, ...(decorators.length ? { decorators } : {}), ...(doc ? { doc } : {}) });
