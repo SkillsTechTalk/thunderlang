@@ -1526,7 +1526,7 @@ export function proveChange(before, after, plans) {
     const inputsOk = !mm.inputs || (Array.isArray(mm.inputs) ? JSON.stringify(gotInputs) === JSON.stringify(mm.inputs) : gotInputs.includes(mm.inputs.added) && JSON.stringify(gotInputs.filter((x) => x !== mm.inputs.added)) === JSON.stringify(mm.inputs.was));
     if (!inputsOk) problems.push(`${mm.name} takes ${it.item.inputs.map((x) => x.name).join(', ')} after the change, not ${Array.isArray(mm.inputs) ? mm.inputs.join(', ') : [...mm.inputs.was, mm.inputs.added].join(', ')}.`);
     if (mm.returns && String(it.item.returns ?? '').replace(/\s+/g, '') !== String(mm.returns).replace(/\s+/g, '') && !String(it.item.returns ?? '').includes(String(mm.returns).replace(/^\(|\)$/g, ''))) problems.push(`${mm.name} gives back ${it.item.returns ?? 'nothing declared'} after the change, not ${mm.returns}.`);
-    edited.checks.push({ member: mm.name, file: mm.path, result: d ? 'different' : 'exact', steps: mm.shape.length });
+    edited.checks.push({ member: mm.name, file: mm.path, line: it.item.line, result: d ? 'different' : 'exact', steps: mm.shape.length });
     const rb = readOf(before, mm.path);
     const old = !rb.error && memberKeys(rb.reading).find((x) => x.key === mm.key);
     if (old) {

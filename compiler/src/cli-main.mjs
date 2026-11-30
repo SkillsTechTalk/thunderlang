@@ -966,7 +966,7 @@ function main() {
       if (r.status === 'written' && args.behaviour) {
         const originals = new Map(files.map((f) => [f.path, f.source]));
         const edited = (r.proof.edited.checks ?? []).filter((c) => c.file && r.files[c.file] != null);
-        r.proof.behaviour = edited.map((c) => behaviourCheck({ path: c.file, name: c.member, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
+        r.proof.behaviour = edited.map((c) => behaviourCheck({ path: c.file, name: c.member, line: c.line ?? null, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
         if (!edited.length) r.proof.behaviour = [{ status: 'not-run', says: 'Behaviour not checked: this edit names no function to run.' }];
       }
       const broken = (r.proof?.behaviour ?? []).some((b) => b.status === 'broken');
@@ -996,9 +996,9 @@ function main() {
       if (r.proof.run) console.log(`  run        ${r.proof.run.command}: ${r.proof.run.passed ? 'Tested: passed' : `Violated: failed (exit ${r.proof.run.exit})`}`);
       if (r.proof.run && !r.proof.run.passed) console.log(r.proof.run.output);
       for (const b of r.proof.behaviour ?? []) {
-        console.log(`  behaviour  ${b.function ?? ''}${b.function ? ': ' : ''}${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? `all ${b.inputs} inputs give the same answer` : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not checked (${b.reason ?? b.says})`}`);
+        console.log(`  behaviour  ${b.function ?? ''}${b.function ? ': ' : ''}${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? (b.compared === b.inputs ? `all ${b.inputs} inputs give the same answer` : `${b.compared} of ${b.inputs} inputs gave an answer, the same both times`) : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not checked (${b.reason ?? b.says})`}`);
         for (const ex of b.examples ?? []) console.log(`             ${ex}`);
-        if (b.status === 'same' || b.status === 'changed') console.log('             (Tested: on these inputs only, not every input)');
+        if (b.status === 'same' || b.status === 'changed') console.log(`             (Tested: on these inputs only, not every input${b.note ? `; ${b.note}` : ''})`);
       }
       console.log(`\n${r.says}`);
       console.log(applied ? `\nSaved ${Object.keys(r.files).join(', ')}.` : broken ? '\nNot saved: the changed file does not load.' : r.proof?.run && !r.proof.run.passed ? '\nNot saved: the test command failed.' : '\nDry run; nothing was saved. Add --apply to save the change.');

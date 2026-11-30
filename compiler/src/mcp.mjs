@@ -338,7 +338,7 @@ const TOOLS = [
       const r = thunderWrite(given, edits);
       if (behaviour && r.status === 'written') {
         const originals = new Map(given.map((f) => [f.path, f.source]));
-        r.proof.behaviour = (r.proof.edited.checks ?? []).filter((c) => r.files[c.file] != null).map((c) => behaviourCheck({ path: c.file, name: c.member, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
+        r.proof.behaviour = (r.proof.edited.checks ?? []).filter((c) => r.files[c.file] != null).map((c) => behaviourCheck({ path: c.file, name: c.member, line: c.line ?? null, before: originals.get(c.file) ?? '', after: r.files[c.file] }));
       }
       return { status: r.status, says: r.says, reason: r.reason ?? null, patch: r.patch ?? null, files: r.files ?? null, before: r.before ?? null, after: r.after ?? null, proof: r.proof ?? null, ...(r.prompt ? { prompt: r.prompt } : {}) };
     },
