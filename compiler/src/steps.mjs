@@ -510,6 +510,43 @@ function templateWithValues(lit, n = 70) {
   return null;
 }
 
+/** What `x += …` adds when the words for it are not known: its kind, so nothing is left out. */
+function addedKind(value) {
+  const t = String(value).trim();
+  // Python and Ruby add each value of a list (Python of a tuple too): `lines += [f"{a}"]`, `lines += [""] + xs`.
+  const listy = LANG === 'python' ? /^[[(]/ : /^(?:ruby|swift)$/.test(LANG) ? /^\[/ : null;
+  if (listy?.test(t)) {
+    const end = closeOf(t, 0);
+    const inside = t.slice(1, end);
+    if (end > 0 && (t[0] === '[' || splitTopArgs(inside).length > 1 || /,\s*$/.test(inside)) && /^\s*(?:$|\+(?!=))/.test(t.slice(end + 1))) return 'the values of a list';
+  }
+  if (/^&?format!\(/.test(t) && closeOf(t, t.indexOf('(')) === t.length - 1) return 'a text';
+  if (/^[bru]{0,2}("""|''')(?:(?!\1)[\s\S])*\1$/i.test(t) || /^[bru]{1,2}(?:"[^"]*"|'[^']*')$/i.test(t) || joinedTexts(t)) return 'a text';
+  return 'a worked-out value';
+}
+
+/** Texts joined together at the top level, and nothing else that could change what comes out: `a ${b}` + `c`, "x" + a. */
+function joinedTexts(t) {
+  let d = 0, from = 0, joins = 0, texts = 0;
+  const part = (p) => { if (/^\$?(?:f|rf|fr|r)?["'`]/i.test(p.trim())) texts++; };
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < t.length && t[j] !== c) { if (t[j] === '\\') j++; else if (c === '`' && t[j] === '$' && t[j + 1] === '{') { const k = closeOf(t, j + 1); if (k < 0) return false; j = k; } j++; }
+      if (j >= t.length) return false;
+      i = j; continue;
+    }
+    if (/[([{]/.test(c)) { d++; continue; }
+    if (/[)\]}]/.test(c)) { d--; continue; }
+    if (d) continue;
+    if (c === '+') { part(t.slice(from, i)); from = i + 1; joins++; continue; }
+    if (/[?|&<>=%*\/]/.test(c) || c === '-' || c === ',') return false;
+  }
+  part(t.slice(from));
+  return joins > 0 ? texts > 0 : /^(?:`[\s\S]*`|\$"[\s\S]*"|f"[\s\S]*"|f'[\s\S]*')$/.test(t.trim()) && texts === 1;
+}
+
 /** What a message call writes, from its first argument: its text, a named value, or the result of a call. */
 function messageWhat(args) {
   const t = String(args ?? '');
@@ -1858,7 +1895,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // TypeScript-only syntax that changes nothing for a reader: casts, non-null assertions, optional calls.
   // (PHP `foreach ($a as $k => $v)` is a loop, not a cast.)
   let head = outsideText(first, (code0) => (/^foreach\b/.test(code0) ? code0 : code0
-    .replace(/(^|[^\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1$2').replace(/([\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1($2)')).replace(/([\w$\])])!(?=[.(\[])/g, LANG === 'rust' ? '$1!' : '$1').replace(/\?\.(?=[\w(\[])/g, '.').replace(/\.\(/g, '(').replace(/^\(\*+(self|this)\)\./, '$1.')
+    .replace(/(^|[^\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1$2').replace(/([\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1($2)')).replace(/([\w$\])])!(?=[.(\[])/g, LANG === 'rust' ? '$1!' : '$1').replace(/\?\.(?=[\w(\[])/g, '.').replace(/(?<!\.)\.\(/g, '(').replace(/^\(\*+(self|this)\)\./, '$1.')
     // Java/C# casts: ((JsonTreeReader) reader).promote() -> reader.promote(); (int) x -> x
     .replace(/\(\(\s*[A-Z][\w.<>\[\]?, ]*\s*\)\s*([\w$.]+)\s*\)/g, '$1').replace(/^(\w[\w.]*\s*=\s*)\(\s*[A-Z][\w.<>\[\]?]*\s*\)\s*/, '$1')
     // .NET: `.ConfigureAwait(false)` only says which thread carries on; it changes nothing a reader needs.
@@ -2328,7 +2365,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'set', says: given ? `Keeps the ${words(value)} it is given` : `Keeps ${words(value)} as its own ${words(value)}`, code };
     }
     // `bytesSent += chunk.length` adds to a running total: never "Sets bytes sent to …".
-    if ((m[2] === '+=' || m[2] === '-=') && value) { const v = /^[A-Za-z_][\w.]*$/.test(value) ? value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ') : valueWords(value) ?? sayCommon(value); const add = m[2] === '+='; return { kind: 'set', says: v ? `${add ? 'Adds' : 'Subtracts'} ${v} ${add ? 'to' : 'from'} ${target}` : `${add ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
+    if ((m[2] === '+=' || m[2] === '-=') && value) { const v = /^[A-Za-z_][\w.]*$/.test(value) ? value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ') : valueWords(value) ?? sayCommon(value) ?? addedKind(value); const add = m[2] === '+='; return { kind: 'set', says: v ? `${add ? 'Adds' : 'Subtracts'} ${v} ${add ? 'to' : 'from'} ${target}` : `${add ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
     const chain = value ? (sayPython(value) || sayChain(value, text)) : null;
     if (chain) return { kind: 'set', says: `Works out ${target}: ${chain}`, code };
     const common = value ? sayCommon(m[3].trim().replace(/;$/, '')) || sayCommon(value) : null;
@@ -2402,7 +2439,17 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'call', says: said ? `Adds ${said} to ${where}` : `Adds several values to ${where}`, code, callee: m[1] };
     }
     const one = args.length === 1 ? addedWhat(args[0]) : null;
-    return { kind: 'call', says: added ? `Adds a new ${words(added)} to ${where}` : one ? `Adds ${one} to ${where}` : `Adds to ${where}`, code, callee: m[1] };
+    // What can't be said in words is still named by its kind, never left out: texts joined together, the values of
+    // another list (`push(...xs)`, `extend(…)`), or one value that is worked out.
+    const unsaid = (a) => {
+      const t = String(a ?? '').trim();
+      if (!t) return null;
+      // (It may add none, one, or many.)
+      if (/^(?:\.\.\.|\*)/.test(t) || (/\.extend\(/.test(whole) && !/^[bfru]{0,2}["']/i.test(t))) return 'the values of a list';
+      return joinedTexts(t) || /^[bru]{1,2}(?:"[^"]*"|'[^']*')$/i.test(t) ? 'a text' : 'a value';
+    };
+    const what = added ? `a new ${words(added)}` : one ?? (args.length === 1 ? unsaid(args[0]) : null);
+    return { kind: 'call', says: what ? `Adds ${what} to ${where}` : `Adds to ${where}`, code, callee: m[1] };
   }
   const c = callee(head);
   if (c) {

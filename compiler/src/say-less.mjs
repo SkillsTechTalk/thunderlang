@@ -762,19 +762,21 @@ function checkStep(step, ctx) {
     };
     // (A quoted text may itself hold " to ", so the phrase may stop inside it: it starts with the quote.)
     const textNamed = (a) => ((a?.kind === 'literal' && a.type === 'text') || a?.kind === 'template') && /^"/.test(adds[1]);
-    const kept = (a) => namesKept(a, adds[1]) || entryNamed(a) || textNamed(a) || /^several values$/.test(adds[1]);
-    if (tree.kind === 'assign' && tree.op !== '=' && tree.op !== ':=') { if (!namesKept(tree.value, adds[1])) return M('adds-value'); }
+    // (Its kind only: "several values", "the values of a list", "a value", "a worked-out value", "a text".)
+    const generic = /^(?:several values|the values of a list|a value|a worked-out value|a text)$/.test(adds[1]);
+    const kept = (a) => namesKept(a, adds[1]) || entryNamed(a) || textNamed(a) || generic;
+    if (tree.kind === 'assign' && tree.op !== '=' && tree.op !== ':=') { if (!generic && !namesKept(tree.value, adds[1])) return M('adds-value'); }
     else if (core?.kind === 'call' && core.args?.length && !core.args.some(kept)) return M('adds-value');
-    else if (core?.kind === 'call' && core.args?.some((a) => a.kind === 'index') && !core.args.every((a) => namesKept(a, adds[1]) || a.kind === 'name')) return M('adds-value');
+    else if (!generic && core?.kind === 'call' && core.args?.some((a) => a.kind === 'index') && !core.args.every((a) => namesKept(a, adds[1]) || a.kind === 'name')) return M('adds-value');
   }
   // Calls, settings, and everything else: the words must not drop a negation, a comparison, or and/or in the tree.
   if (/^Calls /.test(says)) return callKept(step, tree, says, code, lang);
   if (tree) {
     // ("Adds an entry (…)" and "Adds several values" name what is added, not the values inside it: summaries too.)
     // (A quoted text whose «…» holds a worked-out value names that value as a placeholder only.)
-    const summary = /^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Takes|Declares|Starts with|Makes|Stores the result of)\b| the result of |«…»/.test(says);
+    const summary = /^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Adds a value to\b|Adds a worked-out value to\b|Subtracts a worked-out value from\b|Adds the values of a list to\b|Adds a text to\b|Takes|Declares|Starts with|Makes|Stores the result of)\b| the result of |«…»/.test(says);
     const neg = treeNegations(tree, summary), w = saidNegations(says);
-    if (w !== neg && !(w < neg && (/^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Takes|Declares|Starts with|Makes)\b/.test(says) || /«…»/.test(says)) && !/\b(?:whether|if|when)\b/.test(said))) return M('L320');
+    if (w !== neg && !(w < neg && (/^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Adds a value to\b|Adds a worked-out value to\b|Subtracts a worked-out value from\b|Adds the values of a list to\b|Adds a text to\b|Takes|Declares|Starts with|Makes)\b/.test(says) || /«…»/.test(says)) && !/\b(?:whether|if|when)\b/.test(said))) return M('L320');
     if (w > neg) return M('L321');
     // A value stated in full ("Sets x to a plus b") must keep every operator; a summary ("Works out x from f") says
     // only what it names, and the rest is one level down in Details.

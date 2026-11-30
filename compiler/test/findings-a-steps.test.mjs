@@ -136,7 +136,7 @@ test('F249: a text is named only when it is the whole argument', () => {
   for (const arg of ['"x" + a', '"x".repeat(3)', '"x" || b', '"x" ? a : b']) assert.equal(said(js(`go(${arg});`), 'typescript')[0], 'Calls go', arg);
   for (const arg of ['"x" + a', '"x" % a', '"x".format(a)', '"x" if a else "y"']) assert.equal(said(py(`go(${arg})`), 'python')[0], 'Calls go', arg);
   assert.equal(said(js('go("x");'), 'typescript')[0], 'Calls go (with "x")');
-  assert.equal(said(js('items.push("x" + a);'), 'typescript')[0], 'Adds to items');
+  assert.equal(said(js('items.push("x" + a);'), 'typescript')[0], 'Adds a text to items');
   assert.equal(said(js('console.log("Total: " + a);'), 'typescript')[0], 'Writes a log or message: "Total: …"');
   assert.equal(said(js('console.log("x".repeat(80));'), 'typescript')[0], 'Writes a log or message');
   assert.equal(said(js('throw new Error("No " + a);'), 'typescript')[0], 'Fails with Error: "No …"');
