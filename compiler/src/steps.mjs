@@ -384,6 +384,8 @@ function sayCodeConditionInner(cond) {
   // (C, C++, Swift: quoted text is kept exactly while the operators around it become words: "lie in between" stays.)
   const quotes = [];
   if (C_FAMILY.has(LANG) || LANG === 'swift') c = c.replace(/"(?:\\.|[^"\\])*"/g, (q) => `\u0001${quotes.push(q) - 1}\u0001`);
+  // (Elsewhere too: `== "a && b"` is that text, never "a and b". An empty text is left for "is empty".)
+  else c = c.replace(/(["'])(?:\\.|(?!\1)[^\\\n])+\1/g, (q) => `\u0001${quotes.push(q) - 1}\u0001`);
   return conditionOperatorWords(c).replace(/\u0001(\d+)\u0001/g, (m0, i) => quotes[Number(i)]);
 }
 function conditionOperatorWords(c) {
@@ -572,7 +574,7 @@ function sayValue(expr) {
   if (LANG === 'swift' && /^"/.test(e) && /\\\(/.test(e)) { const tv = swiftTextWithValues(e); if (tv) return tv.length > 90 ? `${tv.slice(0, 88)}…"` : tv; }
   // Quoted text is kept exactly (its spaces, case, and escapes); a quote character inside keeps its own quotes ('"').
   if (/^(["'`])(?:\\.|(?!\1)[^\\])*\1$/.test(e) && !(/^`/.test(e) && /\$\{/.test(e))) { const inner = e.slice(1, -1); return /"/.test(inner) && e[0] !== '"' ? e : /\n/.test(inner) ? `"${clip(inner, 40)}"` : `"${inner.length > 40 ? `${inner.slice(0, 39)}…` : inner}"`; }
-  if (/^-?\d+(\.\d+)?$/.test(e) || /^(true|false|True|False|nil|null|None|undefined)$/.test(e)) return e;
+  if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(e) || /^(true|false|True|False|nil|null|None|undefined)$/.test(e)) return e;
   if (C_FAMILY.has(LANG) && /^-?(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?)[uUlLfF]*$/.test(e)) return e.replace(/(?<=\d|[a-fA-F])[uUlLfF]+$/, '').replace(/^(-?\d+(?:\.\d+)?)[uUlLfF]+$/, '$1');
   if (C_FAMILY.has(LANG) && /^(?:NULL|nullptr)$/.test(e)) return 'nothing';
   if (LANG === 'cpp' && /^\*this$/.test(e)) return 'itself';
@@ -2177,7 +2179,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'set', says: given ? `Keeps the ${words(value)} it is given` : `Keeps ${words(value)} as its own ${words(value)}`, code };
     }
     // `bytesSent += chunk.length` adds to a running total: never "Sets bytes sent to …".
-    if ((m[2] === '+=' || m[2] === '-=') && value) { const v = /^[\w.]+$/.test(value) && !/^\d/.test(value) ? value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ') : valueWords(value) ?? sayCommon(value); const add = m[2] === '+='; return { kind: 'set', says: v ? `${add ? 'Adds' : 'Subtracts'} ${v} ${add ? 'to' : 'from'} ${target}` : `${add ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
+    if ((m[2] === '+=' || m[2] === '-=') && value) { const v = /^[A-Za-z_][\w.]*$/.test(value) ? value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ') : valueWords(value) ?? sayCommon(value); const add = m[2] === '+='; return { kind: 'set', says: v ? `${add ? 'Adds' : 'Subtracts'} ${v} ${add ? 'to' : 'from'} ${target}` : `${add ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
     const chain = value ? (sayPython(value) || sayChain(value)) : null;
     if (chain) return { kind: 'set', says: `Works out ${target}: ${chain}`, code };
     const common = value ? sayCommon(m[3].trim().replace(/;$/, '')) || sayCommon(value) : null;

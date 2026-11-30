@@ -2493,13 +2493,17 @@ const OP_WORDS = { '>=': 'is at least', '>': 'is more than', '<=': 'is at most',
 const NOT_OP_WORDS = { '>=': 'is less than', '>': 'is at most', '<=': 'is more than', '<': 'is at least', '==': 'is not', '!=': 'is' };
 
 export function sayCondition(cond) {
-  return cond
+  // (Text in quotes is that text: `== "x >= 2"` compares with it, and says nothing about x.)
+  const texts = [];
+  return String(cond)
+    .replace(/(["'])(?:\\.|(?!\1)[^\\\n])+\1/g, (q) => `"\u0001${texts.push(q) - 1}\u0001"`)
     // `not x > 0` negates the whole comparison in ThunderLang; say it the way a person would.
     .replace(/\bnot\s+([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*("[^"]*"|-?[\w.]+)/g, (_, a, op, b) => `${a} ${NOT_OP_WORDS[op]} ${b}`)
     .replace(/\s*(>=|<=|==|!=|>|<)\s*/g, (_, op) => ` ${OP_WORDS[op]} `)
     .replace(/\bnot\s+/g, 'not ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/"\u0001(\d+)\u0001"/g, (m, i) => texts[Number(i)]);
 }
 
 function sayDecision(rules, otherwise) {

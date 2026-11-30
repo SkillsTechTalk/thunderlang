@@ -239,3 +239,16 @@ test('F226: an outbound request is not a route', () => {
   assert.equal(one("app.get('/users', list);"), 'Handles GET /users with list');
   assert.equal(one("app.get('/users', (req, res) => { res.send(a); });"), 'Handles GET /users (its steps are in that action)');
 });
+
+test('F043: a decimal amount is said as it is', () => {
+  assert.deepEqual(said(py('a += 1.5\na -= .5\na += b.c'), 'python'), ['Adds 1.5 to a', 'Subtracts .5 from a', 'Adds b c to a']);
+  assert.equal(said(js('a -= .5;'), 'javascript')[0], 'Subtracts .5 from a');
+});
+
+test('F062: operators inside a compared text are text', () => {
+  for (const text of ['not in stock', 'a in b && c', 'x == null', 'x >= y']) {
+    assert.equal(said(js(`if (a === "${text}") { go(b); }`), 'javascript')[0], `If a is "${text}"`);
+    assert.equal(said(py(`if a == "${text}":\n    go(b)`), 'python')[0], `If a is "${text}"`);
+  }
+  assert.equal(said(js('if (a === "") { go(b); }'), 'javascript')[0], 'If a is empty');
+});
