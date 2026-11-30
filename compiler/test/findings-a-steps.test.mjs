@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readCode } from '../src/read.mjs';
+import { editStep } from '../src/anchor.mjs';
 
 /** Every step of the first function in the code, in reading order, children and other sides included. */
 function steps(code, language, name = null) {
@@ -166,4 +167,75 @@ test('F263: a brace or a template inside a template value is not its end', () =>
   const s = said(js('const u = `a ${b ? `x}` : "}"} z`;\nsay(u);\nreturn 1;'), 'javascript');
   assert.equal(s.length, 3);
   assert.deepEqual(s.slice(1), ['Calls say (with u)', 'Returns 1']);
+});
+
+test('F015: a question whose inside is not read is not 100% read', () => {
+  const f = readCode(js('if (a) {\n  @@weird ## 1;\n  %%%;\n}'), { language: 'typescript' }).items[0];
+  assert.ok(f.stepsReadable < 0.5, String(f.stepsReadable));
+});
+
+test('F023: a Python text written over several lines is one statement, and nothing after it is lost', () => {
+  const src = 'def f(a):\n    s = """abc\n    def x\n    """\n    t = go(\n        a,\n    )\n    return t\n';
+  assert.deepEqual(said(src, 'python').slice(1), ['Works out t from go', 'Returns t']);
+  const r = editStep({ source: src, language: 'python', functionName: 'f', path: [0], replacement: 'go(a)' });
+  assert.equal(r.ok, true);
+  assert.equal(r.source, 'def f(a):\n    go(a)\n    t = go(\n        a,\n    )\n    return t\n');
+  const r2 = editStep({ source: src, language: 'python', functionName: 'f', path: [1], replacement: 't = b' });
+  assert.equal(r2.source, 'def f(a):\n    s = """abc\n    def x\n    """\n    t = b\n    return t\n');
+});
+
+test('F079: a C# switch value keeps what it chooses by and the name it sets', () => {
+  for (const decl of ['string label = status switch {', 'string label = status switch\n{', 'var label = status switch\n{', 'List<string> label = status switch {']) {
+    const s = said(cls(`public string F(int status)\n{\n  ${decl}\n    1 => "one",\n    _ => "other"\n  };\n  return label;\n}`), 'csharp');
+    assert.deepEqual(s, ['Chooses by status', 'When it is 1', 'Sets label to "one"', 'Otherwise', 'Sets label to "other"', 'Returns label'], decl);
+  }
+});
+
+test('F089: a response sent without return does not hide the steps after it', () => {
+  assert.deepEqual(said('function h(req, res) {\n  res.json(a);\n  audit(a);\n  if (b) {\n    res.status(404).json({ error: "no" });\n  }\n  audit(b);\n}\n', 'javascript'),
+    ['Sends back a', 'Calls audit (with a)', 'If b is set', 'Sends back 404 Not Found: "no"', 'Calls audit (with b)']);
+  // With a return, or with nothing after it, it is still the ending.
+  assert.deepEqual(said('function h(req, res) {\n  if (b) {\n    res.status(404).json({ error: "no" });\n    return;\n  }\n  res.json(a);\n}\n', 'javascript'),
+    ['If b is set', 'Fails with 404 Not Found: "no"', 'Stops here', 'Returns a']);
+  assert.deepEqual(said('function h(req, res) {\n  if (b) {\n    res.status(404).json({ error: "no" });\n  } else {\n    res.json(a);\n  }\n}\n', 'javascript'),
+    ['If b is set', 'Fails with 404 Not Found: "no"', 'Returns a']);
+  assert.deepEqual(said('package main\n\nfunc h(c *gin.Context) {\n\tc.JSON(http.StatusOK, user)\n\taudit(user)\n}\n', 'go'), ['Sends back user', 'Calls audit']);
+});
+
+test('F093: a yielded value is not the end of the function', () => {
+  assert.deepEqual(said(py('yield a\nrun(a)\nyield b\nif a > 1:\n    raise ValueError("big")'), 'python'),
+    ['Gives back, one at a time, a', 'Calls run (with a)', 'Gives back, one at a time, b', 'If a is more than 1', 'Fails with ValueError: "big"']);
+  assert.equal(said('function* g(a) {\n  yield a;\n  audit(a);\n  yield b;\n}\n', 'javascript').length, 3);
+  assert.equal(said(cls('IEnumerable<int> G(int a) {\n  yield return a;\n  Audit(a);\n  yield return b;\n}'), 'csharp').length, 3);
+});
+
+test('F108: a case with no ending carries on into the next one', () => {
+  const body = 'switch (a) {\n  case 1:\n    go(a);\n  case 2:\n    stop(a);\n    break;\n  case 3:\n    if (a) { return 1; } else { return 2; }\n  case 4:\n    throw new Error("x");\n  default:\n    back(a);\n}';
+  const check = (s) => {
+    const cases = s.filter((x) => /^(?:When|Otherwise)/.test(x));
+    assert.deepEqual(cases, ['When it is 1, then carries on into the next case', 'When it is 2', 'When it is 3', 'When it is 4', 'Otherwise']);
+  };
+  check(said(js(body), 'javascript'));
+  check(said(js(body), 'typescript'));
+  check(said(cls(`int f(int a) {\n${body}\n}`), 'java'));
+});
+
+test('F132: ctx.body = a is the answer only when nothing follows it', () => {
+  assert.deepEqual(said('async function h(ctx) {\n  ctx.body = a;\n  audit(a);\n}\n', 'javascript'), ['Sets what is sent back to a', 'Calls audit (with a)']);
+  assert.deepEqual(said('async function h(ctx) {\n  ctx.body = a;\n}\n', 'javascript'), ['Returns a']);
+});
+
+test('F155: brackets in a Ruby pattern do not swallow the lines after it', () => {
+  const s = steps('def f(a)\n  x = a.gsub(/\\(/, "")\n  audit(x)\n  y = a =~ /[(]/\n  save(y)\n  z = a.split(/\\(\\d+/)\n  w = %r{\\(}\n  return x if a =~ /\\[/\n  d = a / b(\n    1\n  )\n  done(d)\nend\n', 'ruby');
+  assert.deepEqual(s.filter((x) => x.kind === 'call').map((x) => x.says), ['Calls audit', 'Calls save', 'Calls done']);
+  assert.ok(s.some((x) => x.kind === 'return' && x.code === 'return x'));
+});
+
+test('F226: an outbound request is not a route', () => {
+  const one = (stmt) => said(js(stmt), 'typescript')[0];
+  assert.equal(one("axios.get('/users', options);"), 'Sends a GET request to /users');
+  assert.doesNotMatch(one("client.post('/users', body);"), /Handles/);
+  assert.doesNotMatch(one("cache.get('/users', a);"), /Handles/);
+  assert.equal(one("app.get('/users', list);"), 'Handles GET /users with list');
+  assert.equal(one("app.get('/users', (req, res) => { res.send(a); });"), 'Handles GET /users (its steps are in that action)');
 });

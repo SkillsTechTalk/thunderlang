@@ -149,7 +149,7 @@ const IDIOM = [
   [/^(?:reversed|reverse)$/, /rev|Reverse|reverse/i],
 ];
 // Words whose presence in the words adds a negation that is part of a form, not a claim about the code.
-const FORM_NEGATIONS = /\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
+const FORM_NEGATIONS = /^Sends back \d{3} (?:Not Found|Not Acceptable|Method Not Allowed|Not Implemented|Not Extended|HTTP Version Not Supported)\b|\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
 
 /** Every word of the code's names, values, and text. */
 function codeWordSet(code) {
@@ -1592,7 +1592,7 @@ export function sayLess(reading, source) {
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }
     it.totalSteps = total;
     it.explainedSteps = explained;
-    if (it.stepsReadable != null) it.stepsReadable = Math.round((it.steps.filter((x) => x.explained !== false).length / it.steps.length) * 100) / 100;
+    if (it.stepsReadable != null) it.stepsReadable = Math.round((explained / total) * 100) / 100; // every step counts, inside questions and loops too
   }
   return reading;
 }

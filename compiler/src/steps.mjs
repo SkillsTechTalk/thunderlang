@@ -1854,7 +1854,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'branch', says: `If ${sayCodeCondition(cond)}`, cond, code, inline: body };
     }
   }
-  if ((inl = head.match(/^(.+?)\s+(if|unless)\s+(.+)$/)) && !/\belse\b/.test(head) && bracketsClosed(inl[1]) && balancedText(inl[1]) && balancedText(inl[3]) && !/^(?:if|unless|elsif|while|until|for|return\s+\S+\s+if\s+.+\s+else)\b/.test(head) && !/[=(]\s*$/.test(inl[1]) && !/\[[^\]]*\bfor\b/.test(head)) {
+  const bare = LANG === 'ruby' ? (x) => withoutRubyLiterals(x) : (x) => x;
+  if ((inl = head.match(/^(.+?)\s+(if|unless)\s+(.+)$/)) && !/\belse\b/.test(head) && bracketsClosed(bare(inl[1])) && balancedText(bare(inl[1])) && balancedText(bare(inl[3])) && !/^(?:if|unless|elsif|while|until|for|return\s+\S+\s+if\s+.+\s+else)\b/.test(head) && !/[=(]\s*$/.test(inl[1]) && !/\[[^\]]*\bfor\b/.test(head)) {
     const cond = sayCodeCondition(inl[3]);
     return { kind: 'branch', says: inl[2] === 'unless' ? `If not: ${cond}` : `If ${cond}`, cond: inl[3], negate: inl[2] === 'unless', code, inline: inl[1] };
   }
@@ -2078,7 +2079,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // `yield` runs the block the caller gave.
   let y;
   if ((y = head.match(/^yield\s+return\s+(.+?);?$/)) || (y = head.match(/^yield\s+(?!break\b)(.+?);?$/)) && !/^\(|^\|/.test(y?.[1] ?? '')) {
-    return { kind: 'return', says: `Gives back, one at a time, ${payloadWords(y[1]) ?? 'a value'}`, code, yields: true };
+    // (It hands back one value and goes on: it is not the function's ending.)
+    return { kind: 'call', says: `Gives back, one at a time, ${payloadWords(y[1]) ?? 'a value'}`, code, yields: true };
   }
   if (/^yield\s+break\b/.test(head)) return { kind: 'return', says: 'Stops giving back values', code, yields: true };
   if (/^yield\b/.test(head)) return { kind: 'call', says: 'Hands control to the given block', code };
@@ -2462,6 +2464,8 @@ function nestedStep(s, base) {
 function valueChoice(s) {
   const head = headLine(s.text || '');
   let m = head.match(/^(?:(?:const|let|var|val|my)\s+(?:mut\s+)?)?([@$]?[\w$.]+)(?:\s*:\s*[^=]+?)?\s*=\s*((?:if|unless|match|when|case)\b.*|[\w.]+\s+switch\s*\{\s*)$/);
+  // C# with the type written: `string label = status switch {`.
+  if (!m && LANG === 'csharp') m = head.match(/^(?:[A-Za-z_][\w.]*(?:<[^=;]*>)?(?:\[\])*\??\s+)([\w]+)\s*=\s*([\w.]+\s+switch\s*\{\s*)$/);
   if (m && !/^(?:if|for|while|return)$/.test(m[1])) return { target: targetWords(m[1]), rest: m[2] };
   if ((m = head.match(/^return\s+((?:if|match|when)\b.*|[\w.]+\s+switch\s*\{\s*)$/))) return { target: null, rest: m[1] };
   return null;
@@ -2590,9 +2594,33 @@ function groupCases(kids) {
     if (k.jump === 'break') { cur.closed = true; continue; }
     cur.children.push(k);
   }
+  // JavaScript, TypeScript, Java, PHP, and Dart: a case whose steps do not end carries on into the next case's steps.
+  if (/^(?:javascript|typescript|java|php|dart)$/.test(LANG)) {
+    for (let i = 0; i < out.length - 1; i++) {
+      const c = out[i];
+      if (c.caseLabel && c.children?.length && !c.closed && !pathEnds(c.children)) c.says = `${c.says}, then carries on into the next case`;
+    }
+  }
   for (const c of out) { delete c.closed; if (c.children && !c.children.length) delete c.children; }
   return out;
 }
+/** True when no path through these steps goes on past their end: each ends in a return, a failure, a break, or a continue. */
+function pathEnds(list) {
+  const last = list?.[list.length - 1];
+  if (!last) return false;
+  if (last.yields || last.nested) return false;
+  if (last.jump) return true;
+  if (last.kind === 'fail') return !SENDS_ERROR.test(String(last.code || ''));
+  if (last.kind === 'return') return !last.response || /^return\b/.test(String(last.code || '').trim());
+  if (last.kind === 'branch') {
+    if (last.children?.length && last.children.every((k) => k.caseLabel)) return last.children.some((k) => /^Otherwise/.test(k.says)) && last.children.every((k) => pathEnds(k.children) && !leavesChoice(k.children));
+    return !!last.otherwise?.length && pathEnds(last.children) && pathEnds(last.otherwise);
+  }
+  if (last.kind === 'try') return pathEnds(last.always?.steps) || (pathEnds(last.children) && (last.handlers || []).every((h) => pathEnds(h.steps)));
+  // (A statement shown as code, or a call that ends the program.)
+  return /(?:^|[;{}\s])(?:return\b[^;]*|throw\b[^;]*|break|continue)\s*;?\s*\}?\s*$|^(?:process\.exit|System\.exit|exit|die)\s*\(/.test(String(last.code || '').trim());
+}
+const leavesChoice = (list) => (list || []).some((k) => k.jump === 'break');
 
 /** The one statement written after a condition or in a one-line block, read (with its own one-line body, if any). */
 function inlineKid(text, s, depth = 0) {
@@ -2600,6 +2628,21 @@ function inlineKid(text, s, depth = 0) {
   if (kid.inline && depth < 3) kid.children = [inlineKid(kid.inline, s, depth + 1)];
   delete kid.inline;
   return kid;
+}
+
+/** What handles a route registered in place: 'inline' (a function written there), a name, 'called' (a call that makes it), or null when the statement is not a route (an HTTP client's call). */
+function routeHandler(st, statements) {
+  const whole = String((statements || []).find((x) => x.line === st.line && /^\s*[A-Za-z_$][\w$]*\.\w+\(/.test(String(x.text)))?.text ?? st.code ?? '').trim();
+  const open = whole.indexOf('('), close = closeOf(whole, open);
+  const args = splitTopArgs(whole.slice(open + 1, close > open ? close : undefined));
+  const owner = whole.slice(0, whole.indexOf('.'));
+  const isClient = /^(?:axios|client|http|https|got|ky|fetch|request|superagent|agent|nock|\$http|\$)$|(?:[cC]lient|Http|Axios|Agent|Api|API|Fetch|Request)$/.test(owner);
+  const last = args[args.length - 1] ?? '';
+  if (args.slice(1).some((x) => /=>|^(?:async\s+)?function\b|^handle\w*\(/.test(x))) return isClient && !/\b(?:req|request|ctx|reply)\b/.test(whole) ? null : 'inline';
+  if (isClient || !/^(?:app|router|routes?|server|fastify|api|express|hono|koa|r)$|(?:[rR]outer|[aA]pp|[sS]erver|[rR]outes?)$/.test(owner)) return null;
+  if (args.length < 2 || /^[{["'`\d]/.test(last)) return null;
+  if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(last)) return /(?:options|opts|config|params|headers|body|data|payload|query)$/i.test(last) ? null : last;
+  return callee(last) ? 'called' : null;
 }
 
 export function stepsFrom(statements) {
@@ -2795,8 +2838,11 @@ export function stepsFrom(statements) {
     for (const st of steps) {
       const r = /^\s*[A-Za-z_$][\w$]*\.(get|post|put|patch|delete|all)\(\s*['"`]([^'"`]+)['"`]\s*,/.exec(String(st.code ?? ''));
       if (!r || !/^\//.test(r[2])) continue;
+      // (`client.get('/users', options)` sends a request: it is a route only when a function handles it.)
+      const handler = routeHandler(st, statements);
+      if (!handler) continue;
       st.kind = 'call';
-      st.says = `Handles ${r[1] === 'all' ? 'every request to' : r[1].toUpperCase()} ${r[2]} (its steps are in that action)`;
+      st.says = `Handles ${r[1] === 'all' ? 'every request to' : r[1].toUpperCase()} ${r[2]}${handler === 'inline' ? ' (its steps are in that action)' : handler === 'called' ? '' : ` with ${words(handler.split('.').pop())}`}`;
       delete st.children; delete st.nested; delete st.restates; delete st.value;
       st.route = { method: r[1].toUpperCase(), path: r[2] };
     }
@@ -2820,6 +2866,34 @@ export function stepsFrom(statements) {
   for (const st of steps) if (restates(st)) st.restates = true;
   return { steps, more, skipped, readable: readableShare(steps) };
 }
+
+/**
+ * A response sent without `return` (`res.json(a)`, `c.JSON(400, …)`, `ctx.body = a`) ends the function only when nothing
+ * runs after it. When steps follow, in its own list or after the question or loop it is in, it is one step among them:
+ * "Sends back a", never the ending that hides what comes next. `followed`: more runs after this list.
+ */
+export function settleResponses(steps, followed = false) {
+  const bareReturn = (st) => st.kind === 'return' && /^return\s*;?$/.test(String(st.code || '').trim());
+  (steps || []).forEach((st, i) => {
+    const after = steps.slice(i + 1).find((x) => !(x.jump === 'break'));
+    const goesOn = after ? !bareReturn(after) : followed;
+    const sent = st.response || st.redirect || (st.kind === 'fail' && st.status);
+    if (goesOn && sent && (st.kind === 'return' || st.kind === 'fail') && !/^(?:return|throw|raise|abort|halt)\b/.test(String(st.code || '').trim())) {
+      if (st.kind === 'fail') { if (!SENDS_ERROR.test(String(st.code || ''))) return; st.says = st.says.replace(/^Fails with /, 'Sends back '); st.kind = 'call'; }
+      else if (/^ctx\.body\s*=/.test(String(st.code || ''))) { st.kind = 'set'; st.says = st.says.replace(/^Returns /, 'Sets what is sent back to '); }
+      else { st.kind = 'call'; st.says = st.says.replace(/^Returns /, 'Sends back '); }
+    }
+    const inner = st.kind === 'loop' ? true : goesOn;
+    const own = st.nested ? false : inner;
+    if (st.children) settleResponses(st.children, own);
+    if (st.otherwise) settleResponses(st.otherwise, st.nested ? false : goesOn);
+    for (const h of st.handlers || []) settleResponses(h.steps, goesOn);
+    if (st.always) settleResponses(st.always.steps, goesOn);
+  });
+  return steps;
+}
+/** An error response that is sent by a call (not returned or thrown): the steps after it still run. */
+const SENDS_ERROR = /^(?:await\s+)?(?:reply|res|response|resp|ctx\.response|c)\s*\.\s*\w+\s*\(/;
 
 /**
  * In a switch (C, C++, Java, C#, JavaScript, PHP, Go, Swift), `break` ends the case and goes on after the switch: it
@@ -2852,7 +2926,13 @@ function restates(st) {
   if (via && GENERIC_CALLS.test(via[1].trim())) return true;
   return false;
 }
-const readableShare = (steps) => steps.length ? steps.filter((x) => x.kind !== 'other' && !x.restates).length / steps.length : 0;
+/** How much of the steps is read: every step counts, the ones inside a question, a loop, or a handler too. */
+function readableShare(steps) {
+  let all = 0, read = 0;
+  const walk = (list) => { for (const x of list || []) { all++; if (x.kind !== 'other' && !x.restates && !x.unread) read++; walk(x.children); walk(x.otherwise); for (const h of x.handlers || []) walk(h.steps); walk(x.always?.steps); } };
+  walk(steps);
+  return all ? read / all : 0;
+}
 
 const blockEnd = (text, open) => {
   let depth = 0;
@@ -2865,7 +2945,7 @@ const blockEnd = (text, open) => {
 };
 
 /** A statement's first line, joined with the next when it ends in a dangling `=` (`valid =\n  when (x) {`). */
-const headLine = (text) => String(text).trim().replace(/^([^\n]*?=)[ \t]*\r?\n\s*/, '$1 ').split('\n')[0].trim();
+const headLine = (text) => String(text).trim().replace(/^([^\n]*?=)[ \t]*\r?\n\s*/, '$1 ').replace(/^([^\n]*\bswitch)[ \t]*\r?\n\s*\{/, '$1 {').split('\n')[0].trim();
 const skipQuoted = (text, i) => { const q = text[i]; if (q === '`') { const e = templateEnd(text, i); return e < 0 ? text.length : e; } for (i++; i < text.length && text[i] !== q; i++) if (text[i] === '\\') i++; return i; };
 /** Statements whose first brace is their own block (never a function written inside them). */
 const BLOCK_HEAD = /^(?:if|else|for|foreach|while|until|switch|try|catch|finally|do|match|loop|unsafe|select|using|lock|synchronized|when|case|default|elif|with|class|struct|interface|enum|impl|fn|fun|func|def)\b/;
@@ -3215,13 +3295,68 @@ function groupClassicCases(kids, split) {
 }
 
 /** Top-level statements for an indentation body (Python) or depth body (Ruby). */
+/** A Ruby pattern (`/\(/`, `%r{…}`), list (`%w[…]`), or character (`?(`) that starts at `i`: its last index, or -1. */
+function rubyLiteralEnd(t, i) {
+  const before = t.slice(0, i);
+  const starts = /(?:^|[(,=~!|&{[;:?<>+*%-])\s*$|\b(?:if|unless|when|and|or|not|return|while|until|elsif|then|in|puts|yield)\s+$/.test(before);
+  if (t[i] === '/') {
+    // (`split /x/`: a space before it and none after, following a name, is a pattern; `a / b` divides.)
+    if (!starts && !(/[\w)\]]\s+$/.test(before) && /\S/.test(t[i + 1] || '') && t[i + 1] !== '=')) return -1;
+    let set = false;
+    for (let j = i + 1; j < t.length; j++) {
+      if (t[j] === '\\') { j++; continue; }
+      if (t[j] === '[') set = true; else if (t[j] === ']') set = false;
+      else if (t[j] === '/' && !set) return j;
+    }
+    return -1;
+  }
+  let m;
+  if (t[i] === '%' && starts && (m = /^%[rwWiIqQxs]?([([{<|!/])/.exec(t.slice(i)))) {
+    const o = m[1], c = { '(': ')', '[': ']', '{': '}', '<': '>' }[o] || o;
+    let d = 1;
+    for (let j = i + m[0].length; j < t.length; j++) {
+      if (t[j] === '\\') { j++; continue; }
+      if (t[j] === c && (c === o || --d === 0)) return j;
+      if (t[j] === o && c !== o) d++;
+    }
+    return -1;
+  }
+  if (t[i] === '?' && starts && /^\?[^\s\w](?!\S)/.test(t.slice(i))) return i + 1;
+  return -1;
+}
+/** Ruby code with the inside of each pattern, word list, and character blanked: their brackets and quotes are text. */
+function withoutRubyLiterals(code) {
+  const t = String(code);
+  let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '"' || c === "'") { const e = textEnd(t, i); if (e > 0) { out += t.slice(i, e + 1); i = e; continue; } }
+    const e = rubyLiteralEnd(t, i);
+    if (e > i) { out += '_'.repeat(e - i + 1); i = e; continue; }
+    out += c;
+  }
+  return out;
+}
+/** The triple quote a Python line leaves open (`s = """abc`), starting inside `open` when a line before left one; or null. */
+function tripleLeftOpen(text, open = null) {
+  for (let i = 0; i < text.length; i++) {
+    if (open) { const e = text.indexOf(open, i); if (e < 0) return open; i = e + 2; open = null; continue; }
+    const c = text[i];
+    if (c === '#') return null;
+    if (c !== '"' && c !== "'") continue;
+    if (text.startsWith(c.repeat(3), i)) { open = c.repeat(3); i += 2; continue; }
+    for (i++; i < text.length && text[i] !== c; i++) if (text[i] === '\\') i++;
+  }
+  return open;
+}
+
 /**
  * Python lines that continue a statement (inside open brackets, or after a `\`) belong to the line that opened it:
  * `elif (\n  a\n  and b\n):` is one condition, not a question with "Calls and" inside it.
  */
 function joinContinued(lines, { braces = true } = {}) {
   const out = [];
-  let open = null, depth = 0;
+  let open = null, depth = 0, triple = null;
   for (const l of lines) {
     const t = String(l.text);
     if (open) { open.text += `\n${t}`; open.endLine = l.endLine ?? l.line; }
@@ -3229,13 +3364,17 @@ function joinContinued(lines, { braces = true } = {}) {
     let back = false;
     for (let i = 0; i < t.length; i++) {
       const c = t[i];
-      if (c === '#') break;
+      // Inside a text written over several lines ("""…"""): nothing counts until it closes.
+      if (triple) { const e = t.indexOf(triple, i); if (e < 0) break; i = e + 2; triple = null; continue; }
+      if (c === '#' && (braces || i === 0 || /\s/.test(t[i - 1]))) break;
+      if (braces && (c === '"' || c === "'") && t.startsWith(c.repeat(3), i)) { triple = c.repeat(3); i += 2; continue; }
+      if (!braces) { const e = rubyLiteralEnd(t, i); if (e > i) { i = e; continue; } }
       if (c === '"' || c === "'") { const q = c; for (i++; i < t.length && t[i] !== q; i++) if (t[i] === '\\') i++; continue; }
       if (c === '(' || c === '[' || (braces && c === '{')) depth++;
       else if (c === ')' || c === ']' || (braces && c === '}')) depth = Math.max(0, depth - 1);
     }
     back = /\\\s*$/.test(t);
-    if (depth === 0 && !back) { out.push(open); open = null; }
+    if (depth === 0 && !back && !triple) { out.push(open); open = null; }
   }
   if (open) out.push(open);
   return out;
@@ -3245,14 +3384,17 @@ export function indentStatements(body, { depthKey = 'indent' } = {}) {
   if (!body?.length) return [];
   // Drop multi-line docstrings first: everything between an opening and closing triple quote.
   const kept = [];
-  let inDoc = null, docEntry = null;
+  let inDoc = null, docEntry = null, inText = null;
   for (const l of body) {
     const t = l.text.trim();
+    // A line of a text that a statement opened (`s = """abc`) is that text, never a docstring or a step.
+    if (inText) { kept.push(l); inText = tripleLeftOpen(t, inText); continue; }
     if (inDoc) { docEntry.endLine = l.line; if (t.includes(inDoc)) inDoc = null; continue; }
     const q = (t.match(/^[rbuf]{0,2}("""|''')/) || [])[1];
     // Docstrings are kept as one entry so they count as read (skipped as documentation, not dropped).
     if (q) { const doc = { ...l, text: q, endLine: l.line }; kept.push(doc); if (t.slice(t.indexOf(q) + 3).includes(q) === false) { inDoc = q; docEntry = doc; } continue; }
     kept.push(l);
+    if (depthKey === 'indent') inText = tripleLeftOpen(t);
   }
   // (Ruby: a call written over lines, `Body.new(\n  a,\n  b\n)`, is one statement; its blocks are read by depth.)
   body = depthKey === 'indent' ? joinContinued(kept) : joinContinued(kept, { braces: false });
