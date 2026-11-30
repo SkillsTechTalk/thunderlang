@@ -384,4 +384,35 @@ test('CORE2-09: calling an endpoint in a test puts stored lists back the same wa
   assert.equal(r.status, 0, r.out);
 });
 
+// ── 35: fields in a stored file that the record does not have ────────────────────────────────────────────────────
+
+test('CORE2-35: fields in a stored file that the record does not have are kept in the file, the same on every target', () => {
+  const HABIT = 'A Habit has:\n  Name is text\n  Streak is whole number\n  Note is optional text\nStore habits as a list of Habit\n';
+  const text = '[{"extra":"kept \\u00e9\\ud83d\\ude00 \\"q\\" \\u0001/\\n","name":"a","2":[1, 2.50, 1e5, 12345678901234567890, true, null, {}, [], {"b":[{"1":-0.0}], "a":"x"}],"streak":1,"__proto__":{"z":1}},{"name":"b","streak":2},{"streak":3,"name":"c","old name":null}]';
+  const changed = `${HABIT}Set one to habits at 1\nSet one's streak to one's streak + 1\nAdd a Habit with name "new" and streak 0 to habits\nRemove habits at 2 from habits\nSort habits by streak descending\nsay one\nsay one is (a Habit with name "a" and streak 2)\n`;
+  const r = stored(changed, { 'habits.json': text });
+  assert.deepEqual([r.out, r.err], ['Habit(name: a, streak: 2, note: nothing)\nyes', '']);
+  const row = (name, streak, rest = '') => `  {\n    "name": "${name}",\n    "streak": ${streak},\n    "note": null${rest}\n  }`;
+  const extra = ',\n    "extra": "kept \u00e9\u{1f600} \\"q\\" \\u0001/\\n",\n    "2": [\n      1,\n      2.50,\n      1E+5,\n      12345678901234567890,\n      true,\n      null,\n      {},\n      [],\n      {\n        "b": [\n          {\n            "1": -0.0\n          }\n        ],\n        "a": "x"\n      }\n    ],\n    "__proto__": {\n      "z": 1\n    }';
+  assert.equal(r.data['habits.json'], `[\n${row('c', 3, ',\n    "old name": null')},\n${row('a', 2, extra)},\n${row('new', 0)}\n]\n`);
+  // Saved again unchanged, the file is the same, byte for byte.
+  assert.deepEqual(stored(`${HABIT}say 1\n`, r.data).data, r.data);
+  // A field the record gets later is the record's again, and a replaced record is a new one.
+  assert.match(stored(HABIT.replace('  Note is', '  Extra is optional text\n  Note is') + 'Set one to habits at 2\nsay one\'s extra\n', r.data).out, /^kept /);
+  assert.deepEqual(JSON.parse(stored(`${HABIT}Set habits at 1 to a Habit with name "z" and streak 1\n`, r.data).data['habits.json'])[0], { name: 'z', streak: 1, note: null });
+});
+
+test('CORE2-35: a record with such fields, moved to another stored list, keeps them, and either/or records do too', () => {
+  const src = 'A Note is one of:\n  Plain with body as text\n  Empty\nStore notes as a list of Note\nStore archive as a list of Note\nAdd the first of notes to archive\nRemove the first of notes from notes\nsay notes\n';
+  const r = stored(src, { 'notes.json': '[{"which":"plain","body":"a","tag":"t"},{"which":"empty","body":null,"tag":"u"}]' });
+  assert.deepEqual([JSON.parse(r.data['archive.json']), JSON.parse(r.data['notes.json'])], [[{ which: 'plain', body: 'a', tag: 't' }], [{ which: 'empty', body: null, tag: 'u' }]], r.err);
+});
+
+test('CORE2-35: a server keeps such fields and does not send them', { timeout: 180000 }, async () => {
+  const src = 'A Habit has:\n  Name is text\nStore habits as a list of Habit\nWhen someone calls GET /habits:\n  Give habits\nWhen someone calls POST /habits:\n  Receive name as text\n  Set h to habits at 1\n  Set h\'s name to name\n  When name is "no":\n    Stop with "no"\n  Give h\n';
+  const r = await answers(src, [['POST', '/habits', '{"name":"b","x":1}'], ['POST', '/habits', '{"name":"no"}'], ['GET', '/habits']], { 'habits.json': '[{"name":"a","old":{"k":[1]}}]' });
+  assert.deepEqual(r.out, ['200 {"name":"b"}', '400 {"problem":"no"}', '200 [{"name":"b"}]']);
+  assert.deepEqual(JSON.parse(r.saved), [{ name: 'b', old: { k: [1] } }]);
+});
+
 csharpAgrees(test);

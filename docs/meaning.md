@@ -156,7 +156,8 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   date, TC305). There is no time of day.
 - **Stored lists** (`Store … as a list of …`) are kept in `data/<name>.json`, in one format on every engine that has
   them. Only a program that finishes saves; one that stops with a problem saves nothing; each `Test` starts with
-  empty lists and never saves. A request that does not finish well puts stored lists
+  empty lists and never saves. A field in a file that the record does not have
+  is kept in the file. A request that does not finish well puts stored lists
   and their records back as they were before it, and saves nothing. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
 - **HTTP** (`When someone calls …`, `the answer from GET "…"`) runs on Python, the Thunder engine, and TypeScript, with
   the same answers on each; the other targets refuse it (TC411). When two endpoints fit a request, literal parts win
@@ -168,7 +169,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 |---|---|
 | `core-engine.test.mjs` | "the example programs and their tests (examples/core) agree on both engines" (reads a file); both engines agree: "dates" |
 | `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
-| `core-decisions.test.mjs` | "CORE2-05…", "CORE2-09…", "CORE2-19…", "CORE2-29…" |
+| `core-decisions.test.mjs` | "CORE2-05…", "CORE2-09…", "CORE2-19…", "CORE2-29…", "CORE2-35…" |
 | `core-http.test.mjs` | "tests call endpoints directly, the same on every engine"; "calling another service: … failures in words"; "every other target refuses endpoints and calls to other services (TC411)" |
 
 ## Not covered by a cross-target test yet

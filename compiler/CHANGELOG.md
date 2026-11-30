@@ -29,6 +29,8 @@ nothing.** Each line says who would notice.
 - **A request that does not finish well puts stored lists back as they were before it**, with the fields of their
   records, and saves nothing (`calling …` in a test too). Its changes stayed in memory, and the next good request saved
   them. Noticed by: programs that change a stored list and then Stop on purpose, such as counting failed sign-ins.
+- **Fields in a stored file that the record does not have are kept in the file**, after the record's own; they were
+  dropped at the next save. Noticed by: nobody in the program, only in the file.
 
 # 2.1.2
 

@@ -700,6 +700,8 @@ type Alt struct {
 type Record struct {
 	Cls *RecordKind
 	F   map[string]V
+	// extra: the fields its stored file had that the record does not have, kept in the file.
+	extra []Pair
 }
 
 // ── Kinds ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -2426,7 +2428,7 @@ func NewRecord(cls *RecordKind, given ...Pair) V {
 		}
 		panic(TypeErr(fmt.Sprintf("%s.__init__() missing %d required keyword-only argument%s: %s", cls.Py, len(missing), plural(len(missing)), strings.Join(missing, sep))))
 	}
-	rec := &Record{cls, map[string]V{}}
+	rec := &Record{Cls: cls, F: map[string]V{}}
 	for _, f := range cls.Fields {
 		v, ok := g[f.Py]
 		if !ok {
@@ -3239,6 +3241,40 @@ func (k *RecordKind) needs(which V) []string {
 	return nil
 }
 
+// has says whether the stored record has a field of this name.
+func (st *store) has(name string) bool {
+	for _, f := range st.fields {
+		if f.Py == name {
+			return true
+		}
+	}
+	return false
+}
+
+// jsonLines is data read from JSON, written as JavaScript's JSON.stringify(x, null, 2) writes it, pad deep.
+func jsonLines(v V, pad string) string {
+	parts := []string{}
+	open, shut := "[", "]"
+	switch x := v.(type) {
+	case *List:
+		for _, y := range x.Items {
+			parts = append(parts, pad+"  "+jsonLines(y, pad+"  "))
+		}
+	case *Dict:
+		open, shut = "{", "}"
+		for _, k := range x.keys() {
+			y, _ := x.get(k)
+			parts = append(parts, pad+"  "+shownJSON(k)+": "+jsonLines(y, pad+"  "))
+		}
+	default:
+		return shownJSON(v)
+	}
+	if len(parts) == 0 {
+		return open + shut
+	}
+	return open + "\n" + strings.Join(parts, ",\n") + "\n" + pad + shut
+}
+
 func storeText(st *store, path string) string {
 	if len(st.items.Items) == 0 {
 		return "[]\n"
@@ -3256,18 +3292,25 @@ func storeText(st *store, path string) string {
 				panic(ConversionFailed(fmt.Sprintf("%s, \"%s\" should have a value, because it is %s, but it is nothing.", where, f, rec.F["which"])))
 			}
 		}
-		b.WriteString("  {\n")
-		for j, f := range st.fields {
-			b.WriteString("    ")
-			storeJSONText(&b, f.Py)
-			b.WriteString(": ")
-			storeEncode(&b, rec.F[f.Py], f.Kind, fmt.Sprintf("%s, \"%s\"", where, f.Py))
-			if j < len(st.fields)-1 {
-				b.WriteByte(',')
-			}
-			b.WriteByte('\n')
+		lines := []string{}
+		for _, f := range st.fields {
+			var l strings.Builder
+			storeJSONText(&l, f.Py)
+			l.WriteString(": ")
+			storeEncode(&l, rec.F[f.Py], f.Kind, fmt.Sprintf("%s, \"%s\"", where, f.Py))
+			lines = append(lines, "    "+l.String())
 		}
-		b.WriteString("  }")
+		// Then the fields its file had that the record does not have (storeRead), as they were.
+		for _, f := range rec.extra {
+			if !st.has(f.Py) {
+				lines = append(lines, "    "+shownJSON(f.Py)+": "+jsonLines(f.V, "    "))
+			}
+		}
+		if len(lines) > 0 {
+			b.WriteString("  {\n" + strings.Join(lines, ",\n") + "\n  }")
+		} else {
+			b.WriteString("  {}")
+		}
 		if i < len(st.items.Items)-1 {
 			b.WriteByte(',')
 		}
@@ -3435,7 +3478,16 @@ func storeRead(st *store, path, text string) []V {
 				}
 			}
 		}
-		out = append(out, NewRecord(st.cls, given...))
+		rec := NewRecord(st.cls, given...)
+		if r, ok := rec.(*Record); ok {
+			for _, k := range row.keys() {
+				name, _ := k.(string)
+				if x, _ := row.get(k); !st.has(name) {
+					r.extra = append(r.extra, Pair{name, x}) // kept in the file; the program does not see it
+				}
+			}
+		}
+		out = append(out, rec)
 	}
 	return out
 }

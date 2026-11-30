@@ -1062,7 +1062,14 @@ def _read_store(path, cls, kinds):
         raise ConversionFailed("%s is not a list Thunder can read (%s)." % (path, error))
     if not isinstance(rows, list):
         raise ConversionFailed("%s should hold a list, written [ … ]." % path)
-    return [_record_from(row, cls, kinds, "%s, item %d" % (path, i + 1)) for i, row in enumerate(rows)]
+    items = []
+    for i, row in enumerate(rows):
+        item = _record_from(row, cls, kinds, "%s, item %d" % (path, i + 1))
+        extra = {k: x for k, x in row.items() if k not in kinds}
+        if extra:
+            vars(item)["_thunder_extra"] = extra  # kept in the file; the program does not see them
+        items.append(item)
+    return items
 
 
 def _record_from(row, cls, kinds, where, has="the file has"):
@@ -1089,6 +1096,15 @@ def _record_from(row, cls, kinds, where, has="the file has"):
     return cls(**given)
 
 
+def _json_lines(x, pad):
+    """Data read from JSON, written as JavaScript's JSON.stringify(x, null, 2) writes it (numbers as they are held)."""
+    if isinstance(x, list) and x:
+        return "[\n%s\n%s]" % (",\n".join("%s  %s" % (pad, _json_lines(y, pad + "  ")) for y in x), pad)
+    if isinstance(x, dict) and x:
+        return "{\n%s\n%s}" % (",\n".join("%s  %s: %s" % (pad, _json_string(k), _json_lines(y, pad + "  ")) for k, y in x.items()), pad)
+    return _shown_json(x)
+
+
 def _store_text(path, cls, kinds, items):
     """A stored list as the text of its file."""
     rows = []
@@ -1101,6 +1117,10 @@ def _store_text(path, cls, kinds, items):
             if getattr(item, f, None) is None:
                 raise ConversionFailed('%s, "%s" should have a value, because it is %s, but it is nothing.' % (where, f, which))
         written = ["    %s: %s" % (_json_string(f), _store_encode(getattr(item, f, None), kind, '%s, "%s"' % (where, f))) for f, kind in kinds.items()]
+        # Then the fields its file had that the record does not have (_read_store), as they were.
+        for f, x in getattr(item, "_thunder_extra", {}).items():
+            if f not in kinds:
+                written.append("    %s: %s" % (_json_string(f), _json_lines(x, "    ")))
         rows.append("  {\n%s\n  }" % ",\n".join(written) if written else "  {}")
     return "[\n%s\n]\n" % ",\n".join(rows) if rows else "[]\n"
 
