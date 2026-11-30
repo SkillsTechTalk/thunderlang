@@ -74,7 +74,7 @@ class Checker {
     this.rules = []; // top-level and record Never rules
     this.mainNames = new Map(); // key -> first line it is set in the main program
     this.elem = []; // stack of { type } for where / from / sorted
-    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
+    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], undecided: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
     this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
     this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>"
@@ -195,6 +195,7 @@ class Checker {
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
       bodies();
+      if (!known(t) && s.cases.length) this.info.undecided.push({ line, what: s.subject.k === 'name' ? s.subject.text ?? s.subject.ref?.text ?? 'it' : 'it' });
       s.k = 'if';
       this.onlyOtherwise(s);
       return;
@@ -316,7 +317,6 @@ class Checker {
     const ep = f.endpoint;
     const line = ep.line;
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(ep.method)) this.err('TC108', line, `"${ep.method}" isn't an HTTP method Thunder answers.`, 'Use GET, POST, PUT, PATCH, or DELETE.');
-    if (/[?#]/.test(ep.path)) this.err('TC108', line, `${ep.path} has "${ep.path.match(/[?#]/)[0]}" in it, so no request's path is ever that.`, 'Write the path alone; what comes after "?" in an address is received by name: Receive x as text.');
     this.routes ??= new Map();
     const key = `${ep.method} /${ep.segments.map((g) => (g.param ? '{}' : g.lit)).join('/')}`;
     // The same method and path twice is already reported as a name defined twice ("GET /x" is already defined); a
