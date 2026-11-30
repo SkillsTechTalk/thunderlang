@@ -181,6 +181,38 @@ test('runReview: fetches a missing commit, then runs the published compiler with
   assert.throws(() => runReview({ base: 'a', head: 'b', version: 'x' }, (c, a) => (a.includes('review') ? '{"schema":"other"}' : '')), /unknown result/);
 });
 
+test('S2-09: a pull request behind its base is compared from where it left it, also in a shallow checkout', { skip: Number(process.versions.node.split('.')[0]) < 20 && 'needs Node 20' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tl-action-behind-'));
+  const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const origin = join(dir, 'origin'), clone = join(dir, 'clone');
+  mkdirSync(join(origin, 'app'), { recursive: true });
+  git(origin, 'init', '-q', '-b', 'main'); git(origin, 'config', 'user.email', 't@example.com'); git(origin, 'config', 'user.name', 'T'); git(origin, 'config', 'commit.gpgsign', 'false'); git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  writeFileSync(join(origin, 'app', 'fees.py'), FEE(7)); writeFileSync(join(origin, 'app', 'tax.py'), 'def tax(x):\n    return x\n');
+  git(origin, 'add', '-A'); git(origin, 'commit', '-qm', 'one');
+  const left = git(origin, 'rev-parse', 'HEAD');
+  git(origin, 'checkout', '-qb', 'pr'); writeFileSync(join(origin, 'app', 'fees.py'), FEE(10)); git(origin, 'commit', '-qam', 'pr');
+  const head = git(origin, 'rev-parse', 'HEAD');
+  git(origin, 'checkout', '-q', 'main'); writeFileSync(join(origin, 'app', 'tax.py'), 'def tax(x):\n    if x < 0:\n        raise ValueError("no")\n    return x\n'); git(origin, 'commit', '-qam', 'main');
+  const base = git(origin, 'rev-parse', 'HEAD');
+  git(dir, 'clone', '-q', '--depth=1', '--branch', 'pr', `file://${origin}`, 'clone');
+  const event = join(dir, 'event.json'), summary = join(dir, 'summary.md');
+  writeFileSync(event, JSON.stringify({ pull_request: { number: 1, base: { sha: base, repo: { full_name: 'o/r' } }, head: { sha: head, repo: { full_name: 'o/r' } } } }));
+  const run = async (INPUT_BASE) => {
+    writeFileSync(summary, '');
+    const cwd = process.cwd(); process.chdir(clone);
+    const log = console.log; console.log = () => {};
+    try { await main({ INPUT_BASE, INPUT_HEAD: head, INPUT_COMMENT: 'false', INPUT_THUNDER: `${process.execPath} ${CLI}`, GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir }); } finally { process.chdir(cwd); console.log = log; }
+    return readFileSync(summary, 'utf8');
+  };
+  const md = await run(base);
+  assert.match(md, /Late fee: the limit/);
+  assert.doesNotMatch(md, /tax/i);
+  assert.ok(md.includes(`compared \`${left.slice(0, 7)}\` with \`${head.slice(0, 7)}\``), md);
+  // Commits given by hand are compared as given.
+  const other = git(clone, 'rev-parse', 'HEAD');
+  assert.match(await run(other), /Nothing|0 changes/);
+});
+
 test('action.yml: the default compiler version is the published one, and the inputs match the script', () => {
   const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
   const facts = readFileSync(join(ROOT, 'src', 'lib', 'facts.ts'), 'utf8');
@@ -220,36 +252,4 @@ test('end to end on two real commits: comment false writes the summary and the o
   const out = readFileSync(output, 'utf8');
   assert.match(out, /says<<THUNDER_EOF\n1 change in meaning, 0 risks, 0 form-only\.\nTHUNDER_EOF/);
   assert.match(out, /comment<<THUNDER_EOF\nskipped\n/);
-});
-
-test('S2-09: a pull request behind its base is compared from where it left it, also in a shallow checkout', { skip: Number(process.versions.node.split('.')[0]) < 20 && 'needs Node 20' }, async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'tl-action-behind-'));
-  const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
-  const origin = join(dir, 'origin'), clone = join(dir, 'clone');
-  mkdirSync(join(origin, 'app'), { recursive: true });
-  git(origin, 'init', '-q', '-b', 'main'); git(origin, 'config', 'user.email', 't@example.com'); git(origin, 'config', 'user.name', 'T'); git(origin, 'config', 'commit.gpgsign', 'false'); git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
-  writeFileSync(join(origin, 'app', 'fees.py'), FEE(7)); writeFileSync(join(origin, 'app', 'tax.py'), 'def tax(x):\n    return x\n');
-  git(origin, 'add', '-A'); git(origin, 'commit', '-qm', 'one');
-  const left = git(origin, 'rev-parse', 'HEAD');
-  git(origin, 'checkout', '-qb', 'pr'); writeFileSync(join(origin, 'app', 'fees.py'), FEE(10)); git(origin, 'commit', '-qam', 'pr');
-  const head = git(origin, 'rev-parse', 'HEAD');
-  git(origin, 'checkout', '-q', 'main'); writeFileSync(join(origin, 'app', 'tax.py'), 'def tax(x):\n    if x < 0:\n        raise ValueError("no")\n    return x\n'); git(origin, 'commit', '-qam', 'main');
-  const base = git(origin, 'rev-parse', 'HEAD');
-  git(dir, 'clone', '-q', '--depth=1', '--branch', 'pr', `file://${origin}`, 'clone');
-  const event = join(dir, 'event.json'), summary = join(dir, 'summary.md');
-  writeFileSync(event, JSON.stringify({ pull_request: { number: 1, base: { sha: base, repo: { full_name: 'o/r' } }, head: { sha: head, repo: { full_name: 'o/r' } } } }));
-  const run = async (INPUT_BASE) => {
-    writeFileSync(summary, '');
-    const cwd = process.cwd(); process.chdir(clone);
-    const log = console.log; console.log = () => {};
-    try { await main({ INPUT_BASE, INPUT_HEAD: head, INPUT_COMMENT: 'false', INPUT_THUNDER: `${process.execPath} ${CLI}`, GITHUB_REPOSITORY: 'o/r', GITHUB_EVENT_PATH: event, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir }); } finally { process.chdir(cwd); console.log = log; }
-    return readFileSync(summary, 'utf8');
-  };
-  const md = await run(base);
-  assert.match(md, /Late fee: the limit/);
-  assert.doesNotMatch(md, /tax/i);
-  assert.ok(md.includes(`compared \`${left.slice(0, 7)}\` with \`${head.slice(0, 7)}\``), md);
-  // Commits given by hand are compared as given.
-  const other = git(clone, 'rev-parse', 'HEAD');
-  assert.match(await run(other), /Nothing|0 changes/);
 });
