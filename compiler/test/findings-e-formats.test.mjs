@@ -345,3 +345,43 @@ test('F149: an untyped parameter is not the module-level instance of the same na
     'a.ts': 'class Repo {\n  save(x) {\n    if (x) { return 1; }\n    return x;\n  }\n}\nconst repo = new Repo();\nexport function go(repo, x) {\n  repo.save(x);\n  return x;\n}\nexport function ok(x) {\n  repo.save(x);\n  return x;\n}\nexport function typed(repo: Repo, x) {\n  repo.save(x);\n  return x;\n}\nexport function local(x) {\n  const repo = new Repo();\n  repo.save(x);\n  return x;\n}\n',
   }).sort(), ['a.py:ok -> a.py:save (uses)', 'a.py:typed -> a.py:save (uses)', 'a.ts:local -> a.ts:save (uses)', 'a.ts:ok -> a.ts:save (uses)', 'a.ts:typed -> a.ts:save (uses)']);
 });
+
+const screenOf = (files, name) => screenText(model(files).screens.find((s) => s.name === name));
+const NG = (template) => `import { Component } from '@angular/core';\n@Component({ selector: 'app-a', template: \`${template}\` })\nexport class AComponent { }\n`;
+test('F255: Angular @else if is read, and what follows it is kept', () => {
+  const t = screenOf({ 'a.component.ts': NG('@if (f(a, (b))) {\n{{ x }} <p>A</p>\n} @else if (b) {\n<p>B</p> <p>B2</p>\n} @else if (c; as d) { <p>C</p> } @else {\n<p>Z</p>\n}\n<button (click)="go()">Go</button>') }, 'AComponent');
+  assert.match(t, /"A"[^]*otherwise, it shows:\n\s+- when b is set, it shows:[^]*"B2"[^]*- when c is set, it shows:[^]*"C"[^]*otherwise, it shows:\n\s+- a paragraph: "Z"[^]*\n    - a button: "Go"/);
+  assert.doesNotMatch(t, /text: "}"/);
+});
+
+test('F256: an ng-template is shown where it is asked for, not where it is written', () => {
+  const t = screenOf({ 'a.component.ts': NG('<div *ngIf="u; else none"><p>Hi</p></div>\n<ng-template #none><button (click)="login()">Log in</button></ng-template>\n<ng-template [ngIf]="q"><p>Q</p></ng-template>\n<ng-template #spare><p>Spare</p></ng-template>') }, 'AComponent');
+  assert.match(t, /when u is set, it shows:[^]*"Hi"[^]*- otherwise, it shows:\n      - a button: "Log in"[^]*\n    - when q is set, it shows:/);
+  assert.equal(t.match(/a button/g).length, 1);
+  assert.doesNotMatch(t, /- a paragraph: "Spare"/);
+  assert.match(t, /Not read:\n    line \d+: `<ng-template #spare>`/);
+});
+
+test("F257: another folder's template is never read as this component's", () => {
+  const files = { 'x/a.component.ts': "import { Component } from '@angular/core';\n@Component({ selector: 'app-a', templateUrl: './a.component.html' })\nexport class AComponent { }\n", 'y/a.component.html': '<p>Other</p>\n' };
+  assert.match(screenOf(files, 'AComponent'), /its template file \(\.\/a\.component\.html\) was not among the files read/);
+  assert.match(screenOf({ ...files, 'x/a.component.html': '<p>Mine</p>\n' }, 'AComponent'), /"Mine"/);
+});
+
+test('F258: a React component written without semicolons keeps its state, effects, and what it shows', () => {
+  const src = "export function C({ a }) {\n  const [n, setN] = useState(0)\n  const [m, setM] = useState(\n    ''\n  )\n  const theme = useContext(ThemeContext)\n  useEffect(() => {\n    load()\n    track(a)\n  }, [a])\n  const go = () => {\n    setN(n + 1)\n  }\n  if (!a)\n    return <p>None</p>\n  return <button onClick={go}>Go {n}</button>\n}\n";
+  const t = screenOf({ 'C.jsx': `import { useState } from 'react'\n${src}` }, 'C');
+  assert.match(t, /It remembers: n \(starts as 0\); m \(starts as ""\); theme/);
+  assert.match(t, /When not a, it shows only:\n    - a paragraph: "None"/);
+  assert.match(t, /- a button: "Go \{n\}"; when it is pressed: runs go/);
+  assert.match(t, /When a changes: runs load, then runs track with a/);
+});
+
+test('F264: only the default component of a Next.js page file is a page', () => {
+  const m = model({
+    'app/orders/page.tsx': 'function Row({ o }) {\n  return <li>{o.name}</li>;\n}\nexport default function Orders({ orders }) {\n  return <ul>{orders.map((o) => <Row key={o.id} o={o} />)}</ul>;\n}\n',
+    'pages/w.jsx': 'const W = () => <p>W</p>;\nconst H = () => <p>H</p>;\nexport { W as default };\n',
+    'pages/z.jsx': 'function Z() {\n  return <p>Z</p>;\n}\nexport default withAuth(Z);\n',
+  });
+  assert.deepEqual(m.screens.map((s) => [s.name, s.role]), [['Row', 'part'], ['Orders', 'page'], ['W', 'page'], ['H', 'top'], ['Z', 'page']]);
+});
