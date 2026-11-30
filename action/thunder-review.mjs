@@ -6,7 +6,8 @@
 //   4. write it to the job summary, and, when allowed, create or update ONE pull request comment found by
 //      the hidden marker <!-- thunder-review -->, with the workflow's GITHUB_TOKEN and the REST API,
 //   5. fail the job only when fail-on: risk and something needs a careful look.
-// Nothing from the pull request is run: Thunder only reads the files. No AI is called. Pull requests from forks get a
+// No Python, TypeScript, or other code from the pull request is run: Thunder reads the files. (Thunder programs are run
+// on Thunder's own engine, to compare their answers: docs/github-action.md, Privacy.) No AI is called. Pull requests from forks get a
 // read-only token, so there the review goes to the job summary only, and the summary says so.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -148,6 +149,23 @@ function ensureCommit(ref, run) {
   run('git', ['fetch', '--no-tags', '--quiet', '--depth=1', 'origin', ref]);
 }
 
+/**
+ * Where a pull request's branch left its base: what the pull request itself changes is compared from there, as GitHub's
+ * own diff is. (The base branch may have moved on since; its changes are not the pull request's.) A shallow checkout is
+ * deepened as far as needed. Null when the two commits share no history that can be fetched.
+ */
+export function branchPoint({ base, head }, run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })) {
+  for (const ref of [base, head]) ensureCommit(ref, run);
+  const find = () => { try { return run('git', ['merge-base', base, head]).trim() || null; } catch { return null; } };
+  const shallow = () => { try { return run('git', ['rev-parse', '--is-shallow-repository']).trim() === 'true'; } catch { return false; } };
+  for (const depth of ['--deepen=50', '--deepen=500', '--unshallow']) {
+    const at = find();
+    if (at || !shallow()) return at;
+    try { run('git', ['fetch', '--no-tags', '--quiet', depth, 'origin', base, head]); } catch { return find(); }
+  }
+  return find();
+}
+
 /** Run `thunder review <base> <head> --json` (the form every published version with review understands). */
 export function runReview({ base, head, thunder, version }, run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })) {
   for (const ref of [base, head]) ensureCommit(ref, run);
@@ -170,13 +188,13 @@ const STDOUT = { warn: (m) => console.log(m), error: (m) => console.log(m) };
  * Everything after the review: render, summary, comment, outputs, exit code. Separate from main() so tests can run it
  * with a mock fetch and no git. Returns { exitCode, body, summary, comment, outputs }.
  */
-export async function publish({ review, inputs, env = process.env, event = null, fetch: fetchImpl = globalThis.fetch, log = STDOUT }) {
+export async function publish({ review, inputs, env = process.env, event = null, notes: given = [], fetch: fetchImpl = globalThis.fetch, log = STDOUT }) {
   const repo = env.GITHUB_REPOSITORY;
   const server = env.GITHUB_SERVER_URL || 'https://github.com';
   const r = filterReview(review, inputs.paths);
   const pr = pullRequestOf(event, repo);
   const fileUrl = repo && inputs.head ? (file, line) => `${server}/${repo}/blob/${inputs.head}/${file.split('/').map(encodeURIComponent).join('/')}#L${line}` : null;
-  const notes = [];
+  const notes = [...given];
   if (inputs.paths.length) notes.push(`Only files matching ${inputs.paths.map((p) => `\`${p}\``).join(', ')} are reviewed here.`);
   const short = (ref) => (/^[0-9a-f]{40}$/i.test(ref) ? ref.slice(0, 7) : ref);
   const footer = `compared \`${short(inputs.base)}\` with \`${short(inputs.head)}\``;
@@ -218,8 +236,15 @@ export async function main(env = process.env) {
   const inputs = readInputs(env);
   if (!inputs.base || !inputs.head) throw new Error('Thunder review needs a base and a head commit. Run it on pull_request, or set the base and head inputs.');
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) : null;
+  // The pull request's own base commit: compare from where the branch left it. Commits given by hand are compared as given.
+  const notes = [];
+  if (event?.pull_request && inputs.base === event.pull_request.base?.sha) {
+    const from = branchPoint(inputs);
+    if (from) inputs.base = from;
+    else notes.push('Thunder could not find where this branch left its base, so the two commits are compared directly: changes made on the base branch since then may show here the other way round. Check out with `fetch-depth: 0` to avoid this.');
+  }
   const review = runReview(inputs);
-  const result = await publish({ review, inputs, env, event });
+  const result = await publish({ review, inputs, env, event, notes });
   const file = join(env.RUNNER_TEMP || '.', 'thunder-review.md');
   writeFileSync(file, result.summary);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${result.summary}\n`);
