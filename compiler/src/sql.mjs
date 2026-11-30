@@ -136,6 +136,7 @@ export function sqlCondition(cond, { aliases = {}, vars = false, keepAt = true, 
     .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IS\s+NULL/gi, (m, a) => `${name(a)} is missing`)
     .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+NOT\s+LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => `${name(a)} does not match ${hold(`"${pattern(n).replace(/%/g, '…')}"`)}`)
     .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+I?LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => { const p = pattern(n); return /^[^%_]+%$/.test(p) ? `${name(a)} starts with ${hold(`"${p.slice(0, -1)}"`)}` : /^%[^%_]+%$/.test(p) ? `${name(a)} contains ${hold(`"${p.slice(1, -1)}"`)}` : `${name(a)} matches ${hold(`"${p.replace(/%/g, '…')}"`)}`; })
+    .replace(/([\w."]+)\s+NOT\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is not from ${lo} to ${hi}`)
     .replace(/([\w."]+)\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is from ${lo} to ${hi}`)
     // `<>` and NOT IN read as a positive question ("is different from", "is none of"), never "is not" turned round:
     // with a NULL the code's condition is not true, so the code takes the No side, and so does the question.
@@ -171,6 +172,9 @@ function readSchema(src) {
       const text = part.text.trim().replace(/\s+/g, ' ');
       const line = lineAt(open + 1 + part.at + (part.text.length - part.text.trimStart().length));
       let x;
+      // (A check that is written but not enforced stops no row; `WITHOUT OVERLAPS` stops two rows whose times overlap.)
+      if (/^(?:CONSTRAINT\s+[\w"]+\s+)?CHECK\b.*\bNOT\s+ENFORCED$/i.test(text)) continue;
+      if ((x = text.match(/^(?:CONSTRAINT\s+([\w"]+)\s+)?(?:PRIMARY\s+KEY|UNIQUE)\s*\(([^)]*\bWITHOUT\s+OVERLAPS)\s*\)/i))) { table.overlaps = [...(table.overlaps || []), { name: x[1] && unquote(x[1]), text, line }]; continue; }
       if ((x = text.match(/^(?:CONSTRAINT\s+([\w"]+)\s+)?CHECK\s*\((.*)\)$/i))) { table.checks.push({ name: x[1] && unquote(x[1]), cond: x[2], line }); continue; }
       if ((x = text.match(/^(?:CONSTRAINT\s+([\w"`]+)\s+)?UNIQUE(?:\s+(?:KEY|INDEX))?(?:\s+([\w"`]+))?\s*\(([^)]*)\)/i))) { table.uniques.push({ name: (x[1] || x[2]) && unquote(x[1] || x[2]), cols: x[3].split(',').map((c) => unquote(c.trim())), line }); continue; }
       if ((x = text.match(/^(?:CONSTRAINT\s+[\w"]+\s+)?FOREIGN\s+KEY\s*\(([^)]*)\)\s+REFERENCES\s+([\w."]+)/i))) { for (const c of x[1].split(',')) table.refs.push({ col: unquote(c.trim()), to: bare(x[2]) }); continue; }
@@ -180,9 +184,9 @@ function readSchema(src) {
       const rest = col[3] || '';
       const ref = rest.match(/\bREFERENCES\s+([\w."]+)/i);
       const def = rest.match(/\bDEFAULT\s+('(?:[^']|'')*'|\([^)]*\)|[\w.:]+(?:\(\))?)/i);
-      const column = { name: unquote(col[1]), type: col[2], line, primary: /\bPRIMARY\s+KEY\b/i.test(rest), notNull: /\bNOT\s+NULL\b/i.test(rest), ...(def ? { default: def[1] } : {}), ...(ref ? { ref: bare(ref[1]) } : {}) };
+      const column = { name: unquote(col[1]), type: col[2], line, primary: /\bPRIMARY\s+KEY\b/i.test(rest), ...(/\bGENERATED\s+ALWAYS\s+AS\s*\(|^\s*AS\s*\(/i.test(rest) ? { generated: true } : {}), notNull: /\bNOT\s+NULL\b/i.test(rest), ...(def ? { default: def[1] } : {}), ...(ref ? { ref: bare(ref[1]) } : {}) };
       table.columns.push(column);
-      const check = rest.match(/\bCHECK\s*\((.*)\)/i);
+      const check = /\bNOT\s+ENFORCED\b/i.test(rest) ? null : rest.match(/\bCHECK\s*\((.*)\)/i);
       if (check) table.checks.push({ cond: check[1], line });
       if (/\bUNIQUE\b/i.test(rest)) table.uniques.push({ cols: [column.name], line });
     }
@@ -198,6 +202,7 @@ function readSchema(src) {
   for (const t of tables) {
     for (const c of t.checks) rules.push({ table: t.name, kind: 'check', ...c });
     for (const u of t.uniques) rules.push({ table: t.name, kind: 'unique', ...u });
+    for (const o of t.overlaps || []) rules.push({ table: t.name, kind: 'overlaps', ...o });
   }
   return { tables, choices, rules };
 }
@@ -212,7 +217,7 @@ export function sqlThings(src, file) {
     const knows = t.columns.map((c) => {
       const to = c.ref ?? refs.get(c.name);
       const kind = to ? `${article(singular(words(to)))} (by its id)` : c.primary ? `${typeWords(c.type) ?? 'a value'}, the id` : enums.has(bare(c.type).toLowerCase()) ? article(words(bare(c.type))) : typeWords(c.type);
-      return { name: c.name, label: words(c.name), kind: kind && c.notNull && !c.primary ? `${kind}, always set` : kind, start: c.default != null ? defaultWords(c.default) : null, line: c.line };
+      return { name: c.name, label: words(c.name), kind: kind && c.notNull && !c.primary ? `${kind}, always set` : kind, start: c.generated ? 'worked out by the database' : c.default != null ? defaultWords(c.default) : null, line: c.line };
     });
     out.push({ kind: t.checks.length || t.uniques.length ? 'thing' : 'record', name: t.name, file, lines: t.lines, ...(t.doc ? { doc: t.doc } : {}), knows, choices: [] });
   }
@@ -238,7 +243,12 @@ const listWords = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).joi
 export function selectSteps(sql, line, { give = true, vars = false } = {}) {
   const s = sql.replace(/\s+/g, ' ').trim().replace(/;$/, '');
   const m = mask(s);
-  const at = (kw) => { const r = new RegExp(`\\b${kw}\\b`, 'i').exec(m); return r ? r.index : -1; };
+  // Clauses are the ones outside brackets: `count(*) FILTER (WHERE b)` and a query inside a query keep their own.
+  let flat = '', d = 0;
+  for (const c of m) { if (c === ')') d--; flat += d > 0 && c !== ' ' ? '_' : c; if (c === '(') d++; }
+  // A query with parts Thunder has no exact words for is shown as the code it is, never half said.
+  if (/^\s*WITH\b|\b(?:UNION|INTERSECT|EXCEPT|MINUS|FETCH\s+(?:FIRST|NEXT)|GROUPING\s+SETS|ROLLUP|CUBE|LATERAL|WINDOW|QUALIFY|TABLESAMPLE|PIVOT|UNPIVOT|MATCH_RECOGNIZE|CONNECT\s+BY|GRAPH_TABLE|JSON_TABLE|XMLTABLE)\b|\bGROUP\s+BY\s+(?:ALL|DISTINCT)\b|\bSELECT\s+DISTINCT\s+ON\b|\bTOP\s*\(?\s*\d|\bFOR\s+(?:UPDATE|SHARE|SYSTEM_TIME)\b/i.test(flat)) return [{ kind: 'other', says: s, code: s, line }];
+  const at = (kw) => { const r = new RegExp(`\\b${kw}\\b`, 'i').exec(flat); return r ? r.index : -1; };
   const clauses = ['SELECT', 'FROM', 'WHERE', 'GROUP BY', 'HAVING', 'ORDER BY', 'LIMIT', 'OFFSET', 'INTO'].map((k) => [k, at(k)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]);
   const part = (k) => { const i = clauses.findIndex(([n]) => n === k); if (i < 0) return null; const start = clauses[i][1] + k.length; const end = clauses[i + 1]?.[1] ?? s.length; return s.slice(start, end).trim(); };
   const steps = [];
@@ -331,11 +341,18 @@ export function sqlItems(src) {
     const events = t[3].split(/\s+OR\s+/i).map((e) => ({ INSERT: 'added', UPDATE: 'changed', DELETE: 'removed', TRUNCATE: 'emptied' })[e.trim().split(/\s+/)[0].toUpperCase()] || words(e)).filter(Boolean);
     const what = article(singular(words(bare(t[4]))));
     const when = `${t[2].toUpperCase() === 'BEFORE' ? 'Before' : t[2].toUpperCase() === 'AFTER' ? 'After' : 'Instead of when'} ${what} is ${events.join(' or ')}`;
-    push(bare(t[1]), lineAt(t.index), [{ kind: 'call', says: `${when}, runs ${words(bare(t[5]))}`, code: t[0].replace(/\s+/g, ' '), line: lineAt(t.index) }], { says: `${when}, the database runs ${words(bare(t[5]))}.`, headline: `${when}.`, doc: docAbove(src, t.index) });
+    // (`UPDATE OF a` and `WHEN (…)` run it only for some rows: the whole trigger is shown as code.)
+    const some = /\bUPDATE\s+OF\b/i.test(t[3]) || /\bWHEN\s*\(/i.test(t[0]);
+    const exact = src.slice(t.index, t.index + t[0].length).replace(/\s+/g, ' ');
+    push(bare(t[1]), lineAt(t.index), [some ? { kind: 'other', says: exact, code: exact, line: lineAt(t.index) } : { kind: 'call', says: `${when}, runs ${words(bare(t[5]))}`, code: t[0].replace(/\s+/g, ' '), line: lineAt(t.index) }], { says: `${when}, the database runs ${words(bare(t[5]))}.`, headline: `${when}.`, doc: docAbove(src, t.index) });
   }
   // Rules the database enforces: CHECK and UNIQUE. A No stops the row.
   for (const r of readSchema(src).rules) {
     const table = words(r.table);
+    if (r.kind === 'overlaps') {
+      push(r.name || `${r.table}_no_overlap`, r.line, [{ kind: 'other', says: r.text, code: r.text, line: r.line }], { says: `A rule the database enforces on ${table}: ${r.text}.`, headline: `A rule the database enforces on ${table}.` });
+      continue;
+    }
     if (r.kind === 'check') {
       const cond = sqlCondition(r.cond);
       const name = r.name || `${(r.cond.match(/[a-z_]\w*/i) || ['value'])[0]}_check`;
@@ -347,6 +364,17 @@ export function sqlItems(src) {
       push(r.name || `unique_${r.cols.join('_and_')}`, r.line, [{ kind: 'branch', says: `If not: no other ${singular(table)} has the same ${cols}`, code: `UNIQUE (${r.cols.join(', ')})`, line: r.line, children: [{ kind: 'fail', says: `Fails with Refused by the database: each ${cols} can be used only once`, error: 'Refused by the database', message: `Each ${cols} can be used only once`, code: `UNIQUE (${r.cols.join(', ')})`, line: r.line }] }],
         { says: `Each ${cols} can be used by only one ${singular(table)}.`, headline: `Each ${cols} can be used by only one ${singular(table)}.` });
     }
+  }
+  // MERGE: rows added, changed or removed by what matches. Each is listed, with its parts shown as the code they are.
+  const inRoutine = (line) => items.some((it) => it.endLine && line > it.line && line <= it.endLine);
+  for (const g of m.matchAll(/(?:^|;)\s*(?:WITH\b[^;]*?\)\s*)?(MERGE)\s+(?:INTO\s+)?(?:ONLY\s+)?([\w."[\]`]+)/gi)) {
+    const at = g.index + g[0].lastIndexOf(g[1]), line = lineAt(at);
+    if (inRoutine(line)) continue;
+    const end = m.indexOf(';', at), stop = end < 0 ? src.length : end;
+    const text = src.slice(at, stop).trim(), mt = m.slice(at, stop);
+    const cuts = [0, ...[...mt.matchAll(/\bWHEN\s+(?:NOT\s+)?MATCHED\b|\bRETURNING\b/gi)].map((x) => x.index), text.length];
+    const steps = cuts.slice(0, -1).map((c, k) => ({ kind: 'other', says: text.slice(c, cuts[k + 1]).replace(/\s+/g, ' ').trim(), code: text.slice(c, cuts[k + 1]).replace(/\s+/g, ' ').trim(), line: lineAt(at + c) })).filter((x) => x.code);
+    push(`merge into ${bare(g[2])}`, line, steps, { endLine: lineAt(stop), says: `Merges rows into ${words(bare(g[2]))}.`, headline: `Merges rows into ${words(bare(g[2]))}.` });
   }
   items.sort((a, b) => a.line - b.line);
   return items;

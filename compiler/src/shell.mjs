@@ -250,6 +250,13 @@ function parse(src) {
       case 'case': return redirsAfter(caseCmd());
       case '{': { take(); const body = list(new Set(['}'])); if (isW('}')) take(); return redirsAfter(finish({ type: 'group', body, redirs: [] }, t)); }
       case 'function': return fnDef(true);
+      // coproc [NAME] command: it runs alongside; shown as code.
+      case 'coproc': {
+        take();
+        if (tok()?.t === 'word' && toks[p + 1]?.t === 'word' && toks[p + 1].v === '{') take();
+        command(stops);
+        return finish({ type: 'coproc', redirs: [] }, t);
+      }
       case '[[': {
         take();
         const ws = [];
@@ -340,8 +347,9 @@ function parse(src) {
       const before = p;
       const body = list(new Set([';;', ';&', ';;&', 'esac']));
       const endAt = last ? last.end : at;
+      const how = tok()?.v;
       if (isOp(';;') || isOp(';&') || isOp(';;&')) take();
-      arms.push({ patterns, body, at, end: endAt });
+      arms.push({ patterns, body, at, end: endAt, ...(how === ';&' || how === ';;&' ? { goesOn: how } : {}) });
       if (p === before && !patterns.length) take();
     }
     return finish({ type: 'case', word, arms, redirs: [] }, first);
@@ -993,6 +1001,7 @@ function makeStepper(src) {
       }
       case 'function': return [{ kind: 'set', says: `Defines a helper, ${words(n.name)}`, ...base(n, headOf(n)) }];
       case 'arith': { const says = arithSays(n.expr); return [says ? { kind: 'set', says, ...base(n) } : { kind: 'other', says: codeOf(n), ...base(n) }]; }
+      case 'coproc': return [{ kind: 'other', says: codeOf(n), ...base(n) }];
       case 'group': return steps(n.body);
       case 'subshell': { const kids = steps(n.body); return [{ kind: 'call', says: 'Runs these steps in a separate shell (folder and setting changes stay inside it)', ...base(n, headOf(n)), ...(kids.length ? { children: kids } : {}) }]; }
       case 'pipeline': return pipelineSteps(n);
@@ -1050,6 +1059,8 @@ function makeStepper(src) {
           else if (pats.every((p) => !isGlob(p))) { const ws = pats.map(sayWord); says = `When it is ${ws.length > 1 ? `${ws.slice(0, -1).join(', ')} or ${ws.at(-1)}` : ws[0]}`; }
           else says = `When it matches ${pats.map((p) => asCode(p)).join(' or ')}`;
           const kids = steps(a.body);
+          // (`;&` runs the next case's steps too; `;;&` goes on to check the cases below.)
+          if (a.goesOn) says += a.goesOn === ';&' ? ', then carries on into the next case' : ', then checks the next cases too';
           return { kind: 'check', says, caseLabel: true, code: src.slice(a.at, src.indexOf(')', a.at) + 1).trim().slice(0, 90), line: lineAt(a.at), span: { startLine: lineAt(a.at), endLine: lineAt(Math.max(a.at, a.end - 1)) }, ...(kids.length ? { children: kids } : {}) };
         });
         return [{ kind: 'branch', says: `Chooses by ${sayWord(n.word)}`, ...base(n, headOf(n)), ...(arms.length ? { children: arms } : {}) }];
