@@ -104,6 +104,7 @@ function joinPredicates(a, b) {
 function pathJoin(a, b) {
   if (!a || !b || a === b) return a ?? b ?? {};
   const out = join(a, b);
+  delete out.pending;
   if (!!a.ident?.length !== !!b.ident?.length && !(a.obj || b.obj)) out.maybe = true;
   if (a.obj || b.obj) {
     out.obj = new Map();
@@ -144,10 +145,10 @@ function mergeScope(a, b) {
 }
 
 function newState(scope, frame) {
-  return { scope, frame, guards: new Map(), role: null, identity: null, unresolved: [], exited: null, calledNext: false, req: new Map() };
+  return { scope, frame, guards: new Map(), soft: new Map(), responded: false, role: null, identity: null, unresolved: [], exited: null, calledNext: false, req: new Map() };
 }
 function cloneState(s) {
-  return { ...s, scope: cloneScope(s.scope), guards: new Map(s.guards), unresolved: [...s.unresolved], req: new Map(s.req) };
+  return { ...s, scope: cloneScope(s.scope), guards: new Map(s.guards), soft: new Map(s.soft), unresolved: [...s.unresolved], req: new Map(s.req) };
 }
 /** Two paths join: a value is the union, a guard holds only if it holds on both. An exited path drops out. */
 function mergeStates(a, b) {
@@ -156,6 +157,11 @@ function mergeStates(a, b) {
   if (b.exited) return a;
   const out = { ...a, scope: mergeScope(a.scope, b.scope) };
   out.guards = new Map([...a.guards].filter(([k]) => b.guards.has(k)));
+  // A check whose failing path answered 4xx but went on: it stops no change; a later answer is not sent on that path.
+  out.soft = new Map();
+  const softIn = (x, k) => x.guards.has(k) || x.soft.has(k) || x.responded;
+  for (const [k, ev] of [...a.guards, ...a.soft, ...b.guards, ...b.soft]) if (!out.guards.has(k) && softIn(a, k) && softIn(b, k)) out.soft.set(k, ev);
+  out.responded = a.responded && b.responded;
   // A role on one path and an ownership check on the other (admin, or the owner): neither open nor proven.
   const onlyIn = (x, y) => [...x.guards.keys()].some((k) => !y.guards.has(k));
   out.role = a.role && b.role ? a.role : a.role && onlyIn(b, a) ? a.role : b.role && onlyIn(a, b) ? b.role : null;
@@ -309,6 +315,11 @@ class Analyzer {
     this.work = 0;
     this.recCount = 0;
     this.moduleCache = new Map();
+    this.awaited = new Set();
+    this.jumps = 0;
+    this.opaque = 0; // calls that could not be followed, so far
+    this.lastOpaque = null;
+    this.nexts = null; // the state at each next() of the middleware being run
     this.files = new Set(); // every file this route's verdict was read from
   }
 
@@ -393,7 +404,8 @@ class Analyzer {
         return;
       }
       case 'Return': {
-        const v = s.arg ? this.expr(s.arg, st, ctx) : {};
+        const v = s.arg ? (ctx.returnAwaited === false ? this.expr(s.arg, st, ctx) : this.awaiting(s.arg, () => this.expr(s.arg, st, ctx))) : {};
+        if (v.exits) { st.exited = 'throw'; return; }
         if (ctx.returnsSend && s.arg && !v.response && !v.isRes) this.sink('response', v, st, ctx, s.line, 'gives it back as the response');
         st.frame.returns.push({ val: v, state: cloneState(st) });
         st.exited = 'return';
@@ -412,22 +424,36 @@ class Analyzer {
           after = mergeStates(st, c);
         }
         Object.assign(st, after);
-        if (s.finalizer) { const wasExited = st.exited; st.exited = null; this.stmt(s.finalizer, st, ctx); st.exited = st.exited ?? wasExited; }
+        if (s.finalizer) {
+          // finally runs whether or not the body got through its checks.
+          const f = cloneState(before);
+          if (!st.exited) Object.assign(f, mergeStates(f, cloneState(st)));
+          this.stmt(s.finalizer, f, ctx);
+          st.unresolved = uniq(st.unresolved, f.unresolved);
+          st.exited = f.exited ?? st.exited;
+        }
         return;
       }
       case 'Loop': {
+        let looped = null;
         if (s.init) this.stmt(s.init, st, ctx);
         if (s.iter) {
-          const it = this.expr(s.iter, st, ctx);
+          const it = looped = this.expr(s.iter, st, ctx);
           if (s.init?.type === 'Var') for (const d of s.init.decls) this.bindPattern(d.id, this.element(it), st.scope, st, ctx, true);
         }
         if (s.test) this.expr(s.test, st, ctx);
         const body = cloneState(st);
+        const jumps = this.jumps;
         this.stmt(s.body, body, ctx);
-        if (body.exited) body.exited = null; // a loop body may end with break/continue/return; the loop itself goes on
+        const checked = new Map(body.guards);
+        const through = !body.exited || body.exited === 'jump';
+        if (body.exited) body.exited = null;
         Object.assign(st, mergeStates(st, body));
+        // Every item of a list was checked, and none was skipped: the list is checked.
+        if (s.iter && through && jumps === this.jumps) { const ids = new Set((looped?.recs ?? []).map((r) => r.id)); for (const [k, ev] of checked) if (ids.has(k) && !st.guards.has(k)) st.guards.set(k, ev); }
         return;
       }
+      case 'Jump': this.jumps++; st.exited = 'jump'; return;
       case 'Switch': {
         this.expr(s.disc, st, ctx);
         let merged = null;
@@ -455,10 +481,40 @@ class Analyzer {
     const alt = cloneState(st);
     this.applyFacts(cons, facts.whenTrue);
     this.applyFacts(alt, facts.whenFalse);
-    this.stmt(s.cons, cons, ctx);
-    if (s.alt) this.stmt(s.alt, alt, ctx);
+    this.failing(facts.whenTrue, facts.whenFalse, cons, ctx, () => this.stmt(s.cons, cons, ctx));
+    if (s.alt) this.failing(facts.whenFalse, facts.whenTrue, alt, ctx, () => this.stmt(s.alt, alt, ctx));
     Object.assign(st, mergeStates(cons, alt));
-    if (cons.exited && alt.exited) st.exited = cons.exited === 'return' || alt.exited === 'return' ? 'return' : 'throw';
+    if (cons.exited && alt.exited) st.exited = cons.exited === 'jump' || alt.exited === 'jump' ? 'jump' : cons.exited === 'return' || alt.exited === 'return' ? 'return' : 'throw';
+  }
+
+  /**
+   * Run a branch. When it is the failing side of a check and goes on after a call Thunder cannot see (deny(res)),
+   * whether the path stops there is not known.
+   */
+  failing(here, other, st, ctx, run) {
+    const calls = this.opaque;
+    run();
+    if (!st.exited && this.opaque !== calls && other.some((f) => f.kind === 'guard') && !here.some((f) => f.kind === 'guard')) {
+      st.unresolved = uniq(st.unresolved, [{ ...this.lastOpaque, why: `${this.lastOpaque.says} runs when the check fails, and Thunder cannot see whether it stops` }]);
+    }
+  }
+
+  /** Evaluate with `node` awaited (or returned to whoever awaits): its throw stops this path. */
+  awaiting(node, run) {
+    const marked = [];
+    const mark = (n) => {
+      if (!n || this.awaited.has(n)) return;
+      this.awaited.add(n); marked.push(n);
+      if (n.type === 'Cond') { mark(n.cons); mark(n.alt); }
+      if (n.type === 'Logic') { mark(n.left); mark(n.right); }
+      if (n.type === 'Seq') mark(n.list.at(-1));
+      if (n.type === 'Call' && n.callee.type === 'Member') {
+        if (n.callee.prop === 'then' || n.callee.prop === 'finally') mark(n.callee.object);
+        if (n.callee.prop === 'all' && n.callee.object.name === 'Promise' && n.args[0]?.type === 'Arr') for (const x of n.args[0].elems) mark(x?.type === 'Spread' ? x.arg : x);
+      }
+    };
+    mark(node);
+    try { return run(); } finally { for (const n of marked) this.awaited.delete(n); }
   }
 
   applyFacts(st, facts) {
@@ -478,6 +534,7 @@ class Analyzer {
     const none = { whenTrue: [], whenFalse: [] };
     if (!t) return none;
     if (t.paren) return this.testFacts({ ...t, paren: false }, st, ctx);
+    if (t.type === 'Await' && t.arg) return this.awaiting(t.arg, () => this.testFacts(t.arg, st, ctx));
     if (t.type === 'Unary' && t.op === '!') {
       const f = this.testFacts(t.arg, st, ctx);
       // !record: when false, the record exists. A scoped lookup that depends on another record guards that one.
@@ -606,7 +663,13 @@ class Analyzer {
       }
       case 'Call': return this.call(e, st, ctx);
       case 'New': return this.newExpr(e, st, ctx);
-      case 'Await': return e.arg ? this.expr(e.arg, st, ctx) : {};
+      case 'Await': {
+        if (!e.arg) return {};
+        const v = this.awaiting(e.arg, () => this.expr(e.arg, st, ctx));
+        // A promise kept in a name: what it checks holds once it is awaited.
+        for (const [k, ev] of v.pending ?? []) if (!st.guards.has(k)) st.guards.set(k, ev);
+        return v;
+      }
       case 'Arrow': return { fn: { node: e, scope: st.scope, file: ctx.file, name: e.name ?? null, thisVal: ctx.thisVal } };
       case 'ClassExpr': return { cls: { node: e, scope: st.scope, file: ctx.file, name: e.name } };
       case 'Obj': {
@@ -640,7 +703,8 @@ class Analyzer {
         const ran = cloneState(st), skipped = cloneState(st);
         this.applyFacts(ran, e.op === '&&' ? facts.whenTrue : facts.whenFalse);
         this.applyFacts(skipped, e.op === '&&' ? facts.whenFalse : facts.whenTrue);
-        const r = this.expr(e.right, ran, ctx);
+        let r;
+        this.failing(e.op === '&&' ? facts.whenTrue : facts.whenFalse, e.op === '&&' ? facts.whenFalse : facts.whenTrue, ran, ctx, () => { r = this.expr(e.right, ran, ctx); });
         if (r.exits) ran.exited = 'throw';
         Object.assign(st, mergeStates(skipped, ran));
         const constant = e.op !== '&&' && 'lit' in r && r.lit !== undefined; // user.tenantId ?? null: never "no filter"
@@ -655,7 +719,9 @@ class Analyzer {
         const yes = cloneState(st), no = cloneState(st);
         this.applyFacts(yes, facts.whenTrue);
         this.applyFacts(no, facts.whenFalse);
-        const a = this.expr(e.cons, yes, ctx), b = this.expr(e.alt, no, ctx);
+        let a, b;
+        this.failing(facts.whenTrue, facts.whenFalse, yes, ctx, () => { a = this.expr(e.cons, yes, ctx); });
+        this.failing(facts.whenFalse, facts.whenTrue, no, ctx, () => { b = this.expr(e.alt, no, ctx); });
         if (a.exits) yes.exited = 'throw';
         if (b.exits) no.exited = 'throw';
         const both = yes.exited && no.exited;
@@ -843,7 +909,8 @@ class Analyzer {
           const status = prop === 'sendStatus' ? a[0]?.lit : o.isRes.status;
           const body = prop === 'render' ? (a[1] ?? {}) : prop === 'redirect' || prop === 'sendStatus' ? {} : (a[0] ?? {});
           this.sink('response', body, st, ctx, line, `answers with ${o.isRes.name}.${prop}(…)`, status);
-          return { response: true, exits: typeof status === 'number' && status >= 400 };
+          if (typeof status === 'number' && status >= 400 || prop === 'redirect') st.responded = true;
+          return { response: true }; // sending an answer does not stop the code after it
         }
         return {};
       }
@@ -853,7 +920,7 @@ class Analyzer {
         if (['json', 'text', 'html', 'body', 'newResponse'].includes(prop)) { this.sink('response', a[0] ?? {}, st, ctx, line, `answers with c.${prop}(…)`, typeof a[1]?.lit === 'number' ? a[1].lit : null); return { response: true }; }
         if (prop === 'get') { const k = a[0]?.lit; if (typeof k === 'string' && st.req.has(`c:${k}`)) return st.req.get(`c:${k}`); if (typeof k === 'string' && /user|auth|session|jwt|payload|account|tenant|claims/i.test(k)) return this.identity(`c.get("${k}")`, ctx, line, st); if (typeof k === 'string' && /^db$|database|prisma/i.test(k)) return { isDb: { label: `c.get("${k}")` } }; return {}; }
         if (prop === 'set') { if (typeof a[0]?.lit === 'string') st.req.set(`c:${a[0].lit}`, a[1] ?? {}); return {}; }
-        if (prop === 'notFound') return { response: true, exits: true };
+        if (prop === 'notFound') return { response: true };
         return {};
       }
       if (o.honoReq) {
@@ -870,13 +937,13 @@ class Analyzer {
         const a = evalArgs();
         const status = this.statusOf(a[1]);
         this.sink('response', a[0] ?? {}, st, ctx, line, `answers with ${o.global ?? o.pkgName}.json(…)`, status);
-        return { response: true, exits: typeof status === 'number' && status >= 400 };
+        return { response: true };
       }
       if ((o.global === 'NextResponse' || o.pkgName === 'NextResponse') && (prop === 'redirect' || prop === 'next' || prop === 'rewrite')) { evalArgs(); return { response: true }; }
       // Transactions: $transaction(async (tx) => …), db.transaction(async (tx) => …).
       if ((prop === '$transaction' || prop === 'transaction') && o.isDb) {
         const a = evalArgs();
-        if (a[0]?.fn) return this.callFunction(a[0].fn, [{ isDb: { label: 'tx' } }], st, ctx, line);
+        if (a[0]?.fn) return this.callFunction(a[0].fn, [{ isDb: { label: 'tx' } }], st, ctx, line, undefined, this.awaited.has(e));
         return joinAll(a.map(dataOf));
       }
       // Mongoose models: mongoose.model('Invoice', schema).
@@ -892,18 +959,22 @@ class Analyzer {
       if (o.drizzle) return this.drizzleStep(o.drizzle, prop, evalArgs(), st, ctx, line, argNodes);
       if (o.knex) return this.knexStep(o.knex, prop, evalArgs(), st, ctx, line);
       if (o.mongooseModel && MONGOOSE_OPS.has(prop)) return this.mongooseOp(o.mongooseModel, prop, evalArgs(), st, ctx, line);
+      if (o.global === 'process' && prop === 'exit') { evalArgs(); return { exits: true }; }
       // Promise chains.
       if ((prop === 'then' || prop === 'catch' || prop === 'finally') && argNodes.length) {
         const a = evalArgs();
         let out = dataOf(o);
-        if (a[0]?.fn && prop === 'then') out = join(out, this.callFunction(a[0].fn, [dataOf(o)], st, ctx, line));
+        // Awaited, a throw in the callback stops this path; left alone, the code after it has already gone on.
+        if (a[0]?.fn && prop === 'then') out = join(out, this.awaited.has(e) && a.length < 2 ? this.callFunction(a[0].fn, [dataOf(o)], st, ctx, line, undefined, true) : dataOf(this.callAside(a[0].fn, [dataOf(o)], st, ctx, line, prop, true)));
+        // A .catch that always throws on keeps what came before it.
+        if (prop === 'catch' && o.pending && a[0]?.fn && this.awaited.has(e)) { const c = cloneState(st); this.callFunction(a[0].fn, [], c, ctx, line, undefined, true); if (c.exited === 'throw') out.pending = o.pending; }
         for (const x of prop === 'then' ? a.slice(1) : a) if (x?.fn) out = join(out, dataOf(this.callAside(x.fn, [], st, ctx, line, prop)));
         return out;
       }
       const full = callee.object.type === 'Id' ? `${callee.object.name}.${prop}` : null;
-      if (full && PASS_THROUGH_MEMBERS.has(full)) { const a = evalArgs(); return { ...joinAll(a.map(dataOf)), ...(full === 'Promise.all' && a[0]?.arr ? { arr: a[0].arr } : {}) }; }
+      if (full && PASS_THROUGH_MEMBERS.has(full)) { const a = evalArgs(); if (full === 'Promise.all' && this.awaited.has(e)) for (const x of a[0]?.arr ?? []) for (const [k, ev] of x.pending ?? []) if (!st.guards.has(k)) st.guards.set(k, ev); return { ...joinAll(a.map(dataOf)), ...(full === 'Promise.all' && a[0]?.arr ? { arr: a[0].arr } : {}) }; }
       if (full === 'jwt.verify' || full === 'jose.jwtVerify') { evalArgs(); return this.identity(`${full}()`, ctx, line, st); }
-      if (fnVal.fn) return this.callFunction(fnVal.fn, evalArgs(), st, ctx, line, fnVal.fn.thisVal);
+      if (fnVal.fn) return this.callFunction(fnVal.fn, evalArgs(), st, ctx, line, fnVal.fn.thisVal, this.awaited.has(e));
       if (/^(parse|safeParse|parseAsync|validate|validateSync|cast)$/.test(prop) && argNodes.length) { const a = evalArgs(); return joinAll(a.map(dataOf)); }
       // An in-memory Map or Set: its contents are not stored records.
       if (o.collection) { const a = evalArgs(); return join(dataOf(o), joinAll(a.filter((x) => !x.fn).map(dataOf))); }
@@ -941,10 +1012,10 @@ class Analyzer {
     // Plain calls.
     const name = callee.type === 'Id' ? callee.name : null;
     const f = this.expr(callee, st, ctx);
-    if (name && NEXT_EXITS.has(name) && (f.pkg === 'next/navigation' || f.global)) { evalArgs(); return { exits: true }; }
-    if (name === 'next') { evalArgs(); st.calledNext = true; return {}; }
+    if (name && NEXT_EXITS.has(name) && f.pkg === 'next/navigation') { evalArgs(); return { exits: true }; }
+    if (name === 'next' && (f.reqNext || !f.fn)) { const a = evalArgs(); if (!a.length) this.reachNext(st); return {}; }
     if (name === 'model' && f.pkg === 'mongoose') { const a = evalArgs(); return { mongooseModel: { model: typeof a[0]?.lit === 'string' ? a[0].lit : 'a model' } }; }
-    if (f.reqNext) { const a = evalArgs(); if (!a.length || a[0].lit === undefined) st.calledNext = true; else return { exits: true }; return {}; }
+    if (f.reqNext) { const a = evalArgs(); if (!a.length) this.reachNext(st); return {}; } // next(err) goes to the error handler, and the code after it still runs
     if (f.knexRoot || (f.isDb && argNodes.length === 1 && argNodes[0].type === 'Lit' && typeof argNodes[0].value === 'string')) {
       const a = evalArgs();
       return { knex: { client: f.isDb ?? { label: name }, table: a[0]?.lit ?? null, conds: [], line, write: null } };
@@ -962,7 +1033,7 @@ class Analyzer {
     }
     if (f.fn) {
       const a = evalArgs();
-      const v = this.callFunction(f.fn, a, st, ctx, line);
+      const v = this.callFunction(f.fn, a, st, ctx, line, undefined, this.awaited.has(e));
       // A resolved identity helper still establishes identity when its name says so and it gives back something.
       if (name && (IDENTITY_FN_EXACT.has(name) || IDENTITY_FN.test(name)) && !v.ident?.length && !picksByRequest(name, a)) return { ...v, ...this.identity(`${name}()`, ctx, line, st) };
       return v;
@@ -984,6 +1055,7 @@ class Analyzer {
     const data = args.filter((a) => !a.fn);
     // Callbacks handed to code Thunder cannot see: run on the side, so effects inside are seen; whether and when that
     // code runs them is not known, so nothing they check is taken as done.
+    if (!/^(console|Math|JSON)$/.test(String(name).split('.')[0]) && !TELLS_ONLY.test(String(name).split('.').pop())) { this.opaque++; this.lastOpaque = ev; }
     const given = fnArgs.map((a) => this.callAside(a.fn, [], st, ctx, line, name));
     const sawRecord = data.some((a) => a.recs?.length || a.recFields?.length);
     const sawCaller = data.some((a) => a.ident?.length);
@@ -1006,12 +1078,12 @@ class Analyzer {
   }
 
   /** Run a callback on a copy of the path: its answer is kept, its checks are not (they may never run). */
-  callAside(fn, args, st, ctx, line, by) {
+  callAside(fn, args, st, ctx, line, by, quiet = false) {
     const side = cloneState(st);
     let v = {};
-    try { v = this.callFunction(fn, args, side, ctx, line); } catch (err) { if (err.limit) throw err; }
+    try { v = this.callFunction(fn, args, side, ctx, line, undefined, true); } catch (err) { if (err.limit) throw err; }
     st.unresolved = uniq(st.unresolved, side.unresolved);
-    if ([...side.guards.keys()].some((k) => !st.guards.has(k))) st.unresolved = uniq(st.unresolved, [{ says: `${by}(…)`, why: `a check runs inside a function handed to ${by}, and Thunder cannot see whether it runs`, file: ctx.file, line }]);
+    if (!quiet && [...side.guards.keys()].some((k) => !st.guards.has(k))) st.unresolved = uniq(st.unresolved, [{ says: `${by}(…)`, why: `a check runs inside a function handed to ${by}, and Thunder cannot see whether it runs`, file: ctx.file, line }]);
     return v;
   }
 
@@ -1037,7 +1109,23 @@ class Analyzer {
     ctx.route.unfollowed.push({ ...ev, change, state: cloneState(st) });
   }
 
-  callFunction(fn, args, st, ctx, line, thisVal) {
+  /** next(): from here the handler runs, with what holds now. */
+  reachNext(st) {
+    st.calledNext = true;
+    this.nexts?.push(cloneState(st));
+  }
+
+  callFunction(fn, args, st, ctx, line, thisVal, awaited = false) {
+    // An async function nobody awaits: its throw is not seen here, and its answer is a promise (always true).
+    if (fn.node?.isAsync && !awaited) {
+      const side = cloneState(st);
+      const v = { ...this.callFunction(fn, args, side, ctx, line, thisVal, true) };
+      delete v.predicate;
+      delete v.exits;
+      st.unresolved = uniq(st.unresolved, side.unresolved);
+      if (!side.exited) v.pending = [...side.guards].filter(([k]) => !st.guards.has(k));
+      return v;
+    }
     if ((ctx.depth ?? 0) >= MAX_DEPTH) {
       const ev = { says: `${fn.name ?? 'a function'}(…)`, why: `Thunder stops following calls ${MAX_DEPTH} deep`, file: ctx.file, line };
       if (args.some((a) => a.recs?.length || a.ident?.length)) st.unresolved = uniq(st.unresolved, [ev]);
@@ -1053,19 +1141,21 @@ class Analyzer {
     inner.scope = new Scope(fn.scope);
     inner.frame = frame;
     inner.exited = null;
-    const c2 = { ...ctx, file: fn.file, depth: (ctx.depth ?? 0) + 1, thisVal: thisVal ?? fn.thisVal ?? ctx.thisVal, returnsSend: false };
+    const c2 = { ...ctx, file: fn.file, depth: (ctx.depth ?? 0) + 1, thisVal: thisVal ?? fn.thisVal ?? ctx.thisVal, returnsSend: false, returnAwaited: awaited || !!node.isAsync };
     (node.params ?? []).forEach((p, i) => {
       if (p.type === 'Rest') this.bindPattern(p.arg, { arr: args.slice(i), ...joinAll(args.slice(i).map(dataOf)) }, inner.scope, inner, c2, true);
       else this.bindPattern(p, args[i] ?? {}, inner.scope, inner, c2, true);
     });
     if (node.body?.type === 'Block') this.block(node.body.body, inner, c2);
-    else if (node.body) { const v = this.expr(node.body, inner, c2); frame.returns.push({ val: v, state: cloneState(inner) }); inner.exited = 'return'; }
+    else if (node.body) { const v = c2.returnAwaited ? this.awaiting(node.body, () => this.expr(node.body, inner, c2)) : this.expr(node.body, inner, c2); if (v.exits) inner.exited = 'throw'; else if (inner.exited !== 'throw') { frame.returns.push({ val: v, state: cloneState(inner) }); inner.exited = 'return'; } }
     // The paths that come back: returns and falling off the end. Paths that throw do not come back.
     const back = [...frame.returns.map((r) => r.state)];
     if (!inner.exited) back.push(inner);
     if (!back.length) { st.exited = 'throw'; return {}; }
     const merged = back.reduce((a, b) => mergeStates(a, { ...b, exited: null }), { ...back[0], exited: null });
     st.guards = merged.guards;
+    st.soft = merged.soft;
+    st.responded = merged.responded;
     st.role = merged.role;
     st.identity = st.identity ?? merged.identity;
     st.unresolved = merged.unresolved;
@@ -1557,13 +1647,17 @@ function analyzeRoute(an, project, r) {
       const ms = cloneState(s);
       ms.calledNext = false;
       try {
-        an.callFunction(v.fn, args, ms, mctx, mwNode.line);
-        if (ms.calledNext) { ms.calledNext = false; s = ms; }
+        an.nexts = [];
+        an.callFunction(v.fn, args, ms, mctx, mwNode.line, undefined, true);
+        // The handler runs on the paths that call next(), with what each of them checked.
+        if (an.nexts.length) { const n = an.nexts.reduce((x, y) => mergeStates({ ...x, exited: null }, { ...y, exited: null })); s = { ...cloneState(s), guards: new Map(n.guards), soft: new Map(), role: n.role, identity: s.identity ?? n.identity, unresolved: uniq(n.unresolved, ms.unresolved) ?? [], req: n.req, calledNext: false }; }
         else s.unresolved.push({ says: `${label}`, why: `the middleware ${label} never visibly calls next()`, file: r.file, line: mwNode.line });
       } catch (err) {
+        an.nexts = null;
         if (err.limit) throw err;
         s.unresolved.push({ says: `${label}`, why: `Thunder could not follow the middleware ${label}`, file: r.file, line: mwNode.line });
       }
+      an.nexts = null;
       if (AUTH_MIDDLEWARE.test(label) && !s.identity) s.identity = { says: label, file: r.file, line: mwNode.line };
       if (roleish && !s.role) s.role = { says: label, file: r.file, line: mwNode.line };
       continue;
@@ -1626,6 +1720,8 @@ function judgePath(sink, rec) {
   if (rec.clientScoped) return result('cannot tell', `it uses a database client made for the caller (${rec.clientScoped.says}); Thunder cannot see whether it filters by tenant`);
   if (rec.unknownWhere) return result('cannot tell', rec.unknownWhere);
   if (st.unresolved.length) { const u = st.unresolved[0]; return result('cannot tell', `${u.why} (${u.file}, line ${u.line})${st.unresolved.length > 1 ? `, and ${st.unresolved.length - 1} more` : ''}`); }
+  const soft = sink.kind === 'response' ? guardFor({ guards: st.soft }, rec) : null;
+  if (soft) return result('cannot tell', `${soft.says}, and a failing check answers with an error but does not stop, so the code goes on to answer again`);
   const other = rec.keyed?.value ? [...st.guards.values()].find((x) => x.value === rec.keyed.value) : null;
   if (other) return result('cannot tell', `${other.says}, but that checks ${other.model && other.model !== modelName(rec.model) ? `another kind of record than ${rec.model ?? 'this one'}` : 'a lookup by another column'}; Thunder cannot tell whether they belong together (${other.file}, line ${other.line})`);
   if (st.role) return result('cannot tell', `only callers who pass ${st.role.says} reach it; whether they may see every tenant's records is a rule Thunder cannot check`);
@@ -1652,7 +1748,7 @@ const signIn = (rec) => /\.(headers|cookies|signedCookies)\b|\.(get|header)\(/.t
 const RANK = { unguarded: 3, 'cannot tell': 2, guarded: 1 };
 
 /**
- * Access flow for the web routes in these files. Returns { schema, routes, summary, unread }.
+ * Access flow for the web routes in these files. Returns { schema, routes, summary, unread }, and `partial` (why) when not every route was checked.
  * Each route: { method, path, framework, file, line, verdict: 'guarded'|'unguarded'|'cannot tell'|null, why, paths }.
  * `files` lists every file the verdict was read from (helpers included), for evidence that must know when it is stale.
  * A route with verdict null reads or changes no stored record chosen by the request: every data call in it was followed,
@@ -1660,7 +1756,9 @@ const RANK = { unguarded: 3, 'cannot tell': 2, guarded: 1 };
  */
 export function accessFlow(files, { maxRoutes = 2000 } = {}) {
   const project = new Project(files);
-  const routes = findRoutes(project).slice(0, maxRoutes);
+  const found = findRoutes(project);
+  const routes = found.slice(0, maxRoutes);
+  const notChecked = found.length - routes.length;
   const out = [];
   for (const r of routes) {
     const an = new Analyzer(project);
@@ -1725,7 +1823,8 @@ export function accessFlow(files, { maxRoutes = 2000 } = {}) {
   return {
     schema: ACCESS_SCHEMA,
     routes: out,
-    summary: { routes: out.length, guarded: count('guarded'), unguarded: count('unguarded'), cannotTell: count('cannot tell'), noLookup: count(null) },
+    summary: { routes: out.length, guarded: count('guarded'), unguarded: count('unguarded'), cannotTell: count('cannot tell'), noLookup: count(null), found: found.length, notChecked },
+    ...(notChecked ? { partial: `${notChecked} of ${found.length} routes were not checked: Thunder checks at most ${maxRoutes} at a time. The counts are only for the first ${maxRoutes}.` } : {}),
     unread: project.failures,
   };
 }
@@ -1754,7 +1853,8 @@ export function accessText(report) {
     L.push('');
   }
   const s = report.summary;
-  L.push(`${s.routes} route${s.routes === 1 ? '' : 's'}: ${s.guarded} checked, ${s.unguarded} with no ownership check, ${s.cannotTell} Thunder cannot tell, ${s.noLookup} read${s.noLookup === 1 ? 's' : ''} no record chosen by the request (every data call followed).`);
+  L.push(`${report.partial ? 'Of those checked: ' : ''}${s.routes} route${s.routes === 1 ? '' : 's'}: ${s.guarded} checked, ${s.unguarded} with no ownership check, ${s.cannotTell} Thunder cannot tell, ${s.noLookup} read${s.noLookup === 1 ? 's' : ''} no record chosen by the request (every data call followed).`);
+  if (report.partial) L.push(`Not complete: ${report.partial}`);
   if (report.unread.length) L.push(`${report.unread.length} file${report.unread.length === 1 ? '' : 's'} Thunder could not read: ${report.unread.slice(0, 5).map((u) => `${u.file}${u.line ? ` (line ${u.line})` : ''}`).join(', ')}${report.unread.length > 5 ? ', …' : ''}.`);
   return L.join('\n');
 }

@@ -40,7 +40,7 @@ export type AccessVerdict = 'guarded' | 'unguarded' | 'cannot tell';
 export interface AccessPath { verdict: AccessVerdict; why: string; steps: AccessStep[]; record: string | null; lines: number[] }
 /** One web route's ownership verdict; null when every data call in it was followed and none reads or changes a stored record chosen by the request. */
 export interface AccessRoute { method: string; path: string; framework: string; file: string; line: number; verdict: AccessVerdict | null; why: string; identity: { says: string; file: string; line: number } | null; paths: AccessPath[]; /** Every file the verdict was read from. */ files?: string[] }
-export interface AccessReport { schema: 'thunder-access-v1'; routes: AccessRoute[]; summary: { routes: number; guarded: number; unguarded: number; cannotTell: number; noLookup: number }; unread: Array<{ file: string; line: number | null; why: string }> }
+export interface AccessReport { schema: 'thunder-access-v1'; routes: AccessRoute[]; summary: { routes: number; guarded: number; unguarded: number; cannotTell: number; noLookup: number; /** Every route found, and how many of them were past the limit and not checked. */ found?: number; notChecked?: number }; /** Why the counts are not complete, when they are not. */ partial?: string; unread: Array<{ file: string; line: number | null; why: string }> }
 export const ACCESS_SCHEMA: 'thunder-access-v1';
 /** Does every path that hands back or changes a record chosen by the request limit it to the caller? TypeScript/JavaScript. */
 export function accessFlow(files: Array<{ path: string; source: string }>, options?: { maxRoutes?: number }): AccessReport;

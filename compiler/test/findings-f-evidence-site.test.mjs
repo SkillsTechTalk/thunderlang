@@ -576,3 +576,61 @@ test('access: a lookup of whoever the request names is not the caller', () => {
   assert.equal(only('const u = await getUser(req); res.json(await prisma.order.findMany({ where: { tenantId: u.tenantId } }));'), 'guarded');
   assert.equal(only('const u = await getUser(req.headers.authorization); res.json(await prisma.order.findMany({ where: { tenantId: u.tenantId } }));'), 'guarded');
 });
+
+test('access: a comparison guards a change only when its failing path ends', () => {
+  const BAD = 'o.tenantId !== req.user.tenantId';
+  const DEL = 'await prisma.order.delete({ where: { id: o.id } });';
+  const HELP = `async function assertAsync(o, u) { if (o.tenantId !== u.tenantId) throw new Error('no'); }
+function logOwner(o, u) { if (o.tenantId !== u.tenantId) console.log('no'); }
+function isOwner(o, u) { return o.tenantId === u.tenantId; }
+async function canAsync(o, u) { return o.tenantId === u.tenantId; }
+function denyHere(res) { return res.status(403).end(); }
+function denyThrow() { throw new Error('no'); }
+`;
+  const open = [
+    `if (${BAD}) res.status(403).json({}); ${DEL}`, `if (${BAD}) next(new Error('no')); ${DEL}`, `if (${BAD}) reply.code(403).send({}); ${DEL}`, `if (${BAD}) res.sendStatus(403); ${DEL}`, `if (${BAD}) console.log('no'); ${DEL}`, `if (${BAD}) { res.status(403); } ${DEL}`, `if (${BAD}) denyHere(res); ${DEL}`, `if (${BAD}) Response.json({}, { status: 403 }); ${DEL}`,
+    `try { assertOwner(o, req.user); } catch (e) { console.log(e); } ${DEL}`, `try { if (${BAD}) throw new Error('no'); } catch {} ${DEL}`, `try { assertOwner(o, req.user); } finally { ${DEL} }`,
+    `${BAD} ? res.status(403).end() : null; ${DEL}`, `${BAD} && res.status(403).end(); ${DEL}`, `!(${BAD}) || res.sendStatus(403); ${DEL}`,
+    `await load().then(() => { if (${BAD}) return; }); ${DEL}`, `load().then(() => { if (${BAD}) throw new Error('no'); }); ${DEL}`, `const check = () => { if (${BAD}) return; }; check(); ${DEL}`, `(() => { if (${BAD}) return; })(); ${DEL}`,
+    `${DEL} if (${BAD}) return res.status(403).end();`, `if (req.body.a) { if (${BAD}) return res.status(403).end(); } ${DEL}`, `if (o.tenantId === req.user.tenantId) return res.status(403).end(); ${DEL}`, `if (o.tenantId === req.user.tenantId) { console.log('ok'); } ${DEL}`,
+    `logOwner(o, req.user); ${DEL}`, `isOwner(o, req.user); ${DEL}`, `assertAsync(o, req.user); ${DEL}`, `if (!canAsync(o, req.user)) return res.status(403).end(); ${DEL}`, `await assertAsync(o, req.user).catch(() => {}); ${DEL}`, `await Promise.allSettled([assertAsync(o, req.user)]); ${DEL}`, `setTimeout(() => assertOwner(o, req.user)); ${DEL}`,
+    `for (const x of [1]) { if (${BAD}) continue; } ${DEL}`, `for (const x of [1]) { if (${BAD}) break; } ${DEL}`, `switch (req.body.k) { case 'a': if (${BAD}) return res.status(403).end(); break; } ${DEL}`,
+  ];
+  for (const body of open) assert.notEqual(only(`${O} ${body}`, HELP), 'guarded', body);
+  for (const body of open.filter((b) => !/load\(\)|setTimeout|reply\./.test(b))) assert.equal(only(`${O} ${body}`, HELP), 'unguarded', body);
+  for (const body of [`if (${BAD}) return res.status(403).json({}); ${DEL}`, `if (${BAD}) { res.status(403).json({}); return; } ${DEL}`, `if (${BAD}) throw new Error('no'); ${DEL}`, `if (${BAD}) return next(new Error('no')); ${DEL}`, `if (${BAD}) process.exit(1); ${DEL}`, `if (${BAD}) { res.status(403).end(); } else { ${DEL} }`, `if (o.tenantId === req.user.tenantId) { ${DEL} }`, `if (${BAD}) denyThrow(); ${DEL}`, `!(${BAD}) || denyThrow(); ${DEL}`,
+    `try { assertOwner(o, req.user); } catch (e) { return res.status(403).end(); } ${DEL}`, `try { assertOwner(o, req.user); ${DEL} } catch (e) { res.status(403).end(); }`, `await assertAsync(o, req.user); ${DEL}`, `const p = assertAsync(o, req.user); await p; ${DEL}`, `await Promise.all([assertAsync(o, req.user), other()]); ${DEL}`, `if (!(await canAsync(o, req.user))) return res.status(403).end(); ${DEL}`, `if (!isOwner(o, req.user)) return res.status(403).end(); ${DEL}`, `await assertAsync(o, req.user).catch((e) => { throw e; }); ${DEL}`, `for (const x of [o]) { if (x.tenantId !== req.user.tenantId) continue; await prisma.order.delete({ where: { id: x.id } }); }`,
+  ]) assert.equal(only(`${O} ${body}`, HELP), 'guarded', body);
+  // A call nobody can see into decides whether the failing path stops.
+  assert.equal(only(`${O} if (${BAD}) deny(res); ${DEL}`), 'cannot tell');
+  // The same comparison before an answer: Express does not send a second answer, but nothing stopped.
+  assert.equal(only(`${O} if (${BAD}) res.status(403).json({}); res.json(o);`), 'cannot tell');
+  assert.equal(only(`${O} if (${BAD}) console.log('no'); res.json(o);`), 'unguarded');
+  const list = 'const rows = await prisma.order.findMany({ where: { batch: req.params.id } });';
+  assert.equal(only(`${list} for (const x of rows) { if (x.tenantId !== req.user.tenantId) return res.status(403).end(); } res.json(rows);`), 'guarded');
+  assert.equal(only(`${list} for (const x of rows) { if (x.tenantId !== req.user.tenantId) continue; } res.json(rows);`), 'unguarded');
+  // Next.js: redirect() and notFound() stop; a response that is not returned does not.
+  const next = (body) => accessFlow([{ path: 'app/api/o/[id]/route.ts', source: `import { notFound, redirect } from 'next/navigation';\nconst prisma = new PrismaClient();\nexport async function DELETE(req, { params }) { const user = await getServerSession(); const o = await prisma.order.findFirst({ where: { id: params.id } }); ${body} await prisma.order.delete({ where: { id: o.id } }); return Response.json({}); }` }]).routes[0].verdict;
+  assert.equal(next('if (o.tenantId !== user.tenantId) notFound();'), 'guarded');
+  assert.equal(next("if (o.tenantId !== user.tenantId) redirect('/');"), 'guarded');
+  assert.equal(next('if (o.tenantId !== user.tenantId) return new Response(null, { status: 403 });'), 'guarded');
+  assert.equal(next('if (o.tenantId !== user.tenantId) NextResponse.json({}, { status: 403 });'), 'unguarded');
+});
+
+test('access: middleware guards only when its failing path does not call next()', () => {
+  const mw = (body) => accessFlow([{ path: 'a.ts', source: `const prisma = new PrismaClient();\nasync function load(req, res, next) { const o = await prisma.order.findFirst({ where: { id: req.params.id } }); ${body} }\nrouter.delete('/o/:id', requireAuth, load, async (req, res) => { await prisma.order.delete({ where: { id: req.params.id } }); res.end(); });` }]).routes[0].verdict;
+  const BAD = 'o.tenantId !== req.user.tenantId';
+  for (const b of [`if (${BAD}) return res.status(403).end(); next();`, `if (${BAD}) return next(new Error('no')); next();`, `if (${BAD}) { res.status(403).end(); } else { next(); }`, `if (${BAD}) next(new Error('no')); else next();`, `if (!(${BAD})) next();`]) assert.equal(mw(b), 'guarded', b);
+  for (const b of [`if (${BAD}) res.status(403).end(); next();`, `if (${BAD}) next(); else next();`, `if (${BAD}) next(new Error('no')); next();`, `if (${BAD}) console.log('no'); return next();`]) assert.equal(mw(b), 'unguarded', b);
+});
+
+test('access: routes past the limit are counted and said', () => {
+  const r = accessFlow([{ path: 'a.ts', source: Array.from({ length: 5 }, (_, i) => `router.get('/r${i}', (req, res) => { res.json({}); });`).join('\n') }], { maxRoutes: 3 });
+  assert.deepEqual([r.summary.routes, r.summary.found, r.summary.notChecked], [3, 5, 2]);
+  assert.match(r.partial, /^2 of 5 routes were not checked/);
+  assert.match(accessText(r), /Of those checked: 3 routes:[^]*Not complete: 2 of 5 routes were not checked/);
+  const all = accessFlow([{ path: 'a.ts', source: "router.get('/r', (req, res) => { res.json({}); });" }]);
+  assert.equal(all.summary.notChecked, 0);
+  assert.ok(!('partial' in all) && !/Not complete/.test(accessText(all)));
+});
+import { accessText } from '../src/flow/access.mjs';
