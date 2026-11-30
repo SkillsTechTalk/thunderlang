@@ -52,6 +52,16 @@ updates or deletes it).
 | **unguarded** | every step between the request and the response was followed, and none limits the record to the caller | the lines of the path |
 | **cannot tell** | something on the path could not be followed | exactly what stopped it, with its file and line |
 
+A route is said to **read no record chosen by the request** only when every data call in it was followed and none uses a
+value from the request. A call that could not be followed and is handed request data (`Order.findByIdAndDelete(id)` from
+a file that was not read), a handler in a file that was not read, a record the request picks that is neither sent back nor
+changed, and a query that asks for records other than the caller's (`tenantId: { not: user.tenantId }`) are each "cannot
+tell". Only calls known to tell someone (logging, email) or to turn a value into another are left out, and looking up
+the caller's own session by a cookie or header.
+
+A change keyed by a field of a record the request picked (`delete({ where: { id: order.id } })`) is followed back to that
+record: what checked the record covers the change of it, and of its children by its id.
+
 **"Unguarded" is said only when nothing on the path was left unresolved.** A call outside these files that sees the
 record or the caller, a middleware Thunder cannot see, a query built at run time, a database client made for the caller,
 or a route only admins reach: each makes the path "cannot tell", never "unguarded". A wrong "unguarded" sends someone
@@ -88,7 +98,8 @@ Once a record chosen by a request value has been checked, a later update or dele
 
 These do **not** count, and the path stays "unguarded" when nothing else does: a check on another field
 (`invoice.status`), a comparison with a tenant the request names, a check after the response was sent, a check on only
-one branch, and being signed in.
+one branch (`strict && assertOwner(…)`, a ternary, a function handed to other code), a filter that excludes or ranges
+(`not`, `$ne`, `gte`), and being signed in.
 
 ## Frameworks and databases it follows
 
@@ -112,7 +123,8 @@ one branch, and being signed in.
 - **Real code** (three private TypeScript repositories, about 14,500 files, read without changing them): 504 routes
   found; 0 called unguarded; 166 "cannot tell" (almost all a data store passed in at run time, such as
   `store.getOrgBySlug(slug)`); the rest read no record chosen by the request. These repositories rarely call a database
-  directly, so this shows the absence of false alarms more than coverage. About 6% of their files could not be read
+  directly, so this shows the absence of false alarms more than coverage. These counts were measured before a call
+  that was not followed kept a route out of "read no record": more of the rest are "cannot tell" now. About 6% of their files could not be read
   (mostly JSX), and are listed rather than guessed.
 
 ## Limits
