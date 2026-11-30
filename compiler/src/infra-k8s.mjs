@@ -38,7 +38,7 @@ export const sameNamespace = (a, b) => (a || 'default') === (b || 'default');
 export function isHelmTemplate(src) {
   const s = String(src ?? '');
   if (!s.includes('{{')) return false;
-  return /\{\{-?\s*(?:\.Values|\.Release|\.Chart|\.Capabilities|\.Files|include\s|template\s|toYaml\b|tpl\s)/.test(s) || /^\s*\{\{-?\s*(?:if|end|range|with|define|else)\b/m.test(s);
+  return /\{\{-?\s*(?:\.Values|\.Release|\.Chart|\.Capabilities|\.Files|include\s|template\s|toYaml\b|tpl\s)/.test(s) || /^[^\S\n]*\{\{-?\s*(?:if|end|range|with|define|else)\b/m.test(s);
 }
 
 const str = (n) => { const v = scalar(n); return v == null ? undefined : String(v); };

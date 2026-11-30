@@ -73,7 +73,7 @@ function writeContext(lesson) {
   };
   const file = lesson.files[0];
   const ctx = { compile, runCore, testCore };
-  if (file?.language === 'thunder' && !/^\s*Test "/m.test(file.code)) {
+  if (file?.language === 'thunder' && !/^[^\S\n]*Test "/m.test(file.code)) {
     ctx.core = runCore(file.code);
     if (!ctx.core.ok || ctx.core.status !== 0) throw new Error(`the lesson's program does not run cleanly: ${ctx.core.stderr}`);
   }

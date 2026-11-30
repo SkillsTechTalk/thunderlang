@@ -1602,7 +1602,7 @@ export function sayLess(reading, source) {
   const ownFunctions = new Set(reading.items.filter((it) => it.kind === 'function' || it.kind === 'decision').map((it) => it.name));
   // Shell helpers that end with `exit N` (one-line definitions), by name.
   const helperExits = new Map();
-  if (lang === 'shell') for (const m of String(source ?? '').matchAll(/^\s*(?:function\s+)?([\w-]+)\s*\(\)\s*\{[^}\n]*\bexit\s+(\d+)\s*;?\s*\}/gm)) helperExits.set(m[1], m[2]);
+  if (lang === 'shell') for (const m of String(source ?? '').matchAll(/^[^\S\n]*(?:function\s+)?([\w-]+)\s*\(\)\s*\{[^}\n]*\bexit\s+(\d+)\s*;?\s*\}/gm)) helperExits.set(m[1], m[2]);
   for (const it of reading.items) {
     if (it.kind !== 'function' && it.kind !== 'decision') continue;
     if (!INFRA.has(lang)) checkInputs(it, lang, lines);

@@ -151,7 +151,7 @@ export function requirement(text) {
 const pick = (re, s) => re.exec(s)?.[1] ?? null;
 const readers = [
   [/(^|\/)\.python-version$/, (s) => ['python', requirement(pick(/^\s*(\d[\d.]*)/, s))]],
-  [/(^|\/)pyproject\.toml$/, (s) => ['python', requirement(pick(/^\s*requires-python\s*=\s*["']([^"']+)["']/m, s) ?? pick(/^\[tool\.poetry\.dependencies\][^[]*?^\s*python\s*=\s*["']([^"']+)["']/m, s))]],
+  [/(^|\/)pyproject\.toml$/, (s) => ['python', requirement(pick(/^[^\S\n]*requires-python\s*=\s*["']([^"']+)["']/m, s) ?? pick(/^\[tool\.poetry\.dependencies\][^[]*?^[^\S\n]*python\s*=\s*["']([^"']+)["']/m, s))]],
   [/(^|\/)setup\.(py|cfg)$/, (s) => ['python', requirement(pick(/python_requires\s*=\s*["']?([^"'\n]+)/, s))]],
   [/(^|\/)go\.mod$/, (s) => { const v = pick(/^go\s+(\d+(?:\.\d+)*)/m, s); return ['go', v ? { atLeast: v, before: null, language: v } : null]; }],
   [/(^|\/)composer\.json$/, (s) => { try { const j = JSON.parse(s); return ['php', requirement(j.config?.platform?.php ?? j.require?.php)]; } catch { return null; } }],

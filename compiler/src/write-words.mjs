@@ -78,7 +78,7 @@ const no = (why) => { throw new Unsaid(why); };
 /** The packages a Go file imports, by the name its code uses. */
 function goImports(source) {
   const out = new Set();
-  for (const m of String(source ?? '').matchAll(/^\s*(?:import\s+)?(?:([A-Za-z_]\w*)\s+)?"([^"\n]+)"\s*$/gm)) out.add(m[1] ?? m[2].split('/').filter((x) => !/^v\d+$/.test(x)).pop());
+  for (const m of String(source ?? '').matchAll(/^[^\S\n]*(?:import\s+)?(?:([A-Za-z_]\w*)\s+)?"([^"\n]+)"\s*$/gm)) out.add(m[1] ?? m[2].split('/').filter((x) => !/^v\d+$/.test(x)).pop());
   return out;
 }
 /** A Go function's first line: its inputs, with their types. */

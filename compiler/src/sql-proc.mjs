@@ -1036,9 +1036,9 @@ export { Unmatched };
 
 /** The dialect a file is written in, from its signs: dollar quotes (PostgreSQL), DELIMITER (MySQL), GO and @ (T-SQL). */
 export function sqlDialect(src) {
-  if (/^\s*DELIMITER\s+\S+/im.test(src) || /\bDEFINER\s*=\s*['`"]?\w/i.test(src) || /\bSIGNAL\s+SQLSTATE\b/i.test(src)) return 'mysql';
+  if (/^[^\S\n]*DELIMITER\s+\S+/im.test(src) || /\bDEFINER\s*=\s*['`"]?\w/i.test(src) || /\bSIGNAL\s+SQLSTATE\b/i.test(src)) return 'mysql';
   if (/\bAS\s+\$\w*\$/i.test(src) || /\$\w*\$\s*LANGUAGE\b/i.test(src) || /\bLANGUAGE\s+'?plpgsql\b/i.test(src) || /\bDO\s+\$\w*\$/i.test(src)) return 'pg';
-  if (/^\s*GO\s*$/im.test(src) || /\b(?:PROC|PROCEDURE|FUNCTION)\s+[\w.[\]]+\s*\(?\s*@\w/i.test(src) || /\bAS\s+BEGIN\b/i.test(src) || /\bSET\s+NOCOUNT\s+ON\b/i.test(src)) return 'tsql';
+  if (/^[^\S\n]*GO\s*$/im.test(src) || /\b(?:PROC|PROCEDURE|FUNCTION)\s+[\w.[\]]+\s*\(?\s*@\w/i.test(src) || /\bAS\s+BEGIN\b/i.test(src) || /\bSET\s+NOCOUNT\s+ON\b/i.test(src)) return 'tsql';
   return mysqlBody(src) ? 'mysql' : 'pg';
 }
 

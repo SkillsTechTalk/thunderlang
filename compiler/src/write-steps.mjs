@@ -591,7 +591,7 @@ function stopTree(ctx, error, message) {
     const zeros = results.slice(0, -1).map(GO_ZERO);
     if (zeros.some((z) => z == null)) needsAi(`The writer does not know the empty value of ${results.join(', ')} in Go.`);
     if (error) needsAi('A named error type in Go needs its own constructor; the writer uses errors.New.');
-    const pkg = /^\s*"errors"\s*$/m.test(source) || /^import\s+"errors"/m.test(source) ? 'errors.New' : /^\s*"fmt"\s*$/m.test(source) || /^import\s+"fmt"/m.test(source) ? 'fmt.Errorf' : null;
+    const pkg = /^[^\S\n]*"errors"\s*$/m.test(source) || /^import\s+"errors"/m.test(source) ? 'errors.New' : /^[^\S\n]*"fmt"\s*$/m.test(source) || /^import\s+"fmt"/m.test(source) ? 'fmt.Errorf' : null;
     // Neither imported: "errors" is added to the file's imports (shown in the patch).
     if (!pkg) ctx.goImport = 'errors';
     const msg = pkg === 'fmt.Errorf' ? literalOf(message.replace(/%/g, '%%'), language).raw : text;
@@ -1435,7 +1435,7 @@ function restDifference(before, after, language, masks, renamed, goImport) {
   let x = rest(before, masks?.before), y = rest(after, masks?.after);
   if (goImport) {
     // The one import the change adds: the imports are compared as a list, then left out.
-    const imports = (s) => [...s.matchAll(/^\s*(?:import\s+)?((?:[\w.]+\s+)?"[^"]+")\s*$/gm)].map((m) => m[1]);
+    const imports = (s) => [...s.matchAll(/^[^\S\n]*(?:import\s+)?((?:[\w.]+\s+)?"[^"]+")\s*$/gm)].map((m) => m[1]);
     const want = [...new Set([...imports(x), `"${goImport}"`])].sort().join(), got = imports(y).sort().join();
     if (want !== got) return 'its imports are not the ones it had and the one this change needs';
     const drop = (s) => s.replace(/^\s*import\s*\(\s*$[\s\S]*?^\s*\)\s*$/gm, '').replace(/^\s*import\s+.*$/gm, '').split('\n').filter((l) => l.trim()).join('\n');

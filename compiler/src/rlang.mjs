@@ -203,9 +203,11 @@ const AGG = { sum: 'the total of', mean: 'the average of', median: 'the middle v
 
 const VALUE_OPS = new Set(['||', '|', '&&', '&', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '^', ':']);
 /** A value in words, or null when Thunder will not guess. */
+// A longer value or question (in tokens) is shown as code: in words, nobody could read it, and saying it is slow.
+const LONGEST_SAID = 2000;
 function sayValue(list) {
   const v = at0(list);
-  if (!v.length) return null;
+  if (!v.length || v.length > LONGEST_SAID) return null;
   const g = groups(v);
   if (g.length === 1 && g[0].length === 1) {
     const t = g[0][0];
@@ -389,7 +391,7 @@ const KIND_IS = { 'is.character': 'text', 'is.numeric': 'a number', 'is.function
 /** A condition in words: `x > 1 && !is.null(y)` -> "x is more than 1 and y is set". */
 function condWords(list, neg, preCall = null) {
   const v = at0(list);
-  if (!v.length && !preCall) return null;
+  if ((!v.length && !preCall) || v.length > LONGEST_SAID) return null;
   const g = groups(v);
   for (const [ops, join, flip] of [[['||', '|'], ' or ', ' and '], [['&&', '&'], ' and ', ' or ']]) {
     const parts = [[]];
@@ -1057,7 +1059,7 @@ const DEFINITION = /^(?:library|require|suppressPackageStartupMessages|setGeneri
 
 /** Read an R file: functions (with steps or decision rules), plumber routes, Things, errors, and testthat tests. */
 export function rReading(src, file = '') {
-  KNOWN_FNS = new Set([...src.matchAll(/^\s*([A-Za-z.][\w.]*)\s*(?:<-|=|<<-)\s*function\b/gm)].map((m) => m[1]));
+  KNOWN_FNS = new Set([...src.matchAll(/^[^\S\n]*([A-Za-z.][\w.]*)\s*(?:<-|=|<<-)\s*function\b/gm)].map((m) => m[1]));
   const r = makeReader(src);
   const topSteps = [];
   let real = false;

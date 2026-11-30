@@ -3542,11 +3542,13 @@ function groupClassicCases(kids, split) {
 /** Top-level statements for an indentation body (Python) or depth body (Ruby). */
 /** A Ruby pattern (`/\(/`, `%r{…}`), list (`%w[…]`), or character (`?(`) that starts at `i`: its last index, or -1. */
 function rubyLiteralEnd(t, i) {
-  const before = t.slice(0, i);
-  const starts = /(?:^|[(,=~!|&{[;:?<>+*%-])\s*$|\b(?:if|unless|when|and|or|not|return|while|until|elsif|then|in|puts|yield)\s+$/.test(before);
+  if (t[i] !== '/' && t[i] !== '%' && t[i] !== '?') return -1;
+  let b = i; // (where the spaces before it start)
+  while (b > 0 && /\s/.test(t[b - 1])) b--;
+  const starts = b === 0 || /[(,=~!|&{[;:?<>+*%-]/.test(t[b - 1]) || (b < i && /\b(?:if|unless|when|and|or|not|return|while|until|elsif|then|in|puts|yield)$/.test(t.slice(Math.max(0, b - 12), b)));
   if (t[i] === '/') {
     // (`split /x/`: a space before it and none after, following a name, is a pattern; `a / b` divides.)
-    if (!starts && !(/[\w)\]]\s+$/.test(before) && /\S/.test(t[i + 1] || '') && t[i + 1] !== '=')) return -1;
+    if (!starts && !((b < i && b > 0 && /[\w)\]]/.test(t[b - 1])) && /\S/.test(t[i + 1] || '') && t[i + 1] !== '=')) return -1;
     let set = false;
     for (let j = i + 1; j < t.length; j++) {
       if (t[j] === '\\') { j++; continue; }

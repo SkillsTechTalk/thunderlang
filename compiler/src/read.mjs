@@ -53,7 +53,7 @@ export function detectLanguage(source, file = '') {
   // A Dockerfile: its first instruction is FROM (or ARG before FROM), after comments and parser directives.
   if (/^\s*(?:#[^\n]*\n\s*)*(?:ARG\s[^\n]*\n\s*(?:#[^\n]*\n\s*)*)*FROM\s+\S/i.test(s) && /^(RUN|CMD|COPY|ENTRYPOINT|WORKDIR|EXPOSE)\s/m.test(s)) return 'dockerfile';
   // Bicep: `resource name 'Microsoft.X/y@…'`, `module name './x.bicep'`, `param name type`, or `targetScope =`.
-  if (/^(?:resource|module)\s+\w+\s+'[^'\n]+'/m.test(s) || /^targetScope\s*=/m.test(s) || (/^param\s+\w+\s+(?:string|int|bool|object|array)\b/m.test(s) && !/^\s*(?:def|function|class)\b/m.test(s))) return 'bicep';
+  if (/^(?:resource|module)\s+\w+\s+'[^'\n]+'/m.test(s) || /^targetScope\s*=/m.test(s) || (/^param\s+\w+\s+(?:string|int|bool|object|array)\b/m.test(s) && !/^[^\S\n]*(?:def|function|class)\b/m.test(s))) return 'bicep';
   // Terraform: `resource "type" "name" {`, `variable "x" {`, `terraform {`, `locals {`.
   if (/^(?:resource|data|module|variable|provider|output)\s+"[\w-]+"/m.test(s) || /^(?:terraform|locals)\s*\{/m.test(s)) return 'terraform';
   // A GitHub Actions workflow: top-level `on:` and `jobs:`.
@@ -63,21 +63,21 @@ export function detectLanguage(source, file = '') {
   // Docker Compose: top-level services: with a service that has an image: or build:.
   if (/^services:\s*$/m.test(s) && /^\s+(?:image|build):/m.test(s)) return 'docker-compose';
   // PowerShell: Verb-Noun functions, [CmdletBinding()], param blocks with [type]$name, -eq style operators.
-  if (/^\s*function\s+[A-Za-z]+-[A-Za-z]\w*/m.test(s) || /\[CmdletBinding\(/i.test(s) || /\bparam\s*\(\s*(?:\[[^\]]+\]\s*)*\$\w+/i.test(s) || /\$\w+\s+-(?:eq|ne|gt|ge|lt|le|like|match|contains)\b/i.test(s) || /^\s*(?:Write-Host|Get-[A-Z]\w+|Set-[A-Z]\w+|New-[A-Z]\w+)\b/m.test(s)) return 'powershell';
+  if (/^[^\S\n]*function\s+[A-Za-z]+-[A-Za-z]\w*/m.test(s) || /\[CmdletBinding\(/i.test(s) || /\bparam\s*\(\s*(?:\[[^\]]+\]\s*)*\$\w+/i.test(s) || /\$\w+\s+-(?:eq|ne|gt|ge|lt|le|like|match|contains)\b/i.test(s) || /^[^\S\n]*(?:Write-Host|Get-[A-Z]\w+|Set-[A-Z]\w+|New-[A-Z]\w+)\b/m.test(s)) return 'powershell';
   // R: name <- function(…), library(pkg), pipes with <-, R6Class, plumber annotations.
-  if (/[\w.]\s*<-\s*function\s*\(/.test(s) || /^\s*library\(\w+\)\s*$/m.test(s) || /\bR6Class\(|\bsetRefClass\(|^#\*\s*@(?:get|post)\s/m.test(s) || (/<-/.test(s) && /%>%|\|>/.test(s))) return 'r';
+  if (/[\w.]\s*<-\s*function\s*\(/.test(s) || /^[^\S\n]*library\(\w+\)\s*$/m.test(s) || /\bR6Class\(|\bsetRefClass\(|^#\*\s*@(?:get|post)\s/m.test(s) || (/<-/.test(s) && /%>%|\|>/.test(s))) return 'r';
   // Shell without a shebang: its own keywords (fi, done, esac, then) alongside $variables.
-  if ([/^\s*fi\s*$/m, /^\s*done\s*$/m, /;\s*then\s*$/m, /^\s*esac\s*$/m, /\[\[ .+ \]\]/, /^\s*set -[euo]/m].filter((re) => re.test(s)).length >= 2) return 'shell';
+  if ([/^[^\S\n]*fi\s*$/m, /^[^\S\n]*done\s*$/m, /;\s*then\s*$/m, /^[^\S\n]*esac\s*$/m, /\[\[ .+ \]\]/, /^[^\S\n]*set -[euo]/m].filter((re) => re.test(s)).length >= 2) return 'shell';
   // SQL: a file that starts with (or is mostly) schema statements.
   if (/^\s*(?:--[^\n]*\n\s*)*(?:CREATE|ALTER|INSERT\s+INTO|SELECT|WITH)\b/i.test(s) && /\b(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:TABLE|VIEW|FUNCTION|PROCEDURE|TRIGGER|TYPE|INDEX)|SELECT\b[\s\S]*\bFROM)\b/i.test(s)) return 'sql';
   if (/^\s*<\?php\b/.test(s) || /\bfunction\s+\w+\s*\([^)]*\$\w+/.test(s)) return 'php';
   if (/\bfun\s+(<[^>]*>\s*)?[\w.]*\w+\s*\(/.test(s)) return 'kotlin';
   // Swift before Go: both write `func`, but only Swift types its parameters with a colon or returns with `->`.
   if (/^[ \t]*import[ \t]+(?:Foundation|UIKit|SwiftUI|Vapor|Combine|XCTest|AppKit|Fluent)\b/m.test(s) || /\bfunc\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\w\s*:\s*[^)]*\)|\bfunc\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?:async\s+)?(?:throws\s+)?->/.test(s)) return 'swift';
-  if (/^\s*def\s+[\w.?!]+(\s*\(.*\))?\s*$/m.test(s) && /^\s*end\s*$/m.test(s)) return 'ruby';
-  if (/^\s*package\s+\w+\s*$/m.test(s) || /\bfunc\s+(\([^)]*\)\s*)?\w+\s*\(/.test(s)) return 'go';
+  if (/^[^\S\n]*def\s+[\w.?!]+(\s*\(.*\))?\s*$/m.test(s) && /^[^\S\n]*end\s*$/m.test(s)) return 'ruby';
+  if (/^[^\S\n]*package\s+\w+\s*$/m.test(s) || /\bfunc\s+(\([^)]*\)\s*)?\w+\s*\(/.test(s)) return 'go';
   if (/\bfn\s+\w+\s*(<[^>]*>)?\s*\(/.test(s) || /\blet\s+mut\b|->\s*&'static/.test(s)) return 'rust';
-  if (/^\s*def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\s*$/m.test(s)) return 'python';
+  if (/^[^\S\n]*def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\s*$/m.test(s)) return 'python';
   // C and C++: an #include, or C++ syntax (std::, templates, Type::method definitions), or a C function that uses
   // pointers, NULL, or the C library.
   const cSignature = /^[ \t]*(?:static[ \t]+|inline[ \t]+)*(?:const[ \t]+|unsigned[ \t]+|struct[ \t]+\w+[ \t]*)?(?:void|int|char|long|double|float|size_t|bool|u?int\d+_t)[ \t*]+\w+[ \t]*\([^)]*\)[ \t]*\{/m.test(s)
@@ -361,6 +361,54 @@ function simpleType(t) {
   return s;
 }
 
+// The characters a Java or C# type is written in (with the spaces between its parts).
+const TYPE_CHAR = new Uint8Array(65536);
+for (let c = 0; c < 65536; c++) if (/[\w.<>\[\],?\s]/.test(String.fromCharCode(c))) TYPE_CHAR[c] = 1;
+const JAVA_MODIFIER = /(?:public|private|protected|static|final|synchronized|abstract)\s+$/;
+/**
+ * Where a Java or C# method can start, as the matches of
+ *   (modifier\s+)* (<…>\s+)? [\w.<>\[\],?\s]+? \s+ (\w+) \s* \(      (`<…>` in Java only)
+ * found in one pass. (As one expression it looked at every stretch of spaces again from each of its characters: a file
+ * with 6,000 spaces in a row took 38 seconds.) Every match is a stretch of type characters up to its "(".
+ */
+function typedHeads(language) {
+  return { lastIndex: 0, source: '', exec(src) {
+    for (let a = this.lastIndex; a < src.length;) {
+      if (!TYPE_CHAR[src.charCodeAt(a)]) { a++; continue; }
+      let b = a + 1;
+      while (b < src.length && TYPE_CHAR[src.charCodeAt(b)]) b++;
+      if (src[b] !== '(') { a = b; continue; }
+      let e = b;
+      while (e > a && /\s/.test(src[e - 1])) e--;
+      let n = e;
+      while (n > a && /\w/.test(src[n - 1])) n--;
+      // (A name, a space before it, and something before that.)
+      if (n === e || n - a < 2 || !/\s/.test(src[n - 1])) { a = b; continue; }
+      let start = a;
+      if (language === 'java') {
+        // `public <T extends A & B> T f(`: the match starts before the type parameters, which other characters may be in.
+        const inRun = src.slice(a, n).indexOf('>'), gt = a + inRun;
+        if (inRun >= 0 && /\s/.test(src[gt + 1])) {
+          let g = gt + 1;
+          while (g < n && /\s/.test(src[g])) g++;
+          const from = Math.max(this.lastIndex, src.lastIndexOf('>', gt - 1) + 1);
+          // (One type character and a space are left for the rest: the spaces after ">" can give some back.)
+          if (n - (gt + 2) >= 2) for (let q = src.indexOf('<', from); q >= 0 && q < a && q < gt - 1; q = src.indexOf('<', q + 1)) {
+            if (/[;{}]/.test(src.slice(q, gt))) continue; // (`a < b`: not type parameters)
+            start = q;
+            for (let m; (m = JAVA_MODIFIER.exec(src.slice(Math.max(this.lastIndex, start - 400), start)));) start -= m[0].length;
+            break;
+          }
+        }
+      }
+      this.lastIndex = b + 1;
+      return Object.assign([src.slice(start, b + 1), src.slice(n, e)], { index: start, nameAt: undefined });
+    }
+    this.lastIndex = 0;
+    return null;
+  } };
+}
+
 /** Find functions and their bodies. Returns [{ name, line, params, bodyStart, bodyEnd, body, exprBody }]. */
 function findFunctions(src, language) {
   const fns = [];
@@ -420,18 +468,18 @@ function findFunctions(src, language) {
   if (language === 'swift') return findSwiftFunctions(src);
   const patterns = {
     typescript: [
-      /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\s*\(/g,
+      /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*(?:\*\s*)?(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?\(/g,
       // (One with a type, `const f: Handler = (…) =>`, is found by typedDeclarations.)
       /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\(/g,
-      /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\s*\(/gm,
+      /^[^\S\n]*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?\(/gm,
     ],
     go: [], rust: [], // (found by headFunctions)
-    java: [/(?:(?:public|private|protected|static|final|synchronized|abstract)\s+)*(?:<[^>]+>\s+)?[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g],
+    java: [typedHeads('java')],
     kotlin: [/\bfun\s+(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?(?:(?:[\w.]*\w|\([^()]*\))\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\??\.)?(\w+|`[^`\n]+`)\s*\(/g],
     php: [/\bfunction\s+&?(\w+)\s*\(/g],
   };
   patterns.javascript = patterns.typescript;
-  patterns.csharp = [/(?:(?:public|private|protected|internal|static|virtual|override|async|sealed|abstract|readonly)\s+)*[\w.<>\[\],?\s]+?\s+(\w+)\s*\(/g];
+  patterns.csharp = [typedHeads('csharp')];
   const seen = new Set();
   let typeNames = null;
   // (JavaScript and TypeScript: code written in a comment is not code.)
@@ -2035,7 +2083,11 @@ const unquote = (t) => t.slice(1, -1).replace(/\\([tnr0\\"'`])/g, (m, c) => ESCA
 
 /** Convert a condition to ThunderLang, or return null with nothing guessed. */
 export function toThunderCondition(text, inputs = []) {
+  // (A condition of thousands of parts, or hundreds of brackets deep, is not read into a rule.)
+  if (String(text).length > 20000) return null;
   const toks = lex(text);
+  let deep = 0;
+  for (const t of toks ?? []) if (t === '(') { if (++deep > 200) return null; } else if (t === ')') deep--;
   if (!toks || !toks.length) return null;
   const out = [];
   for (let i = 0; i < toks.length; i++) {
@@ -2810,7 +2862,9 @@ function readPythonBody(body, inputs) {
         if (c.indent !== caseIndent) continue;
         const cm = c.text.match(/^case\s+(.+?)(?:\s+if\s+(.+?))?:\s*(.*)$/);
         if (!cm) { arms.length = 0; break; }
-        const inner = block.slice(k + 1).filter((x, n, arr) => x.indent > caseIndent && arr.slice(0, n).every((y) => y.indent > caseIndent));
+        let to = k + 1;
+        while (to < block.length && block[to].indent > caseIndent) to++;
+        const inner = block.slice(k + 1, to);
         const valueLine = cm[3].trim() || (inner.length === 1 ? inner[0].text : '');
         const r = valueLine.match(/^return\s+(.+)$/);
         arms.push({ pattern: cm[1].trim(), guard: cm[2]?.trim() || null, value: r ? r[1] : null, line: c.line });
@@ -2841,9 +2895,11 @@ function readPythonBody(body, inputs) {
       const inline = m[2].trim();
       const next = body[i + 1];
       const valueText = inline ? inline : next && next.indent > base ? next.text : '';
-      const deeper = body.slice(i + 1).filter((b, k, arr) => b.indent > base && arr.slice(0, k).every((x) => x.indent > base));
+      let after = i + 1; // (the next line that is not inside this one)
+      while (after < body.length && body[after].indent > base) after++;
+      const deeper = body.slice(i + 1, after);
       const r = valueText.match(/^return\s+(.+)$/);
-      if (/^if\s/.test(text) && (inline || deeper.length === 1) && !body.slice(i + 1).find((b) => b.indent === base && /^(elif|else)\b/.test(b.text) && b.line > line && body.slice(i + 1, body.indexOf(b)).every((x) => x.indent > base)) && !(r && toThunderOutcome(r[1]))) {
+      if (/^if\s/.test(text) && (inline || deeper.length === 1) && !(body[after]?.indent === base && /^(elif|else)\b/.test(body[after].text) && body[after].line > line) && !(r && toThunderOutcome(r[1]))) {
         const g = makeGuard(m[1], valueText, 'python', inputs, line);
         if (g && g !== 'skip') { guards.push(g); continue; }
       }
@@ -3489,11 +3545,18 @@ function bodySteps(fn, lang, code, names, srcLines = []) {
 }
 
 export function readCode(source, opts = {}) {
-  const src = String(source ?? '');
+  let src = String(source ?? '');
   const lang = src.length > 400000 ? null : readingLang(src, opts);
+  // Windows line ends: a shell `\\` at the end of a line carries on to the next one. (Their steps are placed by line,
+  // so nothing moves.)
+  if (SCRIPT_READERS[lang] && src.includes('\r\n')) src = src.replace(/\r\n/g, '\n');
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
   const held = lang ? maskLiterals(src, lang) : src;
-  const reading = readCodeAsIs(held, opts);
+  let reading;
+  try { reading = readCodeAsIs(held, opts); } catch (e) {
+    if (e instanceof RangeError && /call stack/i.test(e.message)) throw new Error('This code is nested too deeply for Thunder to read.');
+    throw e;
+  }
   // Say less (say-less.mjs): a step stays in words only when the words account for its code; the rest is code.
   if (!opts.sayEverything) {
     sayLess(reading, held);

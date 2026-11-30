@@ -236,9 +236,11 @@ const owns = (x) => (/\w\ws$/.test(x) ? `${x}'` : `${x}'s`);
 const possessive = (owner, member) => (owner === 'it' ? words(member) : `${owns(/^the /.test(owner) ? owner : `the ${owner}`)} ${words(member)}`);
 
 /** A value (a group of tokens) in words, or null when it is something Thunder will not guess at. */
+// A longer value (in tokens) is shown as code: in words, nobody could read it, and saying it is slow.
+const LONGEST_SAID = 2000;
 function sayValue(toks, plain = false) {
   toks = at0(toks);
-  if (!toks.length) return null;
+  if (!toks.length || toks.length > LONGEST_SAID) return null;
   while (toks[0].t === 'type' && toks.length > 1 && toks[1].text !== '::') toks = toks.slice(1);
   const g = groups(toks);
   const first = g[0];
@@ -782,7 +784,7 @@ function paramsOf(toks) {
 function helpText(text) {
   const t = String(text).replace(/^<#|#>$/g, '');
   const m = t.match(/\.SYNOPSIS\s*\n([\s\S]*?)(?:\n\s*\.[A-Z]+\b|$)/i) || t.match(/\.DESCRIPTION\s*\n([\s\S]*?)(?:\n\s*\.[A-Z]+\b|$)/i);
-  const body = (m ? m[1] : /^\s*\.[A-Z]/m.test(t) ? '' : t).split('\n').map((l) => l.replace(/^\s*#\s?/, '').trim());
+  const body = (m ? m[1] : /^[^\S\n]*\.[A-Z]/m.test(t) ? '' : t).split('\n').map((l) => l.replace(/^[^\S\n]*#\s?/, '').trim());
   const para = [];
   for (const l of body) { if (!l) { if (para.length) break; continue; } para.push(l); }
   const s = para.join(' ').replace(/\s+/g, ' ').trim();
@@ -1360,7 +1362,7 @@ function decisionOf(r, from, to, subjectNames) {
 /** Read a PowerShell file into functions (with steps or decision rules), Things, errors, and Pester tests. */
 export function powershellReading(src, file = '') {
   STOP_ON_ERROR = /\$ErrorActionPreference\s*=\s*['"]Stop['"]/i.test(src);
-  KNOWN_FNS = new Set([...src.matchAll(/^\s*(?:function|filter)\s+(?:(?:script|global):)?([\w-]+)/gim)].map((m) => m[1].toLowerCase()));
+  KNOWN_FNS = new Set([...src.matchAll(/^[^\S\n]*(?:function|filter)\s+(?:(?:script|global):)?([\w-]+)/gim)].map((m) => m[1].toLowerCase()));
   const r = makeReader(src);
   const top = [];
   const scriptParams = [];
