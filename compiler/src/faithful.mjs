@@ -12,9 +12,29 @@ import { exprCounts } from './meaning.mjs';
 /** Text with every quoted string replaced by Q (so operators inside strings are not counted). */
 export const stripQuoted = (s) => String(s).replace(/(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, 'Q');
 
+/**
+ * Where the template text that opens at `i` (a backtick) closes: a value inside it (`${…}`) can hold braces in texts and
+ * templates of its own. The next backtick when its values do not close (a raw text in a language without them). -1 when
+ * it never closes.
+ */
+export function templateEnd(s, i) {
+  for (let j = i + 1; j < s.length; j++) {
+    if (s[j] === '\\') { j++; continue; }
+    if (s[j] === '`') return j;
+    if (s[j] === '$' && s[j + 1] === '{') {
+      const c = closeOf(s, j + 1);
+      if (c < 0) break;
+      j = c;
+    }
+  }
+  for (let j = i + 1; j < s.length; j++) { if (s[j] === '\\') { j++; continue; } if (s[j] === '`') return j; }
+  return -1;
+}
+
 /** Skip a quoted string starting at i; returns the index of its closing quote (or the end). */
 function skipQuote(s, i) {
   const q = s[i];
+  if (q === '`') { const e = templateEnd(s, i); return e < 0 ? s.length - 1 : e; }
   for (let j = i + 1; j < s.length; j++) { if (s[j] === '\\') { j++; continue; } if (s[j] === q) return j; }
   return s.length - 1;
 }

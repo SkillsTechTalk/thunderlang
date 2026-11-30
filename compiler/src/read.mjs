@@ -11,7 +11,7 @@
 //   Rust/Go tail forms: if cond { X } else { Y }, if cond { return X }
 // Conditions may use comparisons, &&/||/!, and/or/not, parentheses, literals, and inputs or fields.
 import { sayLess, certainlyYesNo } from './say-less.mjs';
-import { splitLogic } from './faithful.mjs';
+import { splitLogic, templateEnd } from './faithful.mjs';
 import { sqlItems, sqlTemplateReason } from './sql.mjs';
 import { readDockerfile } from './infra-docker.mjs';
 import { readWorkflow } from './infra-gha.mjs';
@@ -20,7 +20,7 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement } from './steps.mjs';
+import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
@@ -135,6 +135,8 @@ function matchClose(src, open) {
 
 // The language being read. Only Rust has lifetimes ('static, 'a), which look like an opening quote.
 let READING_RUST = false;
+// Only JavaScript and TypeScript put values with code of their own inside backtick text.
+let READING_JS = false;
 
 /** For C# and Java: a flag per character, 1 inside text ("…", $"…", @"…", '…', """…""") or a comment. */
 function textRanges(src) {
@@ -159,6 +161,7 @@ function textRanges(src) {
 
 function skipString(src, i) {
   const q = src[i];
+  if (q === '`' && READING_JS) { const e = templateEnd(src, i); return e < 0 ? src.length : e; }
   // A multi-line string (triple quotes in Swift, Kotlin, Java, C#) runs to its closing triple quote.
   if (q === '"' && src[i + 1] === '"' && src[i + 2] === '"') { const e = src.indexOf('"""', i + 3); return e < 0 ? src.length : e + 2; }
   if (q === '\'' && !READING_RUST) {
@@ -2052,7 +2055,7 @@ function stripCommentsKeepLayout(s) {
     if (c === '"' || c === "'" || c === '`') {
       // A quote is a string only when it closes (on the same line, except template and raw strings).
       let j = i + 1;
-      if (c === '"' && READING_RUST) { const e = skipString(s, i); if (e < s.length) i = e; continue; }
+      if ((c === '"' && READING_RUST) || (c === '`' && READING_JS)) { const e = skipString(s, i); if (e < s.length) i = e; continue; }
       for (; j < s.length; j++) { if (s[j] === '\\') { j++; continue; } if (s[j] === c || (s[j] === '\n' && c !== '`')) break; }
       if (j < s.length && s[j] === c) i = j;
       continue;
@@ -2606,13 +2609,17 @@ const OP_WORDS = { '>=': 'is at least', '>': 'is more than', '<=': 'is at most',
 const NOT_OP_WORDS = { '>=': 'is less than', '>': 'is at most', '<=': 'is more than', '<': 'is at least', '==': 'is not', '!=': 'is' };
 
 export function sayCondition(cond) {
-  return cond
+  // (Text in quotes is that text: `== "x >= 2"` compares with it, and says nothing about x.)
+  const texts = [];
+  return String(cond)
+    .replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, (q) => (q.length < 3 ? q : `"\u0001${texts.push(q) - 1}\u0001"`))
     // `not x > 0` negates the whole comparison in ThunderLang; say it the way a person would.
     .replace(/\bnot\s+([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*("[^"]*"|-?[\w.]+)/g, (_, a, op, b) => `${a} ${NOT_OP_WORDS[op]} ${b}`)
     .replace(/\s*(>=|<=|==|!=|>|<)\s*/g, (_, op) => ` ${OP_WORDS[op]} `)
     .replace(/\bnot\s+/g, 'not ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/"\u0001(\d+)\u0001"/g, (m, i) => texts[Number(i)]);
 }
 
 function sayDecision(rules, otherwise) {
@@ -2779,6 +2786,7 @@ function functionSteps(fn, lang, code, names, srcLines = []) {
   }
   const r = withLanguage(lang, () => withFunctionContext({ params: fn.params || [], language: lang, route: !!fn.route }, () => {
     const out = stepsFrom(stmts);
+    settleResponses(out.steps);
     // Rust: a `match` / `if` that ends the function gives back what each arm or side ends with.
     if (rustTail) {
       const tail = out.steps[out.steps.length - 1];
@@ -2897,6 +2905,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
     .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
+  READING_JS = lang === 'javascript' || lang === 'typescript';
   // SQL is read by its own reader: tables, rules (CHECK, UNIQUE), views, functions, procedures, triggers.
   if (lang === 'sql') return sqlReading(src);
   // Infrastructure and delivery (spec section 12): Dockerfile stages and workflow jobs as steps, plus what they make.

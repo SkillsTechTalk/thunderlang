@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -149,7 +149,7 @@ const IDIOM = [
   [/^(?:reversed|reverse)$/, /rev|Reverse|reverse/i],
 ];
 // Words whose presence in the words adds a negation that is part of a form, not a claim about the code.
-const FORM_NEGATIONS = /\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
+const FORM_NEGATIONS = /^Sends back \d{3} (?:Not Found|Not Acceptable|Method Not Allowed|Not Implemented|Not Extended|HTTP Version Not Supported)\b|\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
 
 /** Every word of the code's names, values, and text. */
 function codeWordSet(code) {
@@ -172,6 +172,12 @@ const IDIOM_EXTRA = new Set([
   [/^(?:module|loads)$/, /^\s*(?:from\s+\S+\s+)?import\s/],
   [/^package$/, /^\s*from\s+\.\w*\s+import\s/],
   [/^(?:called|here)$/, /^\s*(?:from\s+\S+\s+)?import\s.*\bas\b/],
+  // What JavaScript's Math calls give, said for exactly these calls.
+  [/^rounded$/, /\bMath\.(?:floor|ceil|round)\(/],
+  [/^down$/, /\bMath\.floor\(/],
+  [/^up$/, /\bMath\.ceil\(/],
+  [/^absolute$/, /\bMath\.abs\(/],
+  [/^(?:without|fraction)$/, /\bMath\.trunc\(/],
 ]);
 IDIOM.push(...IDIOM_EXTRA);
 const IDIOM_OF = new Map();
@@ -264,7 +270,10 @@ function textSkeleton(t, words = false, open = false) {
     if ((c === '$' && (n === '{' || n === '(')) || (c === '#' && n === '{') || (c === '\\' && n === '(')) {
       const open = n, close = open === '{' ? '}' : ')';
       let d = 0, j = i + 1;
-      for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
+      // (JavaScript: the value closes at its own brace; one inside a text in it is text.)
+      const own = open === '{' && c === '$' && /^(?:javascript|typescript)$/.test(currentLang) ? closeOf(s, i + 1) : -1;
+      if (own > 0) j = own;
+      else for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
       out += '\u0001'; i = j; continue;
     }
     if (c === '{' && /[\w$.}:]/.test(n ?? '')) {
@@ -315,7 +324,7 @@ function exactIn(inner, code, open) {
   return true;
 }
 
-const STATUS_NAMES = { 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 409: 'conflict', 410: 'gone', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 422: 'unprocessable', 429: 'toomanyrequests', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable' };
+const STATUS_NAMES = { 201: 'created', 202: 'accepted', 204: 'nocontent', 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 406: 'notacceptable', 408: 'requesttimeout', 409: 'conflict', 410: 'gone', 411: 'lengthrequired', 412: 'preconditionfailed', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 416: 'rangenotsatisfiable', 417: 'expectationfailed', 418: 'teapot', 421: 'misdirectedrequest', 422: 'unprocessable', 423: 'locked', 424: 'faileddependency', 425: 'tooearly', 426: 'upgraderequired', 428: 'preconditionrequired', 429: 'toomanyrequests', 431: 'requestheaderfieldstoolarge', 451: 'unavailableforlegalreasons', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable', 504: 'gatewaytimeout', 507: 'insufficientstorage', 508: 'loopdetected', 511: 'networkauthenticationrequired' };
 /** An HTTP status the code writes by name (`Abort(.notFound)`, `NotFoundException`). */
 const statusNamed = (n, text) => !!STATUS_NAMES[n] && String(text).toLowerCase().replace(/[^a-z]/g, '').includes(STATUS_NAMES[n]);
 
@@ -818,7 +827,7 @@ function callKept(step, tree, says, code, lang) {
     if (!callees.length) return WHY.form;
     const objects = [];
     for (const n of nodesOf(core)) if (n.kind === 'call' && n.callee.kind === 'member' && n.callee.object?.kind === 'name') objects.push(n.callee.object.name);
-    if (!callees.some((c) => sameWords(c, named) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
+    if (!callees.some((c) => sameWords(c, named) || callNamed(c, named, code) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
     // The words name the statement's main call: a call written inside a negation or condition is not "Calls X".
     if (core.kind === 'logic' || core.kind === 'not' || core.kind === 'compare' || core.kind === 'conditional') return WHY.form;
   } else if (!['shell', 'powershell', 'r', 'sql'].includes(lang) || lang === 'r') {
@@ -1072,7 +1081,7 @@ function valueKept(v, says, code, lang) {
   const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from)/.exec(says);
   if (m) {
     const callees = chainCallees(v);
-    if (!callees.some((c) => sameWords(c, m[1]))) return M('L464');
+    if (!callees.some((c) => callNamed(c, m[1], code))) return M('L464');
     return null;
   }
   const cond = coreOf(v);
@@ -1093,7 +1102,9 @@ function valueKept(v, says, code, lang) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);
-    if (name && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
+    // (`Math.floor(a)` is said by what it gives, "a rounded down": checked name by name.)
+    const math = core.callee?.kind === 'member' && core.callee.object?.name === 'Math' && namesKept(core, says);
+    if (name && !math && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
   }
   if (core && core.kind === 'binary' && ARITH.has(core.op) && arithCount(core) > (said.match(/\b(?:plus|minus|times|divided|multiplied|remainder|shifted|joined|followed|added|bits?|mod)\b|[-+*/%&|^~]|<<|>>/g) || []).length + (/\bbuilt from its parts\b|\btext\b/.test(said) ? 9 : 0)) return M('L473');
   return null;
@@ -1434,20 +1445,6 @@ function valueTarget(s) {
   return m ? m[1] : null;
 }
 
-/**
- * A response sent by a call (`res.json(x)`, Koa's `ctx.body = x`, Gin's `c.JSON(…)`) does not end the function: without
- * a `return`, the code after it runs too. When something follows, it is a step that sends, not an answer or a Stop.
- */
-const SENDS = /^(?:await\s+)?(?:res|reply|response|resp|ctx\.response)\s*\.|^ctx\.body\s*=(?!=)/;
-const sendsAndGoesOn = (s, lang) => (s.kind === 'return' || s.kind === 'fail') && (/^(?:javascript|typescript)$/.test(lang) ? SENDS.test(String(s.code ?? '').trim()) : lang === 'go' && /^c\s*\.\s*(?!Abort)[A-Z]\w*\s*\(/.test(String(s.code ?? '').trim()));
-const isBareReturn = (s) => !!s && /^\s*return\s*;?\s*$/.test(String(s.code ?? ''));
-function asSend(s) {
-  if (s.explained === false) { s.kind = 'other'; delete s.restates; delete s.codeWords; s.says = asCodeWords(s.code); return; }
-  s.kind = 'call';
-  s.sendsBack = true;
-  s.says = String(s.says).replace(/^(?:Returns|Fails with) /, 'Sends back ');
-}
-
 function sayLessList(list, ctx, depth, top) {
   let ended = false, endedImplicit = false;
   for (let i = 0; i < (list?.length ?? 0); i++) {
@@ -1495,27 +1492,23 @@ function sayLessList(list, ctx, depth, top) {
       if (s.code !== before && (s.kind === 'other' || s.restates)) s.says = asCodeWords(s.code);
       if (!s.notExplainedWhy) s.notExplainedWhy = s.restates && s.kind === 'return' && s.expr && s.expr.kind !== 'code' ? WHY.form : s.expr?.kind === 'code' ? WHY.unparsed : WHY.form;
     }
-    // (`followed`: something runs after this step on its own path.)
-    const next = list[i + 1];
-    const followed = isBareReturn(next) ? false : next && !/^(?:break)\b/.test(next.jump ?? '') ? true : !!ctx.followed;
-    if (followed && sendsAndGoesOn(s, ctx.lang)) asSend(s);
     // The last thing a function does: the last step, and (inside it) the last step of each of its sides and cases.
     // `return when (x) { … }` / `return x switch { … }`: each case's value is what the function gives back.
     if (!s.children && !s.otherwise && !s.handlers && !s.always) { if (isEnding(s) && s.kind !== 'other') { ended = true; endedImplicit = i === 0 && s.kind === 'return' && !/^\s*return\b/.test(String(s.code ?? '')); } continue; }
     const valueOf = /^\s*return\s+(?:when|switch|match|if|case)\b|^\s*return\s+\S.*\b(?:switch|match)\s*\{|^\s*=\s*(?:when|if)\b/.test(String(s.code ?? ''));
     const lastPath = ((ctx.lastPath || top) && i === list.length - 1) || (s.kind === 'check' && s.caseLabel && ctx.armsLast) || valueOf;
     const armsLast = s.kind === 'branch' && lastPath;
-    const inner = { ...ctx, followed: followed || s.kind === 'loop' || (s.kind === 'try' && !!s.always?.steps?.length), lastPath, armsLast, exprValue: ctx.exprValue || valueOf, ...(valueTarget(s) ? { valueTarget: valueTarget(s) } : {}) };
+    const inner = { ...ctx, lastPath, armsLast, exprValue: ctx.exprValue || valueOf, ...(valueTarget(s) ? { valueTarget: valueTarget(s) } : {}) };
     // A "loop" that is a call with a callback (`lapply(files, function(path) …)`, `items.forEach(…)`): a return inside
     // it ends the callback, not the function, so it is not drawn as the function's ending.
     if (s.kind === 'loop' && !/^\s*(?:for|foreach|while|until|do|loop|repeat)\b/.test(String(s.code ?? '')) && s.children) {
       for (const k of everyStep(s.children)) if ((k.kind === 'return' || k.kind === 'fail') && !k.nested) regionAsCode(k, WHY.structure);
     }
     // An inner function (a callback, a lambda) is a function of its own: its last step is its own value.
-    if (s.children) sayLessList(s.children, s.nested ? { ...ctx, followed: false, lastPath: false, armsLast: false, exprValue: false, inLambda: true } : inner, depth + 1, !!s.nested);
+    if (s.children) sayLessList(s.children, s.nested ? { ...ctx, lastPath: false, armsLast: false, exprValue: false, inLambda: true } : inner, depth + 1, !!s.nested);
     if (s.otherwise) sayLessList(s.otherwise, inner, depth + 1, false);
     for (const h of s.handlers || []) sayLessList(h.steps, inner, depth + 1, false);
-    if (s.always) sayLessList(s.always.steps, { ...ctx, followed, lastPath: false }, depth + 1, false);
+    if (s.always) sayLessList(s.always.steps, { ...ctx, lastPath: false }, depth + 1, false);
     // Nothing follows an ending in the same list (a step after `return` means the structure was misread).
     if (isEnding(s) && s.kind !== 'other') ended = true;
   }
@@ -1607,7 +1600,7 @@ export function sayLess(reading, source) {
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }
     it.totalSteps = total;
     it.explainedSteps = explained;
-    if (it.stepsReadable != null) it.stepsReadable = Math.round((it.steps.filter((x) => x.explained !== false).length / it.steps.length) * 100) / 100;
+    if (it.stepsReadable != null) it.stepsReadable = Math.round((explained / total) * 100) / 100; // every step counts, inside questions and loops too
   }
   return reading;
 }

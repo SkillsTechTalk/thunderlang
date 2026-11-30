@@ -778,7 +778,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
         // (An ending shown as code is not a value in words: it is not listed here, so code never poses as an answer.)
         // (A value an inner function gives back — `items.map((i) => …)` — is not what the caller gets.)
         const inner = nestedIds(m.flow.blocks);
-        const ends = [...new Set(m.flow.nodes.filter((nd) => ((nd.kind === 'end' && !nd.code && !/^(?:Stops here|Done)$/.test(nd.text)) || nd.sendsBack) && !inner.has(nd.id)).map((nd) => nd.text.replace(/^(?:Gives|Sends) back /, '')))];
+        const ends = [...new Set(m.flow.nodes.filter((nd) => ((nd.kind === 'end' && !nd.code && !/^(?:Stops here|Done)$/.test(nd.text)) || nd.sendsBack) && !inner.has(nd.id)).map((nd) => nd.text.replace(/^(?:(?:Gives|Sends) back|Sets what is sent back to) /, '')))];
         const stopsWith = [...new Set(m.flow.nodes.filter((nd) => nd.kind === 'stop' && !inner.has(nd.id)).map((nd) => (nd.text.match(/^Stop:\s*(\d{3})\b/) || [])[1] ?? nd.text.replace(/^Stop:\s*/, '').split(':')[0].trim()))];
         const parts = [ends.length ? ends.join(', or ') : null, stopsWith.length ? `it stops with ${stopsWith.join(' or ')}` : null].filter(Boolean);
         if (parts.length) m.youGetBack = parts.join('; or ');
