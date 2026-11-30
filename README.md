@@ -31,7 +31,7 @@ Each compilation capability is advertised only once it works.
 
 | Capability | Status |
 |---|---|
-| **Read** existing code in Thunder: 17 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files | Available <!-- capability:thunderedRead --> |
+| **Read** existing code in Thunder: 17 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files, [old and new versions alike](./docs/language-versions.md) | Available <!-- capability:thunderedRead --> |
 | **Change** existing code from Thunder: the compiler writes and checks the patch in TypeScript, JavaScript, Python, and Go; other languages are handed to an AI agent and labeled AI-written | Available <!-- capability:thunderedEdit --> |
 | **Compile rules**: decisions written in Thunder compile to TypeScript, Python, Go, Rust, C#, and Java, and their examples run against the generated code | Available <!-- capability:decisionTargets --> |
 | **Write whole programs** in Thunder (Thunder Core) and run them as Python: `thunder new`, `run`, `build`, `test` | Available <!-- capability:thunderCore --> |
@@ -252,7 +252,7 @@ Read more: [Thunder 2.0 language specification](./docs/spec-2.md) · [What Thund
 
 ## Status
 
-Honest about what works. The compiler is real, deterministic, and tested (2,000+ compiler tests, including fuzz,
+Honest about what works. The compiler is real, deterministic, and tested (2,500+ compiler tests, including fuzz,
 property, composition, and cross-engine conformance tests, with CI guards for checks, docs, schema sync, status
 labels, and formatting). The visual card,
 plain notation, and Thunder map are experimental. Whether Thunder is easier to read than Python for

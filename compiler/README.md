@@ -13,6 +13,10 @@ for every 2.x release: the grammar, [what every program means on every target](h
 (each rule tied to the tests that run it on Python, the Thunder engine, TypeScript, C#, Rust, Go, and Java), the
 diagnostic codes, and a compatibility promise. `thunder --version` prints the language it speaks.
 
+**Every version of every language.** Thunder reads old and new versions alike, says which one it read a file as, and
+says each meaning when one text has two ([how](https://thunderlang.dev/docs/language-versions)). What it writes runs on the
+oldest version it names and on the newest release.
+
 **Learn ThunderLang:** the [10-minute tutorial](https://thunderlang.dev/learn), then the
 [full course on Skills Tech Talk](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
 The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`): 12 lessons on reading code, and
@@ -175,6 +179,6 @@ language with an executable runtime, first-class tests, outcome contracts, style
 governance/privacy, and security/type checks; nine export adapters
 (DMN/BPMN/NuSMV/JSON-Schema/OpenAPI/Design-Tokens/CSS/Mermaid/Playwright), DMN/BPMN import,
 native graph<->source round-trip, schema migrations, a canonical proof envelope
-(`intent-proof-v1`), and SARIF code-scanning output. The language may still change before 2.0.0;
-from 2.0.0, programs stay compatible or `thunder upgrade` updates them. The `intent-graph-v1` schema versions on its own. See the
+(`intent-proof-v1`), and SARIF code-scanning output. Thunder language 2 is stable:
+a valid 2.0 program keeps working in every 2.x release. The `intent-graph-v1` schema versions on its own. See the
 [docs](https://thunderlang.dev/docs) and the [spec](https://thunderlang.dev/docs/spec).

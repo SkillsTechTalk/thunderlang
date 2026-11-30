@@ -1,4 +1,40 @@
-# Unreleased
+# 2.1.2
+
+**Saved data and older Pythons work again, and Thunder reads every version of a language.** Upgrade from 2.0.0 if a
+program saves money, or runs on Python before 3.14. (2.0.1 to 2.1.1 were never published: Thunder and OpenThunder share
+one version number.)
+
+**Fixed first:**
+
+- **Saved money of $1,000 or more loads again.** 2.0.0 saved `"1,500.00"` and then refused it. Files saved that way load.
+- **Programs start on Python 3.10 to 3.13** when a data type or an optional field holds a number, money, or a date.
+- **Servers stay up** after a bad address, a huge exponent, an idle connection, or a deep recursion in one request. A
+  call to another service is sent once, and only `http://` and `https://` addresses are called.
+- **The hosted MCP endpoint never runs code it is sent.**
+
+**New:**
+
+- **Every version of a language** ([docs/language-versions.md](../docs/language-versions.md)). `thunder read` decides a
+  file's version from its syntax and the project's files (Python, Go, PHP for now), says which it used, and says each
+  meaning when one text has two: `except A, B:` in Python 2 and in 3.14. `--language-version` names one. Readings carry
+  `version`, and steps `depends`.
+- **Old and new syntax is read without wrong or missing steps**: 148 forms, from K&R C and Ruby 1.8 to Python 3.15,
+  C# 15, and PHP 8.5.
+- **Checked on the oldest and newest release of each language Thunder writes**: Python 3.10 to 3.15, Node 22.6 to 26,
+  Go 1.21 to 1.27, Java 17 to 27, .NET 8 to 11. TypeScript 7's strict check runs (it was skipped silently).
+
+**Also fixed:** 223 of 279 earlier review findings, and those of three reviews of recent work. Readings, access flow,
+proofs, `thunder write`, the behaviour review, the Core targets, types, and the command line say less that is wrong.
+Reading the largest JavaScript files takes about twice as long.
+
+**Upgrading from 2.0:** a valid program stays valid. Where targets disagreed with [what Thunder means](../docs/meaning.md),
+the target changed:
+
+- Values of the wrong kind in a stored record stop the save (TC509), before any file is changed.
+- JSON nested more than 500 deep, or with a huge exponent, is refused.
+- `as date` and `as number` read only plain dates (YYYY-MM-DD) and ASCII digits on Python too.
+- A `Depending on` that could not choose its case is refused when compiling (TC305); it never compiled before.
+- For tools that read JSON: a response a function sends without returning it is a "Sends back" step.
 
 - **Thunder text in color, everywhere.** Readings are colored word by word, like code in an IDE: titles, questions,
   facts, comparisons, amounts, outcomes, and example names. `thunderTokens` now colors whole rules ("Approve when all

@@ -4,12 +4,12 @@
 
 // The version npm installs today. Update this when a new release is published, so the install page
 // never promises a command people can't run yet.
-export const PUBLISHED_VERSION = "2.0.0";
+export const PUBLISHED_VERSION = "2.1.2";
 
 export const PROJECT_FACTS: { value: string; label: string; href?: string }[] = [
   // The living version of this claim: /proof is generated from the repo's own
   // missions by the shipped compiler at build time, and CI gates it (intent:prove).
-  { value: "1,600+", label: "compiler tests, all passing", href: "/proof" },
+  { value: "2,500+", label: "compiler tests, all passing", href: "/proof" },
   { value: "42", label: "canonical Intent Graph node types" },
   { value: "80+", label: "explainable diagnostics", href: "/docs/diagnostics" },
   { value: "39", label: "worked examples", href: "/examples" },

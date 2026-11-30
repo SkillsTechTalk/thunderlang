@@ -41,7 +41,7 @@ pin a commit instead (`SkillsTechTalk/thunderlang@<full commit SHA>`), and set `
           comment: true          # false: only write the job summary
           fail-on: none          # risk: fail the job when something needs a careful look
           paths: 'src/**, api/*.py'   # only review files matching these globs
-          version: 2.0.0         # the @skillstech/thunderlang version that reads the code
+          version: 2.1.2         # the @skillstech/thunderlang version that reads the code
           # base: <sha>          # default: the pull request's base commit
           # head: <sha>          # default: the pull request's head commit
 ```
