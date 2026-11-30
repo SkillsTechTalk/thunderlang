@@ -11,7 +11,7 @@
 
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { resolve, relative, join, basename } from 'node:path';
-import { findProjectRoot, buildProject, findPython, runPython, newProject, TARGETS, TARGET_NAMES } from './project.mjs';
+import { findProjectRoot, buildProject, findPython, runPython, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
 import { runTypeScript } from './typescript-run.mjs';
 import { runCSharp } from './csharp-run.mjs';
 import { runRust, rustModule } from './rust-run.mjs';
@@ -68,6 +68,9 @@ function closestOption(said, known) {
   return best;
 }
 
+/** The folders a project keeps its programs and tests in, as thunder.toml names them. */
+function sourceFolders(root) { try { const c = loadProject(root); return [c.src, c.tests].map((d) => relative(root, resolve(root, d))); } catch { return ['src', 'tests']; } }
+
 /** Decide whether this invocation is a Thunder Core one: { root, file } or null. */
 export function coreTarget(cmd, argv, cwd = process.cwd()) {
   if (!CORE_COMMANDS.has(cmd)) return null;
@@ -79,7 +82,12 @@ export function coreTarget(cmd, argv, cwd = process.cwd()) {
   // Inside a project, its own name means the project: in hello/, `thunder run hello` runs hello.
   if (!existsSync(p)) {
     const here = findProjectRoot(cwd);
-    if (here && !a.other && (file === basename(here) || file === '.')) return { root: here, file: null };
+    if (here && !a.other && file === basename(here)) return { root: here, file: null };
+  }
+  // "." in a project, or in its src/ or tests/, is the project. (A folder beside them may hold missions: those commands read it.)
+  if (file === '.' && !a.other) {
+    const here = findProjectRoot(cwd);
+    if (here && (cmd === 'run' || ['', ...sourceFolders(here)].includes(relative(here, cwd)))) return { root: here, file: null };
   }
   if (existsSync(p) && statSync(p).isDirectory()) { const root = existsSync(join(p, 'thunder.toml')) ? p : null; return root ? { root, file: null } : null; }
   if (!file.endsWith('.thunder')) return null;
@@ -156,7 +164,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     if (a.target === 'react' && cmd === 'test') { warn('thunder test: tests run on Python (the default) or on the Thunder engine (--engine thunder). --target react builds the app: thunder build --target react.'); return 2; }
     const build = buildProject({ root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, refuseScreens: cmd === 'build' });
     if (cmd === 'check') {
-      if (a.json) { say(JSON.stringify({ ok: build.ok, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: r.diagnostics })) }, null, 2)); return build.ok ? 0 : 1; }
+      if (a.json) { process.stdout.write(`${JSON.stringify({ ok: build.ok, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: r.diagnostics })) }, null, 2)}\n`); return build.ok ? 0 : 1; }
       const n = report(build, cwd);
       const holes = holeCount(build);
       if (n && holes === n) { warn(`thunder check: a draft with ${holes} hole${holes === 1 ? '' : 's'} to fill in, and nothing else to fix.`); return 1; }
