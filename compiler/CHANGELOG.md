@@ -8,6 +8,9 @@ nothing.** Each line says who would notice.
 - **When two endpoints fit a request, literal parts win over `{parts}`, then the first one written**, in tests and in
   every server. Tests chose the first and servers the last. Noticed by: servers with overlapping paths such as
   `/a/new` and `/a/{x}` whose `{part}` endpoint is written last, and tests whose `{part}` endpoint is written first.
+- **`Set p to …` forgets which alternative `p` is**, also in the next round of a loop, so a field only some alternatives
+  have must be checked again (TC216); it was read as nothing. Noticed by: programs that replace a value inside its case
+  and read such a field there. Check it again, or use a new name.
 
 # 2.1.2
 

@@ -460,7 +460,8 @@ say describe with a pending Payment                       # waiting
   missing (TC215), so adding an alternative later shows every place that must handle it. `Otherwise:` covers the
   alternatives not listed, when that is what you mean.
 - **A field only some alternatives have** is read where Thunder knows which one it is: inside its case, or under
-  `If payment is successful:`. Anywhere else it is a problem that says how to check first (TC216).
+  `If payment is successful:`. Anywhere else it is a problem that says how to check first (TC216). After
+  `Set payment to …` (or a `For each payment …`) it can be any of them again, so check again before reading one.
 - **Ask which it is** with `payment is successful` or `payment is not successful`. `payment's which` is its
   alternative as text (`"successful"`); it can be read, never changed.
 - **The value's kind must be known** for `Depending on` and `payment is successful` (TC305 otherwise): Thunder would

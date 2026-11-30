@@ -367,6 +367,7 @@ From 2.0.0 on:
    When the only fix is to say the problem before running, a program that could not do what it says is refused.
    Refused since 2.0 as such fixes:
    - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).
+   - A field only some alternatives have, read after the name was set again (TC216).
 3. **Diagnostic codes are frozen** (section 6); messages may get clearer.
 4. **A change that would break programs waits for language 3.** Before it ships, the compiler warns about the old
    form for at least one minor release, and `thunder upgrade` rewrites programs to the new form, checked by running

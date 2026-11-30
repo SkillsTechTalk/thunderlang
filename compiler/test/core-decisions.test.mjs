@@ -166,4 +166,37 @@ test('CORE2-05: when two endpoints fit a request, literal parts win, then the fi
   }
 });
 
+// ── 15: an either/or value that is set ───────────────────────────────────────────────────────────────────────────
+
+test('CORE2-15: Set forgets which alternative a value is, so its fields are checked again', () => {
+  const f = (body) => `${PAYMENT}To f:\n  Receive p as Payment and xs as list of Payment and n as number\n${body}`;
+  const paid = (lines) => f(`  Depending on p:\n    Paid:\n${lines.map((l) => `      ${l}\n`).join('')}    Open:\n      Give "open"\n  Give "end"\n`);
+  const AGAIN = 'Set p to an open Payment';
+  const refused = { 'after Set': [AGAIN, 'Give p\'s amount'],
+    'after Set in a branch that goes on': ['When n is 1:', `  ${AGAIN}`, 'Give p\'s amount'],
+    'in the next round of a loop': ['For each x in xs:', '  say p\'s amount', `  ${AGAIN}`],
+    'in the condition of a loop': ['Repeat while p\'s amount is more than $1:', `  ${AGAIN}`],
+    'the name a loop goes through with': ['For each p in xs:', '  say p\'s amount'],
+    'after a loop with that name': ['For each p in xs:', '  say n', 'Give p\'s amount'],
+    'in If this fails, after a block that set it': ['When n is 1:', `  ${AGAIN}`, '  say 1 / 0', 'If this fails:', '  say p\'s amount'] };
+  for (const [what, lines] of Object.entries(refused)) {
+    const got = compileCore(paid(lines), { file: 'm.thunder' }).diagnostics;
+    assert.deepEqual(got.map((d) => d.code), ['TC216'], `${what}: ${JSON.stringify(got)}`);
+    assert.match(got[0].message, /Only a paid Payment has an amount, and here it could be any of them\./);
+    assert.match(got[0].hint, /Check which it is first/);
+  }
+  assert.deepEqual(problems(f(`  If p is paid:\n    ${AGAIN}\n    Give p's amount\n  Give 1\n`)), ['TC216 8']);
+  // Still known: before the Set, in the other branch, where the branch that set it gave or stopped, in a round that
+  // gave, when the Set failed, and once it is checked again.
+  for (const lines of [['say p\'s amount', AGAIN], ['When n is 1:', `  ${AGAIN}`, 'Otherwise:', '  say p\'s amount'],
+    ['When n is 1:', `  ${AGAIN}`, '  Give "{p}"', 'Give p\'s amount'], ['When n is 1:', `  ${AGAIN}`, '  Stop with "no"', 'Give p\'s amount'],
+    ['For each x in xs:', '  say p\'s amount', '  When n is 1:', `    ${AGAIN}`, '    Give "{p}"', 'Give p\'s amount'],
+    ['Set p to xs at 1', 'If this fails:', '  Give p\'s amount'], [AGAIN, 'If p is paid:', '  Give p\'s amount'],
+    ['Set p to a paid Payment with amount (p\'s amount + $1)'], ['Set p\'s amount to $9', 'Give p\'s amount'],
+    ['Depending on p:', '  Paid:', `    ${AGAIN}`, '    Give "x"', '  Open:', '    Give "y"'], ['For each x in xs:', '  say x', 'Give p\'s amount']]) {
+    assert.deepEqual(problems(paid(lines)), [], lines.join(' / '));
+  }
+  assert.equal(runBoth(`${paid([AGAIN, 'If p is paid:', '  Give p\'s amount', 'Give "now open"'])}say f with a paid Payment with amount $1, [a paid Payment with amount $2], 1\n`).out, 'now open');
+});
+
 csharpAgrees(test);

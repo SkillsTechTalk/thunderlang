@@ -77,7 +77,8 @@ class Checker {
     this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
     this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
-    this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>"
+    this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>" (alt null: forgotten)
+    this.covered = new WeakSet(); // each "Depending on", which always runs one of its blocks
   }
   err(code, line, msg, hint) { this.d.push(diag(code, line, msg, hint)); }
 
@@ -192,7 +193,8 @@ class Checker {
     const t = this.ex(s.subject, sc);
     const r = t.k === 'record' ? this.records.get(t.name) : null;
     const name = s.subject.k === 'name' ? s.subject.name : null;
-    const bodies = () => { for (const c of s.cases) this.branch(() => this.block(c.body, sc, ctx)); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); };
+    const otherwise = s.otherwise ? [{ body: s.otherwise, check: () => this.branch(() => this.block(s.otherwise, sc, ctx)) }] : [];
+    const bodies = () => this.ways([...s.cases.map((c) => ({ body: c.body, check: () => this.branch(() => this.block(c.body, sc, ctx)) })), ...otherwise], !!s.otherwise);
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
       else if (s.cases.length && this.d.length === before && !this.troubled(s.subject)) this.kindNotKnown(s.subject, 'Depending on', s.cases.map((c) => c.alt), line);
@@ -203,14 +205,14 @@ class Checker {
     }
     if (!['name', 'field'].includes(s.subject.k)) this.err('TC305', line, `"Depending on" reads its value once for each case, so give it a name first.`, `Set result to …, then write: Depending on result:`);
     const seen = new Set();
-    for (const c of s.cases) {
-      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.branch(() => this.block(c.body, sc, ctx)); continue; }
+    this.ways([...s.cases.map((c) => ({ body: c.body, check: () => {
+      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.branch(() => this.block(c.body, sc, ctx)); return; }
       if (seen.has(c.alt)) this.err('TC203', c.line, `"${c.text}" already has a case above.`);
       seen.add(c.alt);
       if (name) this.narrow.push({ name, alt: c.alt });
       try { this.branch(() => this.block(c.body, sc, ctx)); } finally { if (name) this.narrow.pop(); }
-    }
-    if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
+    } })), ...otherwise], true);
+    this.covered.add(s);
     const missing = [...r.altMap.values()].filter((a) => !seen.has(a.name));
     if (missing.length && !s.otherwise) {
       const ws = missing.map((a) => a.text.toLowerCase());
@@ -277,6 +279,31 @@ class Checker {
     if (e.k !== 'name') return null;
     for (let i = this.narrow.length - 1; i >= 0; i--) if (this.narrow[i].name === e.name) return this.narrow[i].alt;
     return null;
+  }
+  /** A name has a new value, so which alternative it is isn't known any more, until it is checked again. */
+  forget(names) { for (const n of this.narrow) if (names.has(n.name)) n.alt = null; }
+  narrowNow() { return this.narrow.map((n) => n.alt); }
+  narrowAs(alts) { alts.forEach((alt, i) => { this.narrow[i].alt = alt; }); }
+  /**
+   * Check blocks of which one runs (or none, when not `always`). What each forgets counts only in that block, and after
+   * them when it goes on (one that ends with Give or Stop does not).
+   */
+  ways(blocks, always) {
+    const before = this.narrowNow();
+    const after = always ? [] : [before];
+    for (const b of blocks) {
+      this.narrowAs(before);
+      b.check();
+      if (!b.body || !goesOn(b.body, this.covered).ends) after.push(this.narrowNow());
+    }
+    this.narrowAs(before.map((alt, i) => (after.every((a) => a[i] === alt) ? alt : null)));
+  }
+  /** Check the block of a loop: what a round forgets is not known in the next one, and after the loop. */
+  round(s, check, vars = []) {
+    this.forget(new Set([...goesOn(s.body, this.covered).names, ...vars]));
+    const before = this.narrowNow();
+    check();
+    this.narrowAs(before);
   }
   /** "x is successful", as the program runs it: x's which equals "successful". */
   altTest(subject, r, alt, neg, line) {
@@ -466,14 +493,13 @@ class Checker {
       case 'stop': this.ex(s.e, sc); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
       case 'depending': return this.depending(s, sc, ctx);
       case 'if':
-        for (const b of s.branches) {
+        this.ways([...s.branches.map((b) => ({ body: b.body, check: () => {
           // If payment is successful: inside, payment is known to be successful.
           const c = b.cond.k === 'isAlt' && b.cond.e.k === 'name' ? { name: b.cond.e.name, alt: b.cond.alt } : null;
           this.cond(b.cond, sc);
           if (c && b.cond.k === 'cmp') this.narrow.push(c);
           try { this.branch(() => this.block(b.body, sc, ctx)); } finally { if (c && b.cond.k === 'cmp') this.narrow.pop(); }
-        }
-        if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
+        } })), ...(s.otherwise ? [{ body: s.otherwise, check: () => this.branch(() => this.block(s.otherwise, sc, ctx)) }] : [])], !!s.otherwise);
         return;
       case 'each': {
         const it = this.ex(s.iter, sc);
@@ -487,7 +513,7 @@ class Checker {
         if (b && it.k === 'list' && it.of?.k !== 'pair' && known(it.of)) this.err('TC305', line, `"For each ${a.text} and ${b.text}" needs a map (or a sorted map), but this is ${typeWords(it)}.`);
         s.iterKind = it.k === 'map' ? 'map' : it.k === 'list' && it.of?.k === 'pair' ? 'pairs' : it.k === 'list' || it.k === 'text' ? 'list' : 'unknown';
         for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
-        this.block(s.body, inner, ctx);
+        this.round(s, () => this.block(s.body, inner, ctx), s.vars.filter(Boolean).map((v) => v.name));
         return;
       }
       case 'range': {
@@ -495,11 +521,11 @@ class Checker {
         const inner = new Scope(sc, 'loop');
         s.v.py = this.localPy(s.v.name, sc);
         inner.vars.set(s.v.name, { kind: 'var', py: s.v.py, type: T('whole'), line });
-        this.block(s.body, inner, ctx);
+        this.round(s, () => this.block(s.body, inner, ctx), [s.v.name]);
         return;
       }
-      case 'while': this.cond(s.cond, sc); this.block(s.body, sc, ctx); return;
-      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.block(s.body, sc, ctx); return; }
+      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.block(s.body, sc, ctx); }); return;
+      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.round(s, () => this.block(s.body, sc, ctx)); return; }
       case 'func': case 'record': case 'use': case 'test': this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
       case 'never': this.err('TC402', line, 'In Thunder Core, "Never allow" is written at the left edge of the file or inside a record ("A … has:").', 'It then watches the value everywhere it is set.'); return;
       case 'expect': return this.checkExpect(s, sc);
@@ -542,11 +568,17 @@ class Checker {
       case 'unknownVerb': return this.unknownVerb(s, sc);
       case 'do': this.ex(s.e, sc); return;
       case 'tryFail': {
+        // A Set that failed changed nothing; a longer statement may have set a name before it failed.
+        const before = this.narrowNow();
         this.stmt(s.stmt, sc, ctx);
+        const after = this.narrowNow();
         const inner = new Scope(sc, 'handler');
         s.errPy = this.localPy('error', sc);
         inner.vars.set('error', { kind: 'var', py: s.errPy, type: T('text'), line });
+        if (s.stmt.k === 'set') this.narrowAs(before);
         this.block(s.handler, inner, ctx);
+        if (goesOn(s.handler, this.covered).ends) this.narrowAs(after);
+        else this.narrowAs(after.map((alt, i) => (alt === this.narrow[i].alt ? alt : null)));
         return;
       }
       default: this.err('TC402', line, `Thunder Core does not support "${s.k}" here yet.`);
@@ -693,6 +725,7 @@ class Checker {
     const troubled = this.d.length > before || this.troubled(s.e);
     const tgt = s.target;
     if (tgt.k === 'name') {
+      this.forget(new Set([tgt.name]));
       const g = this.global.vars.get(tgt.name);
       if (g && g.kind === 'store') { this.err('TC205', line, `"${tgt.text}" is a stored list (line ${g.line}): change its items, don't replace it.`, `Use Add … to ${tgt.text}, Remove … from ${tgt.text}, or Set ${tgt.text} at <position> to ….`); return; }
       if (g && g.kind === 'const') { this.err('TC205', line, `"${tgt.text}" is kept at a fixed value (line ${g.line}), so it can't be set.`, 'Use a different name for a value that changes, or change the Keep line.'); return; }
@@ -1227,6 +1260,34 @@ export function compatible(a, b) {
 function findScope(sc, kind) { for (let s = sc; s; s = s.parent) if (s.kind === kind) return s; return null; }
 function findFunc(sc) { for (let s = sc; s; s = s.parent) if (s.func) return s.func; return null; }
 function allNames(sc) { const out = new Set(); for (let s = sc; s; s = s.parent) for (const k of s.vars.keys()) out.add(k); return out; }
+
+/**
+ * The names a block sets on its way to its end, and whether it never gets there (it ends with Give or Stop). What is
+ * set only on a way that gives or stops is not counted.
+ */
+function goesOn(body, covered) {
+  const names = new Set();
+  const take = (more) => { for (const n of more) names.add(n); };
+  for (const s of body) {
+    if (s.k === 'give' || s.k === 'stop') return { names: new Set(), ends: true };
+    if (s.k === 'set' && s.target.k === 'name') names.add(s.target.name);
+    if (s.k === 'each') take(s.vars.filter(Boolean).map((v) => v.name));
+    if (s.k === 'range') names.add(s.v.name);
+    if (s.k === 'each' || s.k === 'range' || s.k === 'while' || s.k === 'times') take(goesOn(s.body, covered).names);
+    if (s.k === 'if' || s.k === 'depending') {
+      const ways = [...(s.branches ?? s.cases).map((b) => b.body), ...(s.otherwise ? [s.otherwise] : [])].map((b) => goesOn(b, covered));
+      if ((s.k === 'depending' || s.otherwise || covered.has(s)) && ways.length && ways.every((w) => w.ends)) return { names: new Set(), ends: true };
+      for (const w of ways) if (!w.ends) take(w.names);
+    }
+    if (s.k === 'tryFail') {
+      const done = goesOn([s.stmt], covered), failed = goesOn(s.handler, covered);
+      if (done.ends && failed.ends) return { names: new Set(), ends: true };
+      take(done.names);
+      if (!failed.ends) take(failed.names);
+    }
+  }
+  return { names, ends: false };
+}
 
 export function childBlocks(s) {
   switch (s.k) {
