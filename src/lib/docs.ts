@@ -4,6 +4,7 @@ import { marked, Marked } from "marked";
 import { thunderCodeRenderer } from "./thunder-tokens";
 import { terminalCodeRenderer } from "./terminal-tokens";
 import { docCodeRenderer, slugger } from "./doc-code";
+import { docHref } from "./doc-links.mjs";
 
 /**
  * Reads the language docs (docs/*.md) and examples (examples/*.thunder) from the
@@ -377,6 +378,7 @@ export function getDoc(slug: string): { label: string; html: string; headings: D
   const headings: DocHeading[] = [];
   const md = new Marked({ gfm: true });
   md.use({
+    walkTokens: (token) => { if (token.type === "link") token.href = docHref(token.href); },
     renderer: {
       code: (block) => docCodeRenderer(block),
       heading({ tokens, depth }) {
