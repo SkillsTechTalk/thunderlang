@@ -11,12 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
 import { runWithEngine, testWithEngine } from '../src/core/engine.mjs';
 import { stopChild } from './servers.mjs';
-import { PY, GO, TS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
+import { templateOf } from '../src/template.mjs';
+import { PY, GO, TS, CS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
 const trim = (r) => ({ out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim(), status: r.status });
-const thunder = (args, cwd, env = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 120000, env: { ...process.env, NO_COLOR: '1', ...env } });
+const thunder = (args, cwd, env = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 240000, env: { ...process.env, NO_COLOR: '1', ...env } });
 
 const compiled = (src) => {
   const r = compileCore(src, { file: 'main.thunder' });
@@ -433,6 +434,83 @@ test('CORE2-30: text, numbers in text, dates, and JSON are read the same way on 
   const r = runBoth(`say the uppercase of "\u0149 \u01f0 \ufb01 \u00df \ufb03 \u0390 a"\nsay the length of (the trimmed of " x\ufeff ")\n${['"\u0663" as number', '"2024-W01-1" as date', '"20240105" as date', 'the JSON data in "NaN"', 'the JSON data in "[Infinity]"', 'the JSON data in "1e9999999999"', 'the JSON data in "[1.5, 1e-9999999]"', 'the JSON data in "1e21"'].map(tried).join('')}say the JSON data in "[\\"\\\\ud83d\\", \\"\\\\ud83d\\\\ude00\\", \\"\u00e9\\"]"\n`);
   assert.deepEqual(r.out.split('\n'), ['\u02bcN J\u030c FI SS FFI \u0399\u0308\u0301 A', '2', '! the text "\u0663" is not a number.', '! the text "2024-W01-1" is not a date (write it as YYYY-MM-DD).', '2024-01-05',
     '! This is not JSON: Expecting value (line 1, column 1).', '! This is not JSON: Expecting value (line 1, column 2).', '! This is not JSON: a number is too large.', '! This is not JSON: a number is too large.', '1000000000000000000000', '[\ufffd, \ud83d\ude00, \u00e9]']);
+});
+
+test('CORE2-31: nothing can be set, added, and kept in a field or an entry', () => {
+  assert.equal(runBoth('An Item has:\n  Note is optional text\nSet it to an Item with note "a"\nSet it\'s note to nothing\nSet m to an empty map\nSet m at "k" to (nothing)\nSet xs to [1]\nSet xs at 1 to nothing\nAdd nothing to xs\nsay "{it} {m} {xs}"\n').out, 'Item(note: nothing) {k: nothing} [nothing, nothing]');
+});
+
+test('CORE2-34, 36: what can\'t be watched or answered is said plainly', () => {
+  const problems = (src) => compileCore(src, { file: 'm.thunder' }).diagnostics.map((d) => `${d.code} ${d.message}`);
+  const [why] = problems(`${BILLS}Never allow the count of bills to be more than 3\n`);
+  assert.match(why, /^TC403 .*watches "bills", which is a stored list, and a Never rule can't watch a stored list yet\.$/);
+  assert.match(problems('When someone calls GET /q?x=1:\n  Give 1\n')[0], /^TC108 .*has "\?" in it, so no request's path is ever that\.$/);
+  assert.deepEqual(problems('When someone calls GET /café/{x}:\n  Receive x\n  Give x\n'), []);
+});
+
+test('CORE2-37: a missing npm package and a getter that throws are said at their line', { skip: !!TS.error, timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+  try {
+    mkdirSync(join(dir, 'node_modules', 'odd-one'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', 'odd-one', 'package.json'), '{"name":"odd-one","main":"index.js"}');
+    writeFileSync(join(dir, 'node_modules', 'odd-one', 'index.js'), 'const bad = { get inside() { throw new Error("no"); } };\nmodule.exports = { bad, give: () => bad, sparse: () => [1, , 3] };\nObject.defineProperty(module.exports, "getter", { enumerable: true, get() { return module.exports.bad.inside; } });\n');
+    writeFileSync(join(dir, 'a.thunder'), 'Use "node:path" from npm as path\nUse "@some/not-there/sub" from npm as w\nsay w.x()\n');
+    const a = thunder(['run', 'a.thunder', '--core', '--target', 'typescript'], dir);
+    assert.deepEqual([a.stderr.trim(), a.status], ['a.thunder, line 2: The npm package "@some/not-there" is not installed. Install it with: npm install @some/not-there  [TC508]', 1]);
+    writeFileSync(join(dir, 'b.thunder'), 'Use "odd-one" from npm as w\nsay w.sparse()\nsay w.bad\nIf this fails:\n  say "! {error}"\nsay w.give()\nIf this fails:\n  say "! {error}"\nsay w.bad\n');
+    const b = thunder(['run', 'b.thunder', '--core', '--target', 'typescript'], dir);
+    assert.equal(b.stdout, '[1, nothing, 3]\n! JavaScript code used by this line failed: Error: no\n! JavaScript code used by this line failed: Error: no\n');
+    assert.match(b.stderr, /^b\.thunder, line 9: JavaScript code used by this line failed: Error: no  \[TC508\]/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CORE2-40: a program with hundreds of kept values builds', () => {
+  const n = 160;
+  const r = runBoth(`${Array.from({ length: n }, (_, i) => `Keep value${'abcdefghij'[i % 10]}${'abcdefghijklmnop'[Math.floor(i / 10)]} at ${i}\n`).join('')}say valueaa + valuejp\n`);
+  assert.equal(r.out, String(n - 1));
+});
+
+test('CORE2-41: a project of a newer language is not formatted or written to', { timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+  try {
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'thunder.toml'), '[project]\nname = "x"\nlanguage = "3"\n');
+    const text = 'A Tree is one of:\n  Leaf\n  Node with value as number\nsay    1\n';
+    writeFileSync(join(dir, 'src', 't.thunder'), text);
+    for (const args of [['format', 'src/t.thunder', '--write'], ['template', 'src/t.thunder', 'Tree', '--write']]) {
+      const r = thunder(args, dir);
+      assert.equal(r.status, 2, r.stdout);
+      assert.match(r.stderr, /written in Thunder language 3/, args[0]);
+      assert.equal(readFileSync(join(dir, 'src', 't.thunder'), 'utf8'), text, args[0]);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CORE2-42: a package the Thunder engine can\'t use is refused in the engine\'s name', { timeout: 120000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+  try {
+    writeFileSync(join(dir, 'a.thunder'), 'Use "weird" from npm as w\nsay w.x()\n');
+    const r = thunder(['run', 'a.thunder', '--engine', 'thunder'], dir);
+    assert.match(r.stderr, /"weird" is an npm package, and this program runs on the Thunder engine, which cannot use it\./);
+    assert.match(thunder(['run', 'a.thunder', '--core'], dir).stderr, /this program is compiled to Python, which cannot use it\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('CORE2-43: the template of an optional recursive field calls the function only when there is something', () => {
+  const r = templateOf('A Box has:\n  Box is optional Box\n  N is whole number\n', 'Box', { name: 'f' });
+  assert.match(r.text, /When box box is not nothing:\n {4}Set box box result to f with box box/);
+});
+
+test('CORE2-14: a .NET type in any of .NET\'s own assemblies is found, and one that does not exist is said at its line', { skip: CS.error ? 'no .NET here' : false, timeout: 300000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+  try {
+    writeFileSync(join(dir, 'a.thunder'), 'Use "System.Web.HttpUtility" from .NET as z\nUse "System.Net.Dns" from .NET as dns\nUse "System.Xml.XmlConvert" from .NET as xml\nUse "System.Text.Json.JsonSerializer" from .NET as json\nUse "System.No.Such" from .NET as gone\nsay z.UrlEncode("a b")\nsay xml.EncodeName("a b")\nsay gone.Thing(1)\nIf this fails:\n  say "! {error}"\nsay json.NoSuch(1)\nIf this fails:\n  say "! {error}"\nsay gone.Thing(1)\n');
+    const r = thunder(['run', 'a.thunder', '--core', '--target', 'csharp'], dir);
+    assert.match(r.stdout, /^a\+b\na_x0020_b\n! There is no \.NET type called "System\.No\.Such"\..*\n! .*/);
+    assert.doesNotMatch(r.stdout, /no \.NET type called "System\.Text/);
+    assert.match(r.stderr, /^a\.thunder, line 14: There is no \.NET type called "System\.No\.Such"\..*\[TC508\]/);
+    assert.equal(r.status, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 csharpAgrees(test);

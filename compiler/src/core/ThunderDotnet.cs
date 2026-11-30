@@ -23,8 +23,11 @@ namespace Thunder
 
     public sealed class DotnetLibrary
     {
-        public readonly Type type; public readonly string name;
-        public DotnetLibrary(Type type, string name) { this.type = type; this.name = name; }
+        public readonly string name;
+        Type found;
+        public DotnetLibrary(string name) { this.name = name; }
+        /** Found when a line first uses it, so a type that does not exist is reported at that line. */
+        public Type type => found ??= Dotnet.find(name);
     }
 
     public static class Dotnet
@@ -39,7 +42,8 @@ namespace Thunder
         }
 
         /** The type named `typeName`: in .NET itself, or in a package's assembly next to the program (NuGet). */
-        public static DotnetLibrary library(string typeName)
+        public static DotnetLibrary library(string typeName) => new DotnetLibrary(typeName);
+        public static Type find(string typeName)
         {
             var t = Type.GetType(typeName, false);
             if (t == null) foreach (var a in AppDomain.CurrentDomain.GetAssemblies()) { t = a.GetType(typeName, false); if (t != null) break; }
@@ -49,8 +53,19 @@ namespace Thunder
                     try { t = Assembly.LoadFrom(dll).GetType(typeName, false); } catch { }
                     if (t != null) break;
                 }
+            if (t == null)
+            {
+                // .NET's own assemblies, the ones named like the type first (System.Web.HttpUtility is in System.Web.HttpUtility.dll).
+                var own = ((AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string) ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+                int near(string f) { var n = System.IO.Path.GetFileNameWithoutExtension(f); return typeName == n || typeName.StartsWith(n + ".", StringComparison.Ordinal) ? n.Length : 0; }
+                foreach (var dll in own.OrderByDescending(near))
+                {
+                    try { t = Assembly.LoadFrom(dll).GetType(typeName, false); } catch { }
+                    if (t != null) break;
+                }
+            }
             if (t == null) throw new ThunderErr("TC508", "There is no .NET type called \"" + typeName + "\". Write it with its namespace, as in \"System.IO.Path\"; a type from a package needs its NuGet line.", "LibraryError");
-            return new DotnetLibrary(t, typeName);
+            return t;
         }
 
         sealed class NoFit { public static readonly NoFit It = new NoFit(); }

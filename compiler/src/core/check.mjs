@@ -285,6 +285,10 @@ class Checker {
     const fieldOf = record ? (record.fieldMap.has(subject) ? [record] : []) : [...this.records.values()].filter((r) => r.fieldMap.has(subject));
     if (record && !fieldOf.length) { this.err('TC206', rule.line, `${record.text} has no field "${subject}" for this rule to watch.`); return; }
     const isVar = !record && (this.mainNames.has(subject) || this.anyParamOrLocal(subject));
+    if (!fieldOf.length && !isVar && this.global.vars.get(subject)?.kind === 'store') {
+      this.err('TC403', rule.line, `"${rule.text}" watches "${subject}", which is a stored list, and a Never rule can't watch a stored list yet.`, `Check it where ${subject} changes: When the count of ${subject} is more than …: Stop with "…". A rule about one record goes inside "A ${this.global.vars.get(subject).type.of.text ?? 'Record'} has:".`);
+      return;
+    }
     if (!fieldOf.length && !isVar) { this.err('TC201', rule.line, `"${rule.text}" watches "${subject}", but nothing in this program is called that.`); return; }
     // Type the condition with the subject as an unknown value (it is checked against each place it is set).
     const sc = new Scope(this.global, 'rule');
@@ -312,6 +316,7 @@ class Checker {
     const ep = f.endpoint;
     const line = ep.line;
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(ep.method)) this.err('TC108', line, `"${ep.method}" isn't an HTTP method Thunder answers.`, 'Use GET, POST, PUT, PATCH, or DELETE.');
+    if (/[?#]/.test(ep.path)) this.err('TC108', line, `${ep.path} has "${ep.path.match(/[?#]/)[0]}" in it, so no request's path is ever that.`, 'Write the path alone; what comes after "?" in an address is received by name: Receive x as text.');
     this.routes ??= new Map();
     const key = `${ep.method} /${ep.segments.map((g) => (g.param ? '{}' : g.lit)).join('/')}`;
     // The same method and path twice is already reported as a name defined twice ("GET /x" is already defined); a

@@ -18,7 +18,7 @@ let readableFile, readRepo, searchRepo, groupByFile, fileKind, LANGUAGE_VERSION,
     fromOtlp, parseStacks, explainError, countWords, thunderModel, LEVELS, readLevel, renderLevel, findFocus,
     nearestLevel, traceMain, passportMain, isWriteAcross, writeAcrossMain, whyMain, tryMain, replayMain,
     homeText, helpFor, knownCommands, unknownCommandText, noProjectText, doctorMain, completionMain, paint,
-    paintHelp, paintThunder, useColor, coreMain, behaviourCheck, findProjectRoot, inProjectSource,
+    paintHelp, paintThunder, useColor, coreMain, behaviourCheck, findProjectRoot, inProjectSource, checkLanguage,
     pythonToCore, guardSummary, draftIntent, liftSource, liftAll, liftRepo, languageForFile, approveIntent,
     checkDrift, buildDriftHandoff, buildMissionIndex, parseSelection, regionMetrics, selectCandidate,
     buildIntentGraph, safeGraph, buildAtlas, searchAtlas, expandNode, buildReviewAtlas, renderReviewBrief,
@@ -89,7 +89,7 @@ const LAZY = {
   './term.mjs': (m) => ({ paint, paintHelp, paintThunder, useColor } = m),
   './core/cli.mjs': (m) => ({ coreMain } = m),
   './behaviour.mjs': (m) => ({ behaviourCheck } = m),
-  './core/project-root.mjs': (m) => ({ findProjectRoot, inProjectSource } = m),
+  './core/project-root.mjs': (m) => ({ findProjectRoot, inProjectSource, checkLanguage } = m),
   './core/from-python.mjs': (m) => ({ pythonToCore } = m),
   './guard.mjs': (m) => ({ guardSummary } = m),
   './draft.mjs': (m) => ({ draftIntent } = m),
@@ -1139,6 +1139,7 @@ function main() {
       const [file, ...type] = args._;
       if (!file || !type.length) throw new Error('Use thunder template <file> <data type> [--name "<function>"] [--gives <kind>] [--json] [--write], for example: thunder template main.thunder Payment');
       if (!existsSync(file)) throw new Error(`${file} does not exist.`);
+      checkLanguage(file);
       const source = readFileSync(file, 'utf8');
       const r = templateOf(source, type.join(' '), { name: args.name ?? null, gives: args.gives ?? null, file });
       if (!r.ok) throw new Error(r.problem);

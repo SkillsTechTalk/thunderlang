@@ -61,7 +61,7 @@ export function npmUses(info) {
 /** TC408 for every npm package a file uses, when it is compiled for `target` (anything but TypeScript). */
 export function npmRefusals(info, targetName, diag) {
   return npmUses(info).map((u) => diag('TC408', u.line,
-    `"${u.module}" is an npm package, and this program is compiled to ${targetName}, which cannot use it.`,
+    `"${u.module}" is an npm package, and this program ${targetName ? `is compiled to ${targetName}` : 'runs on the Thunder engine'}, which cannot use it.`,
     'Build for TypeScript to use npm packages: --target typescript, or target = "typescript" under [build] in thunder.toml. Thunder never swaps in a different library.'));
 }
 
@@ -73,7 +73,7 @@ export function dotnetUses(info) {
 /** TC409 for every .NET type a file uses, when it is compiled for `target` (anything but C#). */
 export function dotnetRefusals(info, targetName, diag) {
   return dotnetUses(info).map((u) => diag('TC409', u.line,
-    `"${u.module}" is ${u.ecosystem === 'nuget' ? 'from a NuGet package' : 'a .NET type'}, and this program is compiled to ${targetName}, which cannot use it.`,
+    `"${u.module}" is ${u.ecosystem === 'nuget' ? 'from a NuGet package' : 'a .NET type'}, and this program ${targetName ? `is compiled to ${targetName}` : 'runs on the Thunder engine'}, which cannot use it.`,
     'Build for C# to use .NET libraries: --target csharp, or target = "csharp" under [build] in thunder.toml. Thunder never swaps in a different library.'));
 }
 

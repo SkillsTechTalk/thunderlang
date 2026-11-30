@@ -3,11 +3,11 @@
 // Running: Node strips the types itself from version 23.6 (22.6 with --experimental-strip-types). On an older Node,
 // Thunder uses the `typescript` package when it can find it (in the project, or next to Thunder) to remove the types
 // first. Otherwise it says plainly what is needed. The generated code uses only types Node can strip.
-import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { spawnServing } from './serving.mjs';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { toTypeScript, pythonOnlyUses, npmUses, dotnetRefusals } from './target-typescript.mjs';
 import { TS_RUNTIME, TS_RUNTIME_DTS } from './runtime-typescript.mjs';
@@ -124,4 +124,18 @@ export function typecheckTypeScript(outDir, { searchFrom = [] } = {}) {
     return { ok: r.status === 0, output: `${r.stdout}${r.stderr}`.trim() };
   }
   return { skipped: 'tsc was not found (install typescript to check the generated types)' };
+}
+
+/** The npm packages a program uses that are not installed where its compiled files would look for them. */
+export function missingPackages(results, outDir) {
+  const folders = [];
+  for (let dir = resolve(outDir); ; dir = dirname(dir)) { folders.push(dir); if (dirname(dir) === dir) break; }
+  if (folders.some((d) => existsSync(join(d, '.pnp.cjs')))) return []; // Yarn keeps packages elsewhere: Node finds them
+  const out = [];
+  for (const r of results) for (const u of npmUses(r.info)) {
+    if (u.module.startsWith('node:') || isBuiltin(u.module) || /^[./]|^[a-z]+:/i.test(u.module)) continue;
+    const name = u.module.split('/').slice(0, u.module.startsWith('@') ? 2 : 1).join('/');
+    if (!folders.some((d) => existsSync(join(d, 'node_modules', name)))) out.push({ file: r.file, line: u.line, package: name });
+  }
+  return out;
 }
