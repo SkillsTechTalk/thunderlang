@@ -1421,7 +1421,7 @@ function opensBlock(s) {
   if (s.children?.length || s.otherwise?.length || s.handlers?.length || s.always) return false;
   const sp = s.span;
   if (!currentLines || !sp?.startLine || !(sp.endLine > sp.startLine)) return false;
-  return /[{:(]$/.test(String(s.code ?? '').trim());
+  return /[{:(]$|<<[~<-]?\S+$|"""$/.test(String(s.code ?? '').trim());
 }
 
 function wholeBlock(s) {

@@ -555,6 +555,7 @@ function firstArgs(text) {
 const CAST_END = /\s+as\s+[A-Za-z_][\w.]*(?:<[\w.<>\[\]|, ]*>)?(?:\[\])*(?:\s*\|\s*[A-Za-z_][\w.]*(?:<[\w.<>\[\]|, ]*>)?(?:\[\])*)*$/;
 const withoutCast = (e) => { const t = e.replace(CAST_END, ''); return t !== e && LANG && LANG !== 'typescript' && /\|/.test(e.slice(t.length)) ? e : t; };
 function sayValue(expr) {
+  if (/^(?:new\.target|import\.meta)\b/.test(String(expr).trim())) return null;
   if (/^[A-Z][A-Za-z0-9]*\.[A-Z][A-Z0-9_]+$/.test(stripTail(expr))) return plainEnums(stripTail(expr));
   const e = withoutCast(stripTail(expr));
   // Rust `Some(v)` / `Ok(v)` hand back v (there is one / it worked); they are not calls.
@@ -856,7 +857,8 @@ const CHAIN = [
   { re: /\.(?:map|Select|flatMap|SelectMany|map_values|collect\{)\s*[({]/, say: (src) => `one for each item in ${src}` },
   { re: /\.(?:reject|filterNot|exclude|delete_if|reject!)\s*[({]/, say: (src) => `the items in ${src} that do not match` },
   { re: /\.(?:filter|Where|filter_map|select|grep)\s*[({]/, say: (src) => `the items in ${src} that match` },
-  { re: /\.(?:find|First|FirstOrDefault|find_first|detect)\s*[({]/, say: (src) => `the first item in ${src} that matches` },
+  // (Only with a test to match: `svc.find(id)` and `rows.First()` find something else.)
+  { re: /\.(?:find|First|FirstOrDefault|find_first|detect)\s*[({]/, say: (src) => `the first item in ${src} that matches`, test: true },
   { re: /\.(?:some|Any|any)\s*[({]/, say: (src) => `whether any item in ${src} matches` },
   { re: /\.(?:every|All|all)\s*[({]/, say: (src) => `whether every item in ${src} matches` },
   { re: /\.(?:reduce|Aggregate|fold|inject|sum|Sum)\s*[({]/, say: (src) => `a total over ${src}` },
@@ -877,7 +879,11 @@ function sayChain(value, whole = null) {
   // The brackets' insides (callbacks and arguments) and texts are blanked: what is left is the chain itself.
   const top = chainOnly(value);
   const hits = [];
-  for (const c of CHAIN) for (const m of top.matchAll(new RegExp(c.re.source, 'g'))) hits.push({ index: m.index, open: m.index + m[0].length - 1, c });
+  for (const c of CHAIN) for (const m of top.matchAll(new RegExp(c.re.source, 'g'))) {
+    const open = m.index + m[0].length - 1;
+    if (c.test && value[open] === '(' && !/^\(\s*(?:async\s*)?(?:\(|\||&|function\b|fn\b|func\b|[\w$]+\s*=>|\w+\s*->|\w*::|\\)/.test(value.slice(open))) return null;
+    hits.push({ index: m.index, open, c });
+  }
   if (!hits.length) return null;
   hits.sort((x, y) => x.index - y.index);
   // The items are the source's only when the first collection step comes straight after a plain name or path: in
@@ -1684,6 +1690,26 @@ function stripTypesOutsideText(text) {
   return s;
 }
 
+const OPTIONAL_LANGS = /^(?:javascript|typescript|csharp|kotlin|swift|php)$/;
+/**
+ * What a statement's own call or assignment needs to have a value: `a?.b?.c()` -> "a.b" (the path before its last `?.`).
+ * Null when it needs nothing; false when what it needs is not a plain path.
+ */
+function optionalReceiver(text) {
+  const t = blankText(text).replace(/^(?:await|try[?!]?)\s+/, '');
+  let depth = 0, at = -1;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === '?' && t[i + 1] === '.' && !/\d/.test(t[i + 2] || '')) at = i;
+    else if (depth === 0 && (c === ' ' || c === '=' || c === '\n') && !/^\s*\??\./.test(t.slice(i, i + 200))) break;
+  }
+  if (at < 0) return null;
+  const path = t.slice(0, at).replace(/\s+/g, '').replace(/\?\./g, '.');
+  return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(path) ? path : false;
+}
+
 export function classifyStatement(raw, opts) {
   // An event handler whose body is one expression: `child.on('close', (c) => resolve(c))` -> Whenever "close" happens,
   // it calls resolve. (A handler with a block body is read with its steps, elsewhere.)
@@ -1731,6 +1757,12 @@ export function classifyStatement(raw, opts) {
   if (LANG === 'rust' && r.kind === 'set' && /^Works out [\w ]+$/.test(String(r.says)) && (rq = /^(\s*let\s+(?:mut\s+)?\w+\s*(?::[^=]+)?=\s*)(.+?)\?\s*;?\s*$/.exec(String(raw))) && !/\?/.test(rq[2])) {
     const inner = classifyWords(`${rq[1]}${rq[2]};`, opts);
     if (inner.kind === 'set' && /^(?:Works out [\w ]+ from |Sets )/.test(String(inner.says)) && !/, /.test(String(inner.says))) r = { ...r, says: `${inner.says}, and stops here if that fails`, callee: inner.callee };
+  }
+  // `a?.b()`, `a?.x = 3`: it happens only when a has a value, and the words say so.
+  if ((r.kind === 'call' || r.kind === 'set') && OPTIONAL_LANGS.test(LANG) && /\?\./.test(String(raw))) {
+    const on = optionalReceiver(String(raw).trim());
+    if (on === false) r = { kind: 'other', says: clip(String(raw).replace(/\s+/g, ' ').trim(), 70), code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90), ...(r.expr ? { expr: r.expr } : {}) };
+    else if (on) r = { ...r, says: `${r.says}, if ${/\./.test(on) ? possessiveWords(on) : words(on)} has a value`, code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90) };
   }
   // `file = self.file` / `const name = this.name`: "Sets file to self.file" (the owner kept, so the two are told apart).
   let so;
@@ -1849,6 +1881,9 @@ function classifyWords(raw, { inner = 0 } = {}) {
   }
   const cSays = C_FAMILY.has(LANG) ? sayCLibrary(head) : null;
   if (cSays) return { ...cSays, code };
+  // The old JavaScript `with (a) { … }`: names inside may mean a's own, so nothing in it is put into words.
+  if ((LANG === 'javascript' || LANG === 'typescript') && /^with\s*\(/.test(head)) return { kind: 'other', says: clip(head, 70), code };
+  if (LANG === 'javascript' || LANG === 'typescript') head = head.replace(/^for\s+await\s*\(/, 'for (');
   const native = sayNativeShape(head, text, innerNote);
   if (native) return { ...native, code };
   // Python `match`: `case _:` is what is left; a value, or values with `|`, is said. A guard (`if x > y`), a name that
@@ -2192,6 +2227,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'other', says: clip(head, 70), code };
     }
     if (m[2] === '*=' || m[2] === '/=') { const v = valueWords(value) ?? null; return v ? { kind: 'set', says: `${m[2] === '*=' ? 'Multiplies' : 'Divides'} ${target} by ${v}`, code } : { kind: 'other', says: clip(head, 70), code }; }
+    // (JavaScript `||=` also replaces 0, "" and false, so "no value yet" is said only of `??=` there.)
+    if (m[2] === '||=' && (LANG === 'javascript' || LANG === 'typescript')) { const v = valueWords(value); return v ? { kind: 'set', says: `Sets ${target} to ${v}, if it is empty, zero, false, or has no value yet`, code } : { kind: 'other', says: clip(head, 70), code }; }
     if (m[2] === '||=' || m[2] === '??=') { const v = valueWords(value); return { kind: 'set', says: v ? `Sets ${target} to ${v}, if it has no value yet` : `Sets ${target}, if it has no value yet`, code }; }
     if (m[2] === '.=') { const v = valueWords(value); return { kind: 'set', says: v ? `Adds ${v} to the end of ${target}` : `Adds to the end of ${target}`, code }; }
     if (m[2] === '%=' || m[2] === '&&=') return { kind: 'other', says: clip(head, 70), code };
@@ -2219,6 +2256,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     }
     // (`x = yield` waits for a value that is sent in.)
     if (value === 'yield') return { kind: 'other', says: clip(head, 70), code };
+    // JavaScript `a = b, c = d;` is two assignments: the words would drop the second.
+    if (/^(?:javascript|typescript|java|csharp|c|cpp|php)$/.test(LANG) && splitTopArgs(value).length > 1 && /=/.test(splitTopArgs(value).slice(1).join(' '))) return { kind: 'other', says: clip(head, 70), code };
     if (!value) return { kind: 'set', says: `Works out ${target}`, code };
     if (m[2] === '+=' || m[2] === '-=') { const what = /^[\w.]+$/.test(value) ? `${value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ')} ` : /^-?\d+(\.\d+)?$/.test(value) ? `${value} ` : ''; return { kind: 'set', says: what ? `${m[2] === '+=' ? 'Adds' : 'Subtracts'} ${what}${m[2] === '+=' ? 'to' : 'from'} ${target}` : `${m[2] === '+=' ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
     const v = sayValue(value) ?? sayArithmetic(value);

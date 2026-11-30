@@ -20,12 +20,13 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement } from './steps.mjs';
+import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
 import { powershellReading } from './powershell.mjs';
 import { rReading } from './rlang.mjs';
+import { maskLiterals, unmask, isStandIn } from './literals.mjs';
 
 export const READ_SCHEMA = 'thunder-reading-v1';
 export const READ_LANGUAGES = ['typescript', 'javascript', 'python', 'go', 'rust', 'csharp', 'java', 'kotlin', 'php', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'shell', 'powershell', 'dockerfile', 'github-actions', 'terraform', 'bicep', 'kubernetes', 'docker-compose'];
@@ -219,7 +220,8 @@ function parseParams(raw, language) {
       out.push({ name: c > 0 ? p.slice(0, c + 1) : p, type: t ? simpleType(t[1]) : null });
       continue;
     }
-    p = p.replace(/=.*$/, '').trim();
+    if (language === 'typescript') p = p.replace(/^(?:@\w+(?:\.\w+)*(?:\((?:[^()]|\([^()]*\))*\))?\s*)+/, '');
+    p = p.replace(/(?:(?<!=)=(?!>)|^=).*$/s, '').trim();
     if (/^&?\s*(?:'\w+\s+)?(mut\s+)?self$|^self$|^cls$|^this$/.test(p)) continue;
     if (language === 'ruby') {
       if (/^&/.test(p)) continue; // a block argument
@@ -275,7 +277,8 @@ function balancedReturnHead(after) {
   let i = lead[0].length, depth = 0;
   for (; i < after.length; i++) {
     const c = after[i];
-    if (c === '=' && after[i + 1] === '>') { if (depth === 0) break; i++; continue; } // => ends the type, or is a function type's arrow
+    // (`new () => Foo` and `(x: A) => B` are function types: their arrow is part of the type.)
+    if (c === '=' && after[i + 1] === '>') { if (depth === 0 && !/^\s*(?:abstract\s+)?(?:new\s*)?\(\s*(?:(?:\.\.\.)?[\w$]+\s*(?:[?:,][^]*)?)?\)\s*$/.test(after.slice(lead[0].length, i))) break; i++; continue; } // => ends the type, or is a function type's arrow
     if (c === '<' || c === '(' || c === '[') depth++;
     else if (c === '>' || c === ')' || c === ']') depth--;
     // (At the top, a "{" with no type before it, or after | or &, starts an object type: `): { ok: boolean } {`.)
@@ -410,10 +413,10 @@ function findFunctions(src, language) {
   if (language === 'swift') return findSwiftFunctions(src);
   const patterns = {
     typescript: [
-      /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*(?:<[^>]*>)?\s*\(/g,
+      /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\s*\(/g,
       // (One with a type, `const f: Handler = (…) =>`, is found by typedDeclarations.)
-      /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:<[^>]*>)?\(/g,
-      /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<[^>]*>)?\s*\(/gm,
+      /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\(/g,
+      /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\s*\(/gm,
     ],
     go: [/func\s+(?:\([^)]*\)\s*)?(\w+)\s*(?:\[[^\]]*\])?\s*\(/g],
     rust: [/(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)\s*(?:<[^>]*>)?\s*\(/g],
@@ -427,9 +430,11 @@ function findFunctions(src, language) {
   // C# and Java: words inside text (`$"known bug (fails as expected) {name}"`) are never a method, and neither is a
   // lambda passed as an argument (`Check("…", async () => { … })`).
   const inText = (language === 'csharp' || language === 'java') ? textRanges(src) : null;
+  // `const two = async x => x + 1` (an arrow with one bare parameter and an expression).
+  const bareArrow = /(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*=>\s*(?![\s{])/g;
   // `const f: Type = (…) => …`: the same match the plain form gives, with the type stepped over.
   const typedMatches = language === 'typescript' || language === 'javascript' ? typedDeclarations(stripCommentsKeepLayout(src)).map((d) => {
-    const lead = src.slice(d.eq).match(/^=\s*(?:async\s*)?(?:<[^>]*>)?\(/);
+    const lead = src.slice(d.eq, d.eq + 2000).match(/^=\s*(?:async\s*)?(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>)?\(/);
     return lead && Object.assign([src.slice(d.index, d.eq + lead[0].length), d.name], { index: d.index, nameAt: d.nameAt });
   }).filter(Boolean) : [];
   for (const re of [...(patterns[language] || []), ...typedMatches]) {
@@ -440,6 +445,8 @@ function findFunctions(src, language) {
       const name = m[1];
       const open = src.indexOf('(', m.index + m[0].length - 1);
       if (KEYWORDS_NOT_FN.has(name) || open < 0) continue;
+      // (The old JavaScript `with (a) { … }` is a block, not a function.)
+      if (name === 'with' && /^(?:javascript|typescript)$/.test(language)) continue;
       if (inText && (inText[m.index + m[0].lastIndexOf(name, m[0].length - 1)] || (language === 'csharp' && name === 'async'))) continue;
       const close = matchClose(src, open);
       if (close < 0) continue;
@@ -478,6 +485,7 @@ function findFunctions(src, language) {
       // (A Rust `where` clause is a constraint on the types, not part of what comes back.)
       const returns = (head[1] || head[2] || head[3] || '').replace(/\s+where\b[\s\S]*$/, '').trim() || null;
       const params = parseParams(src.slice(open + 1, close), language);
+      const keeps = (language === 'typescript' && name === 'constructor') || (language === 'php' && name === '__construct') ? keptParams(src, open, close) : null;
       const markerAt = close + 1 + head[0].length - head[4].length;
       if (head[4] === '=>') {
         const rest = src.slice(markerAt + 2);
@@ -498,8 +506,19 @@ function findFunctions(src, language) {
         }
       } else {
         const bc = matchClose(src, markerAt);
-        if (bc > 0) fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 1, body: src.slice(markerAt + 1, bc) });
+        if (bc > 0) fns.push({ key, name, line: fnLine, params, returns, bodyStart: markerAt + 1, body: src.slice(markerAt + 1, bc), ...(keeps?.length ? { keeps } : {}) });
       }
+    }
+  }
+  if (language === 'typescript' || language === 'javascript') {
+    let m;
+    while ((m = bareArrow.exec(src))) {
+      const line = lineAt(src, m.index + m[0].indexOf(m[1]));
+      if (seen.has(`${m[1]}:${line}`)) continue;
+      seen.add(`${m[1]}:${line}`);
+      const from = m.index + m[0].length;
+      const first = splitStatements(src.slice(from, from + 20000).split(/\n\s*\n/)[0], 1)[0];
+      if (first) fns.push({ key: `${m[1]}@${m.index}`, name: m[1], line, params: parseParams(m[2], language), returns: null, bodyStart: from, body: `return ${first.text};`, exprBody: first.text.length });
     }
   }
   // Anonymous HTTP handlers: app.post('/refunds', (req, res) => {...}), r.Get("/x", func(w, r) {...}).
@@ -581,7 +600,7 @@ function findFunctions(src, language) {
       fns.push({ name: `${method.toUpperCase()} ${url}`, line: lineAt(src, m.index), params: [], returns: null, bodyStart: brace + 1, body: src.slice(brace + 1, bc), route: { method: method.toUpperCase(), path: url } });
     }
   }
-  if (language === 'typescript' || language === 'javascript') jsMoreFunctions(src, fns);
+  if (language === 'typescript' || language === 'javascript') { jsMembers(src, fns); jsMoreFunctions(src, fns); }
   annotateRoutes(fns, src);
   return fns.sort((a, b) => a.line - b.line);
 }
@@ -601,6 +620,7 @@ function jsContext(clean, at, declared) {
   while (i >= 0 && isSpace(clean[i])) i--;
   if (clean.slice(i - 4, i + 1) === 'async' && !/[\w$]/.test(clean[i - 5] || '')) { i -= 5; while (i >= 0 && isSpace(clean[i])) i--; }
   let m;
+  if (clean[i] === '=' && /\b(?:void|any|unknown|never|string|number|boolean|null|undefined)\s*$/.test(clean.slice(Math.max(0, i - 12), i)) && /[:>|]\s*\w+\s*$/.test(clean.slice(Math.max(0, i - 20), i))) return { kind: 'arg', callee: null };
   if (clean[i] === '=' && !/[=!<>+\-*/%&|^?]/.test(clean[i - 1] || '')) {
     if (declared?.has(i)) return { kind: 'assign', lhs: declared.get(i), local: true };
     const seg = clean.slice(Math.max(0, i - 160), i);
@@ -627,6 +647,106 @@ function jsContext(clean, at, declared) {
     }
   }
   return { kind: 'arg', callee: null };
+}
+
+/** The source with comments and the inside of every text blanked (same length, same lines). */
+function blankTexts(src) {
+  const clean = stripCommentsKeepLayout(src);
+  let out = '', last = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean[i];
+    if (c !== '"' && c !== "'" && c !== '`') continue;
+    const e = Math.min(skipString(clean, i), clean.length - 1);
+    out += clean.slice(last, i + 1) + clean.slice(i + 1, e).replace(/[^\n]/g, ' ');
+    last = e; i = e;
+  }
+  return out + clean.slice(last);
+}
+
+const JS_MODIFIER = /^(?:public|private|protected|static|override|abstract|readonly|declare|async|accessor|get|set|export)\b(?=\s*[\w$#*\["'])/;
+/**
+ * The members of classes and object literals that the patterns above do not see: getters and setters, private `#m()`,
+ * generators, `override`, quoted and computed names, `static { … }`, and methods with decorators or type parameters.
+ */
+function jsMembers(src, fns) {
+  const masked = blankTexts(src);
+  const known = new Set(fns.map((f) => f.bodyStart));
+  const add = (name, at, open, close, bo) => {
+    if (bo < 0 || known.has(bo + 1)) return bo < 0 ? -1 : closeIn(masked, bo);
+    const bc = closeIn(masked, bo);
+    if (bc < 0) return -1;
+    known.add(bo + 1);
+    fns.push({ key: `${name}@${at}`, name, line: lineAt(src, at), params: open < 0 ? [] : parseParams(src.slice(open + 1, close), 'typescript'), returns: null, bodyStart: bo + 1, body: src.slice(bo + 1, bc), ...(name === 'constructor' && keptParams(src, open, close).length ? { keeps: keptParams(src, open, close) } : {}) });
+    return bc;
+  };
+  const members = (from, to, inClass) => {
+    let i = from;
+    while (i < to) {
+      while (i < to && /[\s;,]/.test(masked[i])) i++;
+      if (i >= to) break;
+      const start = i;
+      // Decorators: @name, @name.more(…), @(…).
+      while (masked[i] === '@') {
+        i++;
+        while (i < to && /[\w$.]/.test(masked[i])) i++;
+        if (masked[i] === '(') { const c = closeIn(masked, i); if (c < 0) return; i = c + 1; }
+        while (i < to && /\s/.test(masked[i])) i++;
+      }
+      let m;
+      if (inClass && (m = /^static\s*\{/.exec(masked.slice(i, i + 40)))) { const e = add('static block', i, -1, -1, i + m[0].length - 1); if (e < 0) return; i = e + 1; continue; }
+      while ((m = JS_MODIFIER.exec(masked.slice(i, i + 40)))) { i += m[0].length; while (/\s/.test(masked[i] || '')) i++; }
+      if (masked[i] === '*') { i++; while (/\s/.test(masked[i] || '')) i++; }
+      const nameAt = i;
+      let name = null;
+      if ((m = /^#?[A-Za-z_$][\w$]*/.exec(masked.slice(i, i + 120)))) { name = m[0]; i += name.length; }
+      else if (masked[i] === '"' || masked[i] === "'") { const e = masked.indexOf(masked[i], i + 1); if (e < 0) return; name = src.slice(i + 1, e); i = e + 1; }
+      else if (masked[i] === '[') { const e = closeIn(masked, i); if (e < 0) return; name = src.slice(i, e + 1).replace(/\s+/g, ' '); i = e + 1; }
+      if (name) {
+        let j = i;
+        while (/[\s?!]/.test(masked[j] || '')) j++;
+        if (masked[j] === '<') { let d = 0; for (; j < to; j++) { if (masked[j] === '<') d++; else if (masked[j] === '>' && masked[j - 1] !== '=' && --d === 0) { j++; break; } } while (/\s/.test(masked[j] || '')) j++; }
+        if (masked[j] === '(' && !/^(?:if|for|while|switch|catch|function|return|with)$/.test(name)) {
+          const close = closeIn(masked, j);
+          if (close < 0) return;
+          const typed = returnHeadAt(src, close + 1);
+          const head = typed ? typed[0] : (/^\s*\{/.exec(masked.slice(close + 1, close + 200)) || [''])[0];
+          if (head.endsWith('{')) { const e = add(name, nameAt, j, close, close + head.length); if (e < 0) return; i = e + 1; continue; }
+          i = close + 1;
+        }
+      }
+      // Not a method: step over the rest of the member (a field and its value, a signature).
+      let ended = false;
+      while (i < to && !ended) {
+        const c = masked[i];
+        if (c === '(' || c === '[' || c === '{') { const e = closeIn(masked, i); if (e < 0) return; i = e + 1; continue; }
+        if (c === ';' || c === ',') ended = true;
+        // (A field can end at a line's end, when the next line starts a member and this one is not waiting for more.)
+        else if (c === '\n' && inClass && !/[=+\-*/%&|^<>?:.,([]\s*$/.test(masked.slice(Math.max(start, i - 40), i)) && /^\s*(?:@|\}|\*|[#\w$["'])/.test(masked.slice(i, i + 200)) && !/^\s*(?:[.?+\-/%&|^<>=:]|in\b|of\b|instanceof\b|as\b|satisfies\b|extends\b)/.test(masked.slice(i, i + 200))) ended = true;
+        i++;
+      }
+      if (i <= start) i = start + 1;
+    }
+  };
+  for (const m of masked.matchAll(/(?<![\w$.])class\b(?=[\s{])/g)) {
+    let d = 0, j = m.index + 5;
+    for (; j < masked.length; j++) {
+      const c = masked[j];
+      if (c === '<') d++;
+      else if (c === '>' && masked[j - 1] !== '=') d--;
+      else if (c === '(' || c === '[') { const e = closeIn(masked, j); if (e < 0) break; j = e; }
+      else if (c === '{' && d <= 0) break;
+      else if (c === ';' || c === '}') { j = masked.length; }
+    }
+    if (j >= masked.length || masked[j] !== '{') continue;
+    const e = closeIn(masked, j);
+    if (e > 0) members(j + 1, e, true);
+  }
+  for (const m of masked.matchAll(/(?:=|\(|,|\[|\?|\breturn|=>\s*\(|\bdefault)\s*\{/g)) {
+    if (/=>\s*\{$/.test(m[0]) || masked[m.index - 1] === '=' && m[0][0] === '>') continue;
+    const j = m.index + m[0].length - 1;
+    const e = closeIn(masked, j);
+    if (e > 0) members(j + 1, e, false);
+  }
 }
 
 const WRAPS_FUNCTION = /^(?:React\.)?(?:useCallback|useMemo|memo|forwardRef|useEvent|useEffectEvent)$|^(?:_\.|lodash\.)?(?:debounce|throttle|once|memoize)$/;
@@ -1415,7 +1535,7 @@ function normalizePhp(src) {
     .replace(/(?<![.\d])\.(?![.=\d])/g, ' . ')
     .replace(/\$this\s*->/g, 'this.')
     .replace(/\$(?=[A-Za-z_])/g, '')
-    .replace(/(\w|\))\s*(?:\?)?->\s*(?=[A-Za-z_])/g, '$1.')
+    .replace(/(\w|\)|\])\s*(\?)?->\s*(?=[A-Za-z_])/g, '$1$2.')
     .replace(/\belseif\b/g, 'else if'));
 }
 
@@ -1967,6 +2087,7 @@ function armsToRules(arms, subject, inputs, language) {
 /** Split a brace-language body into top-level statements with their source line numbers. */
 function splitStatements(body, baseLine) {
   const src = stripCommentsKeepLayout(body);
+  const held = /[\ue100-\ue17f]/.test(src);
   const out = [];
   let i = 0;
   while (i < src.length) {
@@ -2013,6 +2134,8 @@ function splitStatements(body, baseLine) {
         i++; break;
       }
       else if (c === '\n' && depth === 0) {
+        // (A heredoc's lines, held aside, are part of the statement that opens it.)
+        if (held) { let h = i + 1; while (src[h] === '\n' || src[h] === '\r') h++; if (h < src.length && isStandIn(src[h])) continue; }
         // Newline-terminated statements (Go, Kotlin, JavaScript without semicolons): a complete line
         // ends the statement unless the next line continues it.
         const before = src.slice(start, i).trimEnd();
@@ -2783,7 +2906,32 @@ function goResultNames(returns) {
   return parts.map((p) => p.split(/\s+/)[0]).filter((n) => /^[A-Za-z_]\w*$/.test(n) && n !== '_').map((n) => displayLabel(n).toLowerCase());
 }
 
+/**
+ * A constructor whose parameters are also members (TypeScript `constructor(private k: number)`, PHP 8 `private int $k`)
+ * keeps each of them before its own steps run.
+ */
 function functionSteps(fn, lang, code, names, srcLines = []) {
+  const st = bodySteps(fn, lang, code, names, srcLines);
+  if (!fn.keeps?.length) return st;
+  const kept = fn.keeps.map((k) => ({ kind: 'set', says: `Keeps the ${displayLabel(k.name).toLowerCase()} it is given`, code: k.text, expr: statementExpr(`this.${k.name} = ${k.name}`), line: k.line, span: { startLine: k.line, endLine: k.line } }));
+  return st ? { ...st, steps: [...kept, ...st.steps] } : { steps: kept, more: 0, readable: 1 };
+}
+
+/** The parameters in source[open, close) that are kept as members: [{ name, text, line }]. */
+function keptParams(src, open, close) {
+  const out = [];
+  let at = open + 1;
+  for (const part of splitTop(src.slice(open + 1, close), ',')) {
+    const lead = part.length - part.trimStart().length;
+    const plain = part.trim().replace(/^(?:@\w+(?:\([^()]*\))?\s*|#\[[^\]]*\]\s*)+/, '');
+    const m = /^(?:(?:public|private|protected)(?:\(set\))?|readonly|override|final)\b/.test(plain) && plain.replace(/=[^]*$/, '').match(plain.includes('$') || !/:/.test(plain) ? /&?\$?(\w+)\s*(?:\{[^]*)?$/ : /(\w+)\s*[?!]?\s*:/);
+    if (m) out.push({ name: m[1], text: part.trim().replace(/\s+/g, ' '), line: lineAt(src, at + lead) });
+    at += part.length + 1;
+  }
+  return out;
+}
+
+function bodySteps(fn, lang, code, names, srcLines = []) {
   let stmts = [];
   try {
     if (lang === 'python') stmts = indentStatements(fn.pyBody, { depthKey: 'indent' });
@@ -2911,20 +3059,30 @@ function functionSteps(fn, lang, code, names, srcLines = []) {
 }
 
 export function readCode(source, opts = {}) {
-  const reading = readCodeAsIs(source, opts);
+  const src = String(source ?? '');
+  const lang = src.length > 400000 ? null : readingLang(src, opts);
+  // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
+  const held = lang ? maskLiterals(src, lang) : src;
+  const reading = readCodeAsIs(held, opts);
   // Say less (say-less.mjs): a step stays in words only when the words account for its code; the rest is code.
-  if (opts.sayEverything) return reading;
-  sayLess(reading, String(source ?? ''));
-  // How completely each function is explained is settled by what the pass kept in words.
-  for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
-  return reading;
+  if (!opts.sayEverything) {
+    sayLess(reading, held);
+    // How completely each function is explained is settled by what the pass kept in words.
+    for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
+  }
+  return held === src ? reading : unmask(reading);
+}
+
+/** The language a source is read as: the one named (by any of its names), else the one it looks like. */
+function readingLang(src, { language, file = '' } = {}) {
+  return String(language || detectLanguage(src, file)).toLowerCase().replace(/^ts$/, 'typescript').replace(/^js$/, 'javascript').replace(/^py$/, 'python').replace(/^(cs|c#)$/, 'csharp').replace(/^rs$/, 'rust').replace(/^golang$/, 'go').replace(/^kts?$/, 'kotlin').replace(/^rb$/, 'ruby').replace(/^(postgres(ql)?|pgsql|plpgsql|mysql|sqlite|tsql|t-sql|mssql)$/, 'sql').replace(/^(docker|containerfile)$/, 'dockerfile').replace(/^(gha|github[ -]?actions?|workflow)$/, 'github-actions').replace(/^(tf|hcl|opentofu|tofu)$/, 'terraform').replace(/^(k8s|kube|kubectl)$/, 'kubernetes').replace(/^(compose|docker[ -]?compose)$/, 'docker-compose').replace(/^(c\+\+|cxx|cc|hpp|hxx|hh)$/, 'cpp').replace(/^h$/, 'c')
+    .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
 }
 
 function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
   const src = String(source ?? '');
   if (src.length > 400000) throw new Error('Source is larger than 400 KB. Read one file or module at a time.');
-  const lang = String(language || detectLanguage(src, file)).toLowerCase().replace(/^ts$/, 'typescript').replace(/^js$/, 'javascript').replace(/^py$/, 'python').replace(/^(cs|c#)$/, 'csharp').replace(/^rs$/, 'rust').replace(/^golang$/, 'go').replace(/^kts?$/, 'kotlin').replace(/^rb$/, 'ruby').replace(/^(postgres(ql)?|pgsql|plpgsql|mysql|sqlite|tsql|t-sql|mssql)$/, 'sql').replace(/^(docker|containerfile)$/, 'dockerfile').replace(/^(gha|github[ -]?actions?|workflow)$/, 'github-actions').replace(/^(tf|hcl|opentofu|tofu)$/, 'terraform').replace(/^(k8s|kube|kubectl)$/, 'kubernetes').replace(/^(compose|docker[ -]?compose)$/, 'docker-compose').replace(/^(c\+\+|cxx|cc|hpp|hxx|hh)$/, 'cpp').replace(/^h$/, 'c')
-    .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
+  const lang = readingLang(src, { language, file });
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
   READING_JS = lang === 'javascript' || lang === 'typescript';
