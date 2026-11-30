@@ -1141,7 +1141,9 @@ function main() {
       if (args.json) console.log(JSON.stringify(r, null, 2));
       else if (args.write) {
         if (!r.check.draft) throw new Error(`nothing written: added to ${file}, the template would have problems: ${r.check.problems.map((p) => `line ${p.line}: ${p.message}`).join(' ')} Use --name to give the function another name.`);
-        writeFileSync(file, `${source.replace(/\s+$/, '')}\n\n${r.text}`);
+        // In the file's own line endings.
+        const eol = /\r\n/.test(source) ? '\r\n' : '\n';
+        writeFileSync(file, `${source.replace(/\s+$/, '')}\n\n${r.text}`.replace(/\r?\n/g, eol));
         console.log(`thunder template: added "To ${r.function.name}:" to ${file}, a draft with ${r.check.holes} ${r.check.holes === 1 ? 'hole' : 'holes'} to fill in. thunder check ${file} says what each needs.`);
       } else {
         process.stdout.write(paintThunder(r.text));
