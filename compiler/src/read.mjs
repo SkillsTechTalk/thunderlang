@@ -209,6 +209,13 @@ function parseParams(raw, language) {
   const out = [];
   let pendingGo = [];
   for (let p of parts.map((x) => x.trim()).filter(Boolean)) {
+    // A destructured parameter (`{ a, b = 1 }: Props`, `[x, y]: Pair`): its names are kept apart from its type.
+    if ((language === 'typescript' || language === 'javascript') && /^[{[]/.test(p)) {
+      const c = matchClose(p, 0);
+      const t = c > 0 ? p.slice(c + 1).match(/^\s*\??\s*:\s*([^=]+?)\s*(?:=(?!>)[\s\S]*)?$/) : null;
+      out.push({ name: c > 0 ? p.slice(0, c + 1) : p, type: t ? simpleType(t[1]) : null });
+      continue;
+    }
     p = p.replace(/=.*$/, '').trim();
     if (/^&?\s*(?:'\w+\s+)?(mut\s+)?self$|^self$|^cls$|^this$/.test(p)) continue;
     if (language === 'ruby') {
@@ -243,8 +250,10 @@ function parseParams(raw, language) {
     } else if (language === 'java' || language === 'csharp' || language === 'php') {
       m = p.replace(/^(final|ref|in|out|params|public|private|protected|readonly)\s+/g, '').replace(/^(public|private|protected|readonly)\s+/g, '').match(/^(.+?)\s+&?(?:\.\.\.)?(\w+)$/);
       if (m) [, type, name] = m;
-    } else if ((m = p.match(/^(\w+)\??\s*:\s*(.+)$/))) {
+    } else if ((m = p.match(/^(?:(?:mut|val|var|vararg|noinline|crossinline|public|private|protected|readonly|override)\s+)*((?:\.\.\.|\*{1,2})?[\w$]+)\??\s*:\s*(.+)$/))) {
       [, name, type] = m;
+      // (The type written on `*args: int` or `vararg xs: String` is each value's, not the whole list's.)
+      if (/^\*/.test(name) || /^vararg\b/.test(p)) type = null;
     }
     out.push({ name: name.replace(/^(mut|val|var|vararg)\s+/, '').replace(/^[&$]+/, ''), type: simpleType(type ? type.replace(/^\?/, '') : type) });
   }
@@ -1126,8 +1135,8 @@ export function completenessOf(item) {
   }
   const steps = allSteps(item.steps);
   if (!steps.length) return { level: 'found', reasons: ['No steps could be read; see the original code.'] };
-  const code = steps.filter((s) => s.kind === 'other').length;
   const restated = steps.filter((s) => s.restates).length;
+  const code = steps.filter((s) => s.kind === 'other' || (s.explained === false && !s.restates && !s.unknownCommand)).length;
   if (code) reasons.push(`${code} step${code === 1 ? '' : 's'} shown as code`);
   const named = steps.filter((s) => s.unknownCommand).length;
   if (named) reasons.push(`${named} command${named === 1 ? '' : 's'} only named, not explained`);
@@ -2870,7 +2879,11 @@ function functionSteps(fn, lang, code, names, srcLines = []) {
 export function readCode(source, opts = {}) {
   const reading = readCodeAsIs(source, opts);
   // Say less (say-less.mjs): a step stays in words only when the words account for its code; the rest is code.
-  return opts.sayEverything ? reading : sayLess(reading, String(source ?? ''));
+  if (opts.sayEverything) return reading;
+  sayLess(reading, String(source ?? ''));
+  // How completely each function is explained is settled by what the pass kept in words.
+  for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
+  return reading;
 }
 
 function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
