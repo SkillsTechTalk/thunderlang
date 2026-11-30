@@ -1,3 +1,11 @@
+# Unreleased
+
+**Thunder Core: programs that could not do what they say are refused before they run, and failed requests change
+nothing.** Each line says who would notice.
+
+- **`Depending on x` and `If x is <alternative>` need a value whose kind is known** (TC305, with how to give it one).
+  No case ever ran, and the answer was always no or an error. Noticed by: programs with one that was silently skipped.
+
 # 2.1.2
 
 **Saved data and older Pythons work again, and Thunder reads every version of a language.** Upgrade from 2.0.0 if a

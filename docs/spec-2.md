@@ -126,7 +126,8 @@ repeat       = "Repeat" ( "while" condition | "until" condition | expr "times" )
 
 `Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
 program is answering a request. `Depending on` must name every
-alternative of the data type, or have `Otherwise:` (TC215).
+alternative of the data type, or have `Otherwise:` (TC215). The kind of its value must be known, and of the value
+before `is alternative-name` (TC305).
 
 ### 3.4 Expressions
 
@@ -362,6 +363,9 @@ From 2.0.0 on:
    feature, a new target), never the other way round.
 2. **A fix to a bug in a meaning rule is not a new meaning.** When an engine or target differs from
    [What Thunder means](./meaning.md), the engine is fixed, not the rule; the fix is listed in the release notes.
+   When the only fix is to say the problem before running, a program that could not do what it says is refused.
+   Refused since 2.0 as such fixes:
+   - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).
 3. **Diagnostic codes are frozen** (section 6); messages may get clearer.
 4. **A change that would break programs waits for language 3.** Before it ships, the compiler warns about the old
    form for at least one minor release, and `thunder upgrade` rewrites programs to the new form, checked by running

@@ -463,6 +463,9 @@ say describe with a pending Payment                       # waiting
   `If payment is successful:`. Anywhere else it is a problem that says how to check first (TC216).
 - **Ask which it is** with `payment is successful` or `payment is not successful`. `payment's which` is its
   alternative as text (`"successful"`); it can be read, never changed.
+- **The value's kind must be known** for `Depending on` and `payment is successful` (TC305 otherwise): Thunder would
+  have no alternatives to choose from. Give the input a kind (`Receive payment as Payment`), or hand the value to a
+  function that receives it with one. `payment is paid`, when `paid` is a name of yours, is an ordinary comparison.
 - **Recursive data.** An alternative can hold the same data type, so lists and trees are written directly:
 
   ```thunder

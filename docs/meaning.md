@@ -100,13 +100,15 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   name, a record's field, and a list a rule watches: a watched list is changed on a copy, checked, then kept, so a
   refused `Add` or `Remove` leaves the list as it was. (Other names that shared the old list keep the old list.)
 - Making a record checks its rules on the fields it is made with.
-- Which alternative an either/or value is cannot be changed.
+- Which alternative an either/or value is cannot be changed. Asking which one it is (`Depending on`, `is paid`) needs
+  a value whose kind is known; anything else is refused before running (TC305), never skipped or answered no.
 
 | Checked by | |
 |---|---|
 | `core-run.test.mjs` | "Never: a broken rule stops the change, and the old value stays"; "Never: making a record that breaks a rule fails at the line that made it" |
 | `core-engine.test.mjs` | both engines agree: "records: fields, changes, … Never rules on fields"; "a Never rule on a value that changes"; "lists: positions from 1, sorting…"; "removing what is not there" |
 | `core-meaning.test.mjs` | "lists and records are shared, not copied"; "a list a Never rule watches: a change that breaks the rule is refused, and the old list stays" |
+| `core-decisions.test.mjs` | "CORE2-02…", "CORE2-03…" |
 | `core-alternatives.test.mjs` | "which alternative a value is cannot be changed" (checked before running) |
 
 ## 7. Errors

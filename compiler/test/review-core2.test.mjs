@@ -10,11 +10,6 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
 import { runWithEngine, testWithEngine } from '../src/core/engine.mjs';
-import { typescriptDiagnostics } from '../src/core/typescript-run.mjs';
-import { goDiagnostics } from '../src/core/go-run.mjs';
-import { javaDiagnostics } from '../src/core/java-run.mjs';
-import { rustDiagnostics } from '../src/core/rust-run.mjs';
-import { csharpDiagnostics } from '../src/core/csharp-run.mjs';
 import { stopChild } from './servers.mjs';
 import { templateOf } from '../src/template.mjs';
 import { PY, GO, TS, CS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
@@ -418,19 +413,6 @@ test('CORE2-28: round to a negative number of places, or to something that is no
 
 test('CORE2-32, 02: "Depending on" with no case to test builds and runs on every target', () => {
   assert.equal(runBoth(`${PAYMENT}Set p to a paid Payment with amount $1\nDepending on p:\n  Otherwise:\n    say "o"\nTo f:\n  Receive p as Payment\n  Depending on p:\n    Otherwise:\n      Give "given"\nsay f with p\n`).out, 'o\ngiven');
-  // Of no known kind: a compiled target refuses it plainly, where it used to fail inside the target's own compiler.
-  const src = `${PAYMENT}To f:\n  Receive p\n  Depending on p:\n    Paid:\n      say "paid"\n    Open:\n      say "open"\nf with a paid Payment with amount $4\nsay "end"\n`;
-  const r = compileCore(src, { file: 'main.thunder' });
-  for (const refused of [typescriptDiagnostics(r), goDiagnostics(r), javaDiagnostics(r), rustDiagnostics(r), csharpDiagnostics(r)]) {
-    assert.deepEqual(refused.map((d) => d.code), ['TC305']);
-    assert.match(refused[0].message, /"Depending on p" can't be compiled, because the kind of p is not known/);
-  }
-  assert.deepEqual(typescriptDiagnostics(compileCore(src.replace('Receive p', 'Receive p as Payment'), { file: 'main.thunder' })), []);
-});
-
-test('CORE2-03: "is paid" on a value of no known kind is valid Python', { skip: !!PY.error }, () => {
-  const r = trim(runPython(compiled(`${PAYMENT}To f:\n  Receive p\n  If p is paid:\n    say "paid"\n  say "end"\nf with a paid Payment with amount $4\n`)));
-  assert.match(r.err, /line 6 .*needs a yes\/no value.*\[TC506\]/);
 });
 
 test('CORE2-29: a date that is not one is said in Thunder words when the line runs', () => {

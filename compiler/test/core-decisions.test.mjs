@@ -1,0 +1,130 @@
+// The decisions on Thunder Core (CORE2-02, 03, 05, 09, 15, 19, 29, 33, 35, 39, and the smaller ones): each test names
+// its decision. Programs run on every target installed here that the decision touches, and all must agree.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer, connect } from 'node:net';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { compileCore } from '../src/core/index.mjs';
+import { runWithEngine } from '../src/core/engine.mjs';
+import { stopChild } from './servers.mjs';
+import { PY, GO, TS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CLI = join(HERE, '..', 'src', 'cli.mjs');
+const trim = (r) => ({ out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim(), status: r.status });
+const thunder = (args, cwd, env = {}) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', timeout: 240000, env: { ...process.env, NO_COLOR: '1', ...env } });
+
+const compiled = (src) => {
+  const r = compileCore(src, { file: 'main.thunder' });
+  assert.deepEqual(r.diagnostics, [], JSON.stringify(r.diagnostics));
+  return [{ ...r, module: 'main' }];
+};
+
+/** The targets that keep stored lists: each run takes a compiled program and the folder it runs in. */
+const STORE_TARGETS = {
+  engine: (r, cwd) => trim(runWithEngine({ entry: r[0], cwd })),
+  ...(PY.error ? {} : { python: (r, cwd) => trim(runPython(r, { cwd })) }),
+  ...(TS.error ? {} : { typescript: (r, cwd) => runCompiledTypeScript(r, { cwd }) }),
+  ...(GO.error ? {} : { go: (r, cwd) => runCompiledGo(r, { cwd }) }),
+};
+
+/** A program with stored lists, run in a new folder on every target: what it printed, and data/ after it. All the same. */
+function stored(src, files = {}) {
+  const results = compiled(src);
+  let first = null;
+  for (const [name, run] of Object.entries(STORE_TARGETS)) {
+    const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+    try {
+      mkdirSync(join(dir, 'data'));
+      for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, 'data', f), text);
+      const got = run(results, dir);
+      got.data = Object.fromEntries(readdirSync(join(dir, 'data')).sort().map((f) => [f, readFileSync(join(dir, 'data', f), 'utf8')]));
+      if (first) assert.deepEqual(got, first.got, `${name} and ${first.name} differ`);
+      else first = { name, got };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  return first.got;
+}
+const json = (x) => `${JSON.stringify(x, null, 2)}\n`;
+
+const problems = (src) => compileCore(src, { file: 'main.thunder' }).diagnostics.map((d) => `${d.code} ${d.line}`);
+const problem = (src) => compileCore(src, { file: 'main.thunder' }).diagnostics[0];
+const PAYMENT = 'A Payment is one of:\n  Paid with amount as money\n  Open\n';
+
+// ── 02 and 03: which alternative a value of no known kind is ─────────────────────────────────────────────────────
+
+test('CORE2-02: "Depending on" a value of no known kind is refused, and says how to fix it', () => {
+  const src = `${PAYMENT}To f:\n  Receive p\n  Depending on p:\n    Paid:\n      say "paid"\n    Open:\n      say "open"\nf with a paid Payment with amount $4\n`;
+  const d = problem(src);
+  assert.deepEqual([d.code, d.line, d.message, d.hint], ['TC305', 6, '"Depending on p" chooses by the alternative p is, but the kind of p is not known here.', 'Give p a kind: Receive p as Payment.']);
+  assert.equal(runBoth(src.replace('Receive p', 'Receive p as Payment')).out, 'paid');
+  const entry = problem(`${PAYMENT}Set m to an empty map\nSet m at "k" to an open Payment\nSet w to m at "k"\nDepending on w:\n  Paid:\n    say "paid"\n  Open:\n    say "open"\n`);
+  assert.deepEqual([entry.code, entry.line, entry.hint], ['TC305', 7, 'Give it to a function that receives it with a kind: Receive w as Payment.']);
+  // A field of an input of no kind, and two data types with the same alternatives: the kind is not guessed.
+  assert.equal(problem(`${PAYMENT}To f:\n  Receive o\n  Depending on o's payment:\n    Paid:\n      say "paid"\n    Otherwise:\n      say "open"\n`).hint, 'Give o a kind: Receive o as <its kind>.');
+  assert.equal(problem(`${PAYMENT}A Bill is one of:\n  Paid\n  Open\nTo f:\n  Receive p\n  Depending on p:\n    Paid:\n      say "paid"\n    Open:\n      say "open"\n`).hint, 'Give p a kind: Receive p as <the data type>.');
+});
+
+test('CORE2-03: "If x is <alternative>" on a value of no known kind is refused', () => {
+  const src = `${PAYMENT}To f:\n  Receive p\n  If p is paid:\n    say "paid"\n  say "end"\nf with a paid Payment with amount $4\n`;
+  const d = problem(src);
+  assert.deepEqual([d.code, d.line, d.message, d.hint], ['TC305', 6, '"is paid" asks which alternative p is, but the kind of p is not known here.', 'Give p a kind: Receive p as Payment.']);
+  assert.equal(runBoth(src.replace('Receive p', 'Receive p as Payment')).out, 'paid\nend');
+  assert.deepEqual(problems(src.replace('p is paid', 'p is not paid')), ['TC305 6']);
+  assert.deepEqual(problems(`${PAYMENT}To f:\n  Receive xs as list\n  Give xs where it is paid\n`), ['TC305 6']);
+  assert.deepEqual(problems(`${PAYMENT}To f:\n  Receive p\n  Give p\nTest "t":\n  Expect f with 1 to be paid\n`).length, 1);
+});
+
+test('CORE2-03: a comparison with a value, and a value whose kind is known, are not touched', () => {
+  // "paid" and "open" are values here: ordinary comparisons, with a value of no known kind.
+  const r = runBoth(`${PAYMENT}To same:\n  Receive p and paid\n  If p is paid:\n    Give "same"\n  Give "other"\nSet open to 3\nsay same with 1, 1\nsay same with 1, 2\nsay same with open, 3\nTo g:\n  Receive q\n  Set open to 4\n  When q is open:\n    Give "four"\n  Give "not four"\nsay g with 4\n`);
+  assert.equal(r.out, 'same\nother\nsame\nfour');
+  // Known from a field, an item of a list, and what a function gives.
+  assert.equal(runBoth(`${PAYMENT}An Order has:\n  Pay is Payment\nTo made:\n  Give a paid Payment with amount $1\nSet o to an Order with pay (an open Payment)\nWhen o's pay is open:\n  say "field"\nFor each p in [made, an open Payment]:\n  If p is paid:\n    say p's amount\nsay the count of ([made] where it is paid)\n`).out, 'field\n$1.00\n1');
+});
+
+test('CORE2-02, 03: a value that is a hole, or already reported, is not reported again', () => {
+  const r = compileCore(`${PAYMENT}Set p to ?\nDepending on p:\n  Paid:\n    say "paid"\n  Open:\n    say "open"\nIf p is paid:\n  say "paid"\n`, { file: 'm.thunder' });
+  assert.equal(r.draft, true, JSON.stringify(r.diagnostics));
+  assert.deepEqual(problems(`${PAYMENT}Depending on nobody:\n  Paid:\n    say "paid"\n  Open:\n    say "open"\n`), ['TC201 4']);
+});
+
+// (helpers for the programs that answer requests)
+const WAYS = [['--engine', 'thunder'], ['--core', '--target', 'typescript'], ...(PY.error ? [] : [['--core']])];
+const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+
+/** A program answering requests in a folder of its own, stopped and removed afterwards whatever happens. */
+async function serving(src, way, fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-core2-'));
+  writeFileSync(join(dir, 'main.thunder'), src);
+  const port = await freePort();
+  const child = spawn(process.execPath, [CLI, 'run', 'main.thunder', ...way, '--port', String(port)], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+  let log = '';
+  child.stdout.on('data', (d) => { log += d; });
+  child.stderr.on('data', (d) => { log += d; });
+  try {
+    for (let i = 0; i < 600 && !log.includes('Thunder is answering') && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.match(log, /Thunder is answering/, `${way.join(' ')} did not start:\n${log}`);
+    return await fn({ port, dir, log: () => log, child });
+  } finally { await stopChild(child); rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** One request written by hand, so any bytes can be sent: 'status body'. Fails when there is no answer in 20 seconds. */
+const asking = (port, method, path, body = null, headers = null) => new Promise((ok, no) => {
+  const s = connect(port, '127.0.0.1');
+  const bytes = body === null ? Buffer.alloc(0) : Buffer.isBuffer(body) ? body : Buffer.from(body);
+  let got = Buffer.alloc(0);
+  const late = setTimeout(() => { s.destroy(); no(new Error(`${method} ${path}: no answer`)); }, 20000);
+  s.on('data', (d) => { got = Buffer.concat([got, d]); });
+  s.on('error', (e) => { clearTimeout(late); no(e); });
+  s.on('close', () => { clearTimeout(late); const text = got.toString('utf8'); ok(`${text.split(' ')[1]} ${text.slice(text.indexOf('\r\n\r\n') + 4)}`); });
+  s.write(`${method} ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n${headers ?? (body === null ? '' : `Content-Length: ${bytes.length}\r\n`)}\r\n`);
+  s.write(bytes);
+});
+
+
+csharpAgrees(test);
