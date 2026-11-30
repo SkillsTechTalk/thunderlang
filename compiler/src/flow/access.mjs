@@ -53,7 +53,7 @@ const RECORD_METHODS = new Set(['save', 'destroy', 'remove', 'delete', 'deleteOn
 const CACHE_OWNER = /cache|memo|lru|session|redis|kv|map$|set$|weakmap|queue|bus|emitter|metrics/i;
 // What Express, Fastify and Next put on the request themselves; anything else on it came from a middleware.
 const REQ_OWN = new Set(['method', 'protocol', 'secure', 'baseUrl', 'route', 'app', 'id', 'requestId', 'httpVersion', 'socket', 'connection', 'log', 'server', 'logger', 'signal', 'aborted', 'xhr', 'fresh', 'stale', 'subdomains', 'accepted', 'locale', 'geo', 't', '__', 'i18n', 'lang', 'language', 'is', 'accepts', 'flash', 'rawBody', 'nextUrl', 'locals', 'startTime', 'ips', 'res', 'next', 'cache', 'mode', 'credentials']);
-const BUILTIN_NEW = /^(Date|Error|[A-Z]\w*(Error|Exception)|Promise|Array|Object|RegExp|Number|String|Boolean|Uint8Array|ArrayBuffer|Blob|File|AbortController|TextEncoder|TextDecoder|URL|Intl|ObjectId)$/;
+const BUILTIN_NEW = /^(Date|Error|[A-Z]\w*(Error|Exception)|Promise|Array|Object|RegExp|Number|String|Boolean|Uint8Array|ArrayBuffer|Blob|File|Text\w+coder|Intl|ObjectId)$/;
 const MAX_DEPTH = 5;
 // A call Thunder cannot follow counts as a possible record lookup only when it looks like one.
 const LOOKUP_NAME = /^(get|find|load|fetch|read|query|select|lookup|retrieve|search|list|show)([A-Z_]|$)|By[A-Z]|ById$|OrFail$|OrThrow$/;

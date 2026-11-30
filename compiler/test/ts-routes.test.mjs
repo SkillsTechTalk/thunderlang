@@ -29,7 +29,7 @@ const text = (pred) => modelText(model, model.members.find(pred).id);
 
 test('a wrapped handler, and a one-expression handler, are each an action', () => {
   assert.deepEqual(model.members.filter((m) => m.route).map((m) => m.route), ['GET /api/mastery/practice', 'POST /api/mastery/practice/challenge', 'GET /api/mastery/heatmap']);
-  assert.match(text((m) => m.route === 'GET /api/mastery/practice'), /When someone calls GET \/api\/mastery\/practice\n {2}You get back: the result of practice view\n {2}- Gives back the result of practice view {2}\(line 5\)/);
+  assert.match(text((m) => m.route === 'GET /api/mastery/practice'), /When someone calls GET \/api\/mastery\/practice\n {2}Ownership: Thunder cannot tell: [^\n]+\n {2}You get back: the result of practice view\n {2}- Gives back the result of practice view {2}\(line 5\)/);
 });
 
 test('the function that registers routes lists them once, without repeating their steps', () => {
