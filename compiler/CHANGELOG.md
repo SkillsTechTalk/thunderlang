@@ -1,4 +1,7 @@
-# Unreleased
+# 2.1.3
+
+**Long files no longer stall a reading, and Core refuses programs that could not do what they say.** The refusals are
+the ones [the language 2 spec](../docs/spec-2.md) lists in section 7; each line below says who would notice.
 
 **Thunder Core: programs that could not do what they say are refused before they run, and failed requests change
 nothing.** Each line says who would notice.

@@ -1,6 +1,6 @@
 {
   "name": "@skillstech/thunderlang",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Thunder™, the human programming language: write programs in plain words and run them as Python, TypeScript, C#, Java, Go, or Rust. The deterministic ThunderLang™ compiler, CLI, and Language Server also read code in seventeen languages as Thunder, explain it in plain English, change TypeScript, JavaScript, Python, and Go code from Thunder with a proof, and review what a change does. No AI required.",
   "type": "module",
   "main": "./src/index.mjs",
