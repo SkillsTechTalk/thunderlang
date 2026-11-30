@@ -3,7 +3,8 @@
    Thunder look; add class "tl-light" to an ancestor for the light set. --tl-accent (a Thing's color) follows
    --language-accent when the page sets it. Works from 320px wide up; the "It can" grid is one column below 560px. */
 
-.tl-reading, .tl-card {
+/* Defaults sit on the page's root with no weight, so a --tl-* set on :root, on any ancestor, or on a card wins. */
+:where(:root, :host) {
   --tl-surface: rgba(14, 18, 30, 0.6);
   --tl-surface-raised: rgba(20, 26, 42, 0.7);
   --tl-border: rgba(255, 255, 255, 0.12);
@@ -27,11 +28,14 @@
   --tl-c-pass: #34d399;
   --tl-c-fail: #f87171;
   --tl-c-unread: #9ca3af;
+}
+
+.tl-reading, .tl-card {
   --tl-accent: var(--language-accent, var(--tl-c-outcome));
   --tl-knows: var(--tl-c-fact);
 }
 
-.tl-light .tl-reading, .tl-light .tl-card, .tl-reading.tl-light, .tl-card.tl-light {
+:where(.tl-light) {
   --tl-surface: #ffffff;
   --tl-surface-raised: #f6f7fb;
   --tl-border: #dde1ea;
