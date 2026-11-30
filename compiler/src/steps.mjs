@@ -1,5 +1,5 @@
 import { sayLibraryCall } from './libraries.mjs';
-import { splitLogic, wrapped, accountsFor, asCodeWords, isCodeWords, closeOf, balancedText, templateEnd, pythonImportSays, sliceWords } from './faithful.mjs';
+import { splitLogic, wrapped, accountsFor, asCodeWords, isCodeWords, closeOf, balancedText, templateEnd, pythonImportSays, sliceWords, oneLineBlock } from './faithful.mjs';
 import { parseStatement, parseExpr } from './meaning.mjs';
 // Steps: read any function as a short list of plain steps (check, branch, loop, set, call, return, fail).
 // Decisions become rules; everything else becomes steps. Deterministic and pattern-based, like the rest of
@@ -1040,7 +1040,7 @@ function cNormalize(head) {
     .replace(/\b(?:reinterpret|const|dynamic)_cast\s*<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>\s*\(\s*([\w.]+)\s*\)/g, '$1');
 }
 
-const NOT_A_TYPE = /^(?:return|throw|yield|await|new|delete|case|goto|else|typeof|let|const|var|val|if|for|while|do|switch|using|namespace|typedef|public|private|protected|def|func|fn|fun|import|export|from|echo|print|puts|go|defer|not|and|or|in|is|as|of|mut|ref|out|static|final|readonly|unless|until|when|guard|try|catch|sizeof|template|operator|class|struct|enum|union|co_return|co_await|raise|assert|super|this|self)$/;
+const NOT_A_TYPE = /^(?:return|throw|yield|await|new|delete|case|goto|else|typeof|let|const|var|val|if|for|while|do|switch|using|namespace|typedef|public|private|protected|def|func|fn|fun|import|export|from|echo|print|puts|go|defer|not|and|or|in|is|as|of|mut|ref|out|static|final|readonly|unless|until|when|guard|try|catch|sizeof|template|operator|class|struct|enum|union|co_return|co_await|co_yield|raise|assert|super|this|self)$/;
 /**
  * A C/C++ declaration: `char *buf = malloc(n)`, `size_t len = strlen(s)`, `struct node *n;`, `std::vector<int> v(10);`.
  * Gives { type, name, value } (value null when there is none; ctor true for `Type name(args)`). Java-style
@@ -1771,6 +1771,8 @@ export function classifyStatement(raw, opts) {
     if (on === false) r = { kind: 'other', says: clip(String(raw).replace(/\s+/g, ' ').trim(), 70), code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90), ...(r.expr ? { expr: r.expr } : {}) };
     else if (on) r = { ...r, says: `${r.says}, if ${/\./.test(on) ? possessiveWords(on) : words(on)} has a value`, code: clip(String(raw).replace(/\s+/g, ' ').trim(), 90) };
   }
+  // A name that is only `_` has no words: the statement is shown as code, never "Works out  from lock".
+  if (r.kind === 'set' && /^(?:Works out|Sets|Declares)\s\s|^(?:Works out|Declares)\s*$|\bas\s*$/.test(String(r.says))) r = { kind: 'other', says: clip(String(raw).replace(/\s+/g, ' ').trim(), 70), code: r.code, ...(r.expr ? { expr: r.expr } : {}) };
   // `file = self.file` / `const name = this.name`: "Sets file to self.file" (the owner kept, so the two are told apart).
   let so;
   if (r.kind === 'set' && (so = /^Sets (.+) to (.+)$/.exec(String(r.says))) && so[1] === so[2] && (so = /^\s*(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*=\s*(self|this)\.([A-Za-z_$][\w$]*)\s*;?\s*$/.exec(String(raw))) && so[1] === so[3]) {
@@ -1873,7 +1875,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if (LANG === 'swift' && !/^do\b/.test(head)) head = head.replace(/^(return\s+)?(?:(?:try[?!]?|await)\s+)+/, '$1').replace(/(\w|\))\?(?=\()/g, '$1');
   if (LANG === 'swift' && /^self\.init\s*\(/.test(head)) return { kind: 'call', says: 'Sets up the way another init does', code };
   // Go, Rust, Swift: `if c == 'a' { return x }` on one line: the condition ends where the block opens.
-  if (/^(?:go|rust|swift)$/.test(LANG) && /^(?:(?:else\s+)?if|while)\b/.test(head) && !/\{\s*$/.test(head)) { const b = blockBrace(head); if (b > 0 && /\s/.test(head[b - 1])) head = head.slice(0, b + 1); }
+  if (/^(?:go|rust|swift)$/.test(LANG) && /^(?:(?:else\s+)?if|while)\b/.test(head) && !/\{\s*$/.test(head)) { const b = oneLineBlock(head); if (b > 0 && /\s/.test(head[b - 1])) head = head.slice(0, b + 1); }
   let declType = null;
   const cdecl = C_FAMILY.has(LANG) ? cDeclaration(head) : null;
   if (cdecl) {
@@ -1897,6 +1899,17 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if (LANG === 'rust' && /^(?:bail|ensure|try_opt)!/.test(head)) return { kind: 'other', says: clip(head, 70), code };
   // Go `switch x := f(); x {` runs f first.
   if (LANG === 'go' && (m = head.match(/^switch\s+(.+?)\s*\{$/)) && /;/.test(m[1])) return { kind: 'branch', says: `Chooses by ${asCodeWords(m[1])}`, code };
+  // C: checks made when the program is built, choices by type, and C++26 contract checks are shown as code.
+  if (C_FAMILY.has(LANG)) {
+    head = head.replace(/^((?:else\s+)?if)\s+constexpr\s*\(/, '$1 (');
+    if (/^(?:_Static_assert|static_assert|contract_assert|\[\[\s*assume)\b/.test(head) || /^return\s+_Generic\b/.test(head) || /^(?:else\s+)?if\s+!?\s*consteval\b/.test(head)) return { kind: 'other', says: clip(first, 70), code };
+    if ((m = head.match(/^((?:else\s+)?if)\s*\(/)) && /\bsizeof\b/.test(head)) { const c = closeOf(head, head.indexOf('(')); if (c > 0 && /^\s*\{?\s*$/.test(head.slice(c + 1))) { const cond = head.slice(head.indexOf('(') + 1, c); return { kind: 'branch', says: `If ${asCodeWords(cond)}${innerNote}`, cond, code }; } }
+  }
+  // Swift `fallthrough`, and a value chosen by `if` or `switch` (shown whole: its sides are the value).
+  if (LANG === 'swift') {
+    if (/^(?:return\s+)?fallthrough$/.test(head)) return { kind: 'call', says: 'Carries on into the next case too', code };
+    if (/^(?:let|var)\s[^=]*=\s*(?:if|switch)\b/.test(head)) return { kind: 'other', says: clip(first, 70), code };
+  }
   const native = sayNativeShape(head, text, innerNote);
   if (native) return { ...native, code };
   // Python `match`: `case _:` is what is left; a value, or values with `|`, is said. A guard (`if x > y`), a name that
@@ -2550,7 +2563,7 @@ function nestedStep(s, base) {
   const raw = String(s.text || '').split('\n')[0].trim().replace(LANG === 'swift' ? /\{[^{}]*?(?<![\w$])in\s*$/ : /$^/, '{');
   // Swift trailing closures anywhere in a statement: `Task { … }`, `return withLogger(l) { _ in … }`,
   // `let total = items.reduce(0) { … }`. The closure's steps are its own sub-flow under the step.
-  if (LANG === 'swift' && !s.fn && /\{\s*$/.test(raw) && !BLOCK_HEAD.test(raw) && !/^(?:guard|repeat|defer|else|extension|protocol|actor|init|deinit|subscript|get|set|willSet|didSet)\b/.test(raw) && base.kind !== 'loop' && base.kind !== 'branch' && base.kind !== 'try') {
+  if (LANG === 'swift' && !s.fn && !/^(?:let|var)\s[^=]*=\s*(?:if|switch)\b/.test(raw) && /\{\s*$/.test(raw) && !BLOCK_HEAD.test(raw) && !/^(?:guard|repeat|defer|else|extension|protocol|actor|init|deinit|subscript|get|set|willSet|didSet)\b/.test(raw) && base.kind !== 'loop' && base.kind !== 'branch' && base.kind !== 'try') {
     const k = kids();
     if (k.length) {
       const says = /^Task(?:\.detached)?\s*(?:\(|\{)/.test(raw) ? 'Starts these steps running alongside, without waiting for them'
@@ -3411,7 +3424,7 @@ function labelAndRest(k, split) {
 /** A `case X:` / `default:` label at the start of a statement: { pattern, restAt } (restAt: where code after it starts). */
 function caseLabelOf(text) {
   const t = String(text);
-  const lead = t.match(/^\s*(case\b|default\b)/);
+  const lead = t.match(/^\s*(?:@unknown\s+)?(case\b|default\b)/); // (Swift `@unknown default:`)
   if (!lead) return null;
   let depth = 0;
   for (let i = lead[0].length; i < t.length; i++) {

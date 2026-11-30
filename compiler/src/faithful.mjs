@@ -188,3 +188,23 @@ export function sliceWords(start, end, single) {
   if (a == null && b != null) return b > 0 ? `the first ${b} of {x}` : b < 0 ? `{x} without the last ${-b}` : null;
   return null;
 }
+
+/**
+ * Where the block opens in a header written on one line with no brackets around its condition (Go, Rust, Swift):
+ * `if c == 'a' { return 1; }`. A brace that belongs to the condition (`if let Foo { a } = f {`) is read past. -1 when none.
+ */
+export function oneLineBlock(t) {
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '"' || c === '`' || (c === "'" && /^'(?:\\.|[^\\'])'/.test(t.slice(i, i + 5)))) { i = skipQuote(t, i); continue; }
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    else if (c === '{' && depth === 0) {
+      const e = closeOf(t, i);
+      if (e > 0 && /^\s*(?:=(?!=)|[.&|<>?)]|==|!=)/.test(t.slice(e + 1))) { i = e; continue; }
+      return i;
+    }
+  }
+  return -1;
+}

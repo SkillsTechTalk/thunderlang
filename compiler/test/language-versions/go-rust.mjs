@@ -7,7 +7,7 @@ export default (row) => {
   go('1.0', 'raw text with a backslash, rune braces', 'func f() string {\n\treturn `it\'s { "x\\`\n}\nfunc g() rune {\n\treturn \'{\'\n}\nfunc h() int {\n\treturn 2\n}\n', { fns: ['f', 'g', 'h'], has: /Returns 2/ });
   go('1.0', 'an empty case does not share the next one', 'func f(x int) int {\n\tswitch x {\n\tcase 1:\n\tcase 2:\n\t\treturn 5\n\t}\n\treturn 3\n}\n', { fns: 'f', not: /1 or 2/, has: /case 2: return 5|Returns 5/ });
   go('1.0', 'several values in a case', 'func f(x int) int {\n\tswitch x {\n\tcase 1, 2:\n\t\tg()\n\t}\n\treturn 3\n}\n', { fns: 'f', not: /When it is 1, 2/ });
-  go('1.0', 'select with an empty send', 'func f() int {\n\tselect {\n\tcase a := <-ch:\n\t\tuse(a)\n\tcase ch <- 3:\n\tdefault:\n\t\treturn 3\n\t}\n\treturn 1\n}\n', { fns: 'f', not: /3: default/ });
+  go('1.0', 'select with an empty send', 'func f() int {\n\tselect {\n\tcase a := <-ch:\n\t\tuse(a)\n\tcase ch <- 3:\n\tdefault:\n\t\treturn 3\n\t}\n\treturn 1\n}\n', { fns: 'f', not: /can be sent/ });
   go('1.0', '_ = f()', 'func f() {\n\t_ = recover()\n}\n', { fns: 'f', not: /Works out\s+from/, has: /Calls recover/ });
   go('1.0', 'a labelled break in a case', 'func f() {\nloop:\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\tbreak loop\n\t\tcase m := <-ch:\n\t\t\tuse(m)\n\t\t}\n\t}\n}\n', { fns: 'f', has: /Leaves the loop \(loop\)/ });
   go('1.0', 'switch with a first statement', 'func f() {\n\tswitch x := g(); x {\n\tcase 1:\n\t\th()\n\t}\n}\n', { fns: 'f', not: /Chooses by x := g/, has: /`x := g\(\); x`/ });

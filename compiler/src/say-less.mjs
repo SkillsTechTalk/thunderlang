@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { oneLineBlock, closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -1370,6 +1370,7 @@ function asCode(s, why) {
       // Languages whose `if` needs brackets: the condition is the bracketed group (what follows it is a one-line body).
       // Elsewhere (Swift, Go, Rust, Python, Ruby) `(a) || (b)` is all condition.
       if (PAREN_IF.has(currentLang) && /^\(/.test(cond) && closeIdx(cond, 0) > 0) cond = cond.slice(1, closeIdx(cond, 0)).trim();
+      else if (/^(?:go|rust|swift)$/.test(currentLang)) { const b = oneLineBlock(cond); if (b > 0) cond = cond.slice(0, b).trim(); }
       // A guard's steps (its else) run when its condition does not hold; so do an unless's.
       const neg = m[1] === 'unless' || m[1] === 'guard';
       if (m[1] === 'guard') cond = cond.replace(/\s+else\b[^]*$/, '');

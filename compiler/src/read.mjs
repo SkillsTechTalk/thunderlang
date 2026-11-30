@@ -232,6 +232,8 @@ function parseParams(raw, language) {
     if (language === 'c' || language === 'cpp') {
       const q = p.replace(/\[[^\]]*\]/g, '[]').replace(/\s+/g, ' ').trim();
       if (/^(?:void|\.\.\.)$/.test(q)) continue;
+      const ra = q.match(/\(\s*[*&]+\s*(\w+)\s*\)\s*\[\]/); // a reference to an array: const T (&a)[N]
+      if (ra) { out.push({ name: ra[1], type: null }); continue; }
       const fp = q.match(/\(\s*[*&^]\s*(\w+)\s*\)\s*\(/); // a function pointer: int (*compare)(int, int)
       if (fp) { out.push({ name: fp[1], type: 'function' }); continue; }
       const cm = q.match(/^(.*[\s*&])(\w+)(\[\])?$/);
@@ -1203,7 +1205,7 @@ function cleanCHeader(header) {
     while (/\s/.test(h[j] || '')) j++;
     if (h[j] !== '<') continue;
     let depth = 0, k = j;
-    for (; k < h.length; k++) { if (h[k] === '<') depth++; else if (h[k] === '>' && --depth === 0) break; }
+    for (; k < h.length; k++) { if (h[k] === '(') { const c = closeIn(h, k); if (c > 0) { k = c; continue; } } if (h[k] === '<') depth++; else if (h[k] === '>' && --depth === 0) break; }
     if (k >= h.length) break;
     h = h.slice(0, at) + ' '.repeat(k + 1 - at) + h.slice(k + 1);
   }
@@ -1212,7 +1214,9 @@ function cleanCHeader(header) {
     if (e < 0) break;
     h = h.slice(0, at) + ' '.repeat(e + 2 - at) + h.slice(e + 2);
   }
-  return blankCalls(h, /\b(?:__attribute__|__declspec|alignas|_Alignas|__THROW_?\w*|__nonnull|__wur)\s*\(/g);
+  // A type written with brackets (`typeof(x)`, `_BitInt(128)`, `decltype(auto)`) and `explicit(…)`: the brackets are no parameters.
+  h = h.replace(/\b(?:typeof|typeof_unqual|__typeof__|_BitInt|decltype|_Atomic|explicit)\s*\([^()]*\)/g, (m) => m.replace(/[()]/g, ' '));
+  return blankCalls(blankCalls(h, /\brequires\s*\(/g), /\b(?:__attribute__|__declspec|alignas|_Alignas|__THROW_?\w*|__nonnull|__wur)\s*\(/g);
 }
 
 const C_NOT_NAMES = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'sizeof', 'else', 'do', 'case', 'defined', 'alignof', 'decltype', 'static_assert', '_Static_assert', 'typeof', '__typeof__', 'asm', '__asm__', 'new', 'delete', 'throw', 'noexcept', 'requires', 'operator', 'using', 'typedef', 'goto']);
@@ -1232,6 +1236,8 @@ function cSuffixOk(s, language) {
     if (s[i] === '-' && s[i + 1] === '>') return language === 'cpp'; // a trailing return type runs to the body
     if (s[i] === ':' && s[i + 1] !== ':') return language === 'cpp'; // a constructor's member initializer list
     if ((m = rest.match(/^requires\b/))) return language === 'cpp';
+    // C++26 contracts: pre(a > 0) post(r: r > 0).
+    if (language === 'cpp' && (m = rest.match(/^(?:pre|post)\s*(?=\()/))) { i += m[0].length; skipParens(); continue; }
     if ((m = rest.match(/^[A-Z_][A-Z0-9_]*(?!\w)/))) { i += m[0].length; while (/\s/.test(s[i] || '')) i++; skipParens(); continue; } // FMT_NOEXCEPT, __THROW
     return false;
   }
@@ -1247,6 +1253,8 @@ function cReturnType(prefix, after) {
   const toks = String(prefix || '').trim().split(/\s+/).filter(Boolean);
   // A leading all-caps word is a macro when a real type follows it (`FILE *` keeps FILE: only `*` follows).
   while (toks.length > 1 && /^[A-Z_][A-Z0-9_]*$/.test(toks[0]) && toks.slice(1).some((t) => /[A-Za-z_]/.test(t))) toks.shift();
+  if (toks[0] === 'export') toks.shift();
+  if (toks[0] === 'requires') return null;
   let t = toks.join(' ');
   if (/^auto$/.test(t)) {
     const tr = String(after || '').match(/->\s*([^{;]+?)\s*(?:requires\b[^{;]*)?$/);
@@ -1269,18 +1277,20 @@ function cHead(header, language, container) {
     const c = closeIn(h, o);
     if (c < 0) return null;
     const before = h.slice(Math.max(0, o - 300), o);
-    const nm = before.match(/((?:[A-Za-z_]\w*(?:<[^<>()]*>)?\s*::\s*)*)(operator\s*(?:\(\s*\)|\[\s*\]|new\b|delete\b|[^\s\w()]+|[A-Za-z_][\w:<> ]*?)|~?[A-Za-z_]\w*)\s*$/);
+    const nm = before.match(/((?:[A-Za-z_]\w*(?:<[^<>()]*>)?\s*::\s*)*)(operator\s*(?:""\s*_?\w+|\(\s*\)|\[\s*\]|new\b|delete\b|[^\s\w()]+|[A-Za-z_][\w:<> ]*?)|~?[A-Za-z_]\w*)\s*$/);
     if (!nm || C_NOT_NAMES.has(nm[2]) || !cSuffixOk(h.slice(c + 1), language)) { o = c; depth--; continue; }
     const nameAt = o - nm[0].length + nm[1].length;
     const prefix = blankCalls(h.slice(start, o - nm[0].length), /\b[A-Z_][A-Z0-9_]*\s*\(/g);
     if (!/^[\w\s*&:<>,"~]*$/.test(prefix) || /(?:^|\s)(?:return|else|case|goto|new|delete|throw|typedef|using|co_return|co_await|co_yield|sizeof)\s*$/.test(prefix)) return null;
     const qualifier = nm[1] ? nm[1].replace(/<[^<>]*>/g, '').split('::').map((x) => x.trim()).filter(Boolean).pop() : null;
     const name = nm[2].replace(/\s+/g, ' ').trim();
-    const returns = prefix.replace(C_STORAGE, ' ').replace(/""/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!returns && language === 'c') return null;
+    const returns = prefix.replace(C_STORAGE, ' ').replace(/"\s*"/g, ' ').replace(/\s+/g, ' ').trim();
+    // (Early C: a function with no result type gives back an int, `main()`, `static f(x)`.)
+    if (!returns && language === 'c' && (container != null || !/^[a-z_]\w*$/.test(name) || !/^\s*(?:void|\w+(?:\s*,\s*\w+)*)?\s*$/.test(h.slice(o + 1, c)) || h.slice(c + 1).trim() || !/^(?:static|extern|register|inline|\s)*$/.test(prefix))) return null;
     // No return type: only a constructor or destructor has none (`TEST(A, B) {` is a macro, not a function).
     const ctor = /^~/.test(name) || (qualifier && qualifier === name.replace(/^~/, '')) || (container && container === name.replace(/^~/, ''));
-    if (!returns && !ctor) return null;
+    // (C++ `operator bool() const` is named by what it gives back.)
+    if (!returns && !ctor && language !== 'c' && !/^operator\s+[A-Za-z_]/.test(name)) return null;
     return { name, nameAt, open: o, close: c, returns: ctor ? null : cReturnType(returns, h.slice(c + 1)), qualifier, startAt: start };
   }
   return null;
@@ -1292,7 +1302,7 @@ function cContainer(header) {
   for (let k = 0; k < 6 && /<[^<>]*>/.test(h); k++) h = h.replace(/<[^<>]*>/g, ' ');
   // A macro may stand in front of the class (NLOHMANN_BASIC_JSON_TPL_DECLARATION class basic_json, FMT_EXPORT class …).
   h = h.trim().replace(/^(?:[A-Z_][A-Z0-9_]*(?:\s*\([^()]*\))?\s+)+(?=(?:typedef\s+)?(?:class|struct|union|namespace|inline\s+namespace|extern)\b)/, '');
-  if (/^extern\s*""$/.test(h)) return '';
+  if (/^extern\s*"\s*"$/.test(h)) return '';
   if (/^(?:inline\s+)?namespace\b[^()=;]*$/.test(h)) return '';
   const m = h.match(/^(?:typedef\s+)?(?:class|struct|union)\b([^()=;]*)$/);
   if (!m) return null;
@@ -1310,6 +1320,27 @@ function inMemberList(header) {
   if (at < 0) return false;
   const list = header.slice(header.indexOf(':', at) + 1);
   return /^\s*(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*(?:\s*<[^{}()]*>)?\s*$/.test(splitTop(list.replace(/<[^<>{}()]*>/g, (t) => t.replace(/,/g, ' ')), ',').pop());
+}
+
+/** An early C function's head, before the `{` at `at`: `char *name(s, n) char *s; int n;`. Null when it is not one. */
+function earlyCHead(masked, at) {
+  const close = masked.lastIndexOf(')', at);
+  if (close < 0 || at - close > 2000) return null;
+  const decls = masked.slice(close + 1, at);
+  if (!/^\s*(?:[A-Za-z_][\w\s*,[\]]*;\s*)+$/.test(decls)) return null;
+  const open = masked.lastIndexOf('(', close);
+  const list = masked.slice(open + 1, close);
+  if (open < 0 || !/^\s*\w+(?:\s*,\s*\w+)*\s*$/.test(list)) return null;
+  const before = masked.slice(Math.max(0, open - 300), open);
+  const nm = /(?:^|[;}])([^;{}=]*?)([A-Za-z_]\w*)\s*$/.exec(before);
+  if (!nm || C_NOT_NAMES.has(nm[2])) return null;
+  const types = new Map();
+  for (const d of decls.split(';')) {
+    const t = d.trim().match(/^((?:(?:unsigned|signed|long|short|const|struct|union|enum|register)\s+)*[A-Za-z_]\w*)\s*([^]*)$/);
+    if (t) for (const v of t[2].split(',')) { const n = v.match(/[A-Za-z_]\w*/)?.[0]; if (n) types.set(n, cType(`${t[1]}${v.includes('*') ? '*' : ''}${v.includes('[') ? '[]' : ''}`)); }
+  }
+  const returns = nm[1].replace(C_STORAGE, ' ').replace(/\s+/g, ' ').trim();
+  return { name: nm[2], nameAt: open - (before.length - before.lastIndexOf(nm[2])), params: list.split(',').map((x) => ({ name: x.trim(), type: types.get(x.trim()) ?? null })), returns: returns ? cType(returns.replace(/^void$/, '')) : null };
 }
 
 /** C and C++ function definitions, found by walking scopes: file, namespaces, extern "C", classes and structs. */
@@ -1339,12 +1370,34 @@ function findCFunctions(code, language) {
       let docLine = fnLine;
       for (let k = 0; k < 3 && docLine >= 2 && lineAt(code, stmtStart + head.startAt) < docLine && C_SIG_LINE.test(lines[docLine - 2]) && lines[docLine - 2].trim(); k++) docLine--;
       const doc = leadingDoc(lines, docLine, language);
+      const suffix = masked.slice(stmtStart + head.close + 1, i);
+      // `int main() try { … } catch (...) { … }`: the whole body is what is tried, and its handlers belong to it.
+      let from = i + 1, to = close;
+      if (language === 'cpp' && /(?:^|\s)try\s*$/.test(suffix)) {
+        from = stmtStart + head.close + 1 + suffix.search(/try\s*$/);
+        to = close + 1;
+        for (let c; (c = /^\s*catch\s*\(/.exec(masked.slice(to, to + 200))); ) { const e = closeIn(masked, to + c[0].length - 1), b = e < 0 ? -1 : masked.indexOf('{', e), z = b < 0 ? -1 : closeIn(masked, b); if (z < 0) break; to = z + 1; }
+      }
+      const contract = language === 'cpp' ? suffix.search(/\b(?:pre|post)\s*\(/) : -1;
       fns.push({
         key: `${head.name}@${nameAt}`, name: head.name, line: fnLine,
         params: parseParams(code.slice(stmtStart + head.open + 1, stmtStart + head.close), language),
-        returns: head.returns ? cType(head.returns) : null, bodyStart: i + 1, body: code.slice(i + 1, close),
+        returns: head.returns ? cType(head.returns) : null, bodyStart: from, body: code.slice(from, to),
+        ...(contract >= 0 ? { before: { text: code.slice(stmtStart + head.close + 1 + contract, i).trim().replace(/\s+/g, ' '), line: lineAt(code, stmtStart + head.close + 1 + contract), endLine: lineAt(code, stmtStart + head.close + 1 + suffix.trimEnd().length) } } : {}),
         ...(head.qualifier ? { qualifier: head.qualifier } : {}), ...(doc ? { doc } : {}),
       });
+      i = to > close ? to - 1 : close; stmtStart = i + 1;
+      continue;
+    }
+    // `int (*pick(int a))(int) {`: a function that gives back a function.
+    const giver = close > 0 && header.length < 4000 ? cleanCHeader(header).match(/^\s*[\w\s*]+\(\s*\*\s*([A-Za-z_]\w*)\s*\(([^()]*)\)\s*\)\s*\([^()]*\)\s*$/) : null;
+    // Early C: `int add(a, b) int a; int b; {`. The parameters' types are declared between the list and the body.
+    const early = language === 'c' && close > 0 && !stack.length && !header.trim() ? earlyCHead(masked, i) : null;
+    if (giver || early) {
+      const name = giver ? giver[1] : early.name;
+      const nameAt = giver ? stmtStart + header.indexOf(name) : early.nameAt;
+      const params = giver ? parseParams(giver[2], language) : early.params;
+      fns.push({ key: `${name}@${nameAt}`, name, line: lineAt(code, nameAt), params, returns: giver ? 'function' : early.returns, bodyStart: i + 1, body: code.slice(i + 1, close), ...(early ? { signatureLine: lineAt(code, nameAt) } : {}) });
       i = close; stmtStart = close + 1;
       continue;
     }
@@ -1352,6 +1405,8 @@ function findCFunctions(code, language) {
     if (container != null) { stack.push(container); stmtStart = i + 1; continue; }
     if (close < 0) break;
     i = close; // an initializer, an enum, a lambda: braces that hold no functions
+    // (A function this reader cannot name never hides the next one: its body ends the statement.)
+    if (/\)\s*(?:[\w&\s]*|->[^=;]*)$/.test(header) && !/=(?!=)/.test(header.replace(/\([^()]*\)/g, ''))) stmtStart = close + 1;
   }
   return fns;
 }
@@ -1408,12 +1463,22 @@ function findSwiftFunctions(src) {
     let close = closeIn(masked, open);
     if (close < 0 || bodies.some(([a, b]) => open > a && open < b)) continue;
     const inner = masked.slice(open + 1, close).trim();
-    if (/^(?:willSet|didSet|set|_read|_modify)\b/.test(inner) || /^get\s*(?:set\s*)?$|^get\s+(?:async|throws)/.test(inner)) continue;
-    const g = masked.slice(open + 1, close).match(/^\s*get\s*\{/);
+    if (/^(?:willSet|didSet|set|_read|_modify)\b/.test(inner) || /^get\s*(?:set\s*)?$|^get\s+(?:async|throws)[^{]*$/.test(inner)) continue;
+    const g = masked.slice(open + 1, close).match(/^\s*(?:@\w+\s+|nonisolated\s+|mutating\s+|nonmutating\s+)*get\s*(?:async\s*)?(?:throws\s*(?:\([^()]*\)\s*)?)?\{/);
     if (g) { open = open + 1 + g[0].length - 1; close = closeIn(masked, open); if (close < 0) continue; }
     const nameAt = masked.indexOf(m[1], m.index + m[0].lastIndexOf('var') + 3);
     const qualifier = extOf(m.index);
     push({ key: `${m[1]}@${nameAt}`, name: m[1], line: lineAt(src, nameAt), params: [], returns: m[2].trim(), computed: true, ...(qualifier ? { qualifier } : {}) }, open, close);
+  }
+  // deinit, and what runs when a property is set: set { … }, willSet { … }, didSet { … }.
+  for (const m of masked.matchAll(/(?:^|[\n;{}])[ \t]*(?:(?:isolated|nonisolated|mutating|nonmutating|private|fileprivate|internal|public|@\w+)[ \t]+)*(deinit|didSet|willSet|set)[ \t]*(?:\([ \t]*(\w+)[ \t]*\)[ \t]*)?\{/g)) {
+    const open = m.index + m[0].length - 1, close = closeIn(masked, open);
+    if (close < 0 || bodies.some(([a, b]) => a === open || (open > a && open < b && m[1] === 'deinit'))) continue;
+    const at = m.index + m[0].lastIndexOf(m[1]);
+    const owner = m[1] === 'deinit' ? 'deinit' : [...masked.slice(Math.max(0, at - 800), at).matchAll(/\bvar[ \t]+(\w+)|\b(subscript)\b/g)].pop();
+    const name = typeof owner === 'string' ? owner : owner?.[1] ?? owner?.[2];
+    if (!name || bodies.some(([a, b]) => open > a && open < b)) continue;
+    push({ key: `${name}@${at}`, name, line: lineAt(src, at), params: m[2] ? [{ name: m[2], type: null }] : [], returns: null }, open, close);
   }
   // Vapor routes. Literal path pieces only; grouped(...) prefixes are followed when they are literal too.
   const literalPath = (args) => {
@@ -2365,6 +2430,8 @@ function splitStatements(body, baseLine) {
           if (!goes) { i++; break; }
         }
       } else if (c === ';' && depth === 0) {
+        // (`do x--; while (x);` is one loop.)
+        if (/^do\s+(?![{\s])/.test(src.slice(start, start + 20)) && /^;\s*while\b/.test(src.slice(i, i + 60)) && !/;/.test(src.slice(start, i))) continue;
         // Go: `if err := open(); err != nil {` and `for i := 0; i < n; i++ {` keep their header together.
         // (`if (a) return b; return f({ x: 1 });` is two statements: a header in brackets is already whole.)
         if (/^\s*(?:if|for|switch|else\s+if)\b(?!\s*\()/.test(src.slice(start, i)) && !src.slice(start, i).includes('{') && /\{/.test(src.slice(i, src.indexOf('\n', i) < 0 ? undefined : src.indexOf('\n', i)))) continue;
@@ -3160,7 +3227,7 @@ function functionSteps(fn, lang, code, names, srcLines = []) {
   const st = bodySteps(fn, lang, code, names, srcLines);
   if (!fn.keeps?.length && !fn.before) return st;
   // (What runs before the body: `: base(x)`, `: this(a, 0)`. Shown as the code it is.)
-  const before = fn.before ? [{ kind: 'other', says: fn.before.text, code: fn.before.text, expr: { kind: 'code', text: fn.before.text }, line: fn.before.line, span: { startLine: fn.before.line, endLine: fn.before.line } }] : [];
+  const before = fn.before ? [{ kind: 'other', says: fn.before.text, code: fn.before.text, expr: { kind: 'code', text: fn.before.text }, line: fn.before.line, span: { startLine: fn.before.line, endLine: fn.before.endLine ?? fn.before.line } }] : [];
   const kept = before.concat((fn.keeps || []).map((k) => ({ kind: 'set', says: `Keeps the ${displayLabel(k.name).toLowerCase()} it is given`, code: k.text, expr: statementExpr(`this.${k.name} = ${k.name}`), line: k.line, span: { startLine: k.line, endLine: k.line } })));
   return st ? { ...st, steps: [...kept, ...st.steps] } : { steps: kept, more: 0, readable: 1 };
 }
@@ -3342,14 +3409,15 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
   if (SCRIPT_READERS[lang]) return scriptReading(lang, src, file, !language);
   // PHP is read after `$name` -> `name` and `->` -> `.`; every line stays on its line.
   // C and C++ are read with preprocessor lines blanked (#include, #define, #if): they are not statements.
-  const code = lang === 'php' ? normalizePhp(src) : lang === 'c' || lang === 'cpp' ? blankPreprocessor(src) : src;
+  const code = lang === 'php' ? normalizePhp(src) : lang === 'c' || lang === 'cpp' ? blankPreprocessor(src).replace(/\[\[\s*(?:un)?likely\s*\]\]/g, (m) => ' '.repeat(m.length)) : src;
   const items = [];
   const srcLines = src.split('\n');
   const codeLines = code.split('\n');
   for (const fn of findFunctions(code, lang)) {
     const inputs = fn.params;
     const names = inputs.map((p) => p.name);
-    const read = lang === 'python'
+    // (C++23 `if consteval` asks when the code runs, not about the inputs: such a function is read as steps.)
+    const read = lang === 'cpp' && /\bif\s*!?\s*consteval\b/.test(fn.body) ? { rules: [], guards: [], unread: [] } : lang === 'python'
       ? readPythonBody(fn.pyBody, names)
       : lang === 'ruby'
         ? readRubyBody(fn.rbBody, names)
