@@ -31,7 +31,7 @@ export function readInputs(env = process.env) {
     base: get('BASE'), head: get('HEAD'),
     comment: bool('COMMENT', true),
     failOn,
-    paths: get('PATHS').split(/[\n,]/).map((p) => p.trim()).filter(Boolean),
+    paths: get('PATHS').split('\n').flatMap((line) => splitOutsideBraces(line)).map((p) => p.trim()).filter(Boolean),
     version: get('VERSION', 'latest') || 'latest',
     thunder: get('THUNDER'),
     token: get('GITHUB-TOKEN'),
@@ -40,7 +40,21 @@ export function readInputs(env = process.env) {
 
 // ── paths: a small glob (**, *, ?, {a,b}) ─────────────────────────────────────────────────────────────────────
 
-export function globToRegExp(glob) {
+/** Split on the commas that are not inside { } ("web/*.{ts,tsx}, api/**" is two patterns). */
+function splitOutsideBraces(text) {
+  const parts = [''];
+  for (let i = 0; i < text.length; i++) {
+    const end = text[i] === '{' ? closingBrace(text, i) : -1;
+    if (end > 0) { parts[parts.length - 1] += text.slice(i, end + 1); i = end; } else if (text[i] === ',') parts.push(''); else parts[parts.length - 1] += text[i];
+  }
+  return parts;
+}
+function closingBrace(text, start) {
+  for (let i = start, depth = 0; i < text.length; i++) { if (text[i] === '{') depth++; else if (text[i] === '}' && --depth === 0) return i; }
+  return -1;
+}
+
+const globBody = (glob) => {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -49,9 +63,13 @@ export function globToRegExp(glob) {
       if (glob[i + 1] === '/') { i++; re += '(?:.*/)?'; } else re += '.*';
     } else if (c === '*') re += '[^/]*';
     else if (c === '?') re += '[^/]';
-    else if (c === '{') { const end = glob.indexOf('}', i); if (end < 0) { re += '\\{'; continue; } re += `(?:${glob.slice(i + 1, end).split(',').map((p) => p.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`; i = end; }
-    else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+    else if (c === '{') { const end = closingBrace(glob, i); if (end < 0) { re += '\\{'; continue; } re += `(?:${splitOutsideBraces(glob.slice(i + 1, end)).map(globBody).join('|')})`; i = end; }
+    else re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
   }
+  return re;
+};
+export function globToRegExp(glob) {
+  let re = globBody(glob);
   // A pattern without a slash matches the name in any folder (like .gitignore); `dir/` matches everything under it.
   if (glob.endsWith('/')) re += '.*';
   return new RegExp(glob.includes('/') ? `^${re}$` : `(^|/)${re}$`);
