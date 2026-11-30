@@ -97,16 +97,19 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 - `Add`, `Remove`, `Sort`, and `Reverse` change a list where it is. Removing something that is not there is an error.
 - A **Never rule is checked on every change, before the change is kept**. A change that breaks it stops with
   `<the rule> (the rule on line N), but the value is <the value>.` (TC504), and the old value stays. This holds for a
-  name, a record's field, and a list a rule watches: a watched list is changed on a copy, checked, then kept, so a
+  name (also the name a `For each` counts with, checked on each step), a record's field, and a list a rule watches: a watched list is changed on a copy, checked, then kept, so a
   refused `Add` or `Remove` leaves the list as it was. (Other names that shared the old list keep the old list.)
 - Making a record checks its rules on the fields it is made with.
-- Which alternative an either/or value is cannot be changed.
+- Which alternative an either/or value is cannot be changed. Asking which one it is (`Depending on`, `is paid`) needs
+  a value whose kind is known; anything else is refused before running (TC305), never skipped or answered no. Setting
+  a name forgets which alternative it was, so a field only some alternatives have is checked again (TC216).
 
 | Checked by | |
 |---|---|
 | `core-run.test.mjs` | "Never: a broken rule stops the change, and the old value stays"; "Never: making a record that breaks a rule fails at the line that made it" |
 | `core-engine.test.mjs` | both engines agree: "records: fields, changes, … Never rules on fields"; "a Never rule on a value that changes"; "lists: positions from 1, sorting…"; "removing what is not there" |
 | `core-meaning.test.mjs` | "lists and records are shared, not copied"; "a list a Never rule watches: a change that breaks the rule is refused, and the old list stays" |
+| `core-decisions.test.mjs` | "CORE2-02…", "CORE2-03…", "CORE2-15…", "CORE2-33…" |
 | `core-alternatives.test.mjs` | "which alternative a value is cannot be changed" (checked before running) |
 
 ## 7. Errors
@@ -149,13 +152,16 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 
 - `say` writes a line to standard output; every test above checks it.
 - `read file "…"` reads a file relative to the folder the program runs in.
-- `today` is the local date. Dates written in a program are checked (`date "2023-02-29"` is not a date). There is
-  no time of day.
+- `today` is the local date. Dates written in a program are checked before it runs (`date "2023-02-29"` is not a
+  date, TC305). There is no time of day.
 - **Stored lists** (`Store … as a list of …`) are kept in `data/<name>.json`, in one format on every engine that has
-  them. Only a program that finishes saves; one that stops with a problem saves nothing; tests start empty and never
-  save. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
+  them. Only a program that finishes saves; one that stops with a problem saves nothing; each `Test` starts with
+  empty lists and never saves. A field in a file that the record does not have
+  is kept in the file. A request that does not finish well puts stored lists
+  and their records back as they were before it, and saves nothing. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
 - **HTTP** (`When someone calls …`, `the answer from GET "…"`) runs on Python, the Thunder engine, and TypeScript, with
-  the same answers on each; the other targets refuse it (TC411).
+  the same answers on each; the other targets refuse it (TC411). When two endpoints fit a request, literal parts win
+  over `{parts}` (the first part where they differ decides), then the first one written, in tests and servers.
 - Python modules (`Use`) run only on Python, and npm packages only on TypeScript; every other engine refuses them
   (TC405, TC408). These are the only intended differences between targets.
 
@@ -163,6 +169,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 |---|---|
 | `core-engine.test.mjs` | "the example programs and their tests (examples/core) agree on both engines" (reads a file); both engines agree: "dates" |
 | `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
+| `core-decisions.test.mjs` | "CORE2-05…", "CORE2-09…", "CORE2-19…", "CORE2-29…", "CORE2-35…" |
 | `core-http.test.mjs` | "tests call endpoints directly, the same on every engine"; "calling another service: … failures in words"; "every other target refuses endpoints and calls to other services (TC411)" |
 
 ## Not covered by a cross-target test yet

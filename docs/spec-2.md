@@ -98,7 +98,8 @@ expect       = "Expect" expr "to be" [ comparison-words ] expr
              | "Expect" condition
 ```
 
-A default (`(… if not given)`) is a fixed value, and inputs with a default come after the inputs without one (TC404).
+A record or data type can't be called number, numbers, whole number, integer, text, texts, money, date, list, map, or
+optional, the names of kinds of value (TC203). A default (`(… if not given)`) is a fixed value, and inputs with a default come after the inputs without one (TC404).
 
 ### 3.3 Statements
 
@@ -126,7 +127,8 @@ repeat       = "Repeat" ( "while" condition | "until" condition | expr "times" )
 
 `Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
 program is answering a request. `Depending on` must name every
-alternative of the data type, or have `Otherwise:` (TC215).
+alternative of the data type, or have `Otherwise:` (TC215). The kind of its value must be known, and of the value
+before `is alternative-name` (TC305).
 
 ### 3.4 Expressions
 
@@ -172,6 +174,10 @@ plain-kind   = "number" | "whole number" | "money" | "text" | "yes/no" | "yes or
 method       = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 ```
 
+The text after `date` is a date in the calendar, written YYYY-MM-DD or YYYYMMDD (TC305 otherwise).
+
+`the answer from GET …` has no `with` (TC112).
+
 `'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
 `customers at 1` a name first. `at` takes the value right before it.
 
@@ -204,7 +210,9 @@ path         = "/" { path-part | "{" name "}" }        (the name between { } is 
 ```
 
 A program with screens is built for React (TC406). Endpoints and calls to other services run on Python, the Thunder
-engine, and TypeScript (TC411 elsewhere); stored lists on those and Go (TC410 elsewhere).
+engine, and TypeScript (TC411 elsewhere). A path has each `{name}`
+once (TC203). A request is answered by the endpoint whose path fits; literal parts win
+over `{parts}`, then the first one written. Stored lists run on those and Go (TC410 elsewhere).
 
 ### 3.7 Missions
 
@@ -362,6 +370,15 @@ From 2.0.0 on:
    feature, a new target), never the other way round.
 2. **A fix to a bug in a meaning rule is not a new meaning.** When an engine or target differs from
    [What Thunder means](./meaning.md), the engine is fixed, not the rule; the fix is listed in the release notes.
+   A request that does not finish well puts stored lists back. A field in a stored file that the record does not have is
+   kept in the file. Each `Test` starts with empty stored lists. Never rules are checked on each step of a `For each` that counts with their name, since 2.0 checked them only on
+   `Set`, `Add`, and the like. When the only fix is to say the problem before running, a program that could not do what it says is refused.
+   Refused since 2.0 as such fixes:
+   - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).
+   - A field only some alternatives have, read after the name was set again (TC216).
+   - A record or data type with the name of a kind of value (TC203).
+   - `the answer from GET …` with a value (TC112), and a path that has the same `{name}` twice (TC203).
+   - `date text` where the text is not a date in the calendar, written YYYY-MM-DD (TC305).
 3. **Diagnostic codes are frozen** (section 6); messages may get clearer.
 4. **A change that would break programs waits for language 3.** Before it ships, the compiler warns about the old
    form for at least one minor release, and `thunder upgrade` rewrites programs to the new form, checked by running

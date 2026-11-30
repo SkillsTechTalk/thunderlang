@@ -7,7 +7,11 @@
 // checks them (for example, Money refuses to be added to a plain number).
 
 import { diag, closest } from './diagnostics.mjs';
+import { PyDate } from './engine-values.mjs';
 import { RESERVED, LIST_ACTIONS, STATEMENT_WORDS } from './parser.mjs';
+
+// The kinds of value, as they are written after "as": a record with one of these names could never be received.
+const KIND_NAMES = new Set(['number', 'numbers', 'whole number', 'integer', 'text', 'texts', 'money', 'date', 'list', 'map', 'optional']);
 
 const T = (k, extra = {}) => ({ k, ...extra });
 const UNKNOWN = T('unknown');
@@ -74,10 +78,11 @@ class Checker {
     this.rules = []; // top-level and record Never rules
     this.mainNames = new Map(); // key -> first line it is set in the main program
     this.elem = []; // stack of { type } for where / from / sorted
-    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], undecided: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
+    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
     this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
-    this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>"
+    this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>" (alt null: forgotten)
+    this.covered = new WeakSet(); // each "Depending on", which always runs one of its blocks
   }
   err(code, line, msg, hint) { this.d.push(diag(code, line, msg, hint)); }
 
@@ -93,6 +98,7 @@ class Checker {
     }
     // 1. Global declarations, hoisted: records, functions, modules, kept values.
     for (const s of top) {
+      if (s.k === 'record' && KIND_NAMES.has(s.name)) this.err('TC203', s.line, `"${s.text}" is already the name of a kind of value, so a record or data type can't be called that.`, `Give it another name that doesn't start with "${s.text}".`);
       if (s.k === 'record') this.declare(s, 'record', s.line, { py: pyName(s.name, 'pascal'), stmt: s });
       else if (s.k === 'func') this.declare(s, 'func', s.line, { py: pyName(s.name), stmt: s, ret: UNKNOWN });
       else if (s.k === 'use') this.declare(s, 'module', s.line, { py: pyName(s.name), module: s.module, ecosystem: s.ecosystem, type: T('module') });
@@ -188,28 +194,30 @@ class Checker {
    */
   depending(s, sc, ctx) {
     const line = s.line;
+    const before = this.d.length;
     const t = this.ex(s.subject, sc);
     const r = t.k === 'record' ? this.records.get(t.name) : null;
     const name = s.subject.k === 'name' ? s.subject.name : null;
-    const bodies = () => { for (const c of s.cases) this.branch(() => this.block(c.body, sc, ctx)); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); };
+    const otherwise = s.otherwise ? [{ body: s.otherwise, check: () => this.branch(() => this.block(s.otherwise, sc, ctx)) }] : [];
+    const bodies = () => this.ways([...s.cases.map((c) => ({ body: c.body, check: () => this.branch(() => this.block(c.body, sc, ctx)) })), ...otherwise], !!s.otherwise);
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
+      else if (s.cases.length && this.d.length === before && !this.troubled(s.subject)) this.kindNotKnown(s.subject, 'Depending on', s.cases.map((c) => c.alt), line);
       bodies();
-      if (!known(t) && s.cases.length) this.info.undecided.push({ line, what: s.subject.k === 'name' ? s.subject.text ?? s.subject.ref?.text ?? 'it' : 'it' });
       s.k = 'if';
       this.onlyOtherwise(s);
       return;
     }
     if (!['name', 'field'].includes(s.subject.k)) this.err('TC305', line, `"Depending on" reads its value once for each case, so give it a name first.`, `Set result to …, then write: Depending on result:`);
     const seen = new Set();
-    for (const c of s.cases) {
-      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.branch(() => this.block(c.body, sc, ctx)); continue; }
+    this.ways([...s.cases.map((c) => ({ body: c.body, check: () => {
+      if (!r.altMap.has(c.alt)) { this.err('TC217', c.line, `A ${r.text} is ${this.altList(r)}; "${c.text}" isn't one of them.`); this.branch(() => this.block(c.body, sc, ctx)); return; }
       if (seen.has(c.alt)) this.err('TC203', c.line, `"${c.text}" already has a case above.`);
       seen.add(c.alt);
       if (name) this.narrow.push({ name, alt: c.alt });
       try { this.branch(() => this.block(c.body, sc, ctx)); } finally { if (name) this.narrow.pop(); }
-    }
-    if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
+    } })), ...otherwise], true);
+    this.covered.add(s);
     const missing = [...r.altMap.values()].filter((a) => !seen.has(a.name));
     if (missing.length && !s.otherwise) {
       const ws = missing.map((a) => a.text.toLowerCase());
@@ -219,6 +227,26 @@ class Checker {
     const cases = s.cases.filter((c) => r.altMap.has(c.alt));
     Object.assign(s, { k: 'if', branches: cases.map((c) => ({ cond: this.altTest(s.subject, r, c.alt, false, c.line), body: c.body, line: c.line })), otherwise: s.otherwise });
     if (!s.branches.length) this.onlyOtherwise(s);
+  }
+  /** Is the kind of this value not known because of a problem (or a hole) already reported where it comes from? */
+  troubled(e) {
+    let root = e;
+    while (root.k === 'field' || root.k === 'at' || root.k === 'paren') root = root.obj ?? root.e;
+    return !!(root.ref?.troubled || (root.k === 'call' && this.global.vars.get(root.name)?.troubled));
+  }
+  /** TC305: which alternative a value is, asked of a value whose kind is not known (it could never be answered). */
+  kindNotKnown(e, how, alts, line) {
+    const said = (x) => (x.k === 'name' ? x.text : x.k === 'field' && said(x.obj) ? `${said(x.obj)}'s ${x.text}` : x.k === 'paren' ? said(x.e) : x.k === 'call' ? `what "${x.text}" gives` : null);
+    let root = e;
+    while (root.k === 'field' || root.k === 'at' || root.k === 'paren') root = root.obj ?? root.e;
+    const what = said(e) ?? 'this value';
+    // The data type meant: the one that has every alternative named here.
+    const types = [...this.records.values()].filter((r) => r.alts && alts.every((a) => r.alts.some((x) => x.name === a)));
+    const type = root === e || e.k === 'paren' ? (types.length === 1 ? types[0].text : '<the data type>') : '<its kind>';
+    const hint = root.k === 'name' && (root.ref?.kind === 'param' || root.ref?.kind === 'input') ? `Give ${root.text} a kind: Receive ${root.text} as ${type}.`
+      : root.k === 'call' ? `Thunder knows the kind of what a function gives when its inputs have kinds, every Give gives that kind, and it is written above this line.`
+        : `Give it to a function that receives it with a kind: Receive ${root.k === 'name' && root.name !== 'it' && root.ref?.kind !== 'subject' ? root.text : 'value'} as ${type}.`;
+    this.err('TC305', line, how === 'Depending on' ? `"Depending on ${what}" chooses by the alternative ${what} is, but the kind of ${what} is not known here.` : `"is ${how}" asks which alternative ${what} is, but the kind of ${what} is not known here.`, hint);
   }
   /** No case to test: what is under Otherwise (or nothing) is done, written as one branch so every target can run it. */
   onlyOtherwise(s) {
@@ -256,6 +284,31 @@ class Checker {
     if (e.k !== 'name') return null;
     for (let i = this.narrow.length - 1; i >= 0; i--) if (this.narrow[i].name === e.name) return this.narrow[i].alt;
     return null;
+  }
+  /** A name has a new value, so which alternative it is isn't known any more, until it is checked again. */
+  forget(names) { for (const n of this.narrow) if (names.has(n.name)) n.alt = null; }
+  narrowNow() { return this.narrow.map((n) => n.alt); }
+  narrowAs(alts) { alts.forEach((alt, i) => { this.narrow[i].alt = alt; }); }
+  /**
+   * Check blocks of which one runs (or none, when not `always`). What each forgets counts only in that block, and after
+   * them when it goes on (one that ends with Give or Stop does not).
+   */
+  ways(blocks, always) {
+    const before = this.narrowNow();
+    const after = always ? [] : [before];
+    for (const b of blocks) {
+      this.narrowAs(before);
+      b.check();
+      if (!b.body || !goesOn(b.body, this.covered).ends) after.push(this.narrowNow());
+    }
+    this.narrowAs(before.map((alt, i) => (after.every((a) => a[i] === alt) ? alt : null)));
+  }
+  /** Check the block of a loop: what a round forgets is not known in the next one, and after the loop. */
+  round(s, check, vars = []) {
+    this.forget(new Set([...goesOn(s.body, this.covered).names, ...vars]));
+    const before = this.narrowNow();
+    check();
+    this.narrowAs(before);
   }
   /** "x is successful", as the program runs it: x's which equals "successful". */
   altTest(subject, r, alt, neg, line) {
@@ -302,7 +355,7 @@ class Checker {
   }
   anyParamOrLocal(key) {
     let hit = false;
-    const visit = (body) => { for (const s of body) { if (s.k === 'set' && s.target.k === 'name' && s.target.name === key) hit = true; for (const b of childBlocks(s)) visit(b); } };
+    const visit = (body) => { for (const s of body) { if (s.k === 'set' && s.target.k === 'name' && s.target.name === key) hit = true; if ((s.k === 'each' && s.vars.some((v) => v?.name === key)) || (s.k === 'range' && s.v.name === key)) hit = true; for (const b of childBlocks(s)) visit(b); } };
     for (const f of this.funcs.values()) { if (f.params.some((p) => p.name === key)) hit = true; visit(f.body); }
     for (const s of this.p.body) if (s.k === 'test') visit(s.body);
     return hit;
@@ -328,7 +381,10 @@ class Checker {
       if (!p.type) p.type = { k: 'text' };
       if (!plain(p.type)) this.err('TC306', p.line, `"${p.text}" can't come from a request: it is ${typeWords(p.type)}.`, 'An endpoint receives whole numbers, numbers, money, text, yes/no, dates, or optional ones of those. Receive a record\'s fields one by one.');
     }
+    const inPath = new Set();
     for (const g of ep.segments.filter((x) => x.param)) {
+      if (inPath.has(g.param)) { this.err('TC203', line, `The path has {${g.text}} twice, so it would have two values.`, 'Give each part of the path its own name.'); continue; }
+      inPath.add(g.param);
       const p = f.params.find((x) => x.name === g.param);
       if (!p) this.err('TC207', line, `The path has {${g.text}}, but the endpoint doesn't receive "${g.text}".`, `Add: Receive ${g.text} as text (or the kind it is).`);
       else g.py = pyName(p.name);
@@ -339,7 +395,10 @@ class Checker {
   /** calling GET /habits/walk with name "run": the endpoint that answers it, called directly with those inputs. */
   callEndpoint(e, sc, o) {
     const segs = e.path.split('/').filter(Boolean);
-    const f = this.info.endpointsAll?.find((x) => x.endpoint.method === e.method && x.endpoint.segments.length === segs.length && x.endpoint.segments.every((g, i) => g.param || g.lit === segs[i]));
+    const fit = (this.info.endpointsAll ?? []).filter((x) => x.endpoint.method === e.method && x.endpoint.segments.length === segs.length && x.endpoint.segments.every((g, i) => g.param || g.lit === segs[i]));
+    // Literal parts win over {parts}, then the first one written, as the servers choose (routeFor in store-format.mjs).
+    const literal = (x) => x.endpoint.segments.map((g) => (g.param ? 1 : 0)).join('');
+    const f = fit.reduce((best, x) => (best && literal(best) <= literal(x) ? best : x), null);
     if (!f) {
       const known = (this.info.endpointsAll ?? []).map((x) => `${x.endpoint.method} ${x.endpoint.path}`);
       this.err('TC207', e.line, `Nothing in this program answers ${e.method} ${e.path}.`, known.length ? `Endpoints: ${known.join(', ')}.` : 'Write one: When someone calls GET /habits:');
@@ -383,6 +442,7 @@ class Checker {
   checkFunc(f) {
     if (f.endpoint) this.checkEndpoint(f);
     const sc = new Scope(this.global, 'func');
+    const before = this.d.length;
     sc.func = f;
     f.gives = [];
     let sawDefault = false;
@@ -409,6 +469,7 @@ class Checker {
     const entry = this.global.vars.get(f.name);
     if (entry) entry.ret = ts.length && ts.every(known) && ts.every((t) => sameKind(t, ts[0])) ? (ts.some((t) => t.k === 'number') ? T('number') : ts[0]) : UNKNOWN;
     f.ret = entry?.ret;
+    if (entry && this.d.length > before) entry.troubled = true;
   }
 
   block(body, sc, ctx) { for (const s of body) this.stmt(s, sc, ctx); }
@@ -440,14 +501,13 @@ class Checker {
       case 'stop': this.ex(s.e, sc); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
       case 'depending': return this.depending(s, sc, ctx);
       case 'if':
-        for (const b of s.branches) {
+        this.ways([...s.branches.map((b) => ({ body: b.body, check: () => {
           // If payment is successful: inside, payment is known to be successful.
           const c = b.cond.k === 'isAlt' && b.cond.e.k === 'name' ? { name: b.cond.e.name, alt: b.cond.alt } : null;
           this.cond(b.cond, sc);
           if (c && b.cond.k === 'cmp') this.narrow.push(c);
           try { this.branch(() => this.block(b.body, sc, ctx)); } finally { if (c && b.cond.k === 'cmp') this.narrow.pop(); }
-        }
-        if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx));
+        } })), ...(s.otherwise ? [{ body: s.otherwise, check: () => this.branch(() => this.block(s.otherwise, sc, ctx)) }] : [])], !!s.otherwise);
         return;
       case 'each': {
         const it = this.ex(s.iter, sc);
@@ -460,20 +520,21 @@ class Checker {
         else if (known(it) && it.k !== 'optional') this.err('TC305', line, `"For each" goes through a list, a map, or text, but this is ${typeWords(it)}.`);
         if (b && it.k === 'list' && it.of?.k !== 'pair' && known(it.of)) this.err('TC305', line, `"For each ${a.text} and ${b.text}" needs a map (or a sorted map), but this is ${typeWords(it)}.`);
         s.iterKind = it.k === 'map' ? 'map' : it.k === 'list' && it.of?.k === 'pair' ? 'pairs' : it.k === 'list' || it.k === 'text' ? 'list' : 'unknown';
-        for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
-        this.block(s.body, inner, ctx);
+        for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); v.rules = this.rulesFor(v.name); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
+        this.round(s, () => this.block(s.body, inner, ctx), s.vars.filter(Boolean).map((v) => v.name));
         return;
       }
       case 'range': {
         for (const e of [s.from, s.to]) { const t = this.ex(e, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"For each … from … to" counts in whole numbers, but this is ${typeWords(t)}.`); }
         const inner = new Scope(sc, 'loop');
         s.v.py = this.localPy(s.v.name, sc);
+        s.v.rules = this.rulesFor(s.v.name);
         inner.vars.set(s.v.name, { kind: 'var', py: s.v.py, type: T('whole'), line });
-        this.block(s.body, inner, ctx);
+        this.round(s, () => this.block(s.body, inner, ctx), [s.v.name]);
         return;
       }
-      case 'while': this.cond(s.cond, sc); this.block(s.body, sc, ctx); return;
-      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.block(s.body, sc, ctx); return; }
+      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.block(s.body, sc, ctx); }); return;
+      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.round(s, () => this.block(s.body, sc, ctx)); return; }
       case 'func': case 'record': case 'use': case 'test': this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
       case 'never': this.err('TC402', line, 'In Thunder Core, "Never allow" is written at the left edge of the file or inside a record ("A … has:").', 'It then watches the value everywhere it is set.'); return;
       case 'expect': return this.checkExpect(s, sc);
@@ -516,11 +577,17 @@ class Checker {
       case 'unknownVerb': return this.unknownVerb(s, sc);
       case 'do': this.ex(s.e, sc); return;
       case 'tryFail': {
+        // A Set that failed changed nothing; a longer statement may have set a name before it failed.
+        const before = this.narrowNow();
         this.stmt(s.stmt, sc, ctx);
+        const after = this.narrowNow();
         const inner = new Scope(sc, 'handler');
         s.errPy = this.localPy('error', sc);
         inner.vars.set('error', { kind: 'var', py: s.errPy, type: T('text'), line });
+        if (s.stmt.k === 'set') this.narrowAs(before);
         this.block(s.handler, inner, ctx);
+        if (goesOn(s.handler, this.covered).ends) this.narrowAs(after);
+        else this.narrowAs(after.map((alt, i) => (alt === this.narrow[i].alt ? alt : null)));
         return;
       }
       default: this.err('TC402', line, `Thunder Core does not support "${s.k}" here yet.`);
@@ -662,9 +729,12 @@ class Checker {
 
   checkSet(s, sc, ctx) {
     const line = s.line;
+    const before = this.d.length;
     const tv = this.ex(s.e, sc);
+    const troubled = this.d.length > before || this.troubled(s.e);
     const tgt = s.target;
     if (tgt.k === 'name') {
+      this.forget(new Set([tgt.name]));
       const g = this.global.vars.get(tgt.name);
       if (g && g.kind === 'store') { this.err('TC205', line, `"${tgt.text}" is a stored list (line ${g.line}): change its items, don't replace it.`, `Use Add … to ${tgt.text}, Remove … from ${tgt.text}, or Set ${tgt.text} at <position> to ….`); return; }
       if (g && g.kind === 'const') { this.err('TC205', line, `"${tgt.text}" is kept at a fixed value (line ${g.line}), so it can't be set.`, 'Use a different name for a value that changes, or change the Keep line.'); return; }
@@ -676,13 +746,14 @@ class Checker {
         else if (known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" was ${typeWords(cur.type)} (line ${cur.line}); now it is set to ${typeWords(tv)}. A name keeps one kind of value.`, 'Use a new name for the new kind of value.');
         else if (!known(cur.type) && known(tv)) cur.type = tv;
         else if (cur.type?.k === 'whole' && tv.k === 'number') cur.type = tv;
+        if (troubled && !known(tv)) cur.troubled = true;
         if (cur.path) cur.path = cur.path.filter((b, i) => b === this.path[i]); // set in other branches too: there from where they part
         tgt.ref = cur; tgt.type = cur.type;
       } else {
         // A new name lives in the nearest function, test, or main program (not only in a loop or a branch).
         let home = sc;
         while (home.kind === 'loop' || home.kind === 'handler') home = home.parent;
-        const entry = { kind: 'var', py: pyName(tgt.name), type: tv, line, path: this.path };
+        const entry = { kind: 'var', py: pyName(tgt.name), type: tv, line, path: this.path, troubled };
         home.vars.set(tgt.name, entry);
         tgt.ref = entry; tgt.type = tv;
       }
@@ -764,7 +835,10 @@ class Checker {
         this.info.usesHttp = true;
         const ut = this.ex(e.url, sc, o);
         if (known(ut) && ut.k !== 'text') this.err('TC305', line, `The address to call is text ("https://…"), but this is ${typeWords(ut)}.`);
-        if (e.body) this.ex(e.body, sc, o);
+        if (e.body) {
+          this.ex(e.body, sc, o);
+          if (e.method === 'GET') this.err('TC112', line, 'A call with GET sends no value, so it can\'t have "with".', 'Put it in the address (GET "https://…?name={name}"), or send it with POST, PUT, or PATCH.');
+        }
         if (!e.as) return T('text');
         this.resolveType(e.as, line);
         const rec = e.as.k === 'record' ? this.records.get(e.as.name) : e.as.k === 'list' && e.as.of?.k === 'record' ? this.records.get(e.as.of.name) : null;
@@ -776,15 +850,23 @@ class Checker {
         return e.as;
       }
       case 'isAlt': {
+        const before = this.d.length;
         const t = this.ex(e.e, sc, o);
         const r = t.k === 'record' ? this.records.get(t.name) : null;
-        if (!r?.altMap) { if (known(t)) this.err('TC305', line, `"is ${e.text}" asks which alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`); return T('bool'); }
+        if (!r?.altMap) {
+          if (known(t)) this.err('TC305', line, `"is ${e.text}" asks which alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`);
+          else if (this.d.length === before && !this.troubled(e.e)) this.kindNotKnown(e.e, e.text, [e.alt], line);
+          return T('bool');
+        }
         if (!r.altMap.has(e.alt)) { this.err('TC217', line, `A ${r.text} is ${this.altList(r)}; "${e.text}" isn't one of them.`); return T('bool'); }
         const neg = e.neg;
         Object.assign(e, this.altTest(e.e, r, e.alt, false, line));
         return T('bool');
       }
-      case 'today': case 'date': return T('date');
+      case 'date':
+        if (!PyDate.parse(e.text)) this.err('TC305', line, `"${e.text}" is not a date.`, e.hole ? 'A date written with date "…" is fixed. To make one from a value, put the text in parentheses: ("2026-01-{day}" as date).' : 'Write it as YYYY-MM-DD, a day that is in the calendar: date "2026-11-27".');
+        return T('date');
+      case 'today': return T('date');
       case 'paren': return this.ex(e.e, sc, o);
       case 'list': {
         if (!e.items) return T('map', { key: UNKNOWN, of: UNKNOWN });
@@ -1193,6 +1275,34 @@ export function compatible(a, b) {
 function findScope(sc, kind) { for (let s = sc; s; s = s.parent) if (s.kind === kind) return s; return null; }
 function findFunc(sc) { for (let s = sc; s; s = s.parent) if (s.func) return s.func; return null; }
 function allNames(sc) { const out = new Set(); for (let s = sc; s; s = s.parent) for (const k of s.vars.keys()) out.add(k); return out; }
+
+/**
+ * The names a block sets on its way to its end, and whether it never gets there (it ends with Give or Stop). What is
+ * set only on a way that gives or stops is not counted.
+ */
+function goesOn(body, covered) {
+  const names = new Set();
+  const take = (more) => { for (const n of more) names.add(n); };
+  for (const s of body) {
+    if (s.k === 'give' || s.k === 'stop') return { names: new Set(), ends: true };
+    if (s.k === 'set' && s.target.k === 'name') names.add(s.target.name);
+    if (s.k === 'each') take(s.vars.filter(Boolean).map((v) => v.name));
+    if (s.k === 'range') names.add(s.v.name);
+    if (s.k === 'each' || s.k === 'range' || s.k === 'while' || s.k === 'times') take(goesOn(s.body, covered).names);
+    if (s.k === 'if' || s.k === 'depending') {
+      const ways = [...(s.branches ?? s.cases).map((b) => b.body), ...(s.otherwise ? [s.otherwise] : [])].map((b) => goesOn(b, covered));
+      if ((s.k === 'depending' || s.otherwise || covered.has(s)) && ways.length && ways.every((w) => w.ends)) return { names: new Set(), ends: true };
+      for (const w of ways) if (!w.ends) take(w.names);
+    }
+    if (s.k === 'tryFail') {
+      const done = goesOn([s.stmt], covered), failed = goesOn(s.handler, covered);
+      if (done.ends && failed.ends) return { names: new Set(), ends: true };
+      take(done.names);
+      if (!failed.ends) take(failed.names);
+    }
+  }
+  return { names, ends: false };
+}
 
 export function childBlocks(s) {
   switch (s.k) {

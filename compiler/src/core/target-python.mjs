@@ -5,6 +5,7 @@
 // `# thunder:N`, the line of the .thunder file it came from; the runtime uses those comments to report errors
 // against Thunder lines.
 
+import { pyName } from './check.mjs';
 import { neededFields } from './store-format.mjs';
 import { PyDate } from './engine-values.mjs';
 
@@ -182,10 +183,28 @@ class Gen {
   // leaves the old value in place.
   assign(s, name, value) {
     if (!s.rules?.length) { this.emit(`${name} = ${value}`, s.line); return; }
-    const tmp = `new_${name}`;
+    const tmp = this.newName(name);
     this.emit(`${tmp} = ${value}`, s.line);
-    this.rulesAfter(s, tmp);
-    this.emit(`${name} = ${tmp}`, s.line);
+    this.keepNew(s, name);
+  }
+  /** The name a watched name's new value has while it is checked: new_total, never a name the program has. */
+  newName(name) {
+    this.names ??= new Set([...this.p.names.known.keys()].map((k) => pyName(k)));
+    let n = `new_${name}`;
+    while (this.names.has(n)) n += '_';
+    return n;
+  }
+  keepNew(s, name) {
+    this.rulesAfter(s, this.newName(name));
+    this.emit(`${name} = ${this.newName(name)}`, s.line);
+  }
+  /** What a For each counts with: a name a Never rule watches gets its value only after it is checked. */
+  eachName(v) { return v.rules?.length ? this.newName(v.py) : v.py; }
+  eachBody(s, vars) {
+    this.ind++;
+    for (const v of vars) if (v?.rules?.length) this.keepNew({ rules: v.rules, line: s.line }, v.py);
+    this.block(s.body);
+    this.ind--;
   }
 
   rulesAfter(s, targetPy) {
@@ -249,15 +268,15 @@ class Gen {
       case 'each': {
         const it = this.x(s.iter).c;
         const [a, b] = s.vars;
-        if (b) this.emit(`for ${a.py}, ${b.py} in ${s.iterKind === 'map' ? `${wrap(this.x(s.iter), P.atom)}.items()` : s.iterKind === 'pairs' ? it : `${this.R('pairs_of')}(${it})`}:`, L);
-        else this.emit(`for ${a.py} in ${it}:`, L);
-        this.ind++; this.block(s.body); this.ind--;
+        if (b) this.emit(`for ${this.eachName(a)}, ${this.eachName(b)} in ${s.iterKind === 'map' ? `${wrap(this.x(s.iter), P.atom)}.items()` : s.iterKind === 'pairs' ? it : `${this.R('pairs_of')}(${it})`}:`, L);
+        else this.emit(`for ${this.eachName(a)} in ${it}:`, L);
+        this.eachBody(s, s.vars);
         return;
       }
       case 'range': {
         const to = s.to.k === 'num' && s.to.whole ? String(Number(s.to.text) + 1) : `${wrap(this.x(s.to), P.add)} + 1`;
-        this.emit(`for ${s.v.py} in range(${this.x(s.from).c}, ${to}):`, L);
-        this.ind++; this.block(s.body); this.ind--;
+        this.emit(`for ${this.eachName(s.v)} in range(${this.x(s.from).c}, ${to}):`, L);
+        this.eachBody(s, [s.v]);
         return;
       }
       case 'while':
@@ -411,9 +430,8 @@ class Gen {
       }
       case 'today': this.needDate = true; return A('date.today()');
       case 'date':
-        if (!PyDate.parse(e.text) && !e.text.includes('W')) return A(`${this.R('to_date')}(${py(e.text)})`); // not a date: said when the line runs
         this.needDate = true;
-        return A(`date.fromisoformat(${py(e.text)})`);
+        return A(`date.fromisoformat(${py(PyDate.parse(e.text).iso())})`); // (Python before 3.11 reads only YYYY-MM-DD)
       case 'str': return A(this.str(e, ctx));
       case 'list': return A(e.items ? `[${e.items.map((i) => sub(i).c).join(', ')}]` : '{}');
       case 'map': return A('{}');
@@ -425,7 +443,7 @@ class Gen {
         if (r.kind === 'elem') return A(ctx.item);
         return A(r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'call': return A(`${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
+      case 'call': return A(e.method ? `${this.R('calling')}(${[e.py, ...e.args.map((a) => sub(a).c)].join(', ')})` : `${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
       case 'new': return A(`${e.py}(${e.fields.map((f) => `${f.py}=${sub(f.e).c}`).join(', ')})`);
       case 'field': return e.static ? A(`${wrap(sub(e.obj), P.atom)}.${e.py}`) : A(`${this.R('get_field')}(${sub(e.obj).c}, ${py(e.text)})`);
       case 'at': {
@@ -518,7 +536,6 @@ class Gen {
       case 'isNothing': return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
       case 'hole': return A('None');
       // "is paid" on a value whose kind is not known (the checker could not say which data type): it stops here, in words.
-      case 'isAlt': return A(`${this.R('yes_no')}(None)`);
       default: return A(`None  # not generated: ${e.k}`);
     }
   }

@@ -18,7 +18,7 @@ import {
   attrErr, strMethod, splitLines, pySplit, pyStrip, jsonParse, jsonText, isInt, isNumber,
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
-import { storeFromText, storeToText, storeFile, recordFrom, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
+import { storeFromText, storeToText, storeFile, recordFrom, storesNow, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
 import { shownText, copyValue, typedNumber, problemText } from './screen-values.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { firstLine } from './target-typescript.mjs';
@@ -320,8 +320,8 @@ class Engine {
         for (let i = 0; i < seq.length; i++) {
           fr.line = L;
           const el = seq[i];
-          if (b) { const [x, y] = this.unpack2(el); env.locals.set(a.py, x); env.locals.set(b.py, y); }
-          else env.locals.set(a.py, el);
+          if (b) { const [x, y] = this.unpack2(el); this.assign(a, a.py, x, env); this.assign(b, b.py, y, env); }
+          else this.assign(a, a.py, el, env);
           this.block(s.body, env);
         }
         return;
@@ -330,7 +330,7 @@ class Engine {
         const from = this.x(s.from, env);
         const to = s.to.k === 'num' && s.to.whole ? BigInt(s.to.text.replace(/_/g, '')) + 1n : add(this.x(s.to, env), 1n);
         const lo = this.rangeInt(from), hi = this.rangeInt(to);
-        for (let i = lo; i < hi; i++) { fr.line = L; env.locals.set(s.v.py, i); this.block(s.body, env); }
+        for (let i = lo; i < hi; i++) { fr.line = L; this.assign(s.v, s.v.py, i, env); this.block(s.body, env); }
         return;
       }
       case 'while':
@@ -506,7 +506,13 @@ class Engine {
         if (r.kind === 'elem') return ctx.item;
         return this.lookup(env, r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'call': { const fn = this.lookup(env, e.py); return this.call(fn, e.args.map(sub2)); }
+      case 'call': {
+        const fn = this.lookup(env, e.py), args = e.args.map(sub2);
+        if (!e.method) return this.call(fn, args);
+        // calling POST /habits: a request that does not finish well puts stored lists back, as the server does.
+        const back = storesNow((env.mod.stores ?? []).map((st) => st.list));
+        try { return this.call(fn, args); } catch (err) { back(); throw err; }
+      }
       case 'new': {
         const cls = this.lookup(env, e.py);
         const given = new Map();
@@ -635,10 +641,13 @@ class Engine {
     if (!this.dataFiles) return;
     // Every list is written as text first, so one that can't be saved stops the save before any file is changed.
     const texts = (mod.stores ?? []).map((st) => this.withFrame({ file: mod.file, line: st.s.line }, () => storeToText(st.list, st.cls, storeFile(st.s))));
-    (mod.stores ?? []).forEach((st, i) => this.dataFiles.save(storeFile(st.s), texts[i]));
+    const files = (mod.stores ?? []).map((st, i) => [storeFile(st.s), texts[i]]);
+    if (this.dataFiles.saveAll) this.dataFiles.saveAll(files); else for (const [file, text] of files) this.dataFiles.save(file, text);
   }
 
+  /** One Test block. Stored lists are empty when it starts, whatever the ones before it stored. */
   runTest(mod, t) {
+    for (const st of mod.stores ?? []) st.list.length = 0;
     const frame = { file: mod.file, line: t.line };
     this.withFrame(frame, () => {
       const env = { mod, locals: new Map(), frame };

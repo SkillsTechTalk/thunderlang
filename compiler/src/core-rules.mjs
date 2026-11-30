@@ -128,15 +128,22 @@ export function usesOf(u, units, named) {
   return new Set([...uses].filter((d) => d === 'http' || units.has(d)));
 }
 
-/** The endpoint answering METHOD /path (a test's "calling POST /orders/1/refunds" -> POST /orders/{number}/refunds). */
+/**
+ * The endpoint answering METHOD /path (a test's "calling POST /orders/1/refunds" -> POST /orders/{number}/refunds):
+ * literal parts win over {parts}, then the first one written, as the servers choose.
+ */
 export function endpointFor(units, method, path) {
   const got = String(path).split('/').filter(Boolean);
+  let best = null, rank = null;
   for (const u of units.values()) {
     if (u.kind !== 'endpoint' || u.node.endpoint.method !== method) continue;
     const parts = u.node.endpoint.path.split('/').filter(Boolean);
-    if (parts.length === got.length && parts.every((p, i) => /^\{.*\}$/.test(p) || p === got[i])) return u.id;
+    if (parts.length === got.length && parts.every((p, i) => /^\{.*\}$/.test(p) || p === got[i])) {
+      const r = parts.map((p) => (/^\{.*\}$/.test(p) ? 1 : 0)).join('');
+      if (rank === null || r < rank) { best = u.id; rank = r; }
+    }
   }
-  return null;
+  return best;
 }
 
 /** Everything a rule uses, all the way down. */

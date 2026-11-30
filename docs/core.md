@@ -152,7 +152,9 @@ If this fails:
   say "Not allowed: {error}"
 ```
 
-A `Never allow` rule is checked on every change. A change that breaks the rule fails, and the old value stays.
+A record or data type can't have the name of a kind of value, such as Date, Text, List, or Number (TC203).
+
+A `Never allow` rule is checked on every change, and on each step of a `For each` that counts with its name. A change that breaks the rule fails, and the old value stays.
 
 ### Records and calls written as blocks
 
@@ -460,9 +462,13 @@ say describe with a pending Payment                       # waiting
   missing (TC215), so adding an alternative later shows every place that must handle it. `Otherwise:` covers the
   alternatives not listed, when that is what you mean.
 - **A field only some alternatives have** is read where Thunder knows which one it is: inside its case, or under
-  `If payment is successful:`. Anywhere else it is a problem that says how to check first (TC216).
+  `If payment is successful:`. Anywhere else it is a problem that says how to check first (TC216). After
+  `Set payment to …` (or a `For each payment …`) it can be any of them again, so check again before reading one.
 - **Ask which it is** with `payment is successful` or `payment is not successful`. `payment's which` is its
   alternative as text (`"successful"`); it can be read, never changed.
+- **The value's kind must be known** for `Depending on` and `payment is successful` (TC305 otherwise): Thunder would
+  have no alternatives to choose from. Give the input a kind (`Receive payment as Payment`), or hand the value to a
+  function that receives it with one. `payment is paid`, when `paid` is a name of yours, is an ordinary comparison.
 - **Recursive data.** An alternative can hold the same data type, so lists and trees are written directly:
 
   ```thunder
@@ -513,9 +519,10 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
   record, each field written by its kind: whole numbers as numbers, numbers and money as exact text (`"1.50"`),
   dates as `"2026-11-27"`, yes/no as `true`/`false`, nothing as `null`. Money is never grouped (`"1500.00"`); a file
   saved by 2.0.0 (`"1,500.00"`) is still read. A JSON number is read exactly, where a number fits. A value that does
-  not fit its field stops the save (TC509), and no file is changed. A file Thunder cannot read is reported at the
+  not fit its field stops the save (TC509), and no file is changed. A field in the file that the record does not have
+  (one you removed or renamed) is kept in the file, after the record's own; the program does not see it. A file Thunder cannot read is reported at the
   `Store` line with the item and field (TC509), nothing runs, and the file is left as it was.
-- **Tests** start with an empty store and never save, so `thunder test` never touches your data.
+- **Tests.** Each `Test` starts with an empty store and never saves, so `thunder test` never touches your data.
 - **Targets.** Python, compiled TypeScript, compiled Go, and the Thunder engine read and write the same file, byte
   for byte, so a program can move between them. Other targets refuse a stored list for now (TC410). In the browser playground a
   stored list lives only while the page is open.
@@ -557,7 +564,8 @@ Test "a new habit starts at 0":
 answers one request at a time until you press Ctrl+C, and logs each one (`POST /habits -> 201`).
 
 - **An endpoint** is `When someone calls <GET|POST|PUT|PATCH|DELETE> <path>:`, at the left edge. A `{part}` of the
-  path is received like any input (`Receive wanted as text`); every other input comes from the query
+  path is received like any input (`Receive wanted as text`); a path can't have the same `{part}` twice (TC203). When two
+  endpoints fit a request, literal parts win over `{parts}` (`/habits/new` before `/habits/{wanted}`), then the first one written; tests choose the same one. Every other input comes from the query
   (`?name=walk`) or the JSON body (`{"name": "walk"}`). Each input is read by its kind, and an input with no kind is
   text. An input that is missing, or of the wrong kind, answers 400 and names it: `POST /habits needs name (text).`
 - **The answer** is what it gives, as JSON written by kind, the same as a stored list: whole numbers as numbers,
@@ -566,7 +574,9 @@ answers one request at a time until you press Ctrl+C, and logs each one (`POST /
 - **Saying no:** `Stop with "…" and status 404` answers that status (400 to 599) with `{"problem": "…"}`. A Stop with
   no status is 400. A broken Never rule is 422. Any other failure is 500, and the program keeps answering. A path
   nothing answers is 404, and a method a path doesn't take is 405, each with a sentence.
-- **Saved data** (stored lists) is saved after each request that finishes well.
+- **Saved data** (stored lists) is saved after each request that finishes well. A request that doesn't (a Stop, a
+  broken Never rule, or any other failure) changes nothing: the lists and the fields of their records are put back as
+  they were before it, and nothing is saved. `calling …` in a test does the same.
 - **Tests never open a port:** `calling GET /habits/walk` (with `with name "run" and …` for the other inputs) calls
   the endpoint directly. It gives what the endpoint gives, or fails with its message.
 
@@ -581,7 +591,7 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
 - `as Rate` reads the answer as a record (or `as list of Rate`), each field by its kind, exactly as a stored list's
   file is read. A field of the wrong kind says where: `The answer from GET …, "rate" should be a number, but it has
   "lots".` Without `as`, the answer is its text.
-- `with <value>` sends the value as JSON, written by kind. A record written in place needs parentheses around it:
+- `with <value>` sends the value as JSON, written by kind (not with GET, TC112). A record written in place needs parentheses around it:
   `with (a Charge with amount $5) as Receipt`.
 - The program waits for the answer, up to 30 seconds. A service that can't be reached, or that answers with a status
   that isn't 2xx, is a failure in words (TC510) that `If this fails:` can handle:

@@ -3,6 +3,7 @@
 //   whole number -> a JSON integer (text when too large for one)   number -> text ("2.5", exact)
 //   money -> text ("1500.00", the amount, exact)   text -> text   yes/no -> true/false   date -> "2026-11-27"
 //   or nothing -> null
+// A field in the file that the record does not have is kept there, after the record's own.
 // The same format on every target (the Thunder engine here; runtime-python's load/save mirror it), so a program's
 // data means the same whichever language runs it. Browser-safe: reading and writing the file is the caller's job.
 // Reading takes JSON numbers exactly as they are written (never through a binary float), and money as 2.0.0 saved it
@@ -93,15 +94,27 @@ function decode(x, t, where, has = 'the file has') {
   }
 }
 
+/** Data read from JSON, written as JSON.stringify(x, null, 2) writes it (numbers as they are held), `pad` deep. */
+function jsonLines(x, pad) {
+  if (typeof x === 'bigint' || x instanceof Dec) return String(x);
+  const inside = (parts, open, close) => (parts.length ? `${open}\n${parts.map((p) => `${pad}  ${p}`).join(',\n')}\n${pad}${close}` : `${open}${close}`);
+  if (Array.isArray(x)) return inside(x.map((y) => jsonLines(y, `${pad}  `)), '[', ']');
+  if (x instanceof PyDict) return inside([...x.m.values()].map(([k, y]) => `${JSON.stringify(k)}: ${jsonLines(y, `${pad}  `)}`), '{', '}');
+  return JSON.stringify(x);
+}
+
 /** A stored list as the text of its file. `cls` is the record kind (its fields carry their kinds), `name` the file. */
 export function storeToText(list, cls, name) {
   const rows = list.map((rec, i) => {
     if (!(rec instanceof RecordVal)) throw ConversionFailed(`${name}, item ${i + 1} should be a record, but it is ${rec === null ? 'nothing' : describe(rec)}.`);
     const where = (f) => `${name}, item ${i + 1}, "${f.py}"`;
     for (const f of needed(cls, rec.f.get('which'))) if (rec.f.get(f) === null || rec.f.get(f) === undefined) throw ConversionFailed(`${name}, item ${i + 1}, "${f}" should have a value, because it is ${rec.f.get('which')}, but it is nothing.`);
-    return Object.fromEntries(cls.fields.map((f) => [f.py, encode(rec.f.get(f.py), f.type ?? { k: 'text' }, where(f))]));
+    const lines = cls.fields.map((f) => `    ${JSON.stringify(f.py)}: ${JSON.stringify(encode(rec.f.get(f.py), f.type ?? { k: 'text' }, where(f)))}`);
+    // Then the fields its file had that the record does not have (storeFromText), as they were.
+    for (const [k, x] of rec.extra ?? []) if (!cls.fields.some((f) => f.py === k)) lines.push(`    ${JSON.stringify(k)}: ${jsonLines(x, '    ')}`);
+    return lines.length ? `  {\n${lines.join(',\n')}\n  }` : '  {}';
   });
-  return `${JSON.stringify(rows, null, 2)}\n`;
+  return rows.length ? `[\n${rows.join(',\n')}\n]\n` : '[]\n';
 }
 
 /** A data type's alternatives, each with the fields it must have a value for (from a checked record). */
@@ -117,7 +130,12 @@ export function storeFromText(text, cls, name, make) {
   const { value: rows, problem } = readJson(text, (why) => ConversionFailed(`${name} is not a list Thunder can read (${why}).`));
   if (problem) throw problem;
   if (!Array.isArray(rows)) throw ConversionFailed(`${name} should hold a list, written [ … ].`);
-  return rows.map((row, i) => recordFrom(row, cls, `${name}, item ${i + 1}`, make));
+  return rows.map((row, i) => {
+    const rec = recordFrom(row, cls, `${name}, item ${i + 1}`, make);
+    const extra = [...row.m.values()].filter(([k]) => !cls.fields.some((f) => f.py === k));
+    if (extra.length) rec.extra = extra; // kept in the file; the program does not see them
+    return rec;
+  });
 }
 
 /** A record from a JSON object, each field read by its kind; a problem says where it is and which field. */
@@ -170,6 +188,30 @@ function writeData(v) {
 }
 export const dataJson = (v) => writeData(v);
 
+/**
+ * What stored lists hold now: the lists, and everything in them. Gives back a function that puts it all back as it was
+ * (a request that does not finish well changes nothing). Rules are not checked again: these values were kept before.
+ */
+export function storesNow(lists) {
+  const was = new Map();
+  const todo = [...lists];
+  while (todo.length) {
+    const v = todo.pop();
+    if (v === null || typeof v !== 'object' || was.has(v)) continue;
+    if (Array.isArray(v)) { was.set(v, [...v]); for (const x of v) todo.push(x); }
+    else if (v instanceof RecordVal) { was.set(v, new Map(v.f)); for (const x of v.f.values()) todo.push(x); }
+    else if (v instanceof PyDict) { was.set(v, new Map([...v.m].map(([k, pair]) => [k, [...pair]]))); for (const [, x] of v.m.values()) todo.push(x); }
+    else if (v instanceof Tuple) { for (const x of v.items) todo.push(x); }
+  }
+  return () => {
+    for (const [v, old] of was) {
+      if (Array.isArray(v)) { v.length = 0; for (const x of old) v.push(x); }
+      else if (v instanceof RecordVal) v.f = old;
+      else v.m = old;
+    }
+  };
+}
+
 // ── Requests: how an address is read, a path matched, and an endpoint's inputs found (the engine and TypeScript) ──
 
 const decodedParts = (path) => { try { return path.split('/').filter(Boolean).map((p) => decodeURIComponent(p)); } catch { return null; } };
@@ -192,16 +234,21 @@ export function matchPath(parts, got) {
   }
   return found;
 }
-/** The endpoint a request is for ({ r, found }) or { status, problem }. Each route has its method and parts. */
+/**
+ * The endpoint a request is for ({ r, found }) or { status, problem }. Each route has its method and parts. When two
+ * fit, literal parts win over {parts} (the first part where they differ decides), then the first one written.
+ */
 export function routeFor(routes, method, target) {
   if (!target.parts) return { status: 400, problem: `The address ${target.path} can't be read.` };
-  let chosen = null;
+  let chosen = null, rank = null;
   const methods = [];
   for (const r of routes) {
     const found = matchPath(r.parts, target.parts);
     if (!found) continue;
     methods.push(r.method);
-    if (r.method === method) chosen = { r, found };
+    if (r.method !== method) continue;
+    const literal = r.parts.map((p) => (p.param ? 1 : 0)).join('');
+    if (rank === null || literal < rank) { chosen = { r, found }; rank = literal; }
   }
   if (chosen) return chosen;
   return methods.length ? { status: 405, problem: `${target.path} answers only ${methods.join(', ')}.` } : { status: 404, problem: `Nothing here answers ${method} ${target.path}.` };

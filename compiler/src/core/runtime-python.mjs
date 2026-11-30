@@ -1062,7 +1062,14 @@ def _read_store(path, cls, kinds):
         raise ConversionFailed("%s is not a list Thunder can read (%s)." % (path, error))
     if not isinstance(rows, list):
         raise ConversionFailed("%s should hold a list, written [ … ]." % path)
-    return [_record_from(row, cls, kinds, "%s, item %d" % (path, i + 1)) for i, row in enumerate(rows)]
+    items = []
+    for i, row in enumerate(rows):
+        item = _record_from(row, cls, kinds, "%s, item %d" % (path, i + 1))
+        extra = {k: x for k, x in row.items() if k not in kinds}
+        if extra:
+            vars(item)["_thunder_extra"] = extra  # kept in the file; the program does not see them
+        items.append(item)
+    return items
 
 
 def _record_from(row, cls, kinds, where, has="the file has"):
@@ -1089,6 +1096,15 @@ def _record_from(row, cls, kinds, where, has="the file has"):
     return cls(**given)
 
 
+def _json_lines(x, pad):
+    """Data read from JSON, written as JavaScript's JSON.stringify(x, null, 2) writes it (numbers as they are held)."""
+    if isinstance(x, list) and x:
+        return "[\n%s\n%s]" % (",\n".join("%s  %s" % (pad, _json_lines(y, pad + "  ")) for y in x), pad)
+    if isinstance(x, dict) and x:
+        return "{\n%s\n%s}" % (",\n".join("%s  %s: %s" % (pad, _json_string(k), _json_lines(y, pad + "  ")) for k, y in x.items()), pad)
+    return _shown_json(x)
+
+
 def _store_text(path, cls, kinds, items):
     """A stored list as the text of its file."""
     rows = []
@@ -1101,6 +1117,10 @@ def _store_text(path, cls, kinds, items):
             if getattr(item, f, None) is None:
                 raise ConversionFailed('%s, "%s" should have a value, because it is %s, but it is nothing.' % (where, f, which))
         written = ["    %s: %s" % (_json_string(f), _store_encode(getattr(item, f, None), kind, '%s, "%s"' % (where, f))) for f, kind in kinds.items()]
+        # Then the fields its file had that the record does not have (_read_store), as they were.
+        for f, x in getattr(item, "_thunder_extra", {}).items():
+            if f not in kinds:
+                written.append("    %s: %s" % (_json_string(f), _json_lines(x, "    ")))
         rows.append("  {\n%s\n  }" % ",\n".join(written) if written else "  {}")
     return "[\n%s\n]\n" % ",\n".join(rows) if rows else "[]\n"
 
@@ -1120,7 +1140,53 @@ def _save_stores():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".saving", "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+    for path, text in texts:
         os.replace(path + ".saving", path)
+
+
+def _stores_now():
+    """What stored lists hold now: the lists, and everything in them. Gives back a function that puts it all back as it
+    was (a request that does not finish well changes nothing)."""
+    was, todo = {}, [store[-1] for store in _STORES]
+    while todo:
+        v = todo.pop()
+        if id(v) in was:
+            continue
+        if isinstance(v, list):
+            was[id(v)] = (v, list(v))
+            todo.extend(v)
+        elif isinstance(v, dict):
+            was[id(v)] = (v, dict(v))
+            todo.extend(v.values())
+        elif isinstance(v, tuple):
+            todo.extend(v)
+        elif is_dataclass(v) and not isinstance(v, type):
+            was[id(v)] = (v, dict(vars(v)))
+            todo.extend(vars(v).values())
+
+    def back():
+        for v, old in was.values():
+            if isinstance(v, list):
+                v[:] = old
+            else:
+                held = v if isinstance(v, dict) else vars(v)  # (a record's rules are not checked again)
+                held.clear()
+                held.update(old)
+    return back
+
+
+def calling(endpoint, *args):
+    """calling POST /habits: an endpoint called directly. When it does not finish well, stored lists are put back, as
+    the server does."""
+    back = _stores_now()
+    sys.setrecursionlimit(sys.getrecursionlimit() + 1)  # this function's own frame is not counted
+    try:
+        return endpoint(*args)
+    except BaseException:
+        back()
+        raise
+    finally:
+        sys.setrecursionlimit(sys.getrecursionlimit() - 1)
 
 
 # ── HTTP (When someone calls GET /habits: and the answer from GET "…"): data in the stored-list format ──────────
@@ -1415,14 +1481,17 @@ def _serve(routes):
             path_asked, request_parts, query = target(self.path)
             if request_parts is None:
                 return self.answer(400, {"problem": "The address %s can't be read." % path_asked})
-            chosen, methods = None, []
+            # When two endpoints fit, literal parts win over {parts}, then the first one written.
+            chosen, rank, methods = None, None, []
             for method, path, parts, handler, inputs in table:
                 found = match(parts, request_parts)
                 if found is None:
                     continue
                 methods.append(method)
                 if method == self.command:
-                    chosen = (method, path, handler, inputs, found)
+                    literal = [want.startswith("{") and want.endswith("}") for want, _ in parts]
+                    if rank is None or literal < rank:
+                        chosen, rank = (method, path, handler, inputs, found), literal
             if chosen is None:
                 if methods:
                     return self.answer(405, {"problem": "%s answers only %s." % (path_asked, ", ".join(methods))})
@@ -1457,21 +1526,19 @@ def _serve(routes):
             except ThunderError as error:
                 return self.answer(400, {"problem": explain(error)})
             _ANSWER_STATUS[0] = None
+            # A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
+            back = _stores_now()
             try:
-                value = handler(**args)
-            except Stop as error:
-                return self.answer(getattr(error, "status", 400), {"problem": explain(error)})
-            except RuleBroken as error:
-                return self.answer(422, {"problem": explain(error)})
-            except Exception as error:  # noqa: BLE001 - reported in Thunder words, the server keeps answering
-                return self.failed(error)
-            status = _ANSWER_STATUS[0] or 200
-            try:
+                data = data_json(handler(**args))
                 _save_stores()
-                data = data_json(value)
-            except Exception as error:  # noqa: BLE001
+            except Exception as error:  # noqa: BLE001 - reported in Thunder words, the server keeps answering
+                back()
+                if isinstance(error, Stop):
+                    return self.answer(getattr(error, "status", 400), {"problem": explain(error)})
+                if isinstance(error, RuleBroken):
+                    return self.answer(422, {"problem": explain(error)})
                 return self.failed(error)
-            self.send_json(status, data)
+            self.send_json(_ANSWER_STATUS[0] or 200, data)
 
         def failed(self, error):
             print(describe_error(error), file=sys.stderr, flush=True)
@@ -1540,6 +1607,8 @@ def run_tests(modules):
     for module in modules:
         source = getattr(module, "THUNDER_SOURCE", module.__name__)
         for name, test, line in getattr(module, "THUNDER_TESTS", []):
+            for store in _STORES:  # each Test starts with empty stored lists
+                store[-1].clear()
             try:
                 test()
             except Exception as error:  # noqa: BLE001

@@ -1,3 +1,37 @@
+# Unreleased
+
+**Thunder Core: programs that could not do what they say are refused before they run, and failed requests change
+nothing.** Each line says who would notice.
+
+- **`Depending on x` and `If x is <alternative>` need a value whose kind is known** (TC305, with how to give it one).
+  No case ever ran, and the answer was always no or an error. Noticed by: programs with one that was silently skipped.
+- **When two endpoints fit a request, literal parts win over `{parts}`, then the first one written**, in tests and in
+  every server. Tests chose the first and servers the last. Noticed by: servers with overlapping paths such as
+  `/a/new` and `/a/{x}` whose `{part}` endpoint is written last, and tests whose `{part}` endpoint is written first.
+- **`Set p to …` forgets which alternative `p` is**, also in the next round of a loop, so a field only some alternatives
+  have must be checked again (TC216); it was read as nothing. Noticed by: programs that replace a value inside its case
+  and read such a field there. Check it again, or use a new name.
+- **A date written in a program must be a date** (TC305): `date "2024-02-30"` is refused before the program runs.
+  Noticed by: programs with a wrong date on a line that never ran, and Python programs with a week date
+  (`date "2024-W01-1"`) or spaces around it. `date "20240105"` now also works on Python 3.10.
+- **A record or data type can't be named like a kind of value**: Date, Text, List, Map, Number, Money, Integer, Whole
+  Number, Optional (TC203, where it is defined). It could never be received by its kind. Noticed by: programs that
+  define one and never receive it.
+- **`the answer from GET …` can't send a value** (TC112). Noticed by: Python programs that sent a body with GET; the
+  Thunder engine and TypeScript could not.
+- **A path can't have the same `{name}` twice** (TC203): `/d/{x}/{x}` answered with the last value. Noticed by: any
+  program with such a path.
+- **A Never rule on the name a `For each` counts with is checked on each step**, on every target. Noticed by: programs
+  that count past a rule with a watched name; they stop with TC504. Also fixed: on Python, setting a watched name
+  `total` changed a name of yours called `new total`.
+- **Stored lists are empty at the start of each `Test`**, on every target. Noticed by: test files whose later `Test`
+  blocks rely on what earlier ones stored; put the steps they need in the block.
+- **A request that does not finish well puts stored lists back as they were before it**, with the fields of their
+  records, and saves nothing (`calling …` in a test too). Its changes stayed in memory, and the next good request saved
+  them. Noticed by: programs that change a stored list and then Stop on purpose, such as counting failed sign-ins.
+- **Fields in a stored file that the record does not have are kept in the file**, after the record's own; they were
+  dropped at the next save. Noticed by: nobody in the program, only in the file.
+
 # 2.1.2
 
 **Saved data and older Pythons work again, and Thunder reads every version of a language.** Upgrade from 2.0.0 if a

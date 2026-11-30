@@ -58,13 +58,6 @@ export function npmUses(info) {
   return (info.modules ?? []).filter((m) => !info.imported?.has(m) && m.ecosystem === 'npm').map((m) => ({ module: m.module, line: m.line }));
 }
 
-/** TC305 for every "Depending on" whose value has no known kind: no compiled target can choose its case. */
-export function undecidedRefusals(info, diag) {
-  return (info.undecided ?? []).map((u) => diag('TC305', u.line,
-    `"Depending on ${u.what}" can't be compiled, because the kind of ${u.what} is not known, so no case could be chosen.`,
-    `Give it a kind where it is received: Receive ${u.what} as <the data type>.`));
-}
-
 /** TC408 for every npm package a file uses, when it is compiled for `target` (anything but TypeScript). */
 export function npmRefusals(info, targetName, diag) {
   return npmUses(info).map((u) => diag('TC408', u.line,
@@ -331,7 +324,10 @@ export class Gen {
         const el = this.fresh('el');
         this.line(L, `for (const ${el} of ${seq}) {`);
         this.ind++;
-        this.emit(b ? `F.line = ${L}; [${id(a.py)}, ${id(b.py)}] = T.unpack2(${el});` : `F.line = ${L}; ${id(a.py)} = ${el};`, L);
+        if (a.rules?.length || b?.rules?.length) { // watched by a Never rule: checked before it is kept
+          if (b) { const x = this.fresh('x'), y = this.fresh('y'); this.line(L, `const [${x}, ${y}] = T.unpack2(${el});`); this.assign({ rules: a.rules, line: L }, a.py, x); this.assign({ rules: b.rules, line: L }, b.py, y); }
+          else this.assign({ rules: a.rules, line: L }, a.py, el);
+        } else this.emit(b ? `F.line = ${L}; [${id(a.py)}, ${id(b.py)}] = T.unpack2(${el});` : `F.line = ${L}; ${id(a.py)} = ${el};`, L);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -345,7 +341,7 @@ export class Gen {
         this.ind++;
         this.emit(`for (let ${n} = ${lo}; ${n} < ${hi}; ${n}++) {`);
         this.ind++;
-        this.emit(`F.line = ${L}; ${id(s.v.py)} = ${n};`, L);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, n);
         this.block(s.body, isVoid);
         this.ind--;
         this.emit('}');
@@ -507,7 +503,7 @@ export class Gen {
         const name = id(r.py ?? e.name.replace(/ /g, '_'));
         return e.maybeUnset ? `T.wasSet(${name}, ${js(r.py)})` : name;
       }
-      case 'call': return `${id(e.py)}(${e.args.map(sub).join(', ')})`;
+      case 'call': return e.method ? `T.calling(${[id(e.py), ...e.args.map(sub)].join(', ')})` : `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into an npm package, through the runtime's boundary (runtime-npm.mjs).
       case 'dot': return e.args ? `T.callLibrary(${sub(e.obj)}, ${js(e.attr)}, [${e.args.map(sub).join(', ')}])` : `T.getLibrary(${sub(e.obj)}, ${js(e.attr)})`;
       case 'new': return `T.newRecord(${id(e.py)}, [${e.fields.map((f) => `[${js(f.py)}, ${sub(f.e)}]`).join(', ')}])`;
