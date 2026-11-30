@@ -205,9 +205,12 @@ function parseParams(raw, language) {
   if (language === 'csharp') raw = raw.replace(/\[\w+(?:\([^)]*\))?\]\s*/g, '');
   const parts = [];
   let depth = 0, cur = '';
+  let prev = '';
   for (const ch of raw) {
     if ('<([{'.includes(ch)) depth++;
-    else if ('>)]}'.includes(ch)) depth--;
+    // (The `>` of `=>` and `->` closes nothing.)
+    else if ('>)]}'.includes(ch) && !(ch === '>' && (prev === '=' || prev === '-'))) depth--;
+    prev = ch;
     if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
   }
   if (cur.trim()) parts.push(cur);

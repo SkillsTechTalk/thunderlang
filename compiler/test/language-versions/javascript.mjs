@@ -34,4 +34,6 @@ export default (row) => {
   ts('any', 'constructor parameters that are kept', 'class A {\n  constructor(private readonly db: Db, x: number) {\n    this.y = x;\n  }\n}\n', { fns: 'constructor', has: /Keeps the db it is given/ });
   ts('any', 'overloads', 'function over(a: string): string;\nfunction over(a: number): number;\nfunction over(a: any): any {\n  return a;\n}\n', { fns: 'over', has: /Returns a/ });
   ts('4.9', 'satisfies and casts', 'function f(a: E) {\n  const c = { a: 1 } satisfies R;\n  return <number>x;\n}\n', { fns: 'f', has: /`return <number>x;`/ });
+  js('ES3', 'an else after an if with no braces', 'function el(x) {\n  if (x) return 1;\n  else if (x == 2) return 2;\n  else if (x == 3) { return 3; }\n  else return 4;\n}\n', { fns: 'el', has: [/Returns 2/, /Returns 3/, /Returns 4/] });
+  js('ES3', 'while on one line', 'function w(x) {\n  while (true) { if (x) break; go(); }\n  while (i > 0) use(i);\n  return 1;\n}\n', { fns: 'w', not: /`true\)|`i > 0\)/, has: [/Calls go/, /Repeats while i is more than 0/] });
 };

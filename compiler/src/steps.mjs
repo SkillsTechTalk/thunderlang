@@ -2160,6 +2160,11 @@ function classifyWords(raw, { inner = 0 } = {}) {
   // Go `for {` repeats until something inside leaves the loop (or the function).
   if (/^for\s*\{$/.test(head)) return { kind: 'loop', says: `Repeats until something inside leaves the loop${innerNote}`, code };
   if (LANG === 'rust' && /^loop\s*\{?\s*$/.test(head)) return { kind: 'loop', says: `Repeats until a step inside stops it${innerNote}`, code };
+  // `while (a) { … }` and `while (a) b();` on one line: the condition is what is in its own brackets.
+  if (/^while\s*\(/.test(head) && /^(?:javascript|typescript|java|csharp|php|kotlin)$/.test(LANG)) {
+    const o = head.indexOf('('), c = closeOf(head, o), rest = c > 0 ? head.slice(c + 1).trim() : '';
+    if (rest && rest !== '{') return { kind: 'loop', says: `Repeats while ${sayCodeCondition(head.slice(o + 1, c))}${innerNote}`, code: clip(head.slice(0, c + 1), 90), ...(/^[{;]/.test(rest) ? {} : { inline: rest }) };
+  }
   // (Python: the whole condition, whose own brackets can be at either end: `while chunk := read():`.)
   if (LANG === 'python' && (m = head.match(/^while\b\s*(.+?)\s*:\s*$/)) && !balancedText(m[1].replace(/^\(|\)$/g, ''))) return { kind: 'loop', says: `Repeats while ${sayCodeCondition(m[1])}${innerNote}`, code };
   if ((m = head.match(/^(?:while|until|loop)\b\s*\(?(.*?)\)?\s*(?:\{|:|do)?\s*$/))) return { kind: 'loop', says: m[1] ? `Repeats while ${sayCodeCondition(m[1])}${innerNote}` : `Repeats${innerNote}`, code };
@@ -2905,6 +2910,8 @@ export function stepsFrom(statements) {
           if (rest && !/^[{:]/.test(rest)) { clauseHead = t0.slice(0, c + 1).replace(/\s+/g, ' ').trim(); clauseKids = [{ text: rest, line: s.line + (t0.slice(0, t0.indexOf(rest)).match(/\n/g) || []).length, endLine: s.endLine ?? s.line }]; }
         }
         attachClause(prev, { kind: kw, head: clauseHead, line: s.line, endLine: s.endLine, children: clauseKids });
+        // (The clauses written after this one's own block: `else if (b) { … } else c();`.)
+        for (const c of s.clauses || []) attachClause(prev, c);
         intoAlways = kw === 'finally';
         into = s.children?.length ? null : kw === 'catch' ? prev.handlers?.[prev.handlers.length - 1]?.steps ?? null : kw === 'finally' ? prev.always?.steps ?? null : null;
         prev.span = { ...prev.span, endLine: Math.max(prev.span.endLine, s.endLine ?? s.line) };

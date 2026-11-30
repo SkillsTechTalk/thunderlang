@@ -35,4 +35,5 @@ export default (row) => {
   php('8.4', 'property hooks', 'class A {\n  public string $n {\n    get => strtoupper($this->n);\n    set {\n      if ($value === "") {\n        throw new E("x");\n      }\n      $this->n = $value;\n    }\n  }\n  public private(set) int $z = 3;\n  function last() {\n    return 9;\n  }\n}\n', { fns: ['n', 'last'], has: [/result of strtoupper/, /Fails with E: "x"/, /Returns 9/] });
   php('8.4', 'new B()->go() without brackets', 'function f() {\n  new B()->go();\n  return 1;\n}\n', { fns: 'f', not: /Calls b$/m, has: /new B\(\)->go\(\)/ });
   php('8.5', '|>', 'function g(string $s): string {\n  return $s |> trim(...) |> strtoupper(...);\n}\n', { fns: 'g', not: /result of trim/, has: /\$s \|> trim/ });
+  php('5', 'defaults that are arrays', 'function def($a = ["x" => 1], $b = 2) {\n  return $b;\n}\n', { fns: 'def', has: /Returns b/ });
 };
