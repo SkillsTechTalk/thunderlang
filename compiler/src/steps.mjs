@@ -385,7 +385,7 @@ function sayCodeConditionInner(cond) {
   const quotes = [];
   if (C_FAMILY.has(LANG) || LANG === 'swift') c = c.replace(/"(?:\\.|[^"\\])*"/g, (q) => `\u0001${quotes.push(q) - 1}\u0001`);
   // (Elsewhere too: `== "a && b"` is that text, never "a and b". An empty text is left for "is empty".)
-  else c = c.replace(/(["'])(?:\\.|(?!\1)[^\\\n])+\1/g, (q) => `\u0001${quotes.push(q) - 1}\u0001`);
+  else c = mapTexts(c, (q) => (q.length < 3 || q[0] === '`' ? q : `\u0001${quotes.push(q) - 1}\u0001`));
   return conditionOperatorWords(c).replace(/\u0001(\d+)\u0001/g, (m0, i) => quotes[Number(i)]);
 }
 function conditionOperatorWords(c) {
@@ -868,7 +868,7 @@ const CHAIN_END = /^(?:\s*\.\s*(?:toList|ToList|toArray|ToArray|to_a|to_list|col
  * callback (`items.map(x => x.tags.some(…))`) is not a step of the chain. One step, or a filter followed by a map or
  * a sort; any other chain is left to the general reading.
  */
-function sayChain(value) {
+function sayChain(value, whole = null) {
   // In Rust, `.map` straight on a value (not on `.iter()`) is on an Option or a Result: it changes the value if
   // there is one; it does not go through items.
   if (FN_CONTEXT?.language === 'rust' && !/\.(?:iter|into_iter|iter_mut|chars|bytes|lines|split\w*|keys|values|windows|chunks)\(\)/.test(value) && /\.(?:map|filter|and_then|find)\s*\(/.test(value)) return null;
@@ -883,8 +883,15 @@ function sayChain(value) {
   const src = value.slice(0, hits[0].index).replace(/^await\s+/, '').replace(/\.(?:iter|into_iter|stream|asSequence|values|keys|entries)\(\)$/, '');
   if (!/^[A-Za-z_$#][\w$#.]*$/.test(src)) return null;
   // (The last step's brackets close at the end: what is done with its result, `.length`, `[0]`, `+ 1`, is not it.)
-  const end = closeOf(value, hits[hits.length - 1].open);
-  if (end < 0 || !CHAIN_END.test(value.slice(end + 1))) return null;
+  // (A callback over several lines closes later in the statement: what follows it is looked at there.)
+  let text = value, open = hits[hits.length - 1].open;
+  if (closeOf(text, open) < 0 && whole) {
+    const step = value.slice(hits[hits.length - 1].index, open + 1);
+    const at = String(whole).indexOf(step);
+    if (at >= 0) { text = String(whole).trim(); open = text.indexOf(step) + step.length - 1; }
+  }
+  const end = closeOf(text, open);
+  if (end < 0 || !CHAIN_END.test(text.slice(end + 1))) return null;
   const name = words(src.split('.').pop().replace(/^#/, ''));
   const last = hits[hits.length - 1].c;
   if (hits.length === 1) return last.say(name);
@@ -1957,7 +1964,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
       const w = sayWhether(expr);
       return w ? { kind: 'return', says: `Returns ${w}`, code } : { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) };
     }
-    const chain = sayChain(expr);
+    const chain = sayChain(expr, text);
     if (chain) return { kind: 'return', says: `Returns ${chain}`, code };
     const py = sayPython(expr);
     if (py) return { kind: 'return', says: `Returns ${py}`, code };
@@ -2180,7 +2187,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     }
     // `bytesSent += chunk.length` adds to a running total: never "Sets bytes sent to …".
     if ((m[2] === '+=' || m[2] === '-=') && value) { const v = /^[A-Za-z_][\w.]*$/.test(value) ? value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ') : valueWords(value) ?? sayCommon(value); const add = m[2] === '+='; return { kind: 'set', says: v ? `${add ? 'Adds' : 'Subtracts'} ${v} ${add ? 'to' : 'from'} ${target}` : `${add ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
-    const chain = value ? (sayPython(value) || sayChain(value)) : null;
+    const chain = value ? (sayPython(value) || sayChain(value, text)) : null;
     if (chain) return { kind: 'set', says: `Works out ${target}: ${chain}`, code };
     const common = value ? sayCommon(m[3].trim().replace(/;$/, '')) || sayCommon(value) : null;
     if (common && (m[2] === '+=' || m[2] === '-=') && (C_FAMILY.has(LANG) || LANG === 'swift')) return { kind: 'set', says: `${m[2] === '+=' ? 'Adds' : 'Subtracts'} ${common} ${m[2] === '+=' ? 'to' : 'from'} ${target}`, code };
@@ -3108,7 +3115,7 @@ function blockOpen(text, head0) {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "'") { const nl = text.indexOf('\n', i); const e = text.indexOf("'", i + 1); if (e < 0 || (nl >= 0 && e > nl)) continue; }
-    if (ch === '"' || ch === "'" || ch === '`') { const q = ch; for (i++; i < text.length && text[i] !== q; i++) if (text[i] === '\\') i++; continue; }
+    if (ch === '"' || ch === "'" || ch === '`') { i = skipQuoted(text, i); continue; }
     // Go composite literals in a header (`range []string{"a", "b"} {`) are values, not the block.
     if (ch === '{' && /(?:\[\d*\][\w.*]+|map\[[^\]]+\][\w.*[\]]+)\s*$/.test(text.slice(Math.max(0, i - 60), i))) { const c = closeOf(text, i); if (c > 0) { i = c; continue; } }
     if (ch === '{') return i;
@@ -3177,6 +3184,8 @@ export function braceStatements(stmts, split = null) {
       // per case (consecutive labels share a side: `case 1: case 2:` is "When it is 1 or 2").
       // (C, C++, and Swift; the older readers keep a classic switch as a list of steps.)
       if (/^switch\b/.test(head0) && split && (C_FAMILY.has(LANG) || LANG === 'swift')) children = groupClassicCases(children, split);
+      // `case 1: return go(a);` on one line: the label, then the statement it holds (never the label alone).
+      else if (/^switch\b/.test(head0) && split) children = children.flatMap((k) => labelAndRest(k, split));
       let pos = end + 1;
       while (end >= 0) {
         const rest = text.slice(pos);
@@ -3231,6 +3240,18 @@ function blockBrace(text) {
   return text.indexOf('{');
 }
 
+/** A switch label and the statement after it on its own line, as two statements; anything else as it is. */
+function labelAndRest(k, split) {
+  const lab = k.arm == null ? caseLabelOf(k.text) : null;
+  if (!lab || lab.restAt < 0) return [k];
+  const rest = k.text.slice(lab.restAt).trim();
+  const line = k.line + (k.text.slice(0, lab.restAt).match(/\n/g) || []).length;
+  const label = k.text.slice(0, lab.restAt).trim();
+  const at = (from, text) => (k.start != null ? { start: k.start + from, end: k.start + from + text.length } : {});
+  return [{ text: label, line: k.line, endLine: k.line, ...at(0, label), inner: 0, children: [] },
+    ...braceStatements([{ text: rest, line, endLine: k.endLine ?? line, ...at(lab.restAt, rest) }], split).flatMap((x) => labelAndRest(x, split))];
+}
+
 /** A `case X:` / `default:` label at the start of a statement: { pattern, restAt } (restAt: where code after it starts). */
 function caseLabelOf(text) {
   const t = String(text);
@@ -3243,7 +3264,7 @@ function caseLabelOf(text) {
     if (c === '(' || c === '[' || c === '{') depth++;
     else if (c === ')' || c === ']' || c === '}') depth--;
     else if (c === ':' && depth === 0) {
-      if (t[i + 1] === ':' || t[i - 1] === ':') { i++; continue; }
+      if (t[i + 1] === ':' || t[i - 1] === ':' || t[i + 1] === '=') { i++; continue; } // (Go `case v := <-ch:`)
       if (lead[1] === 'default' && t.slice(lead[0].length, i).trim()) return null;
       let r = i + 1;
       while (r < t.length && /\s/.test(t[r])) r++;
@@ -3342,6 +3363,8 @@ function withoutRubyLiterals(code) {
   }
   return out;
 }
+/** The names of the Ruby texts a line opens (`<<~SQL`, `<<-'EOS'`, `<<RUBY`), in order. */
+const heredocsIn = (line) => [...mapTexts(line, (q) => (/<<[~-]?$/.test(line.slice(0, line.indexOf(q))) ? q : q[0] + q[0])).matchAll(/(?:^|[\s(=,[])<<(?:[~-](["'`]?)([A-Za-z_]\w*)\1|(["'`]?)([A-Z_]\w*)\3)/g)].map((m) => m[2] ?? m[4]);
 /** The triple quote a Python line leaves open (`s = """abc`), starting inside `open` when a line before left one; or null. */
 export function tripleLeftOpen(text, open = null) {
   for (let i = 0; i < text.length; i++) {
@@ -3391,7 +3414,8 @@ export function indentStatements(body, { depthKey = 'indent' } = {}) {
   // Drop multi-line docstrings first: everything between an opening and closing triple quote.
   const kept = [];
   let inDoc = null, docEntry = null, inText = null;
-  for (const l of body) {
+  for (let k = 0; k < body.length; k++) {
+    const l = body[k];
     const t = l.text.trim();
     // A line of a text that a statement opened (`s = """abc`) is that text, never a docstring or a step.
     if (inText) { kept.push(l); inText = tripleLeftOpen(t, inText); continue; }
@@ -3400,6 +3424,8 @@ export function indentStatements(body, { depthKey = 'indent' } = {}) {
     // Docstrings are kept as one entry so they count as read (skipped as documentation, not dropped).
     if (q) { const doc = { ...l, text: q, endLine: l.line, doc: true }; kept.push(doc); if (t.slice(t.indexOf(q) + 3).includes(q) === false) { inDoc = q; docEntry = doc; } continue; }
     kept.push(l);
+    // Ruby `sql = <<~SQL` … `SQL`: the lines up to its name are that text, never steps.
+    if (depthKey !== 'indent') for (const id of heredocsIn(t)) { const e = body.findIndex((x, n) => n > k && x.text.trim() === id); if (e > 0) { kept[kept.length - 1] = { ...l, endLine: body[e].line }; k = e; } }
     if (depthKey === 'indent') inText = tripleLeftOpen(t);
   }
   // (Ruby: a call written over lines, `Body.new(\n  a,\n  b\n)`, is one statement; its blocks are read by depth.)

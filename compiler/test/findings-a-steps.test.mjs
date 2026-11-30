@@ -262,3 +262,28 @@ test('F089: cases stand side by side, a loop goes round again', () => {
   assert.deepEqual(said('function h(req, res) {\n  switch (a) {\n    case 1:\n      res.json(a);\n      break;\n    default:\n      res.status(400).end();\n  }\n}\n', 'javascript').filter((s) => /Returns|Sends|Fails/.test(s)), ['Returns a', 'Fails with 400 Bad Request']);
   assert.deepEqual(said('function h(req, res) {\n  for (const x of items) {\n    res.json(x);\n  }\n}\n', 'javascript')[1], 'Sends back x');
 });
+
+test('F108: a case written on one line keeps its statement, and only a case with no ending carries on', () => {
+  const body = "switch (a) {\n  case 'x': return go(a);\n  case 'y': return `q ${a ? ` z${b}` : ''}`;\n  case 'z': stop(a);\n  default: return back(a);\n}";
+  for (const lang of ['javascript', 'typescript']) {
+    const s = steps(js(body), lang);
+    assert.deepEqual(s.filter((x) => x.caseLabel).map((x) => x.says), ["When it is 'x'", "When it is 'y'", "When it is 'z', then carries on into the next case", 'Otherwise']);
+    assert.deepEqual(s.filter((x) => x.caseLabel).map((x) => x.children?.length), [1, 1, 1, 1]);
+  }
+});
+
+test('F017: a callback over several lines still closes its step of the chain', () => {
+  assert.equal(said(js('return items.map((x) => {\n  go(x);\n  return x.id;\n});'), 'javascript').at(-1), 'Returns one for each item in items');
+  assert.doesNotMatch(said(js('return items.map((x) => {\n  go(x);\n  return x.id;\n}).length;'), 'javascript').at(-1), /one for each/);
+});
+
+test('F062: two empty texts in one condition are two texts', () => {
+  assert.doesNotMatch(said(js("if (a.join('') === b.join('')) { go(a); }"), 'javascript')[0], /===/);
+  assert.equal(said(js("if (a.join('') === b.join('')) { go(a); }"), 'javascript')[0], "If a.join('') is b.join('')");
+});
+
+test('F155: the lines of a Ruby text are not steps', () => {
+  const s = steps('def f(a)\n  sql = <<~SQL\n    select (\n    run(x)\n  SQL\n  go(sql, <<-EOS)\n    text\n  EOS\n  return sql\nend\n', 'ruby');
+  assert.equal(s.length, 3);
+  assert.equal(s[2].says, 'Returns sql');
+});

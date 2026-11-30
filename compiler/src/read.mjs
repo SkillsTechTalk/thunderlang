@@ -2500,7 +2500,7 @@ export function sayCondition(cond) {
   // (Text in quotes is that text: `== "x >= 2"` compares with it, and says nothing about x.)
   const texts = [];
   return String(cond)
-    .replace(/(["'])(?:\\.|(?!\1)[^\\\n])+\1/g, (q) => `"\u0001${texts.push(q) - 1}\u0001"`)
+    .replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, (q) => (q.length < 3 ? q : `"\u0001${texts.push(q) - 1}\u0001"`))
     // `not x > 0` negates the whole comparison in ThunderLang; say it the way a person would.
     .replace(/\bnot\s+([A-Za-z_][\w.]*)\s*(>=|<=|==|!=|>|<)\s*("[^"]*"|-?[\w.]+)/g, (_, a, op, b) => `${a} ${NOT_OP_WORDS[op]} ${b}`)
     .replace(/\s*(>=|<=|==|!=|>|<)\s*/g, (_, op) => ` ${OP_WORDS[op]} `)
