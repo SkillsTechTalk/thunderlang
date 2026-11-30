@@ -55,13 +55,16 @@ def python_fn(args):
     return getattr(orig, plan["python"])
 
 env = {"O": O, **{k: v for k, v in vars(orig).items() if not k.startswith("__")}}
+def inputs(case):             # "150, True" is two inputs; nothing written is a call with no inputs
+    return eval("(" + case + ",)", env) if case.strip() else ()
+
 results = []
 for case in plan["inputs"]:
-    args = eval("(" + case + ",)", env)
+    args = inputs(case)
     a = call(python_fn(args), args)
     if plan.get("kind") == "method":
         a["after"] = norm(args[0])
-    args = eval("(" + case + ",)", env)
+    args = inputs(case)
     b = call(getattr(core, plan["core"]), args)
     if plan.get("kind") == "method":
         b["after"] = norm(args[0])
@@ -116,12 +119,18 @@ export function verifyRoundTrip({ python, core, name, inputs, coreFunction = nul
   if (py.error) return { ran: false, error: `Python 3.10+ is needed to check by running: ${py.error}`, cases: [] };
   const compiled = compileCore(core, { file: `${name}.thunder` });
   if (compiled.diagnostics.length) return { ran: false, error: `The Core does not compile: ${compiled.diagnostics[0].message}`, cases: [] };
-  // The compiled function: the def whose "# thunder:N" marks the "To <coreFunction>:" line (else the first def).
+  // The compiled function: the def whose "# thunder:N" marks the "To <coreFunction>:" line (else by its name).
   let coreName;
   if (coreFunction) {
     const line = core.split('\n').findIndex((l) => l === `To ${coreFunction}:`) + 1;
     coreName = line ? new RegExp(`^def (\\w+)\\(.*# thunder:${line}$`, 'm').exec(compiled.python)?.[1] : undefined;
-  } else coreName = /^def (\w+)\(/m.exec(compiled.python.split('\n').filter((l) => !l.startsWith('    ')).join('\n').replace(/^def (main|_\w+)\(.*$/gm, ''))?.[1];
+  } else {
+    // The function with the Python function's name; a Core file with one function has only that one to call.
+    const defs = [...compiled.python.matchAll(/^def (\w+)\(.*# thunder:(\d+)$/gm)].map((m) => ({ py: m[1], line: Number(m[2]) })).filter((d) => /^To /.test(core.split('\n')[d.line - 1] ?? ''));
+    const same = (t) => t.replace(/[\s_]+/g, '').toLowerCase();
+    coreName = defs.find((d) => d.py === name)?.py ?? defs.find((d) => same(d.py) === same(name))?.py ?? (defs.length === 1 ? defs[0].py : undefined);
+    if (!coreName && defs.length > 1) return { ran: false, error: `The Core has ${defs.length} functions, and none is called ${name}: say which one with coreFunction`, cases: [] };
+  }
   if (!coreName) return { ran: false, error: 'The compiled Core has no function to call', cases: [] };
   const dir = mkdtempSync(join(tmpdir(), 'thunder-roundtrip-'));
   try {
