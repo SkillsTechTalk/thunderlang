@@ -212,3 +212,149 @@ test('Core: an endpoint answered at another address or method is a risk, not a r
   assert.equal(c.severity, 'risk');
   assert.match(c.says, /POST \/a is no longer answered/);
 });
+
+// ── Evidence words ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('a Violated guarantee stays Violated in the record when a never rule has the same words (15)', () => inDir((dir) => {
+  const D = (n, ret) => `decision ${n}\n  inputs\n    x\n  rule on\n    when x > 1\n    return Open\n  default\n    return Closed\n\ntest ${n}\n  case a\n    given x 5\n    expect ${ret}\n\n`;
+  writeFileSync(join(dir, 'Pay.thunder'), `mission Pay\n\nguarantee charge is made once\n  verify test Bad\n\nnever charge is made once\n  verify test Good\n\n${D('Good', 'Open')}${D('Bad', 'Closed')}`);
+  thunder(dir, 'prove', 'Pay.thunder');
+  const proof = JSON.parse(readFileSync(join(dir, 'pay.thunder-proof.json'), 'utf8'));
+  assert.deepEqual(proof.guarantees.map((g) => [g.status, g.evidenceWord]), [['failed', 'Violated']]);
+  assert.deepEqual(proof.neverRules.map((g) => [g.status, g.evidenceWord]), [['verified', 'Tested']]);
+}));
+
+// ── thunder write: files ───────────────────────────────────────────────────────────────────────────────────────────
+
+const PLAIN = 'def f(a):\n    if a > 10:\n        return 1\n    return 0\n';
+const SET20 = '{"op":"setValue","member":"f","step":"line:2","to":20}';
+
+test('Ctrl-C while the tests run puts the file back (17)', { skip: process.platform === 'win32' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'review-changes2-'));
+  try {
+    writeFileSync(join(dir, 'm.py'), PLAIN);
+    const p = spawn(process.execPath, [CLI, 'write', 'm.py', '--edit', SET20, '--apply', '--test', 'touch started; sleep 3; exit 1'], { cwd: dir, stdio: 'ignore' });
+    const ended = new Promise((resolve) => p.on('exit', (code, signal) => resolve({ code, signal })));
+    for (let i = 0; i < 300 && !existsSync(join(dir, 'started')); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(existsSync(join(dir, 'started')));
+    p.kill('SIGINT');
+    const { code, signal } = await ended;
+    assert.equal(signal, null);
+    assert.equal(code, 130);
+    assert.equal(readFileSync(join(dir, 'm.py'), 'utf8'), PLAIN);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a file that is not UTF-8 is left alone, dry run or not (16)', () => inDir((dir) => {
+  const bytes = Buffer.concat([Buffer.from('# caf'), Buffer.from([0xe9]), Buffer.from(`\n${PLAIN}`)]);
+  writeFileSync(join(dir, 'm.py'), bytes);
+  const r = thunder(dir, 'write', 'm.py', '--edit', '{"op":"setValue","member":"f","step":"line:3","to":20}', '--test', 'true');
+  assert.notEqual(r.status, 0);
+  assert.ok(readFileSync(join(dir, 'm.py')).equals(bytes));
+}));
+
+// ── thunder write: words and lines ─────────────────────────────────────────────────────────────────────────────────
+
+const { thunderWrite } = await import('../src/write-steps.mjs');
+const write = (path, source, edits) => thunderWrite([{ path, source }], edits);
+
+test('removing a function\'s only step keeps a pass, whatever its def line ends with (19)', () => {
+  const only = (head) => write('m.py', `${head}\n    return 1\n`, { op: 'removeStep', member: 'f', step: head.split('\n').length === 1 ? 'line:2' : 'line:3' }).files?.['m.py'];
+  assert.equal(only('def f(a):  # says "x"'), 'def f(a):  # says "x"\n    pass\n');
+  assert.equal(only('def f(a):\n    """Doc"""'), 'def f(a):\n    """Doc"""\n');
+});
+
+test('in an edit list, a line that could be either of two equal lines is refused, not guessed (20)', () => {
+  const r = write('m.py', 'def f(a):\n    a = a + 1\n    a = a + 1\n    return a\n', [{ op: 'addStep', member: 'f', before: 'line:2', step: 'a = a + 1' }, { op: 'setValue', member: 'f', step: 'line:3', to: 9 }]);
+  assert.equal(r.status, 'refused');
+  // A line outside the equal ones is followed as before.
+  const ok = write('m.py', 'def f(a):\n    a = a + 1\n    b = 2\n    return a\n', [{ op: 'addStep', member: 'f', before: 'line:2', step: 'a = a + 1' }, { op: 'setValue', member: 'f', step: 'line:3', to: 9 }]);
+  assert.match(ok.files['m.py'], /a = a \+ 1\n {4}a = a \+ 1\n {4}b = 9/);
+});
+
+test('Go in Thunder\'s words: only what the file\'s imports and types allow (21)', () => {
+  const go = (imports, type = 'string') => `package x\n\n${imports}func f(name ${type}) int {\n\tif name == "a" {\n\t\treturn 1\n\t}\n\treturn 0\n}\n`;
+  const at = (src) => `line:${src.split('\n').findIndex((l) => l.includes('if name')) + 1}`;
+  const edit = (src, when) => write('x.go', src, { op: 'setCondition', member: 'f', step: at(src), when });
+  assert.equal(edit(go(''), 'name starts with "b"').status, 'refused');
+  assert.equal(edit(go('import "strings"\n\n'), 'name starts with "b"').status, 'written');
+  assert.equal(edit(go('import (\n\t"fmt"\n\t"strings"\n)\n\n'), 'the lowercase of name is "b"').status, 'written');
+  assert.equal(edit(go(''), 'name is nothing').status, 'refused');
+  assert.equal(edit(go('', '*Person').replace('name == "a"', 'name != nil'), 'name is nothing').status, 'written');
+  assert.equal(edit(go(''), 'fmt.Sprint(name) == "b"').status, 'refused');
+  // A Stop still brings the import it needs.
+  const stop = 'package x\n\nfunc f(n int) error {\n\tif n == 1 {\n\t\treturn nil\n\t}\n\treturn nil\n}\n';
+  assert.equal(write('x.go', stop, { op: 'addStop', member: 'f', before: 'line:4', when: 'n is below 0', message: 'No' }).status, 'written');
+});
+
+test('Set makes a new name, as the docs say (23)', () => {
+  const step = (path, src, step) => write(path, src, { op: 'addStep', member: 'f', before: 'line:2', step });
+  const py = 'def f(amount):\n    return amount\n', ts = 'function f(amount: number) {\n  return amount;\n}\n', go = 'package m\n\nfunc f(amount int) int {\n\treturn amount\n}\n';
+  assert.match(step('m.py', py, 'Set total price to amount times 2').files['m.py'], /\n {4}total_price = amount \* 2\n/);
+  assert.match(step('m.ts', ts, 'Set total price to amount times 2').files['m.ts'], /\n {2}let totalPrice = amount \* 2;\n/);
+  assert.match(write('m.go', go, { op: 'addStep', member: 'f', before: 'line:4', step: 'Set total to amount times 2' }).files['m.go'], /\n\ttotal := amount \* 2\n/);
+  assert.match(step('m.py', py, 'Set amount to amount times 2').files['m.py'], /\n {4}amount = amount \* 2\n/);
+  assert.equal(step('m.py', py, 'Set total to nope times 2').status, 'refused');
+});
+
+test('names in any alphabet (32)', () => {
+  const r = write('m.py', 'def f(größe):\n    if größe > 10:\n        return 1\n    return 0\n', { op: 'setCondition', member: 'f', step: 'line:2', when: 'größe is more than 5' });
+  assert.ok(r.status === 'written' ? /if größe > 5:/.test(r.files['m.py']) : !/"gr"/.test(r.says), r.says);
+});
+
+// ── Thunder Trace ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+const { tablesIn, settingsIn, packagesIn } = await import('../src/trace-data.mjs');
+const { buildTrace, traceImpact } = await import('../src/trace.mjs');
+const { readRepoDir, gitChanges } = await import('../src/trace-fs.mjs');
+const tables = (path, source) => tablesIn([{ path, source }]).map((t) => `${t.access} ${t.name}:${t.line}`);
+const repo = (name, files) => ({ name, sha: 'abc1234', files: Object.entries(files).map(([path, source]) => ({ path, source })) });
+const findings = (repos, c) => traceImpact(buildTrace(repos), [{ ranges: [[1, 1]], status: 'changed', ...c }]).findings;
+
+test('DROP TABLE a, b is a drop of both (24)', () => {
+  const f = findings([repo('db', { '1.sql': 'CREATE TABLE users (id int);\n', '2.sql': 'DROP TABLE orders, users;\n' }), repo('web', { 'a.py': 'q = "SELECT a FROM users"\n' })], { repo: 'db', file: '2.sql', status: 'added' });
+  assert.ok(f.some((x) => x.risk === 'high' && /DROP TABLE users/.test(x.says)), JSON.stringify(f.map((x) => x.says)));
+});
+
+test('tables are linked only when they are that table (25)', () => {
+  assert.equal(findings([repo('db', { '1.sql': 'CREATE TABLE billing.orders (id int);\n' }), repo('web', { 'a.py': 'q = "SELECT a FROM shop.orders"\n' })], { repo: 'db', file: '1.sql' })[0].risk, 'low');
+  assert.equal(findings([repo('db', { '1.sql': 'CREATE TABLE billing.orders (id int);\n' }), repo('web', { 'a.py': 'q = "SELECT a FROM orders"\n' })], { repo: 'db', file: '1.sql' })[0].risk, 'high');
+  assert.deepEqual(tables('a.sql', 'WITH recent AS (SELECT * FROM orders) SELECT * FROM recent;\nSELECT * FROM recent;\n'), ['reads orders:1', 'reads recent:2']);
+  assert.deepEqual(tables('a.sql', 'WITH orders AS (SELECT * FROM orders) SELECT * FROM orders;\n'), ['reads orders:1']);
+  assert.deepEqual(tables('a.py', 'q = "SELECT EXTRACT(YEAR FROM made), x IS DISTINCT FROM y FROM orders"\n'), ['reads orders:1']);
+  assert.deepEqual(tables('a.sql', 'CREATE TEMP TABLE orders (id int);\nSELECT * FROM orders;\n'), []);
+  assert.deepEqual(tables('a.sql', "INSERT INTO notes VALUES ('please delete from orders now');\n"), ['writes notes:1']);
+  assert.deepEqual(tables('a.sql', 'CREATE TABLE "order items" (id int);\n'), ['creates order items:1']);
+  assert.deepEqual(tables('a.py', '# q = "SELECT a FROM old"\n'), []);
+});
+
+test('table uses that were not read are read (26)', () => {
+  assert.deepEqual(tables('a.py', 'q = "SELECT a FROM orders o, users WHERE 1 = 1"\n'), ['reads orders:1', 'reads users:1']);
+  assert.deepEqual(tables('a.ts', 'db.query("INSERT INTO \\"public\\".\\"Orders\\" (id) VALUES (1)");\n'), ['writes public.Orders:1']);
+  assert.deepEqual(tables('a.sql', 'TRUNCATE orders;\nTRUNCATE TABLE pages, visits;\n'), ['writes orders:1', 'writes pages:2', 'writes visits:2']);
+  assert.deepEqual(tables('a.sql', 'CREATE TABLE x AS SELECT * FROM orders;\n'), ['reads orders:1', 'creates x:1']);
+  assert.deepEqual(tables('a.sql', 'CREATE TABLE pages (id int REFERENCES books(id))\nGO\nSELECT * FROM users\n'), ['creates pages:1', 'reads users:3']);
+  assert.deepEqual(tables('a.sql', "INSERT INTO notes VALUES ('a -- b'); DELETE FROM orders;\n"), ['writes notes:1', 'writes orders:1']);
+});
+
+test('packages and settings are only what the file says and runs (27)', () => {
+  const deps = (path, source) => packagesIn([{ path, source }]).depends.map((d) => `${d.package} ${d.version ?? '-'}`);
+  assert.deepEqual(deps('requirements.txt', 'git+https://x/y.git#egg=z\nhttps://x/y.whl\nfoo @ https://x\nbar[extra]==1 \\\n    --hash=sha256:aa\n'), ['foo -', 'bar ==1']);
+  assert.deepEqual(deps('x.csproj', '<PackageReference Version="1.0" Include="A" />\n<PackageReference Include="B"><Version>2.0</Version></PackageReference>\n<!-- <PackageReference Include="C" Version="1"/> -->'), ['A 1.0', 'B 2.0']);
+  assert.deepEqual(deps('package.json', '﻿{"name":"z","dependencies":{"q":"1"}}'), ['q 1']);
+  const keys = (path, source) => settingsIn([{ path, source }]).map((x) => x.key);
+  assert.deepEqual(keys('a.ts', 'const x = 1; // process.env.DEAD\nconst u = `${process.env.LIVE}/x`;\nconst t = "process.env.NOPE";\nprocess.env.SET = "1";\nif (process.env.MODE === "a") {}\nconst url = "https://x"; const k = process.env["K"];\n'), ['LIVE', 'MODE', 'K']);
+  assert.deepEqual(keys('a.py', 'import os\nos.environ["A"]\nos.environ["E"] = "set"\nu = f"{os.environ[\'F\']}"\n# os.getenv("NO")\n'), ['A', 'F']);
+});
+
+test('changes are found whatever git is set to show, and in files with any name (28)', () => inDir((dir) => {
+  const git = (...a) => { const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  git('init', '-q');
+  git('config', 'diff.mnemonicPrefix', 'true');
+  writeFileSync(join(dir, 'a.sql'), 'CREATE TABLE orders (id int);\n');
+  writeFileSync(join(dir, 'café.sql'), 'CREATE TABLE cafes (id int);\n');
+  git('add', '.'); git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'a');
+  for (const f of ['a.sql', 'café.sql', 'new é.sql']) writeFileSync(join(dir, f), 'CREATE TABLE t (id int, x int);\n');
+  const files = gitChanges(readRepoDir(dir)).changes.map((c) => c.file.normalize('NFC')).sort();
+  assert.deepEqual(files, ['a.sql', 'café.sql', 'new é.sql']);
+}));
