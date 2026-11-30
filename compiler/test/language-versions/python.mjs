@@ -1,0 +1,32 @@
+// Python 2 to 3.15.
+export default (row) => {
+  const py = (version, feature, code, want) => row('python', version, feature, code, want);
+  py('2', 'print statement', 'def f(a, b):\n    print "hi", a\n    print >>out, "x"\n    print "a",\n    return a\n', { fns: 'f', not: /Calls print|message: "hi"$/m, has: [/`print "hi", a`/, /print >>out, "x"/, /Returns a/] });
+  py('2', 'exec statement and <>', 'def f(a):\n    if a <> 3:\n        exec "x = 1"\n    return a\n', { fns: 'f', not: /Calls exec/, has: /`exec "x = 1"`/ });
+  py('2', 'backticks', 'def f(a):\n    return `a`\n', { fns: 'f', not: /Returns a$/m, has: /return `a`/ });
+  py('2', 'tuple parameters', 'def f((a, b), c=1):\n    return c\n', { fns: 'f', has: /Returns c/ });
+  py('2', 'raise E, "m"', 'def f(a):\n    raise TypeError, "bad"\n', { fns: 'f', has: /Fails with TypeError: "bad"/ });
+  py('2', 'except with a lowercase error', 'def f():\n    try:\n        g()\n    except socket.error:\n        return 1\n', { fns: 'f', not: /anything goes wrong|handles any error/, has: /If socket\.error goes wrong/ });
+  py('2', 'lambda with a tuple', 'def f(xs):\n    g = lambda (x, y): x\n    return xs\n', { fns: 'f', has: /Returns xs/ });
+  py('3.0', 'keyword-only and positional-only parameters', 'def f(xs, /, a, *, b=1):\n    return a\n', { fns: 'f', has: /Returns a/ });
+  py('3.0', 'star unpacking', 'def f(xs):\n    first, *rest = xs\n    return first\n', { fns: 'f', not: /Sets first(?:, rest)? to xs/ });
+  py('3.5', 'matrix multiply', 'def f(a, b):\n    a @= b\n    return a @ b\n', { fns: 'f', has: /`a @= b`/ });
+  py('3.6', 'async for keeps what is inside it', 'async def f(rows):\n    async for r in rows:\n        yield r\n', { fns: 'f', has: /async for r in rows: yield r/ });
+  py('3.8', 'walrus in while', 'def f():\n    while chunk := read():\n        use(chunk)\n', { fns: 'f', not: /read\(`|read\($/m, has: /chunk := read\(\)/ });
+  py('3.10', 'match with a guard', 'def f(c):\n    match c:\n        case [x, y] if x > y:\n            return x\n        case _:\n            return 0\n', { fns: 'f', not: /Chooses by \[x, y\]/, has: [/`case \[x, y\] if x > y`/, /Otherwise/] });
+  py('3.10', 'match with a name that catches anything', 'def f(c):\n    match c:\n        case "a":\n            return 1\n        case x:\n            return x\n', { fns: 'f', not: /When it is x$/m, has: [/When it is "a"/, /`case x`/] });
+  py('3.10', 'match taking a value apart', 'def f(c):\n    match c:\n        case {"k": 1, **rest}:\n            return rest\n        case Point(x=0) | None:\n            return 3\n', { fns: 'f', has: [/`case \{"k": 1, \*\*rest\}`/, /When it is Point\(x=0\) or None/] });
+  py('3.10', 'match with a guard on what is left', 'def f(c, z):\n    match c:\n        case _ if z:\n            return 4\n        case _:\n            g()\n', { fns: 'f', has: /`case _ if z`/ });
+  py('3.10', 'with of several', 'def f():\n    with open("a") as x, open("b") as y:\n        x.read()\n', { fns: 'f', not: /Opens a file as x/ });
+  py('3.10', 'with in parentheses', 'def f():\n    with (open("a") as x, open("b") as y):\n        z = x.read()\n    return z\n', { fns: 'f', not: /Opens a file as x/, has: /Returns z/ });
+  py('3.11', 'except*', 'def f():\n    try:\n        g()\n    except* ValueError as eg:\n        h(eg)\n    except* (KeyError, TypeError):\n        i()\n', { fns: 'f', not: /anything goes wrong|handles any error/, has: [/If ValueError goes wrong/, /If KeyError or TypeError goes wrong/] });
+  py('3.12', 'type parameters', 'type X[T] = list[T]\ndef f[T](x: T) -> T:\n    return x\ndef g[T: (int, str), *Ts, **P](\n    x: T,\n) -> T:\n    return x\n', { fns: ['f', 'g'], has: /Returns x/ });
+  py('3.12', 'type parameters on a method', 'class Box[T]:\n    def get[U](self, u: U) -> U:\n        return u\n    async def put[U](self, u: U) -> None:\n        self.u = u\n', { fns: ['get', 'put'], has: /Returns u/ });
+  py('3.12', 'nested quotes in an f-string', 'def f(x):\n    return f"{x["a"]}"\ndef g(x):\n    return x\n', { fns: ['f', 'g'] });
+  py('3.14', 't-string', 'def f(name):\n    q = t"hello {name}"\n    return q\n', { fns: 'f', not: /Sets q to "hello/ });
+  py('3.14', 'return in finally', 'def f():\n    try:\n        return 1\n    finally:\n        return 2\n', { fns: 'f', has: /always the steps at the end[^]*Returns 2/ });
+  py('3.15', 'unpacking in a comprehension', 'lazy import json\ndef f(xs):\n    return [*x for x in xs]\ndef g(xs):\n    return {*x for x in xs}\ndef h(xs):\n    y = [*x for x in xs if x]\n    return y\n', { fns: ['f', 'g', 'h'], not: /one \*?x for each|Returns an object|the items in xs/ });
+  py('3', 'a set comprehension is not an object', 'def f(xs):\n    return {x for x in xs}\n', { fns: 'f', not: /Returns an object/ });
+  py('3', 'x = yield', 'def f():\n    x = yield\n    return x\n', { fns: 'f', not: /Sets x to yield/ });
+  py('3', 'for else', 'def f(xs):\n    for x in xs:\n        if x: break\n    else:\n        return 1\n    return 2\n', { fns: 'f', has: /Returns 2/ });
+};

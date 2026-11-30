@@ -1415,6 +1415,22 @@ function regionAsCode(s, why) {
   if (DEBUG) console.error(`[say-less] ${why} | ${s.origSays} | ${String(s.code).slice(0, 120)}`);
 }
 
+/** A step shown as code whose code is only the head of a block: its lines go on past the head, and no step inside it was read. */
+function opensBlock(s) {
+  if (s.kind !== 'other' && !s.restates) return false;
+  if (s.children?.length || s.otherwise?.length || s.handlers?.length || s.always) return false;
+  const sp = s.span;
+  if (!currentLines || !sp?.startLine || !(sp.endLine > sp.startLine)) return false;
+  return /[{:(]$/.test(String(s.code ?? '').trim());
+}
+
+function wholeBlock(s) {
+  const whole = currentLines.slice(s.span.startLine - 1, s.span.endLine).join(' ').replace(/\s+/g, ' ').trim();
+  if (!squash(whole).includes(squash(String(s.code ?? '').replace(/…$/, '')))) return;
+  s.code = whole;
+  s.says = asCodeWords(whole, Infinity);
+}
+
 const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, ''));
 
 // ── The pass ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1481,12 +1497,16 @@ function sayLessList(list, ctx, depth, top) {
       const why = checkStep(s, sc);
       if (why) {
         asCode(s, why);
+        if (opensBlock(s)) wholeBlock(s);
         if (lastTag) Object.defineProperty(s, 'whyTag', { value: lastTag, enumerable: false });
         if (DEBUG) console.error(`[say-less] ${why}${lastTag ? ` ${lastTag}` : ""} | ${s.origSays} | ${String(s.code).slice(0, 120)}`);
       }
       else { s.explained = true; s.says = lengthWords(s.says, s.expr); }
     } else {
       s.explained = false;
+      // A block Thunder does not recognize (`for range n {`, `return switch (d) {`), with none of its steps read: the
+      // whole block is shown as code. Its first line alone would hide what is inside it.
+      if (opensBlock(s)) wholeBlock(s);
       const before = s.code;
       exactCode(s);
       if (s.code !== before && (s.kind === 'other' || s.restates)) s.says = asCodeWords(s.code);

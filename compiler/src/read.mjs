@@ -368,10 +368,12 @@ function findFunctions(src, language) {
         i = end;
         continue;
       }
-      const start = l.match(/^(\s*)(?:async\s+)?def\s+(\w+)\s*\(/);
+      const start = l.match(/^(\s*)(?:async\s+)?def\s+(\w+)\s*[(\[]/);
       if (!start) { if (l.trim() && !/^\s*#/.test(l)) decorators = []; continue; }
       // The header can span lines: parameters one per line (FastAPI `Depends(...)`), a wrapped return type.
-      const head = pyHeader(lines, i, start[0].length - 1);
+      // (Python 3.12 type parameters, `def f[T: (int, str)](x: T)`, come before the parameters and can span lines too.)
+      const at = pyParamsStart(lines, i, start[0].length - 1);
+      const head = at && pyHeader(lines, at.line, at.col);
       if (!head) { decorators = []; continue; }
       const indent = start[1].length;
       const body = [];
@@ -1170,6 +1172,26 @@ function pyBalanced(lines, i, col) {
     if (depth <= 0) return { text, end: j };
   }
   return { text, end: lines.length - 1 };
+}
+
+/** Where a def's `(` is: `col` itself, or after the type parameters (`[T]`) that start there. { line, col } or null. */
+function pyParamsStart(lines, i, col) {
+  if (lines[i][col] === '(') return { line: i, col };
+  let depth = 0, quote = null;
+  for (let j = i; j < lines.length && j < i + 80; j++) {
+    const l = lines[j];
+    for (let k = j === i ? col : 0; k < l.length; k++) {
+      const c = l[k];
+      if (quote) { if (c === '\\') k++; else if (c === quote) quote = null; continue; }
+      if (c === '#') break;
+      if (c === '"' || c === "'") quote = c;
+      else if (depth === 0 && c === '(') return { line: j, col: k };
+      else if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+    }
+    quote = null;
+  }
+  return null;
 }
 
 /** A `def name(` header starting at lines[i], `open` = column of `(`. Returns { params, returns, after, endLine } or null. */
