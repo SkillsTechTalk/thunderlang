@@ -109,3 +109,106 @@ test('thunder write --behaviour --json fails when the changed file does not load
   assert.equal(JSON.parse(r.stdout).proof.behaviour[0].status, 'broken');
   assert.equal(r.status, 1);
 }));
+
+// ── Thunder Core: what a change does ───────────────────────────────────────────────────────────────────────────────
+
+const { coreChanges, affectedBy } = await import('../src/core-changes.mjs');
+const { coreServiceFacts } = await import('../src/core-services.mjs');
+const { compileCore } = await import('../src/core/index.mjs');
+const core = (a, b) => {
+  const files = (x) => (Array.isArray(x) ? x : [{ path: 'm.thunder', source: x }]);
+  for (const f of [...files(a), ...files(b)]) { const r = compileCore(f.source, { file: f.path }); assert.ok(r.ok, JSON.stringify(r.diagnostics)); }
+  return coreChanges(files(a), files(b));
+};
+const change = (r, id) => r.changes.find((c) => c.id === id);
+
+test('Core: a line moved into or out of a block is a change (02)', () => {
+  const when = (pad) => `To charge:\n  Receive amount as money\n  Set fee to $0\n  When amount is more than $100:\n    Set fee to $5\n${pad}Set fee to fee + $1\n  Give fee\n`;
+  const c = change(core(when('    '), when('  ')), 'function:charge');
+  assert.equal(c.change, 'changed');
+  assert.ok(c.behaviour.changed > 0);
+  const loop = (pad) => `Set total to 0\nFor each n from 1 to 3:\n  Set total to total + n\n${pad}Say total\n`;
+  assert.equal(change(core(loop('  '), loop('')), 'main:m.thunder').change, 'changed');
+  const tests = (pad) => `To f:\n  Receive x as whole number\n  Give x + 1\n\nTest "it":\n  For each n from 1 to 3:\n    Expect f with n to be n + 1\n${pad}Expect f with 1 to be 2\n`;
+  assert.equal(change(core(tests('    '), tests('  ')), 'test:it').change, 'changed');
+  // The same steps with other line endings are the same.
+  assert.deepEqual(core(when('    '), when('    ').replace(/\n/g, '\r\n')).changes, []);
+});
+
+test('Core: what is said, and what is left in the inputs, are part of the answer (10)', () => {
+  const say = (w) => `To pay it:\n  Receive amount as money\n  When amount is more than $100:\n    Say "${w}"\n  Give yes\n`;
+  const said = change(core(say('Sent for review'), say('Paid')), 'function:pay it');
+  assert.ok(said.behaviour.changed > 0);
+  assert.match(said.says, /says "Paid" instead of "Sent for review"/);
+  const caller = (w) => `${say(w)}\nTo go:\n  Receive x as money\n  Set y to pay it with x\n  Give y\n`;
+  assert.equal(change(core(caller('Sent'), caller('Paid')), 'function:go')?.change, 'affected');
+  const settle = (n) => `A Pay has:\n  Total is money\n  Fee is money\n\nTo settle:\n  Receive p as Pay\n  Set p's fee to $${n}\n  Give p's total\n`;
+  const left = change(core(settle(5), settle(500)), 'function:settle');
+  assert.ok(left.behaviour.changed > 0);
+  assert.match(left.says, /p's fee/);
+  const add = (n) => `To fix:\n  Receive xs as a list of whole number\n  Add ${n} to xs\n  Give yes\n`;
+  assert.ok(change(core(add(1), add(2)), 'function:fix').behaviour.changed > 0);
+});
+
+test('Core: both sides read the same inputs when a data type gains, loses, or reorders fields (11)', () => {
+  const order = (fields) => `An Order has:\n${fields}\nTo price it:\n  Receive order as Order\n  When order's total is more than $100:\n    Give $5\n  Give $0\n`;
+  const T = '  Total is money\n', P = '  Paid is money\n', N = '  Note is text\n';
+  assert.equal(change(core(order(T + P), order(P + T)), 'function:price it'), undefined);
+  assert.equal(change(core(order(T + P), order(N + T + P)), 'function:price it'), undefined);
+  assert.equal(change(core(order(N + T + P), order(T + P)), 'function:price it'), undefined);
+  const shape = (alts) => `A Shape is one of:\n${alts}\nTo f:\n  Receive s as Shape\n  When s is square:\n    Give 1\n  Give 2\n`;
+  const S = '  Square with side as whole number\n', C = '  Circle with size as whole number\n', D = '  Dot with w as text\n';
+  assert.equal(change(core(shape(S + C), shape(D + S + C)), 'function:f'), undefined);
+  assert.equal(change(core(shape(S + C), shape(C + S)), 'function:f'), undefined);
+});
+
+test('Core: inputs match by place, as a call gives them, and a default is part of the answer', () => {
+  const f = (inputs) => `To f:\n  Receive ${inputs}\n  Give left - right\n`;
+  assert.ok(change(core(f('left as whole number and right as whole number'), f('right as whole number and left as whole number')), 'function:f').behaviour.changed > 0);
+  const d = change(core(f('left as whole number and right as whole number (1 if not given)'), f('left as whole number and right as whole number (2 if not given)')), 'function:f');
+  assert.ok(d.behaviour.changed > 0);
+  assert.match(d.says, /right not given/);
+});
+
+test('Core: the limit that changed is always tried, on both sides of it (12)', () => {
+  const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const keep = (n) => `${words.map((w, i) => `Keep limit ${w} at $${(i + 1) * 100}`).join('\n')}\nKeep big limit at $${n}\n\nTo f:\n  Receive amount as money\n  When amount is more than big limit:\n    Give 1\n  Give 0\n`;
+  assert.ok(change(core(keep(5000), keep(7000)), 'function:f').behaviour.changed > 0);
+  const tiers = (n) => `To f:\n  Receive amount as money\n${[10, 20, 30, 40, 50, 60, 70, 80, 90].map((x) => `  When amount is $${x}:\n    Give ${x}\n`).join('')}  When amount is more than $${n}:\n    Give 1\n  Give 0\n`;
+  assert.ok(change(core(tiers(200), tiers(300)), 'function:f').behaviour.changed > 0);
+  const text = (v) => `To f:\n  Receive s as text\n${[...'bcdefghij'].map((x) => `  When s is "${x}":\n    Give "${x}${x}"\n`).join('')}  When s is "${v}":\n    Give "yes"\n  Give "no"\n`;
+  assert.ok(change(core(text('gold'), text('silver')), 'function:f').behaviour.changed > 0);
+  assert.ok(change(core(text('g'.repeat(41)), text('h'.repeat(41))), 'function:f').behaviour.changed > 0);
+  for (const [k, p] of [['money', '$'], ['whole number', '']]) {
+    const neg = (n) => `To f:\n  Receive x as ${k}\n  When x is less than -${p}${n}:\n    Give 1\n  Give 0\n`;
+    assert.ok(change(core(neg(50), neg(60)), 'function:f').behaviour.changed > 0, k);
+  }
+  // A list is tried at the sizes the code asks about.
+  const size = (n) => `To f:\n  Receive xs as a list of text\n  When the count of xs is more than ${n}:\n    Give 1\n  Give 0\n`;
+  assert.ok(change(core(size(5), size(10)), 'function:f').behaviour.changed > 0);
+});
+
+test('Core: a run where every input fails is not called the same answer', () => {
+  const bad = (n) => `To f:\n  Receive x as whole number\n  Set y to x / 0\n  Give y + ${n}\n`;
+  assert.match(change(core(bad(1), bad(2)), 'function:f').says, /Not run|Not compared/);
+});
+
+test('Core: a function is the same function however its name is capitalised, and the file\'s own comes first (13, 14)', () => {
+  const fee = (n) => `To Compute Fee:\n  Receive x as whole number\n  Give x + ${n}\n\nTo the base:\n  Give ${n}\n\nTo use it:\n  Receive x as whole number\n  Give compute fee with x\n\nTo add it:\n  Receive x as whole number\n  Give x + base\n`;
+  const r = core(fee(1), fee(2));
+  assert.equal(change(r, 'function:use it')?.change, 'affected');
+  assert.equal(change(r, 'function:add it')?.change, 'affected');
+  assert.deepEqual(affectedBy([{ path: 'm.thunder', source: fee(1) }], 'compute fee').functions.map((x) => x.subject), ['use it']);
+  const http = (n) => `To Live Rate:\n  Set r to the answer from GET "https://example.com/rate"\n  Give 1\n\nTo price it:\n  Receive x as whole number\n  Give x + live rate + ${n}\n\nWhen someone calls GET /price:\n  Give price it with 1\n`;
+  assert.match(change(core(http(1), http(2)), 'function:price it').says, /Not run: it calls another service/);
+  assert.ok(coreServiceFacts([{ path: 'm.thunder', source: http(1) }]).routes[0].reach.some((x) => x.subject === 'Live Rate'));
+  const two = (n, m) => [['one', n], ['two', m]].map(([f, k]) => ({ path: `src/${f}.thunder`, source: `To fee:\n  Receive x as whole number\n  Give x + ${k}\n\nTo ${f} price:\n  Receive x as whole number\n  Give fee with x\n` }));
+  const affected = (x) => x.changes.filter((c) => c.change === 'affected').map((c) => c.subject);
+  assert.deepEqual([affected(core(two(1, 100), two(2, 100))), affected(core(two(1, 100), two(1, 200)))], [['one price'], ['two price']]);
+});
+
+test('Core: an endpoint answered at another address or method is a risk, not a rename (30)', () => {
+  const c = change(core('When someone calls POST /a:\n  Give 1\n', 'When someone calls DELETE /a:\n  Give 1\n'), 'endpoint:DELETE /a');
+  assert.equal(c.severity, 'risk');
+  assert.match(c.says, /POST \/a is no longer answered/);
+});
