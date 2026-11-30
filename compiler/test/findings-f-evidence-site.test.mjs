@@ -208,3 +208,96 @@ test('F276: an ownership claim is stale when a helper that decides it changes', 
   put(root, { 'api/pick.ts': 'export const pick = () => undefined;\n' });
   assert.equal(checkPassportOnDisk(p, { baseDir: root }).items.find((x) => x.kind === 'access-flow').freshness, 'stale');
 });
+
+// ── proof by running ──
+import { existsSync } from 'node:fs';
+import { verifyRun } from '../src/executed.mjs';
+const py = spawnSync('python3', ['-c', 'import sys; print(sys.version_info >= (3, 12))'], { encoding: 'utf8' });
+const NO_PY = py.stdout?.trim() !== 'True' && 'needs Python 3.12 or newer (sys.monitoring)';
+const statuses = (root, lang) => Object.fromEntries(verifyRun(root, { lang }).result.members.map((m) => [m.name, m.status]));
+
+test('F119: a Python function is called with made-up inputs only when everything it uses is safe', { skip: NO_PY }, () => {
+  const root = temp();
+  const leak = JSON.stringify(join(root, 'LEAK'));
+  put(root, { 'a.py': `import os
+import shutil
+from dataclasses import dataclass
+OPENER = open
+RATES = {'a': 1}
+def write(n: int):
+    return OPENER(${leak}, 'a').write('x')
+def wrapper(n: int):
+    return write(n)
+def inner_os(n: int):
+    return os.system('true')
+def wraps_os(n: int):
+    return inner_os(n) if n > 3 else 0
+class Box:
+    def __init__(self, v):
+        OPENER(${leak}, 'a').write('y')
+def makes_box(n: int):
+    return Box(n)
+def by_key(n: str):
+    return sorted([n], key=OPENER)
+def changes_module(n: int):
+    RATES['a'] = n
+    return n
+def loops(n: int):
+    return back(n)
+def back(n: int):
+    return loops(n - 1) if n < 2 else wraps_os(n)
+@dataclass
+class Point:
+    x: int = 0
+def makes_point(n: int):
+    return Point(n)
+def double(n: int):
+    return n * 2
+def fine(n: int):
+    if n > 3:
+        return double(n)
+    return RATES['a']
+` });
+  const s = statuses(root, 'python');
+  for (const f of ['write', 'wrapper', 'inner_os', 'wraps_os', 'makes_box', 'by_key', 'changes_module', 'loops', 'back']) assert.equal(s[f], 'not run', f);
+  for (const f of ['makes_point', 'double', 'fine']) assert.equal(s[f], 'executed', f);
+  assert.ok(!existsSync(join(root, 'LEAK')));
+});
+
+test('F120: a JavaScript function is called with made-up inputs only when everything it uses is safe', () => {
+  const root = temp();
+  const leak = JSON.stringify(join(root, 'LEAK'));
+  put(root, {
+    'a.mjs': `import { appendFileSync as note } from 'node:fs';
+import * as helpers from './b.mjs';
+const LIMIT = 10;
+const size = (n) => (n > 20 ? 'big' : 'small');
+let put; put = note;
+function hidden(n) { note(${leak}, 'x'); return n; }
+export function direct(n) { note(${leak}, 'x'); return 1; }
+export function viaHelper(n) { if (n > 3) return hidden(n); return 0; }
+export function viaNamespace(n) { return helpers.rm(n); }
+export function viaVariable(n) { return put(${leak}, 'x'); }
+export function fine(n) { if (n > LIMIT) { return size(n); } return 0; }
+`,
+    'b.mjs': `import fs from 'node:fs';\nexport function rm(n) { fs.appendFileSync(${leak}, 'x'); return n; }\n`,
+    'c.cjs': `const { appendFileSync: log } = require('fs');\nfunction addOne(n) { if (n > 2) return n + 1; return n; }\nfunction bad(n) { log(${leak}, 'x'); return n; }\nexports.addOne = addOne;\nexports.bad = bad;\n`,
+  });
+  const s = statuses(root, 'js');
+  for (const f of ['hidden', 'direct', 'viaHelper', 'viaNamespace', 'viaVariable', 'rm', 'bad']) assert.equal(s[f], 'not run', f);
+  for (const f of ['fine', 'addOne']) assert.equal(s[f], 'executed', f);
+  assert.ok(!existsSync(join(root, 'LEAK')));
+});
+
+test('F121: a return in a Python else belongs to the else, not to the true answer', { skip: NO_PY }, () => {
+  const root = temp({ 'a.py': 'def fee(days: int) -> int:\n    if days > 3:\n        return 5\n    else:\n        return 2\n\n\ndef size(n: int) -> str:\n    if n > 10:\n        return "big"\n    elif n > 5:\n        return "mid"\n    else:\n        return "small"\n' });
+  assert.deepEqual(statuses(root, 'python'), { fee: 'executed', size: 'executed' });
+});
+
+test('F118: the accuracy gate fails for a configured folder nothing ran in', { skip: NO_PY }, () => {
+  const root = temp({ 'repo/a.py': 'def f(n: int):\n    if n > 3:\n        return 1\n    return 0\n' });
+  put(root, { 'gate.json': JSON.stringify([{ root: join(root, 'repo'), lang: 'python', python: join(root, 'no-such-python') }]) });
+  const r = spawnSync(process.execPath, [join(dirname(CLI), '..', 'scripts', 'accuracy-gate.mjs'), '--config', join(root, 'gate.json'), '--no-static'], { encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /repo: no member was proved by a run/);
+});
