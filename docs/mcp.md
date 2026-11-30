@@ -58,7 +58,7 @@ In ChatGPT, turn on developer mode (Settings, then Apps and Connectors, then Adv
 url = "https://thunderlang.dev/api/mcp"
 ```
 
-The hosted endpoint serves only tools that are pure functions of what you send: it never reads files, git, or anything else on the server, so `intent_prove` and `intent_read_repo` (which read your local repository) are local-only. Send one file or module at a time (256 KB per request). Code you send is processed to answer the call and is not stored.
+The hosted endpoint serves only tools that are pure functions of what you send: it never reads files, git, or anything else on the server, so `intent_prove` and `intent_read_repo` (which read your local repository) are local-only. It never runs code you send, so `intent_write` takes `behaviour: true` only in the local server. Send one file or module at a time (256 KB per request). Code you send is processed to answer the call and is not stored.
 
 ## Tell your agent when to use it
 
