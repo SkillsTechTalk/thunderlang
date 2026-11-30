@@ -316,3 +316,16 @@ test('S2-22: Flow renders on a server without a warning', async (t) => {
   try { renderToString(h(kit.Flow, { flow: { nodes: [{ id: 'a', kind: 'start', text: 'Start', lane: 0, row: 0 }], edges: [] } })); } finally { console.error = before; }
   assert.deepEqual(errors, []);
 });
+
+test('S2-24, S2-25: the playground tries functions of programs with alternatives, stores, and commented headers, one value per box', async () => {
+  const P = await import('../../src/app/playground/core-playground.mjs');
+  const src = 'A Payment is one of:\n  Cash\n  Card with fee as number\n\nA Habit has:\n  Name is text\n\nStore habits as a list of Habit\n\nTo cost:\n  Receive p as Payment\n  Depending on p:\n    Cash:\n      Give 0\n    Card:\n      Give p\'s fee\n\nTo twice: # doubles it\n  Receive n as number\n  Give n * 2\n\nTo same:\n  Receive x as yes/no\n  Give x\n\nTo how many:\n  Give length of habits\n\nsay cost with a cash Payment\n';
+  assert.deepEqual(P.problemsOf(src), []);
+  const tried = (fn, ...v) => { const r = P.tryCall(src, fn, v); return r.ok ? r.value : r.error; };
+  assert.equal(tried('twice', '4'), '8');
+  assert.equal(tried('cost', 'a card Payment with fee 3'), '3');
+  assert.equal(tried('cost', 'a cash Payment'), '0');
+  assert.equal(tried('same', 'yes and no'), 'no');
+  assert.equal(tried('how many'), '0');
+  for (const v of ['"text"', '[1, 2]', '$5']) assert.equal(P.tryCall('To echo:\n  Receive x\n  Give x\n', 'echo', [v]).ok, true, v);
+});

@@ -115,7 +115,9 @@ export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) 
 
   const share = async () => {
     const url = `${window.location.origin}${window.location.pathname}#code=${encodeProgram(source)}`;
-    try { await navigator.clipboard.writeText(url); window.history.replaceState(null, "", url); setCopied("done"); } catch { setCopied("failed"); }
+    // The address bar first: when copying is refused, the link is there.
+    window.history.replaceState(null, "", url);
+    try { await navigator.clipboard.writeText(url); setCopied("done"); } catch { setCopied("failed"); }
     setTimeout(() => setCopied(""), 2500);
   };
 
