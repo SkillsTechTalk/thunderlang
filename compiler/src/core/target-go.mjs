@@ -12,6 +12,7 @@
 
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
+import { neededFields } from './store-format.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A Go string literal for any text. */
@@ -142,7 +143,10 @@ class Gen {
 
   record(r) {
     const fields = r.fields.map((f) => `{Py: ${goStr(f.py)}, Kind: ${goStr(f.type?.k ?? 'any')}}`).join(', ');
-    this.emit(`var ${this.g(r.py)} = T.Kind(${goStr(r.py)}, []T.Field{${fields}}, nil)`, r.line);
+    if (r.alts) {
+      const alts = Object.entries(neededFields(r)).map(([name, fs]) => `{Name: ${goStr(name)}, Needs: []string{${fs.map(goStr).join(', ')}}}`).join(', ');
+      this.emit(`var ${this.g(r.py)} = T.KindWithAlts(${goStr(r.py)}, []T.Field{${fields}}, []T.Alt{${alts}})`, r.line);
+    } else this.emit(`var ${this.g(r.py)} = T.Kind(${goStr(r.py)}, []T.Field{${fields}}, nil)`, r.line);
   }
 
   recordRules(r) {

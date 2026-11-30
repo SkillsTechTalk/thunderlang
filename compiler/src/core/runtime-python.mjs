@@ -21,6 +21,9 @@ from dataclasses import fields, is_dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation
 
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)  # whole numbers have no limit
+
 
 class ThunderError(Exception):
     """An error with a plain-words message. code is the stable Thunder code (TC5xx)."""
@@ -442,9 +445,11 @@ def json_text(v):
 def json_data(text):
     """JSON text read into lists, maps, text, yes/no, nothing, and exact numbers (never binary floats)."""
     try:
-        return json.loads(_text(text, '"the JSON data in"'), parse_float=Decimal)
+        return _read_json(_text(text, '"the JSON data in"'))
     except json.JSONDecodeError as e:
         raise ConversionFailed("This is not JSON: %s (line %d, column %d)." % (e.msg, e.lineno, e.colno))
+    except ValueError as e:
+        raise ConversionFailed("This is not JSON: %s." % e)
 
 
 def words_of(text):
@@ -784,63 +789,197 @@ def new_store(source, line, name, cls, kinds):
     return items
 
 
-def _store_encode(v, kind):
-    if kind.startswith("?"):
-        return None if v is None else _store_encode(v, kind[1:])
-    if v is None:
+_JS_SPACE = "\t\n\v\f\r                  　﻿"
+_DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_WHOLE_TEXT = re.compile(r"-?[0-9]+")
+_GROUPED = re.compile(r"-?[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]{2,}")  # how 2.0.0 saved money of $1,000 or more
+_DATE_TEXT = re.compile(r"([0-9]{4})-?([0-9]{2})-?([0-9]{2})")
+_LONE = re.compile("[\ud800-\udfff]")
+
+
+def _exact(text):
+    """Decimal text as an exact number, or None (NaN and Infinity are not numbers)."""
+    text = text.strip(_JS_SPACE).replace("_", "")
+    if not _DECIMAL_TEXT.fullmatch(text):
         return None
+    try:
+        d = Decimal(text)
+    except InvalidOperation:
+        return None
+    return d
+
+
+def _fits(d, has):
+    """Whether a number's size in digits is one a program can work with: less from outside than from its own files."""
+    most = 999999 if has == "the file has" else 9999
+    return isinstance(d, Decimal) and abs(d.as_tuple().exponent) <= most and abs(d.adjusted()) <= most
+
+
+def _exact_date(text):
+    m = _DATE_TEXT.fullmatch(text)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _json_string(text):
+    """A JSON string written as JavaScript writes it: half a surrogate pair is escaped, other text is kept."""
+    return _LONE.sub(lambda m: "\\u%04x" % ord(m.group()), json.dumps(text, ensure_ascii=False))
+
+
+def _read_data(text):
+    """JSON from outside the program (a file, a request, a service): as _read_json, and not nested too deeply."""
+    try:
+        value = _read_json(text)
+    except RecursionError:
+        raise ValueError("it is nested too deeply") from None
+    depth = most = 0
+    for m in re.finditer(r'"(?:\\.|[^"\\])*"|[\[\]{}]', text):
+        if m.group() in "[{":
+            depth += 1
+            most = max(most, depth)
+        elif m.group() in "]}":
+            depth -= 1
+    if most > 500:
+        raise ValueError("it is nested too deeply")
+    return value
+
+
+class _NotJson(Exception):
+    pass
+
+
+def _bad_constant(name):
+    raise _NotJson(name)
+
+
+def _read_json(text):
+    """JSON text as Thunder values, its numbers exactly as they are written. A ValueError says why it is not JSON."""
+    try:
+        return json.loads(text, parse_float=_json_number, parse_constant=_bad_constant)
+    except _NotJson:  # NaN and Infinity, which Python reads and JSON does not have: say where the first one is
+        for m in re.finditer(r'"(?:\\.|[^"\\])*"|-?Infinity|NaN', text):
+            if not m.group().startswith('"'):
+                raise json.JSONDecodeError("Expecting value", text, m.start()) from None
+        raise ValueError("it has a value JSON does not have") from None
+
+
+def _json_number(text):
+    try:
+        d = Decimal(text)
+    except InvalidOperation:
+        d = None
+    if not _fits(d, "the file has"):
+        raise ValueError("a number is too large")
+    return d
+
+
+def _shown_json(x):
+    """A value read from JSON, shown as JSON again."""
+    if isinstance(x, str):
+        return _json_string(x)
+    if isinstance(x, list):
+        return "[%s]" % ", ".join(_shown_json(y) for y in x)
+    if isinstance(x, dict):
+        return "{%s}" % ", ".join("%s: %s" % (_json_string(k), _shown_json(y)) for k, y in x.items())
+    if x is None or isinstance(x, bool):
+        return json.dumps(x)
+    return str(x)
+
+
+def _money_text(amount):
+    """Money as the amount, exact and never grouped: 1500.00, -0.005."""
+    text = format(amount, "f")
+    if amount == 0:
+        text = text.lstrip("-")
+    whole, dot, part = text.partition(".")
+    return "%s.%s" % (whole, part.ljust(2, "0"))
+
+
+def _whole_json(n):
+    return str(n) if -(2 ** 53 - 1) <= n <= 2 ** 53 - 1 else '"%d"' % n
+
+
+def _store_encode(v, kind, where):
+    """A field's value as JSON, written by its kind. A value that does not fit its field is refused."""
+    if kind.startswith("?"):
+        return "null" if v is None else _store_encode(v, kind[1:], where)
     if kind == "whole":
-        return v if -(2 ** 53 - 1) <= v <= 2 ** 53 - 1 else str(v)
-    if kind == "number":
-        return str(v)
-    if kind == "money":
-        return str(v).replace("$", "")
-    if kind == "date":
-        return v.isoformat()
-    return v
+        if isinstance(v, int) and not isinstance(v, bool):
+            return _whole_json(v)
+        if isinstance(v, Decimal) and v == v.to_integral_value():
+            return _whole_json(int(v))
+    elif kind == "number":
+        if _is_number(v):
+            return '"%s"' % v
+    elif kind == "money":
+        if isinstance(v, Money):
+            return '"%s"' % _money_text(v.amount)
+        if _is_number(v):
+            return '"%s"' % _money_text(_decimal(v))
+    elif kind == "date":
+        if isinstance(v, str):
+            v = _exact_date(v) or v
+        if isinstance(v, date):
+            return '"%s"' % v.isoformat()
+    elif kind == "bool":
+        if isinstance(v, bool):
+            return "true" if v else "false"
+    elif isinstance(v, str):
+        return _json_string(v)
+    raise ConversionFailed("%s should be %s, but it is %s." % (where, _STORE_KINDS.get(kind, "a value"), _describe(v)))
 
 
 def _store_decode(x, kind, where, has="the file has"):
     if kind.startswith("?"):
         return None if x is None else _store_decode(x, kind[1:], where, has)
+
     def bad():
-        return ConversionFailed("%s should be %s, but %s %s." % (where, _STORE_KINDS.get(kind, "a value"), has, json.dumps(x)))
-    if kind == "whole":
-        if isinstance(x, int) and not isinstance(x, bool):
-            return x
-        if isinstance(x, str) and re.fullmatch(r"-?\d+", x):
-            return int(x)
-        raise bad()
-    if kind == "number":
-        if isinstance(x, int) and not isinstance(x, bool):
-            return x
-        if isinstance(x, str):
-            if re.fullmatch(r"-?\d+", x):
-                return int(x)
-            try:
-                return Decimal(x)
-            except InvalidOperation:
-                raise bad()
-        raise bad()
-    if kind == "money":
-        try:
-            return Money(Decimal(str(x)))
-        except (InvalidOperation, ValueError):
+        return ConversionFailed("%s should be %s, but %s %s." % (where, _STORE_KINDS.get(kind, "a value"), has, _shown_json(x)))
+
+    def number(text):
+        d = _exact(text)
+        if d is None or not _fits(d, has):
             raise bad()
-    if kind == "text":
-        if isinstance(x, str):
+        return d
+
+    whole = isinstance(x, int) and not isinstance(x, bool)
+    fits = _fits(x, has)
+    if kind == "whole":
+        if whole:
             return x
-        raise bad()
-    if kind == "bool":
+        if isinstance(x, str) and _WHOLE_TEXT.fullmatch(x):
+            return int(x)
+        if fits and x == x.to_integral_value():
+            return int(x)
+    elif kind == "number":
+        if whole:
+            return x
+        if isinstance(x, str):
+            return int(x) if _WHOLE_TEXT.fullmatch(x) else number(x)
+        if fits:
+            return int(x) if x == x.to_integral_value() else x
+    elif kind == "money":
+        if whole or fits:
+            return Money(Decimal(x))
+        if isinstance(x, str):
+            return Money(number(x.replace(",", "") if has != "the request has" and _GROUPED.fullmatch(x) else x))
+    elif kind == "text":
+        if isinstance(x, str) and not (has == "the request has" and _LONE.search(x)):
+            return x
+    elif kind == "bool":
         if isinstance(x, bool):
             return x
-        raise bad()
-    if kind == "date":
-        try:
-            return date.fromisoformat(x)
-        except (TypeError, ValueError):
-            raise bad()
-    return x
+    elif kind == "date":
+        found = _exact_date(x) if isinstance(x, str) else None
+        if found is not None:
+            return found
+    else:
+        return x
+    raise bad()
 
 
 def _store_file(name):
@@ -862,10 +1001,12 @@ def _fill_stores():
 
 def _read_store(path, cls, kinds):
     """The records in a store's file; a problem names the item and field."""
-    with open(path, encoding="utf-8") as fh:
+    with open(path, encoding="utf-8", newline="") as fh:
         text = fh.read()
     try:
-        rows = json.loads(text)
+        rows = _read_data(text)
+    except json.JSONDecodeError as error:
+        raise ConversionFailed("%s is not a list Thunder can read (%s (line %d, column %d))." % (path, error.msg, error.lineno, error.colno))
     except ValueError as error:
         raise ConversionFailed("%s is not a list Thunder can read (%s)." % (path, error))
     if not isinstance(rows, list):
@@ -885,17 +1026,49 @@ def _record_from(row, cls, kinds, where, has="the file has"):
                 continue
             raise ConversionFailed('%s has no "%s".' % (where, field_name))
         given[field_name] = _store_decode(row[field_name], kind, '%s, "%s"' % (where, field_name), has)
+    # Which alternative it is, and the fields that alternative has.
+    alts = getattr(cls, "__thunder_needs__", None)
+    if alts is not None:
+        which = given["which"]
+        if which not in alts:
+            raise ConversionFailed('%s, "which" should be %s, but %s %s.' % (where, " or ".join(alts), has, _json_string(which)))
+        for field_name in alts[which]:
+            if given[field_name] is None:
+                raise ConversionFailed('%s is %s, so it needs "%s".' % (where, which, field_name))
     return cls(**given)
+
+
+def _store_text(path, cls, kinds, items):
+    """A stored list as the text of its file."""
+    rows = []
+    for i, item in enumerate(items):
+        where = "%s, item %d" % (path, i + 1)
+        if not is_dataclass(item):
+            raise ConversionFailed("%s should be a record, but it is %s." % (where, _describe(item)))
+        which = getattr(item, "which", None)
+        for f in getattr(cls, "__thunder_needs__", {}).get(which, ()) if isinstance(which, str) else ():
+            if getattr(item, f, None) is None:
+                raise ConversionFailed('%s, "%s" should have a value, because it is %s, but it is nothing.' % (where, f, which))
+        written = ["    %s: %s" % (_json_string(f), _store_encode(getattr(item, f, None), kind, '%s, "%s"' % (where, f))) for f, kind in kinds.items()]
+        rows.append("  {\n%s\n  }" % ",\n".join(written) if written else "  {}")
+    return "[\n%s\n]\n" % ",\n".join(rows) if rows else "[]\n"
 
 
 def _save_stores():
     import os
+    # Every list is written as text first, so one that can't be saved stops the save before any file is changed.
+    texts = []
     for source, line, name, cls, kinds, items in _STORES:
         path = _store_file(name)
-        rows = [{f: _store_encode(getattr(item, f), kind) for f, kind in kinds.items()} for item in items]
+        try:
+            texts.append((path, _store_text(path, cls, kinds, items)))
+        except Exception as error:  # noqa: BLE001 - reported at the Store line
+            error.thunder_where = (source, line)
+            raise
+    for path, text in texts:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + ".saving", "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
+        with open(path + ".saving", "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
         os.replace(path + ".saving", path)
 
 
@@ -919,44 +1092,46 @@ def stop_with(message, status):
     return error
 
 
-def _data_ready(v):
+def data_json(v):
     """A value as JSON data, written by its kind: whole numbers as numbers (text when too large), numbers and money as
     exact text, dates as "2026-11-28", records as objects. The same on every target."""
-    if v is None or isinstance(v, (bool, str)):
-        return v
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return _json_string(v)
     if isinstance(v, int):
-        return v if -(2 ** 53 - 1) <= v <= 2 ** 53 - 1 else str(v)
+        return _whole_json(v)
     if isinstance(v, Decimal):
-        return str(v)
+        return '"%s"' % v
     if isinstance(v, Money):
-        return str(v).replace("$", "", 1)
+        return '"%s"' % _money_text(v.amount)
     if isinstance(v, date):
-        return v.isoformat()
+        return '"%s"' % v.isoformat()
     if isinstance(v, (list, tuple)):
-        return [_data_ready(x) for x in v]
+        return "[%s]" % ",".join([data_json(x) for x in v])
     if isinstance(v, dict):
-        out = {}
+        out = []
         for k, x in v.items():
             if not isinstance(k, str):
                 raise KindMismatch("A JSON object's keys are text, but one is %s." % show(k))
-            out[k] = _data_ready(x)
-        return out
+            out.append("%s:%s" % (_json_string(k), data_json(x)))
+        return "{%s}" % ",".join(out)
     if is_dataclass(v):
         alts = getattr(type(v), "__thunder_alts__", None)
-        if alts is not None:  # an alternative of a data type: "which" and the fields it has
-            keep = ("which",) + tuple(alts.get(v.which, ()))
-            return {name: _data_ready(getattr(v, name)) for name in keep}
-        return {f.name: _data_ready(getattr(v, f.name)) for f in fields(v)}
+        # An alternative of a data type: "which" and the fields it has.
+        names = [f.name for f in fields(v)] if alts is None else ["which", *alts.get(v.which, ())]
+        return "{%s}" % ",".join(["%s:%s" % (_json_string(n), data_json(getattr(v, n))) for n in names])
     raise KindMismatch("%s can't be sent as JSON." % show(v))
-
-
-def data_json(v):
-    return json.dumps(_data_ready(v), ensure_ascii=False, separators=(",", ":"))
 
 
 def _unreachable_reason(error):
     """Why a service could not be reached, in words that are the same on every target."""
+    import http.client
     import socket
+    import ssl
+    import zlib
     reason = getattr(error, "reason", error)
     if isinstance(reason, (TimeoutError, socket.timeout)):
         return "no answer within 30 seconds"
@@ -964,31 +1139,104 @@ def _unreachable_reason(error):
         return "nothing is answering there"
     if isinstance(reason, socket.gaierror):
         return "the address could not be found"
+    if isinstance(reason, (ConnectionError, http.client.IncompleteRead)):
+        return "the connection closed before the whole answer came"
+    if isinstance(reason, ssl.SSLError):
+        return "a secure connection could not be made"
+    if isinstance(reason, (zlib.error, EOFError, http.client.HTTPException)):
+        return "the answer could not be read"
     return str(reason)
+
+
+def _call_address(url):
+    """An address as it is sent (its spaces and letters outside ASCII encoded). A ValueError says why it can't be."""
+    import urllib.parse
+    if not isinstance(url, str) or not re.match(r"[\x00-\x20]*https?://", url, re.I):
+        raise ValueError("the address should start with http:// or https://")
+    try:
+        parts = urllib.parse.urlsplit(re.sub(r"[\t\r\n]", "", url.strip("".join(map(chr, range(0x21))))))
+        host, port = parts.hostname, parts.port
+        if host and ":" in host:
+            host = "[%s]" % host
+        elif host:
+            host = host.encode("idna").decode("ascii")
+        if not host or re.search(r"[\x00-\x20%<>^|]", host):
+            raise ValueError
+    except ValueError:
+        raise ValueError("the address can't be read") from None
+    if parts.username or parts.password:
+        raise ValueError("the address can't have a password in it")
+    path = urllib.parse.quote(parts.path.replace("\\", "/") or "/", safe="%/:@!$&'()*+,;=~[]|")
+    query = urllib.parse.quote(parts.query, safe="%/:@!$&()*+,;=~[]|?\x60{}^\\")
+    return "%s://%s%s%s%s" % (parts.scheme, host, "" if port is None else ":%d" % port, path, "?" + query if query else "")
+
+
+def _answer_text(reply):
+    """An answer as text: unpacked when it was sent compressed, and read as UTF-8."""
+    import zlib
+    data = reply.read()
+    packed = (reply.headers.get("Content-Encoding") or "").strip().lower()
+    if data and packed in ("gzip", "x-gzip", "deflate"):
+        try:
+            data = zlib.decompress(data, 47)
+        except zlib.error:
+            if packed != "deflate":
+                raise
+            data = zlib.decompress(data, -15)
+    text = data.decode("utf-8", "replace")
+    return text[1:] if text.startswith("\ufeff") else text
+
+
+def _call(method, url, data):
+    """Call a service, following where it redirects to: (status, text). Redirects are followed as on every target."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    Stay.http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+    opener = urllib.request.build_opener(Stay)
+    for _ in range(21):
+        headers = {"Accept": "application/json"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(_call_address(url), data=data, method=method, headers=headers)
+        try:
+            with opener.open(request, timeout=30) as reply:
+                return reply.status, _answer_text(reply)
+        except urllib.error.HTTPError as error:
+            with error:
+                to = error.headers.get("Location")
+                if error.code not in (301, 302, 303, 307, 308) or not to:
+                    return error.code, _answer_text(error)
+                url = urllib.parse.urljoin(url, to)
+                if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+                    raise ValueError("it redirected to an address that is not http or https") from None
+                if (error.code in (301, 302) and method == "POST") or (error.code == 303 and method not in ("GET", "HEAD")):
+                    method, data = "GET", None
+    raise ValueError("it redirected too many times")
 
 
 def http_call(method, url, body, read_as):
     """the answer from GET "…": the answer's text, or records read from it (read_as = (record, kinds, many))."""
-    import urllib.error
-    import urllib.request
+    import http.client
+    import zlib
     where = "The answer from %s %s" % (method, url)
     data = data_json(body).encode("utf-8") if body is not None else None
-    headers = {"Accept": "application/json"}
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            text = reply.read().decode("utf-8")
-    except urllib.error.HTTPError as error:
-        raise CallFailed("%s %s answered %d: %s" % (method, url, error.code, error.read().decode("utf-8", "replace").strip()[:300]))
-    except (urllib.error.URLError, OSError, ValueError) as error:
+        status, text = _call(method, url, data)
+    except (OSError, ValueError, EOFError, zlib.error, http.client.HTTPException) as error:  # URLError is an OSError
         raise CallFailed("%s %s could not be reached (%s)." % (method, url, _unreachable_reason(error)))
+    if not 200 <= status <= 299:
+        raise CallFailed("%s %s answered %d: %s" % (method, url, status, text.strip()[:300]))
     if read_as is None:
         return text
     cls, kinds, many = read_as
     try:
-        answer = json.loads(text)
+        answer = _read_data(text)
     except ValueError:
         raise ConversionFailed("%s is not JSON Thunder can read." % where)
     if many:
@@ -1006,47 +1254,116 @@ def _input_value(raw, kind, where, from_text):
     return _store_decode(raw, kind, where, "the request has")
 
 
+def _decoded_part(part):
+    """A part of a path with its %XX read, or a ValueError."""
+    import urllib.parse
+    if re.search(r"%(?![0-9A-Fa-f]{2})", part):
+        raise ValueError(part)
+    return urllib.parse.unquote_to_bytes(part).decode("utf-8")
+
+
+def _decoded_parts(path):
+    try:
+        return [_decoded_part(p) for p in path.split("/") if p]
+    except ValueError:
+        return None
+
+
+class _BadRequest(Exception):
+    pass
+
+
+def _request_body(headers, rfile):
+    """The bytes a request sends, whole or in chunks."""
+    if "chunked" in (headers.get("Transfer-Encoding") or "").lower():
+        data = b""
+        while True:
+            size = rfile.readline(1000).split(b";")[0].strip()
+            if not re.fullmatch(rb"[0-9A-Fa-f]{1,8}", size):
+                raise _BadRequest
+            if int(size, 16) == 0:
+                while rfile.readline(65536).strip():
+                    pass
+                return data
+            data += rfile.read(int(size, 16))
+            rfile.readline(1000)
+    length = (headers.get("Content-Length") or "0").strip()
+    if not re.fullmatch(r"[0-9]{1,15}", length):
+        raise _BadRequest
+    return rfile.read(int(length))
+
+
 def _serve(routes):
     """Answer requests on this machine, one at a time, until stopped (Ctrl+C). Stored lists are saved after each
     request that finishes well."""
     import os
+    import threading
     import urllib.parse
-    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     host = os.environ.get("THUNDER_HOST", "127.0.0.1")
     port = int(os.environ.get("THUNDER_PORT", "8080"))
     table = []
     for method, path, handler, inputs in routes:
-        parts = [p for p in path.split("/") if p]
+        parts = [(p, (_decoded_parts(p) or [p])[0]) for p in path.split("/") if p]
         table.append((method, path, parts, handler, inputs))
+    one_at_a_time = threading.Lock()
+    deepest = sys.getrecursionlimit()
 
     def match(parts, request_parts):
         if len(parts) != len(request_parts):
             return None
         found = {}
-        for want, got in zip(parts, request_parts):
+        for (want, text), got in zip(parts, request_parts):
             if want.startswith("{") and want.endswith("}"):
-                found[want[1:-1].strip().lower()] = urllib.parse.unquote(got)
-            elif want != got:
+                found[want[1:-1].strip().lower()] = got
+            elif text != got:
                 return None
         return found
 
+    def target(asked):
+        """The path a request asks for, its decoded parts (None when they can't be read), and its query."""
+        asked = re.sub(r"#.*\Z", "", re.sub(r"\Ahttps?://[^/?#]*", "", asked, flags=re.I), flags=re.S)
+        path, _, query = asked.partition("?")
+        path = "/" + path.lstrip("/")
+        pairs = [p.partition("=") for p in query.split("&") if p]
+        plain = lambda text: urllib.parse.unquote(text.replace("+", " "), errors="replace")  # noqa: E731
+        return path, _decoded_parts(path), {plain(k): plain(v) for k, _, v in pairs}
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "Thunder"
+        timeout = 30  # a connection that sends nothing is closed
 
-        def answer(self, status, value):
-            data = data_json(value).encode("utf-8")
+        def send_json(self, status, text):
+            data = text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)
             print("%s %s -> %d" % (self.command, self.path, status), flush=True)
 
+        def answer(self, status, value):
+            self.send_json(status, data_json(value))
+
         def handle_any(self):
-            url = urllib.parse.urlsplit(self.path)
-            request_parts = [p for p in url.path.split("/") if p]
-            query = {k: v[-1] for k, v in urllib.parse.parse_qs(url.query).items()}
+            try:
+                sent = _request_body(self.headers, self.rfile)
+            except _BadRequest:
+                return self.answer(400, {"problem": "The request's body can't be read."})
+            with one_at_a_time:
+                # An endpoint may nest calls as deeply as a program can: the server's own frames are not counted.
+                depth, frame = 0, sys._getframe()
+                while frame is not None:
+                    depth, frame = depth + 1, frame.f_back
+                sys.setrecursionlimit(deepest + depth - 2)
+                self.handle_one(sent)
+
+        def handle_one(self, sent):
+            path_asked, request_parts, query = target(self.path)
+            if request_parts is None:
+                return self.answer(400, {"problem": "The address %s can't be read." % path_asked})
             chosen, methods = None, []
             for method, path, parts, handler, inputs in table:
                 found = match(parts, request_parts)
@@ -1057,14 +1374,13 @@ def _serve(routes):
                     chosen = (method, path, handler, inputs, found)
             if chosen is None:
                 if methods:
-                    return self.answer(405, {"problem": "%s answers only %s." % (url.path, ", ".join(methods))})
-                return self.answer(404, {"problem": "Nothing here answers %s %s." % (self.command, url.path)})
+                    return self.answer(405, {"problem": "%s answers only %s." % (path_asked, ", ".join(methods))})
+                return self.answer(404, {"problem": "Nothing here answers %s %s." % (self.command, path_asked)})
             method, path, handler, inputs, found = chosen
             body = {}
-            length = int(self.headers.get("Content-Length") or 0)
-            if length:
+            if sent:
                 try:
-                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    body = _read_data(sent.decode("utf-8"))
                 except ValueError:
                     return self.answer(400, {"problem": "The request's body is not JSON Thunder can read."})
                 if not isinstance(body, dict):
@@ -1097,23 +1413,45 @@ def _serve(routes):
             except RuleBroken as error:
                 return self.answer(422, {"problem": explain(error)})
             except Exception as error:  # noqa: BLE001 - reported in Thunder words, the server keeps answering
-                print(describe_error(error), file=sys.stderr, flush=True)
-                return self.answer(500, {"problem": explain(error)})
+                return self.failed(error)
             status = _ANSWER_STATUS[0] or 200
             try:
                 _save_stores()
                 data = data_json(value)
             except Exception as error:  # noqa: BLE001
-                print(describe_error(error), file=sys.stderr, flush=True)
-                return self.answer(500, {"problem": explain(error)})
-            self.answer(status, json.loads(data) if data != "null" else None)
+                return self.failed(error)
+            self.send_json(status, data)
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+        def failed(self, error):
+            print(describe_error(error), file=sys.stderr, flush=True)
+            return self.answer(500, {"problem": explain(error)})
+
+        def __getattr__(self, name):
+            if name.startswith("do_"):  # every method: the ones no endpoint answers get 404 or 405
+                return self.handle_any
+            raise AttributeError(name)
 
         def log_message(self, *args):
             pass
 
-    server = HTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 128
+
+        def handle_error(self, request, client_address):
+            pass  # a connection that broke off: nobody to answer
+
+    if hasattr(threading, "stack_size"):
+        threading.stack_size(64 * 1024 * 1024)
+    try:
+        server = Server((host, port), Handler)
+    except OSError as error:
+        import errno
+        if error.errno == errno.EADDRINUSE:
+            print("Port %d is already in use. Choose another, for example --port %d." % (port, port + 1), file=sys.stderr)
+        else:
+            print("Could not answer on %s:%d (%s)." % (host, port, errno.errorcode.get(error.errno, error)), file=sys.stderr)
+        sys.exit(1)
     print("Thunder is answering on http://%s:%d" % (host, port), flush=True)
     for method, path, handler, inputs in routes:
         print("  %s %s" % (method, path), flush=True)

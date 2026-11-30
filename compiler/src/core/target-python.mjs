@@ -5,6 +5,8 @@
 // `# thunder:N`, the line of the .thunder file it came from; the runtime uses those comments to report errors
 // against Thunder lines.
 
+import { neededFields } from './store-format.mjs';
+
 const P = { or: 1, and: 2, not: 3, cmp: 4, add: 5, mul: 6, unary: 7, atom: 9 };
 const wrap = (x, min) => (x.p < min ? `(${x.c})` : x.c);
 const py = (s) => JSON.stringify(s); // a valid Python string literal for any text
@@ -137,6 +139,7 @@ class Gen {
     if (!r.fields.length) this.emit('pass');
     // A data type with alternatives: each alternative's own fields, so JSON carries only the fields it has.
     if (r.alts) this.emit(`__thunder_alts__ = {${r.alts.map((a) => `${py(a.name)}: (${a.fields.map((f) => `${py(f.py)}, `).join('')})`).join(', ')}}`, r.line);
+    if (r.alts) this.emit(`__thunder_needs__ = {${Object.entries(neededFields(r)).map(([name, fs]) => `${py(name)}: (${fs.map((f) => `${py(f)}, `).join('')})`).join(', ')}}`, r.line);
     const rules = r.rulesToCheck ?? [];
     if (rules.length) {
       this.out.push('');

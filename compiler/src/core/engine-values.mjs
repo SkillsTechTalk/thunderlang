@@ -60,7 +60,7 @@ export function codeOf(e) {
 /** A JS error that is not a Thunder or Python error (a bug in the engine, or the JS stack running out). */
 export function asPyErr(e) {
   if (e instanceof ThunderErr || e instanceof PyErr) return e;
-  if (e instanceof RangeError && /call stack/i.test(e.message)) return new PyErr('RecursionError', 'maximum recursion depth exceeded');
+  if (e instanceof RangeError && e.message.includes('call stack')) return new PyErr('RecursionError', 'maximum recursion depth exceeded');
   throw e;
 }
 
@@ -642,7 +642,12 @@ export function jsonParse(text) {
     NUM.lastIndex = i;
     const m = NUM.exec(s);
     if (m) {
-      if (m[1] || m[2]) return [Dec.parse(m[0]), i + m[0].length];
+      if (m[1] || m[2]) {
+        const d = Dec.parse(m[0]);
+        // Past this, writing the number out could take all the memory there is.
+        if (Math.abs(d.e) > 999999 || Math.abs(d.e + ndigits(d.c) - 1) > 999999) throw ConversionFailed('This is not JSON: a number is too large.');
+        return [d, i + m[0].length];
+      }
       return [BigInt(m[0]), i + m[0].length];
     }
     throw new JsonError('Expecting value', i);

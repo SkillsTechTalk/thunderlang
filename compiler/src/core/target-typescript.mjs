@@ -10,6 +10,7 @@
 
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
+import { neededFields } from './store-format.mjs';
 
 /** The Thunder line of the first generated line of a function, or null when that line carries no mark. */
 export function firstLine(f) {
@@ -184,6 +185,7 @@ export class Gen {
     this.recordKind(r);
     // A data type with alternatives: each alternative's own fields, so JSON carries only the fields it has.
     if (r.alts) this.emit(`(${id(r.py)} as any).alts = {${r.alts.map((a) => `${js(a.name)}: [${a.fields.map((f) => js(f.py)).join(', ')}]`).join(', ')}};`, r.line);
+    if (r.alts) this.emit(`(${id(r.py)} as any).needs = {${Object.entries(neededFields(r)).map(([name, fs]) => `${js(name)}: [${fs.map((f) => js(f)).join(', ')}]`).join(', ')}};`, r.line);
   }
 
   recordKind(r) {
