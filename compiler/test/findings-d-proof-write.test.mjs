@@ -165,3 +165,98 @@ test('review: a rule whose default changed, or with too many cases to try, is no
   const py = (d) => `def f(x: float${d}) -> str:\n    if x >= 5:\n        return "A"\n    return "B"\n`;
   assert.ok(!formOnly(review(py(' = 5'), py(' = 6'), 'a.py')));
 });
+
+// ── thunder write: steps ─────────────────────────────────────────────────────────────────────────────────────
+
+const write = (path, source, edits, candidate) => thunderWrite([{ path, source }], edits, candidate != null ? { candidate: { [path]: candidate } } : {});
+const PY = 'import os\nLIMIT = 5\n\ndef f(a, b=1):\n    x = a + 1\n    save(x)\n    return x\n\n\ndef g(y=2):\n    return y\n';
+const EDIT = { op: 'setValue', member: 'f', step: 'line:5', from: 1, to: 3 };
+
+test('write: AI-written code for an edit Thunder cannot work out is never "written" (F137)', () => {
+  const rs = 'fn f(a: i32) -> i32 {\n    if a > 2 {\n        return g(a);\n    }\n    a\n}\n';
+  const ask = { op: 'setCondition', member: 'f', step: 'line:2', when: 'a > 3' };
+  for (const c of [rs, rs.replace('a > 2', 'a > 2 '), `use x;\n${rs}`]) {
+    const r = write('a.rs', rs, ask, c);
+    assert.equal(r.status, 'refused');
+    assert.match(r.says, /cannot check/);
+  }
+  assert.equal(write('a.py', PY, { op: 'setValue', member: 'nope', step: 'line:5', to: 3 }, PY).status, 'refused');
+});
+
+test('write: AI-written code that also changes a global, an import, or a default is refused (F138)', () => {
+  const good = PY.replace('a + 1', 'a + 3');
+  assert.equal(write('a.py', PY, EDIT, good).status, 'written');
+  assert.equal(write('a.py', PY, EDIT, good.replace('save(x)\n', 'save(x)  # note\n')).status, 'written', 'a comment is allowed');
+  for (const bad of [good.replace('LIMIT = 5', 'LIMIT = 6'), good.replace('import os', 'import sys'), good.replace('b=1', 'b=2'), good.replace('y=2', 'y=3'), good.replace('def g', '@cache\ndef g'), good.replace('def f', 'async def f'), `${good}\nwipe()\n`]) {
+    const r = write('a.py', PY, EDIT, bad);
+    assert.equal(r.status, 'refused', bad);
+  }
+});
+
+test('write: renaming a function that is also reached as something.name is not claimed (F139)', () => {
+  for (const [p, s, from] of [
+    ['a.go', 'package m\n\ntype S struct{}\n\nfunc (s *S) Foo(x int) int {\n\ty := x + 1\n\treturn y\n}\n\nfunc Use(s *S) int {\n\treturn s.Foo(1)\n}\n', 'Foo'],
+    ['a.py', 'class S:\n    def foo(self, x):\n        y = x + 1\n        return y\n\n    def use(self):\n        return self.foo(1)\n', 'foo'],
+    ['a.ts', 'class S {\n  foo(x: number) {\n    const y = x + 1;\n    return y;\n  }\n}\nfunction h(s: S) {\n  return s.foo(2);\n}\n', 'foo'],
+  ]) assert.equal(write(p, s, { op: 'rename', member: from, to: 'bar' }).status, 'needs-ai', p);
+  assert.equal(write('a.py', 'def foo(x):\n    y = x + 1\n    return y\n\ndef h(s):\n    return foo(2)\n', { op: 'rename', member: 'foo', to: 'bar' }).status, 'written');
+});
+
+test('write: two edits to one function are proven together, also around a rename (F141)', () => {
+  const r = write('a.py', PY, [{ op: 'removeStep', member: 'f', step: 'line:6' }, EDIT]);
+  assert.equal(r.status, 'written');
+  assert.match(r.files['a.py'], /a \+ 3\n    return x/);
+  const after = write('a.py', PY, [{ op: 'rename', member: 'f', to: 'ff' }, { ...EDIT, member: 'ff' }]);
+  assert.equal(after.status, 'written', after.reason);
+  assert.match(after.files['a.py'], /def ff\(a, b=1\):\n    x = a \+ 3/);
+});
+
+test('write: removing the only step of a Python block leaves a block that runs (F142)', () => {
+  for (const [s, line] of [['def f(a):\n    save(a)\n', 2], ['def f(a):\n    # note\n    save(a)\n', 3], ['def f(a):\n    if a:\n        save(a)\n    return 1\n', 3], ['def f(a):\n    try:\n        save(a)\n    except E:\n        x(a)\n    return 1\n', 5]]) {
+    const r = write('a.py', s, { op: 'removeStep', member: 'f', step: `line:${line}` });
+    assert.equal(r.status, 'written');
+    assert.match(r.files['a.py'], /\bpass\b/);
+  }
+});
+
+test('write: two steps of a kind on one line: the edited one is the one reworded (F162)', () => {
+  const r = write('a.js', 'function f(a, b) {\n  if (a > 1) x(); if (b > 2) y();\n  return a;\n}\n', { op: 'setValue', member: 'f', step: '1', from: 2, to: 5 });
+  assert.equal(r.status, 'written');
+  assert.match(r.says, /it now reads "If b is more than 5"/);
+});
+
+// ── thunder write: rules, and step anchors ───────────────────────────────────────────────────────────────────
+
+test('write rule: the answer of a rule with brackets can change (F026)', () => {
+  const r = writeRule({ source: 'def f(a: float, b: float, c: float) -> str:\n    if (a > 1 or b > 2) and c > 3:\n        return "A"\n    return "B"\n', language: 'python', decision: 'f', rule: 1, answer: 'C' });
+  assert.equal(r.ok, true, r.problems.join(' '));
+  assert.match(r.source, /if \(a > 1 or b > 2\) and c > 3:\n        return "C"/);
+});
+
+test('write rule: an answer that belongs to another name is written whole (F027)', () => {
+  const ts = (a, b) => `function f(a: number) {\n  if (a > 1) return ${a};\n  if (a > 0) return ${b};\n  return Status.Open;\n}\n`;
+  const run = (b) => writeRule({ source: ts('Status.Open', b), language: 'typescript', decision: 'f', rule: 1, answer: 'Closed' });
+  assert.equal(run('Other.Closed').source, ts('Other.Closed', 'Other.Closed'));
+  assert.equal(run('Status.Closed').source, ts('Status.Closed', 'Status.Closed'));
+  const two = writeRule({ source: 'function f(a: number) {\n  if (a > 2) return Status.Open;\n  if (a > 1) return One.Closed;\n  if (a > 0) return Two.Closed;\n  return Status.Open;\n}\n', language: 'typescript', decision: 'f', rule: 1, answer: 'Closed' });
+  assert.equal(two.ok, false);
+});
+
+test('write rule: limits finer than a cent are compared, and a number is written as given or not at all (F028)', () => {
+  const py = (n) => `def f(x: float) -> str:\n    if x > ${n}:\n        return "A"\n    return "B"\n`;
+  const r = writeRule({ source: py('0.001'), language: 'python', decision: 'f', rule: 1, when: 'x > 0.002' });
+  assert.equal(r.cases.changed.length, 1);
+  assert.deepEqual(r.cases.changed[0].inputs, { x: 0.002 });
+  const big = writeRule({ source: py('10000'), language: 'python', decision: 'f', rule: 1, when: 'x > 9007199254740993' });
+  assert.equal(big.ok, false);
+  assert.equal(big.source, py('10000'));
+});
+
+test('anchor: a # inside a text is not a comment, so the line keeps its own (F029)', () => {
+  const py = editStep({ source: 'def f(a):\n    x = a + 1  # keep\n    return x\n', language: 'python', functionName: 'f', path: [0], replacement: 'x = "a#b"' });
+  assert.equal(py.source, 'def f(a):\n    x = "a#b"  # keep\n    return x\n');
+  const rb = editStep({ source: 'def f(a)\n  x = a + 1 # keep\n  x\nend\n', language: 'ruby', functionName: 'f', path: [0], replacement: 'x = "#{a}"' });
+  assert.match(rb.source, /x = "#\{a\}" # keep/);
+  const own = editStep({ source: 'def f(a):\n    x = a + 1  # keep\n    return x\n', language: 'python', functionName: 'f', path: [0], replacement: 'x = 1  # new' });
+  assert.match(own.source, /x = 1  # new\n/);
+});

@@ -108,6 +108,18 @@ function spell(srcTok, next) {
   return srcTok.quote + next.v + srcTok.quote;
 }
 
+const sameDigits = (raw, v) => {
+  const tidy = (x) => String(x).replace(/^0+(?=\d)/, '').replace(/^\./, '0.').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return raw == null || (!/e/i.test(String(v)) && tidy(raw) === tidy(v));
+};
+
+/** The whole name an identifier is part of (Status.Closed, Plan::Gold), and where it starts. */
+function qualified(source, tok) {
+  let start = tok.start;
+  for (let m; (m = source.slice(Math.max(0, start - 200), start).match(/(?:[A-Za-z_$][\w$]*\s*)?(?:\.|::)\s*$/)); ) start -= m[0].length;
+  return { start, end: tok.end, text: source.slice(start, tok.end) };
+}
+
 const lineStartsOf = (source) => { const out = [0]; for (let i = 0; i < source.length; i++) if (source[i] === '\n') out.push(i + 1); return out; };
 
 function findDecision(reading, name, line) {
@@ -164,6 +176,9 @@ export function writeRule({ source, language, file = '', decision: name, line = 
     const wanted = oldT.filter(editable);
     const found = locate(srcToks, wanted);
     if (!found) return fail(`The values in "${sayCondition(target.when)}" could not be found exactly in the code at line ${target.line}, so it is not safe to write them back.`);
+    // A number is written back as it was given; one that cannot be held exactly would be written as another number.
+    const inexact = newT.find((t, i) => t.t === 'num' && !sameTok(t, oldT[i]) && !sameDigits(t.raw, t.v));
+    if (inexact) return fail(`${inexact.raw} has more digits than can be written back exactly; write it in the code directly.`);
     let k = 0;
     oldT.forEach((t, i) => {
       if (!editable(t)) return;
@@ -186,14 +201,20 @@ export function writeRule({ source, language, file = '', decision: name, line = 
     // An answer spelled elsewhere in this decision, for example Decision.REVIEW or "Review".
     const others = [...d.rules.map((_, i) => i), 'otherwise'].filter((i) => i !== index && (i === 'otherwise' ? d.otherwise : d.rules[i]).result === answer);
     let text = null;
+    // A code name is written whole, with what it belongs to: Closed in Other.Closed is not Status.Closed.
+    const here = site.t === 'id' ? qualified(source, site) : { start: site.start, end: site.end, text: site.raw };
+    const spellings = new Set();
     for (const i of others) {
       const [a, b] = ruleRegion(source, d, i);
       const t = scanSource(source, a, b, lang).find((x) => reads(x, answer));
-      if (t && t.t === site.t) { text = t.raw ?? t.v; break; }
+      if (t && t.t === site.t) spellings.add(t.t === 'id' ? qualified(source, t).text : t.raw);
     }
+    const own = here.text.slice(0, here.text.length - String(site.v).length) + answer;
+    if (spellings.size > 1 && !(site.t === 'id' && spellings.has(own))) return fail(`${name} answers ${answer} in more than one way (${[...spellings].join(', ')}), so Thunder write will not choose one. Change it in the code directly.`);
+    if (spellings.size) text = site.t === 'id' && spellings.has(own) ? own : [...spellings][0];
     if (text == null && site.t === 'str') text = site.quote + answer + site.quote;
     if (text == null) return fail(`${name} does not return ${answer} anywhere yet, and its answers are code names (such as ${site.v}), so Thunder write will not invent one. Add ${answer} in the code first, or use Propose rule change.`);
-    edits.push({ start: site.start, end: site.end, text, was: site.raw ?? site.v });
+    edits.push({ start: here.start, end: here.end, text, was: here.text });
   }
 
   const bad = edits.find((e) => e.bad);
@@ -214,7 +235,7 @@ export function writeRule({ source, language, file = '', decision: name, line = 
   d.rules.forEach((r, i) => {
     const r2 = d2.rules[i];
     if (!r2) return;
-    const w = i === index ? newWhen : normWhen(r.when);
+    const w = normWhen(i === index ? newWhen : r.when);
     const res = i === index ? wantResult : r.result;
     if (normWhen(r2.when) !== w) problems.push(`Rule ${i + 1} reads "${sayCondition(r2.when)}" after the change, not "${sayCondition(w)}".`);
     if (r2.result !== res) problems.push(`Rule ${i + 1} answers ${r2.result} after the change, not ${res}.`);

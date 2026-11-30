@@ -45,13 +45,21 @@ function usage(conditions, params) {
   return refs;
 }
 
+/** The step to either side of a limit: 1 for a whole number, a cent, or the limit's own last decimal place. */
+function stepOf(n) {
+  if (Number.isInteger(n)) return { step: 1, places: 2 };
+  const [digits, exp = '0'] = String(n).split('e');
+  const places = Math.min(20, Math.max(2, (digits.split('.')[1] ?? '').length - Number(exp)));
+  return { step: 10 ** -places, places };
+}
+
 function candidates(type, u) {
   if (type === 'boolean') return [false, true];
   if (type === 'string') return [...u.strings].concat('other').filter((s, i, a) => a.indexOf(s) === i);
   const out = new Set();
   for (const n of u.numbers) {
-    const step = Number.isInteger(n) ? 1 : 0.01;
-    for (const v of [n - step, n, n + step]) out.add(Math.round(v * 100) / 100);
+    const { step, places } = stepOf(n);
+    for (const v of [n - step, n, n + step]) out.add(Number(v.toFixed(places)));
   }
   if (!out.size) out.add(0);
   return [...out].sort((a, b) => a - b);
@@ -143,10 +151,10 @@ export function promoteDecision(item, { file = item.file || '' } = {}) {
     const name = renames.get(path) ?? path;
     if (types[name] !== 'number') continue;
     for (const n of u.numbers) {
-      const step = Number.isInteger(n) ? 1 : 0.01;
+      const { step, places } = stepOf(n);
       for (const x of all) {
         if (x.a[name] !== n) continue;
-        for (const [v, word] of [[Math.round((n - step) * 100) / 100, 'just below'], [Math.round((n + step) * 100) / 100, 'just above']]) {
+        for (const [v, word] of [[Number((n - step).toFixed(places)), 'just below'], [Number((n + step).toFixed(places)), 'just above']]) {
           const y = all.find((z) => z.a[name] === v && names.every((m) => m === name || z.a[m] === x.a[m]));
           if (y && y.r.result !== x.r.result) { add(x.a, `${name} exactly ${n}`); add(y.a, `${name} ${word} ${n}`); }
         }
