@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { oneLineBlock, closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -1370,6 +1370,7 @@ function asCode(s, why) {
       // Languages whose `if` needs brackets: the condition is the bracketed group (what follows it is a one-line body).
       // Elsewhere (Swift, Go, Rust, Python, Ruby) `(a) || (b)` is all condition.
       if (PAREN_IF.has(currentLang) && /^\(/.test(cond) && closeIdx(cond, 0) > 0) cond = cond.slice(1, closeIdx(cond, 0)).trim();
+      else if (/^(?:go|rust|swift)$/.test(currentLang)) { const b = oneLineBlock(cond); if (b > 0) cond = cond.slice(0, b).trim(); }
       // A guard's steps (its else) run when its condition does not hold; so do an unless's.
       const neg = m[1] === 'unless' || m[1] === 'guard';
       if (m[1] === 'guard') cond = cond.replace(/\s+else\b[^]*$/, '');
@@ -1413,6 +1414,22 @@ function regionAsCode(s, why) {
   s.notExplainedWhy = why;
   delete s.jump;
   if (DEBUG) console.error(`[say-less] ${why} | ${s.origSays} | ${String(s.code).slice(0, 120)}`);
+}
+
+/** A step shown as code whose code is only the head of a block: its lines go on past the head, and no step inside it was read. */
+function opensBlock(s) {
+  if (s.kind !== 'other' && !s.restates) return false;
+  if (s.children?.length || s.otherwise?.length || s.handlers?.length || s.always) return false;
+  const sp = s.span;
+  if (!currentLines || !sp?.startLine || !(sp.endLine > sp.startLine)) return false;
+  return /[{:(]$|<<[~<-]?\S+$|"""$|\b(?:begin|then|do(?:\s*\|[^|]*\|)?)$/.test(String(s.code ?? '').trim());
+}
+
+function wholeBlock(s) {
+  const whole = currentLines.slice(s.span.startLine - 1, s.span.endLine).join(' ').replace(/\s+/g, ' ').trim();
+  if (!squash(whole).includes(squash(String(s.code ?? '').replace(/…$/, '')))) return;
+  s.code = whole;
+  s.says = asCodeWords(whole, Infinity);
 }
 
 const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, ''));
@@ -1481,12 +1498,16 @@ function sayLessList(list, ctx, depth, top) {
       const why = checkStep(s, sc);
       if (why) {
         asCode(s, why);
+        if (opensBlock(s)) wholeBlock(s);
         if (lastTag) Object.defineProperty(s, 'whyTag', { value: lastTag, enumerable: false });
         if (DEBUG) console.error(`[say-less] ${why}${lastTag ? ` ${lastTag}` : ""} | ${s.origSays} | ${String(s.code).slice(0, 120)}`);
       }
       else { s.explained = true; s.says = lengthWords(s.says, s.expr); }
     } else {
       s.explained = false;
+      // A block Thunder does not recognize (`for range n {`, `return switch (d) {`), with none of its steps read: the
+      // whole block is shown as code. Its first line alone would hide what is inside it.
+      if (opensBlock(s)) wholeBlock(s);
       const before = s.code;
       exactCode(s);
       if (s.code !== before && (s.kind === 'other' || s.restates)) s.says = asCodeWords(s.code);
@@ -1552,7 +1573,7 @@ function checkInputs(item, lang, srcLines) {
   if (!item.inputs?.length || ['shell', 'sql'].includes(lang)) return;
   const ids = new Set();
   const take = (a, b) => { for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { ids.add(id); if (id.includes('.')) for (const part of id.split('.')) ids.add(part); } };
-  const at = Math.max(0, (item.line ?? 1) - 1);
+  const at = Math.max(0, (item.signatureLine ?? item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
   if (item.inputs.some((p) => !ids.has(String(p.name ?? '').replace(/^(?:[$@&*]+|\.\.\.)/, '').replace(/\.\.\.$/, '')))) take(at + 3, at + 13);

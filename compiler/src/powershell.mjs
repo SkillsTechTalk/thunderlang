@@ -995,7 +995,8 @@ function makeReader(src) {
         if (n.t === 'num') return [{ kind: 'fail', says: `Fails with exit code ${n.text}`, error: `exit code ${n.text}`, ...base(s, e) }];
         return [{ kind: 'return', says: `Stops the script with the exit code in ${sayValue([n]) ?? 'a value'}`, ...base(s, e) }];
       }
-      case 'break': return [];
+      // (A `break` that only ends a switch case says nothing; in a loop it leaves the loop.)
+      case 'break': return breaksLoop(s) ? [{ kind: 'call', says: 'Leaves the loop', jump: 'break', ...base(s, e) }] : [];
       case 'continue': return [{ kind: 'call', says: 'Skips to the next one', ...base(s, e) }];
       case 'function': case 'filter': case 'workflow': {
         defineFunction(s, e);
@@ -1003,10 +1004,12 @@ function makeReader(src) {
       }
       case 'class': case 'enum': defineType(s, e, kw); return [];
       case 'param': case 'using': return [];
-      case 'begin': case 'process': case 'end': {
+      case 'begin': case 'process': case 'end': case 'clean': {
         const blk = blockAt(s + 1, e);
         if (!blk) break;
         const kids = stepsIn(blk[0], blk[1], ctx);
+        // PowerShell 7.3 `clean { … }` runs last, even when something failed or it was stopped.
+        if (kw === 'clean') return kids.length ? [{ kind: 'call', says: 'At the end, even if something fails, it runs these steps', ...base(s, e, head(s, e)), children: kids, nested: true }] : [];
         if (kw === 'process' && kids.length) return [{ kind: 'loop', says: 'For each item given to it', ...base(s, e, head(s, e)), children: kids }];
         return kids;
       }
@@ -1025,10 +1028,26 @@ function makeReader(src) {
     return pipelineStatement(s, e, ctx);
   }
 
+  /** True when the `break` at token s leaves a loop: the nearest block around it that is a loop or a switch is a loop. */
+  function breaksLoop(s) {
+    for (let k = s - 1; k >= 0; k--) {
+      if (toks[k].text !== '{' || toks[k].match == null || toks[k].match < s) continue;
+      let p = k - 1;
+      while (p >= 0 && /^(?:nl|comment)$/.test(toks[p].t)) p--;
+      if (p >= 0 && toks[p].text === ')') { const close = p; for (p = close - 1; p >= 0 && toks[p].match !== close; p--); p--; while (p >= 0 && /^(?:nl|comment)$/.test(toks[p].t)) p--; }
+      const w = toks[p]?.t === 'word' ? toks[p].text.toLowerCase() : '';
+      if (/^(?:while|for|foreach|do|until)$/.test(w)) return true;
+      if (w === 'switch') return false;
+    }
+    return false;
+  }
+
   function pipelineStatement(s, e, ctx) {
     const list = at0(toks.slice(s, e));
     // Assignment: $x = …, $x.Y = …, [int]$x = …, $x += …
     const g = groups(list);
+    // PowerShell 7 `a && b`, `a || b`: what runs depends on what worked, so the whole line is shown as code.
+    if (g.some((x) => x.length === 1 && /^(?:&&|\|\|)$/.test(x[0].text))) return [{ kind: 'other', says: code(s, e), ...base(s, e) }];
     const eqAt = g.findIndex((x) => x.length === 1 && x[0].t === 'punc' && /^(=|\+=|-=|\*=|\/=)$/.test(x[0].text));
     if (eqAt > 0 && g.slice(0, eqAt).every((x) => x[0].t === 'var' || x[0].t === 'type' || x[0].text === '.' || x[0].t === 'word' || x[0].text === '[')) {
       const lhs = g.slice(0, eqAt).flat().filter((x) => x.t !== 'type');
@@ -1099,7 +1118,8 @@ function makeReader(src) {
     const pw = pipelineWords(list);
     if (pw?.loop) {
       const kids = pw.loop.to != null ? stepsIn(pw.loop.from, pw.loop.to, ctx) : [];
-      const says = pw.loop.middle ? pw.says : pw.value ? `For each one in ${pw.value}` : pw.says ? `For each result of ${gerund(pw.says)}` : 'For each one';
+      const range = /^(?:Runs\s+)?(-?\d+)\s*\.\.\s*(-?\d+)$/.exec(String(pw.says ?? '').trim());
+      const says = pw.loop.middle ? pw.says : range ? `For each number from ${range[1]} to ${range[2]}` : pw.value ? `For each one in ${pw.value}` : pw.says ? `For each result of ${gerund(pw.says)}` : 'For each one';
       return [{ kind: 'loop', says, ...base(s, e, head(s, e)), ...(kids.length ? { children: kids } : {}) }];
     }
     if (pw) {
