@@ -174,7 +174,7 @@ export function comparePlainRules(a, b) {
 // and values, without syntax (const, let, def, semicolons, braces). Two steps whose words match but whose signatures
 // differ are not proven the same: a + b and a - b read alike in short words, and must never be called "same".
 // Control words are syntax here: the step's kind (a question, a repeat) already carries their meaning.
-const SYNTAX = new Set('const let var val final auto def fn func function return await async new public private protected static self this my local export mut ref out in of for foreach if elif elsif while do then end each as range'.split(' '));
+const SYNTAX = new Set('const let var val final auto def fn func function return async new public private protected static self this my local export mut ref out in of for foreach if elif elsif while do then end each as range'.split(' '));
 const OPS = { '&&': 'and', '||': 'or', '!': 'not', '===': '==', '!==': '!=', '<>': '!=', '**': '^', and: 'and', or: 'or', not: 'not', is: '==', None: 'null', nil: 'null', undefined: 'null', NULL: 'null', nullptr: 'null', True: 'true', False: 'false' };
 const signature = (code, language) => {
   let t = codeTokens(String(code || ''), language ?? 'typescript').filter((x) => !['nl', 'indent', 'dedent'].includes(x.k)).map((x) => (x.k === 'str' ? { ...x, t: `"${x.t.replace(/^(["'`]{3}|["'`])([\s\S]*)\1$/, '$2')}"` } : x));
@@ -203,8 +203,9 @@ const REMAINDER = { python: 'floor', ruby: 'floor', r: 'floor' };
 const operatorDiffers = (o, n, codes) => codes.some((c) => (/(^| )\/=?( |$)/.test(c) && (DIVIDES[o.language] ?? 'whole') !== (DIVIDES[n.language] ?? 'whole')) || (/(^| )%=?( |$)/.test(c) && (REMAINDER[o.language] ?? 'trunc') !== (REMAINDER[n.language] ?? 'trunc')));
 
 /** Each name on one side stands for one name on the other, all through the function (order and Order stay apart). */
-function namesMatch(so, sn) {
+function namesMatch(so, sn, inputsO, inputsN) {
   const fwd = new Map(), back = new Map();
+  inputsO.forEach((a, i) => { fwd.set(a, inputsN[i]); back.set(inputsN[i], a); });
   for (let i = 0; i < so.length; i++) {
     if (so[i].names.length !== sn[i].names.length) return false;
     for (let j = 0; j < so[i].names.length; j++) {
@@ -259,7 +260,7 @@ function compareItems(o, n) {
     if (differs >= 0) return { status: 'cannot-check', reason: `Thunder reads these the same, but the code differs at step ${differs + 1}: \`${so[differs].raw.trim()}\` before, \`${sn[differs].raw.trim()}\` after. Check this step.`, ...where };
     const unsure = o.language === n.language ? 'Thunder reads these the same, but the code differs in details its words leave out. Check it.'
       : takes ?? (!o.covered || !n.covered || !so.length ? 'Some of the code is not tied to a step, so it could not be compared.'
-        : !namesMatch(so, sn) ? 'Two names on one side are one name on the other, so they could not be compared.'
+        : !namesMatch(so, sn, o.inputNames, n.inputNames) ? 'Two names on one side are one name on the other, so they could not be compared.'
           : operatorDiffers(o, n, so.map((s) => s.code)) ? `Division or remainder can give different answers in ${o.language} and ${n.language}. Check it.` : null);
     if (unsure) return { status: 'cannot-check', reason: unsure, ...where };
     return { status: 'same', reason: `Same ${so.length} steps.`, ...where };

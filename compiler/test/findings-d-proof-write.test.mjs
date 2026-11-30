@@ -78,6 +78,9 @@ test('same: code under the same words is compared with its brackets, operators, 
   // A default an input starts with is part of the function.
   assert.notEqual(same(rule('x >= 5'), rule('x >= 5').replace('x: float', 'x: float = 7')).verdict, 'same');
   assert.notEqual(same(steps('x = a'), steps('x = a').replace('a, b', 'b, a')).verdict, 'same');
+  // Across languages, each name stands for one name, and waiting is kept.
+  assert.notEqual(same('def f(a, A):\n    x = A\n    return x\n', 'function f(a, A) {\n  const x = a;\n  return x;\n}\n', 'm.py', 'm.js').verdict, 'same');
+  assert.notEqual(same('async def f(a):\n    x = await g(a)\n    return x\n', 'async function f(a) {\n  const x = g(a);\n  return x;\n}\n', 'm.py', 'm.js').verdict, 'same');
   // Division gives different answers in Python and Go.
   assert.notEqual(same('def f(a, b):\n    x = a / b\n    return x\n', 'func f(a int, b int) int {\n\tx := a / b\n\treturn x\n}\n', 'm.py', 'm.go').verdict, 'same');
 });
