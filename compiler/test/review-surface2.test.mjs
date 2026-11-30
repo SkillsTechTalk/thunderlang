@@ -229,3 +229,54 @@ test('S2-17: the language server knows a project\'s files are programs and gives
     assert.ok(msgs.find((m) => m.id === 2).result.length > 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('S2-07, S2-08: an example is cut outside its text, without its comment, and says how it compares', async () => {
+  const { examplesOf } = await import('../src/examples.mjs');
+  const fns = 'To greet:\n  Receive name as text\n  Give name\n\nTo add:\n  Receive x and y\n  Give x + y\n\n';
+  const lines = [
+    ['greet with "how to be nice" to be "how to be nice"', ['"how to be nice"'], 'equals', 'is', '"how to be nice"'],
+    ['greet with "to fail # x" to be "q"', ['"to fail # x"'], 'equals', 'is', '"q"'],
+    ['greet with "a \\" to be b" to be "c"', ['"a \\" to be b"'], 'equals', 'is', '"c"'],
+    ['add with 1 and 2 to be 3  # a comment', ['1', '2'], 'equals', 'is', '3'],
+    ['add with 1 and 2 to be between 2 and 4', ['1', '2'], 'compares', 'is between', '2 and 4'],
+    ['add with 1 and 2 to be above 2', ['1', '2'], 'compares', 'is more than', '2'],
+    ['add with 1 and 2 to be not 4', ['1', '2'], 'compares', 'is not', '4'],
+    ['greet with "ab" to contain "a"', ['"ab"'], 'compares', 'contains', '"a"'],
+    ['add with (add with 1 and 2) and 3 to fail with "to be"', ['(add with 1 and 2)', '3'], 'fails', null, '"to be"'],
+  ];
+  for (const source of [fns, '']) { // '': read from the text (the functions are in another file)
+    const r = examplesOf(`${source}Test "t":\n${lines.map(([l]) => `  Expect ${l}\n`).join('')}`, { kind: 'program' });
+    assert.equal(r.examples.length, lines.length);
+    r.examples.forEach((e, i) => assert.deepEqual([e.inputs.map((x) => x.text), e.expected.mode, e.expected.comparison, e.expected.text, e.inputsUnread], [...lines[i].slice(1), undefined], lines[i][0]));
+  }
+});
+
+test('S2-11: the template\'s recursion stops at a part that is nothing', async () => {
+  const { templateOf } = await import('../src/template.mjs');
+  const { runInProcess } = await import('../src/core/engine-core.mjs');
+  for (const [def, value] of [['  Parent is optional Line', 'a Line with name "x" and parent (a Line with name "y")'], ['  Children is optional list of Line', 'a Line with name "x" and children [a Line with name "y"]']]) {
+    const src = `A Line has:\n  Name is text\n${def}\n`;
+    const t = templateOf(src, 'Line');
+    assert.ok(t.check.draft, JSON.stringify(t.check));
+    const c = compileCore(`${src}\n${t.text.replace('Give ?', 'Give 1')}\nsay handle line with (${value})\n`, { file: 'a.thunder' });
+    assert.ok(c.ok, JSON.stringify(c.diagnostics));
+    const r = runInProcess({ entry: c, cwd: '.' });
+    assert.equal(r.stdout, '1\n', r.stderr);
+  }
+});
+
+test('S2-12: a hole is offered only what is set on the way to it', () => {
+  const names = (src) => compileCore(src).diagnostics.filter((d) => d.code === 'TC120').map((d) => d.hole.available.map((a) => a.name));
+  const shape = 'A Shape is one of:\n  Circle with radius as number\n  Square with side as number\n\nTo area:\n  Receive shape as Shape\n  Set base to 2\n  Depending on shape:\n    Circle:\n      Set radius to shape\'s radius\n      Give ?number\n    Square:\n      Set side to shape\'s side\n      Give ?number\n';
+  assert.deepEqual(names(shape), [['base', 'radius'], ['base', 'side']]);
+  assert.deepEqual(names('To f:\n  Receive x as number\n  When x is 1:\n    Set y to 2\n  Otherwise:\n    Set y to 3\n  Give ?number\n'), [['x', 'y']]);
+  assert.deepEqual(names('To f:\n  Receive x as number\n  When x is 1:\n    Set y to 2\n  Give ?number\n'), [['x']]);
+});
+
+test('S2-20: template --write keeps the file\'s line endings', () => {
+  inDir({ 'c.thunder': 'A Box has:\r\n  Size is number\r\n' }, (dir) => {
+    assert.equal(thunder(['template', 'c.thunder', 'Box', '--write'], dir).status, 0);
+    const text = readFileSync(join(dir, 'c.thunder'), 'utf8');
+    assert.equal(text.match(/\n/g).length, text.match(/\r\n/g).length);
+  });
+});
