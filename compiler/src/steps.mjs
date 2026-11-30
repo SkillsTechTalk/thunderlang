@@ -38,6 +38,7 @@ function wholeValueCall(value) {
   const close = closeOf(e, e.indexOf('(', at));
   if (close < 0) return true;
   const rest = e.slice(close + 1).trim();
+  if (worksOnResult(e)) return false;
   return !rest || /^(?:\.|\?\.|!\.|\)|\.Error\b)/.test(rest) && !/(?:&&|\|\||\s\?\s|[=!<>]=|\s[<>]\s)/.test(rest.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, 'Q'));
 }
 
@@ -116,6 +117,17 @@ function firstText(text, n = 60) {
   }
   return null;
 }
+/** Where the text that starts a value ends (the index of its closing quote), or -1. */
+const firstTextEnd = (t) => { const q = t[0]; for (let i = 1; i < t.length; i++) { if (t[i] === '\\') { i++; continue; } if (t[i] === q) return i; } return -1; };
+/** The first text in a statement as a message; when the code joins more onto it (`"No " + name`), it ends in "…". */
+function messageStart(head) {
+  const msg = firstText(head);
+  if (!msg || msg.endsWith('…')) return msg;
+  const at = String(head).search(/["'`]/), end = at < 0 ? -1 : firstTextEnd(String(head).slice(at));
+  return end > 0 && /^\s*\+/.test(String(head).slice(at + end + 1)) ? `${msg}…` : msg;
+}
+/** True when the whole value is one quoted text. */
+const wholeText = (t) => { const v = String(t).trim(); return /^["'`]/.test(v) && firstTextEnd(v) === v.length - 1; };
 const clip = (s, n = 70) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const stripTail = (s) => String(s).trim().replace(/[;{]\s*$/, '').replace(/:\s*$/, '').trim();
 
@@ -432,7 +444,9 @@ function sayCall(name, args) {
   // functions write a message; std::print likewise.
   if (C_FAMILY.has(LANG) && /^(?:fmt|std)\./.test(name) && !/^(?:fmt|std)\.(?:print|println|cout|cerr)$/.test(name)) return null;
   for (const k of KNOWN_CALLS) if (k.re.test(name)) {
-    const target = (args.match(/^\s*["'`]([\w.\-/: ]{1,60})["'`]/) || [])[1];
+    // (`fetch("/users/" + id)` goes to what starts with that text; `"x".repeat(80)` is not that text.)
+    const lead = args.match(/^\s*["'`]([\w.\-/: ]{1,60})["'`]\s*([,)+]|$)/);
+    const target = lead && (lead[2] === '+' ? `${lead[1]}…` : lead[1]);
     const base = k.say(name);
     // A message says what it writes: `console.log("Saved.")`, `print(f"Total: {t}")`, `console.error(report(x))`.
     if (base === 'Writes a log or message' && (LANG === 'typescript' || LANG === 'javascript' || LANG === 'python')) {
@@ -489,6 +503,13 @@ function messageWhat(args) {
   if (/^["'`]/.test(a)) {
     // (Python f-string holes stay as written, `{name}`; a JavaScript template's values become «placeholders».)
     let text = a.startsWith('`') ? templateWithValues(a, 80) : wholeWords(firstText(a, 80));
+    // Text joined with more (`"Total: " + t`, `"x %s" % a`) starts with this text and goes on; any other use of it
+    // (`"=".repeat(40)`, `", ".join(xs)`, `"a" if x else "b"`) is not this text.
+    if (!a.startsWith('`') && !wholeText(a)) {
+      if (!text || !/^\s*[+%]/.test(a.slice(firstTextEnd(a) + 1)) || /\?|\bif\b/.test(blankText(a))) return null;
+      text = /^\s*%/.test(a.slice(firstTextEnd(a) + 1)) ? text.replace(/%[-+ #0-9.]*[sdifrxXeEgGcuo]/g, '…') : `${text.replace(/…$/, '')}…`;
+      return /\w/.test(text) ? `"${text}"${more ? ', and more' : ''}` : null;
+    }
     // printf-style holes filled by the values after it (`"Starting job %s", job_id`) are shown as "…".
     if (text && more) text = text.replace(/%[-+ #0-9.]*[sdifrxXeEgGcuo]|\{\}/g, '…');
     return text && /\w/.test(text) ? `"${text}"${more && !/…/.test(text) ? ', and more' : ''}` : null;
@@ -659,7 +680,7 @@ function sayCommon(value) {
     if ((w = one(/^Date\.parse\(\s*([^(),]+?)\s*\)$/))) return `the time written in ${w}`;
     if ((w = one(/^Array\.from\(\s*([^(),]+?)\s*\)$/))) return `a list made from ${w}`;
     if ((m = e.match(/^([A-Z][\w$]*)\.from\(\s*([^(),]+?)\s*\)$/)) && plain(m[2])) return `a ${m[1]} made from ${plain(m[2])}`;
-    if ((m = e.match(/^([\w$.]+)\.exec\(\s*([^(),]+?)\s*\)$/)) && plain(m[1]) && plain(m[2])) return `the first match of ${plain(m[1])} in ${plain(m[2])}`;
+    if ((m = e.match(/^([\w$.]+)\.exec\(\s*([^(),]+?)\s*\)$/)) && /(?:^|[._$])(?:re|rx|reg|regex|regexp|pattern)$|(?:Re|RE|Rx|Regex|RegExp|Regexp|Pattern|_re|_RE|_REGEX|_PATTERN|REGEX|REGEXP|PATTERN)$/.test(m[1]) && plain(m[1]) && plain(m[2])) return `the first match of ${plain(m[1])} in ${plain(m[2])}`;
     if ((m = e.match(/^([A-Z][\w$]*)\.parse\(\s*([^(),]+?)\s*\)$/)) && plain(m[2]) && m[1] !== 'JSON' && m[1] !== 'Date') return `${plain(m[2])}, checked and read by ${m[1]}`;
     if ((m = e.match(/^Math\.(max|min)\(\s*([^()]+?)\s*\)$/))) {
       const xs = splitTopArgs(m[2]).map(plain);
@@ -857,7 +878,7 @@ function chainOnly(value) {
   return out;
 }
 
-const HTTP_STATUS = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 410: 'Gone', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Content', 429: 'Too Many Requests', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
+const HTTP_STATUS = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
 
 /**
  * An HTTP error response, returned or sent: Fastify `reply.code(400).send(...)`, Express `res.status(404).json(...)`,
@@ -867,7 +888,7 @@ const HTTP_STATUS = { 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Req
 function httpErrorOf(head) {
   const expr = head.replace(/^return\s+/, '').replace(/^await\s+/, '').replace(/;\s*$/, '').trim();
   const named = /^return\b/.test(head) && expr.match(/^(NotFound|BadRequest|Unauthorized|Forbid|Conflict|UnprocessableEntity|ValidationProblem|Problem)\s*\((.*)\)$/);
-  if (named) {
+  if (named && callIsWhole(expr)) {
     const status = { NotFound: 404, BadRequest: 400, Unauthorized: 401, Forbid: 403, Conflict: 409, UnprocessableEntity: 422, ValidationProblem: 400, Problem: 500 }[named[1]];
     const msg = firstText(named[2], 80);
     return { kind: 'fail', says: `Fails with ${status} ${HTTP_STATUS[status]}${msg ? `: "${msg}"` : ''}`, error: `${status} ${HTTP_STATUS[status]}`, ...(msg ? { message: msg } : {}), status };
@@ -876,15 +897,47 @@ function httpErrorOf(head) {
     || expr.match(/^(?:res|response)\s*\.\s*sendStatus\s*\(\s*([45]\d\d)\s*\)/)
     || expr.match(/^c\s*\.\s*(?:JSON|String|AbortWithStatusJSON|AbortWithStatus)\s*\(\s*(?:http\.Status\w+?|([45]\d\d))\b/) && (() => { const g = expr.match(/^c\s*\.\s*\w+\s*\(\s*([^,)]+)/); const st = g && statusOf(g[1]); return st && st >= 400 ? [null, String(st)] : null; })()
     || expr.match(/^ResponseEntity\s*\.\s*(?:status\s*\(\s*(?:HttpStatus\.)?(\w+)\s*\)|(notFound|badRequest|unprocessableEntity)\s*\(\s*\))/) && (() => { const g = expr.match(/ResponseEntity\s*\.\s*(?:status\s*\(\s*([^)]+)\)|(notFound|badRequest|unprocessableEntity))/); const st = g[2] ? { notFound: 404, badRequest: 400, unprocessableEntity: 422 }[g[2]] : statusOf(g[1]); return st && st >= 400 ? [null, String(st)] : null; })()
-    || expr.match(/^(?:new\s+)?(?:Response|NextResponse(?:\.json)?|HttpResponse|JSONResponse|PlainTextResponse|Response\.json)\s*\(.*\bstatus(?:_code)?\s*[:=]\s*([45]\d\d)\b/)
+    || responseStatus(expr)
     || (/^return\b/.test(head) ? expr.match(/^.+,\s*([45]\d\d)\s*$/) : null);
   if (!m) return null;
+  // (`res.status(404).set("a", "b")` only prepares the response: nothing is sent, and the steps after it still run.)
+  if (!/^return\b/.test(head) && /^(?:reply|res|response|resp|ctx\.response)\s*\.\s*(?:code|status|statusCode)\s*\(/.test(expr) && !/\.\s*(?:json|send|end|jsonp|render|sendFile|sendStatus|redirect|text|html|body|write|pipe|view|type|download|xml|format)\s*\(/.test(blankText(expr))) return null;
+  if (!callIsWhole(expr) && !/^(?:jsonify|[\w.]+)\b.*,\s*[45]\d\d\s*$/.test(expr) && /^[\w.\s]*\(/.test(expr)) return null;
   const status = Number(m[1]);
   const name = HTTP_STATUS[status] ?? (status >= 500 ? 'Server Error' : 'Client Error');
   const msg = (expr.match(/\b(?:error|message|detail|msg)\s*[:=]\s*["'`]([^"'`]{1,80})["'`]/) || expr.match(/\.(?:send|json|end)\(\s*["'`]([^"'`]{1,80})["'`]/) || [])[1];
   return { kind: 'fail', says: `Fails with ${status} ${name}${msg ? `: "${msg}"` : ''}`, error: `${status} ${name}`, ...(msg ? { message: msg } : {}), status };
 }
 
+/** The 4xx/5xx status written in a response's own arguments (`JSONResponse(x, status_code=422)`, `new Response(x, { status: 403 })`), as a match; null otherwise. */
+function responseStatus(expr) {
+  const head = expr.match(/^(?:new\s+)?(?:Response|NextResponse(?:\.json)?|HttpResponse|JSONResponse|PlainTextResponse|Response\.json)\s*\(/);
+  if (!head) return null;
+  const close = closeOf(expr, head[0].length - 1);
+  if (close < 0) return null;
+  const args = splitTopArgs(expr.slice(head[0].length, close));
+  for (const [i, a] of args.entries()) {
+    const named = a.match(/^status(?:_code)?\s*=\s*(?:status\.HTTP_)?([45]\d\d)(?:_\w+)?$/);
+    if (named) return [null, named[1]];
+    if (i === 0 || !/^\{[\s\S]*\}$/.test(a)) continue;
+    for (const part of splitTopArgs(a.slice(1, -1))) { const st = part.match(/^["']?status["']?\s*:\s*([45]\d\d)$/); if (st) return [null, st[1]]; }
+  }
+  return null;
+}
+/** True when the call at the start of `e` closes at its end: `f(a)`, not `f(a) if x else f(b)` or `f(a) || g(b)`. */
+function callIsWhole(e) {
+  const t = String(e).trim().replace(/;$/, '').trim();
+  let i = t.indexOf('(');
+  // (A chain, `res.status(201).json(x)`, is whole when its last call closes at the end.)
+  while (i >= 0) {
+    const c = closeOf(t, i);
+    if (c < 0 || c === t.length - 1) return true; // (cut at the end of its line: nothing follows it that can be seen)
+    const next = t.slice(c + 1).match(/^\s*(?:\.|->|::|\?\.)\s*[\w$]+\s*(?=\()/);
+    if (!next) return false;
+    i = c + 1 + next[0].length;
+  }
+  return false;
+}
 /** Where a redirect goes, in words: '/login' stays a path, `${GOOGLE_AUTH_URL}?…` -> "the Google auth URL", url_for('home') -> "the home page". */
 function redirectTarget(arg) {
   const a = String(arg || '').trim().replace(/^(?:url|to|location|redirect_to)\s*=\s*/, '');
@@ -908,13 +961,14 @@ function redirectOf(head) {
     || expr.match(/^(?:Response|NextResponse)\s*\.\s*redirect\s*\(\s*(.*?)\s*(?:,\s*\d{3}\s*)?\)\s*$/)
     || expr.match(/^(?:HttpResponseRedirect|HttpResponsePermanentRedirect|RedirectResponse|redirect)\s*\(\s*(.*?)\s*(?:,\s*(?:\d{3}|status(?:_code)?\s*=\s*\d{3}|permanent\s*=\s*\w+)\s*)?\)\s*$/)
     || expr.match(/^redirect\(\s*\)\s*->\s*(route\(.*\))\s*$/);
-  if (!m) return null;
+  // (`return redirect(a) if x else redirect(b)` goes to one of two places: it is not this one redirect.)
+  if (!m || !callIsWhole(expr)) return null;
   const to = redirectTarget(m[1]);
   // A redirect ends the response whether or not the code writes `return` before it.
   return { kind: 'return', says: `Sends the person to ${to}`, redirect: to, response: true };
 }
 
-/** The top-level keys of an object literal: `{ org, repos: list, ...rest, 'avg': x }` -> ['org', 'repos', 'avg']. */
+/** The top-level keys of an object literal: `{ org, repos: list, ...rest, 'avg': x }` -> ['org', 'repos', 'avg']; null when the value is more than one object. */
 function objectKeys(expr) {
   const open = expr.indexOf('{');
   if (open < 0) return [];
@@ -925,16 +979,11 @@ function objectKeys(expr) {
     if (c === '{') d++; else if (c === '}' && --d === 0) { close = i; break; }
   }
   if (close < 0) return [];
-  const inner = expr.slice(open + 1, close);
+  // (`{ a: 1 } if x else { b: 2 }`, `{ a }.a`: the object is only a part of the value.)
+  if (!/^\s*\)*\s*;?\s*$/.test(expr.slice(close + 1))) return null;
   const keys = [];
-  let depth = 0, cur = '';
   const take = (part) => { const m = part.trim().match(/^(?:["'](\w+)["']|(\w+))\s*(?::|$|\()/); if (m && !part.trim().startsWith('...')) keys.push(m[1] || m[2]); };
-  for (const c of inner) {
-    if ('([{'.includes(c)) depth++;
-    if (')]}'.includes(c)) depth--;
-    if (c === ',' && depth === 0) { take(cur); cur = ''; } else cur += c;
-  }
-  if (cur.trim()) take(cur);
+  for (const part of splitTopArgs(expr.slice(open + 1, close))) take(part);
   return keys.length > 8 ? [...keys.slice(0, 7), 'more'] : keys;
 }
 const listWords = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')}${xs.length > 2 ? ',' : ''} and ${xs.at(-1)}`);
@@ -1145,7 +1194,14 @@ function sayNativeShape(head, text, innerNote) {
   return null;
 }
 
-const STATUS_NAMES = { CONTINUE: 100, OK: 200, CREATED: 201, ACCEPTED: 202, NO_CONTENT: 204, NoContent: 204, MOVED_PERMANENTLY: 301, FOUND: 302, BAD_REQUEST: 400, BadRequest: 400, UNAUTHORIZED: 401, Unauthorized: 401, FORBIDDEN: 403, Forbidden: 403, NOT_FOUND: 404, NotFound: 404, CONFLICT: 409, Conflict: 409, UNPROCESSABLE_ENTITY: 422, UnprocessableEntity: 422, TOO_MANY_REQUESTS: 429, INTERNAL_SERVER_ERROR: 500, InternalServerError: 500, StatusOK: 200, StatusCreated: 201, StatusAccepted: 202, StatusNoContent: 204, StatusBadRequest: 400, StatusUnauthorized: 401, StatusForbidden: 403, StatusNotFound: 404, StatusConflict: 409, StatusUnprocessableEntity: 422, StatusInternalServerError: 500 };
+/** Status names as code writes them, without their separators and case: http.StatusTooManyRequests, HttpStatus.NOT_FOUND. */
+const STATUS_NAMES = (() => {
+  const key = (x) => x.toLowerCase().replace(/[^a-z]/g, '');
+  const out = { continue: 100, switchingprotocols: 101, processing: 102, earlyhints: 103, ok: 200, created: 201, accepted: 202, nonauthoritativeinfo: 203, nonauthoritativeinformation: 203, nocontent: 204, resetcontent: 205, partialcontent: 206, multistatus: 207, alreadyreported: 208, imused: 226, multiplechoices: 300, movedpermanently: 301, found: 302, seeother: 303, notmodified: 304, useproxy: 305, temporaryredirect: 307, permanentredirect: 308 };
+  for (const [n, name] of Object.entries(HTTP_STATUS)) out[key(name)] = Number(n);
+  // The other names these go by (Go, Spring, .NET, Python).
+  return Object.assign(out, { proxyauthrequired: 407, requestentitytoolarge: 413, requesturitoolong: 414, requestedrangenotsatisfiable: 416, iamateapot: 418, imateapot: 418, unprocessableentity: 422, httpversionnotsupported: 505 });
+})();
 const SUCCESS_WORDS = { 200: '', 201: '201 Created', 202: '202 Accepted', 204: '204 No Content' };
 /** A status written as a number, http.StatusCreated, HttpStatus.CREATED, status.HTTP_201_CREATED, or StatusCodes.Status201Created. */
 function statusOf(text) {
@@ -1153,7 +1209,8 @@ function statusOf(text) {
   let m;
   if ((m = t.match(/^(\d{3})$/))) return Number(m[1]);
   if ((m = t.match(/HTTP_(\d{3})/)) || (m = t.match(/Status(\d{3})/))) return Number(m[1]);
-  if ((m = t.match(/(?:^|\.)(\w+)$/)) && STATUS_NAMES[m[1]]) return STATUS_NAMES[m[1]];
+  // (A bare lowercase name, `found`, is a variable; a status name is written like a constant or a type's member.)
+  if ((m = t.match(/^(.*[.:])?(?:Status)?([A-Z]\w*)$/)) && (m[1] || /^Status[A-Z]|^[A-Z][A-Z_]+$/.test(t) || /^(?:Status)?[A-Z][a-z]+(?:[A-Z][a-z]+)+$/.test(t))) return STATUS_NAMES[m[2].toLowerCase().replace(/[^a-z]/g, '')] ?? null;
   return null;
 }
 /** What is sent back, in words: user -> "user"; { ok, user } -> "ok and user"; "Hello" -> "\"Hello\"". */
@@ -1182,14 +1239,12 @@ function payloadWords(arg) {
   if (call) return `what ${words(call[1].split('.').pop())} gives back`;
   return 'a value';
 }
-/** Split a call's argument text at top-level commas. */
-function callArgs(text) {
-  const out = []; let d = 0, cur = '';
-  for (const c of String(text)) { if ('([{'.includes(c)) d++; if (')]}'.includes(c)) d--; if (c === ',' && d === 0) { out.push(cur.trim()); cur = ''; } else cur += c; }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
+/** Split a call's argument text at top-level commas (commas and brackets inside texts are text). */
+const callArgs = (text) => splitTopArgs(String(text));
 const sentStep = (payload, status, extra = {}) => {
+  // A status the code works out (`c.JSON(code, body)`) is said as that: it may be a success or an error.
+  const unknown = typeof status === 'string' ? (/^[\w.]+$/.test(status) ? `with the status in ${status}` : 'with a status worked out here') : null;
+  if (unknown) return { kind: 'return', says: `Returns ${payload || 'a response'}, ${unknown}`, response: true, ...extra };
   const st = SUCCESS_WORDS[status] ?? (status ? String(status) : '');
   const what = status === 204 ? 'nothing' : payload || 'a response';
   return { kind: 'return', says: `Returns ${what}${st && status !== 204 ? ` (${st})` : status === 204 ? ' (204 No Content)' : ''}`, response: true, ...(status ? { status } : {}), ...extra };
@@ -1203,17 +1258,19 @@ const sentStep = (payload, status, extra = {}) => {
 function responseOf(head) {
   const expr = head.replace(/^return\s+/, '').replace(/^await\s+/, '').replace(/;\s*$/, '').trim();
   let m;
+  // (`Ok(a) ?? Ok(b)`, `jsonify(a) if x else jsonify(b)`: one of two responses is not this one.)
+  if (!/^ctx\.body\s*=/.test(expr) && !callIsWhole(expr.replace(/\)\s*,\s*\d{3}$/, ')'))) return null;
   // res.json(x) / res.status(201).json(x) / reply.code(201).send(x) / res.send(x) / res.end()
   if ((m = expr.match(/^(?:res|reply|response|resp)\s*(?:\.\s*(?:status|code)\s*\(\s*([^)]*)\))?\s*\.\s*(json|send|jsonp|end)\s*\((.*)\)$/))) {
-    const status = m[1] ? statusOf(m[1]) : null;
-    if (status && status >= 300) return null;
+    const status = m[1] ? statusOf(m[1]) ?? m[1].trim() : null;
+    if (status >= 300) return null;
     return sentStep(payloadWords(m[3]), status);
   }
   if ((m = expr.match(/^(?:res|response)\s*\.\s*sendStatus\s*\(\s*([^)]*)\)$/))) { const st = statusOf(m[1]); return st && st < 300 ? sentStep(null, st) : null; }
   if ((m = expr.match(/^(?:res|response)\s*\.\s*render\s*\(\s*["'`]([^"'`]+)["'`]/))) return { kind: 'return', says: `Shows the ${words(m[1].split('/').pop().replace(/\.\w+$/, ''))} page`, response: true };
   if ((m = expr.match(/^ctx\.body\s*=\s*(.+)$/))) return sentStep(payloadWords(m[1]), null);
   // Gin / Echo: c.JSON(http.StatusOK, user), c.String(200, "ok")
-  if ((m = expr.match(/^c\s*\.\s*(JSON|IndentedJSON|String|XML|YAML)\s*\((.*)\)$/))) { const [st, body] = callArgs(m[2]); const status = statusOf(st); if (status && status >= 300) return null; return sentStep(payloadWords(body), status === 200 ? null : status); }
+  if ((m = expr.match(/^c\s*\.\s*(JSON|IndentedJSON|String|XML|YAML)\s*\((.*)\)$/))) { const [st, body] = callArgs(m[2]); const status = statusOf(st) ?? String(st ?? '').trim(); if (status >= 300) return null; return sentStep(m[1] === 'String' && callArgs(m[2]).length > 2 ? 'text built from its parts' : payloadWords(body), status === 200 ? null : status); }
   // ASP.NET: Ok(x), Created(uri, x), CreatedAtAction(name, routeValues, x), Accepted(x), NoContent()
   // (Rust's `Ok(x)` is a result that worked, not an HTTP answer.)
   if (/^return\b/.test(head) && LANG !== 'rust' && (m = expr.match(/^(Ok|Accepted|Created|CreatedAtAction|CreatedAtRoute|NoContent|Json)\s*\((.*)\)$/))) {
@@ -1223,7 +1280,7 @@ function responseOf(head) {
   }
   // Spring: ResponseEntity.ok(x), ResponseEntity.status(HttpStatus.CREATED).body(x), ResponseEntity.noContent().build()
   if ((m = expr.match(/^ResponseEntity\s*\.\s*(ok|accepted|created|noContent|status)\s*\(([^)]*)\)(?:\s*\.\s*(?:body|build)\s*\((.*)\))?$/))) {
-    const status = m[1] === 'status' ? statusOf(m[2]) : { ok: null, accepted: 202, created: 201, noContent: 204 }[m[1]];
+    const status = m[1] === 'status' ? statusOf(m[2]) ?? m[2].trim() : { ok: null, accepted: 202, created: 201, noContent: 204 }[m[1]];
     if (status && status >= 300) return null;
     return sentStep(payloadWords(m[1] === 'ok' ? m[2] || m[3] : m[3]), status);
   }
@@ -1232,17 +1289,24 @@ function responseOf(head) {
   if (/^return\b/.test(head) && (m = expr.match(/^(?:JSONResponse|ORJSONResponse|HTMLResponse|PlainTextResponse)\s*\((.*)\)$/))) {
     const args = callArgs(m[1]);
     const st = args.find((x) => /^status_code\s*=/.test(x));
-    const status = st ? statusOf(st.split('=')[1]) : null;
-    if (status && status >= 300) return null;
+    const status = st ? statusOf(st.split('=')[1]) ?? st.slice(st.indexOf('=') + 1).trim() : null;
+    if (status >= 300) return null;
     return sentStep(payloadWords(args.find((x) => !/^\w+\s*=/.test(x) || /^content\s*=/.test(x))), status);
   }
   return null;
 }
 
+/** True when the value does something with the result of its call: arithmetic, a comparison, a negation, a choice. */
+function worksOnResult(value) {
+  const t = topLevel(String(value).trim().replace(/^(?:await|try[?!]?)\s+/, '').replace(/^[&*]+(?=\w)/, '').replace(/<[\w.,\s[\]|?:]*>(?=\s*\()/g, ''));
+  return /^!|^not\s/.test(t) || /\s(?:[-+*/%<>]|\*\*|[=!<>]==?|\?|\?\?|&&|\|\||<<|>>)\s|[=!]==?|\s(?:and|or|not|is|in|if|else|instanceof)\s/.test(t);
+}
 /** A step for a library call written alone, stored in a name, or returned. */
 function libraryStep(head) {
   const h = head.replace(/;\s*$/, '').trim();
   let m;
+  // (A value that goes on past the call — `count() + 1`, `get(url).status == 200`, `!compare(a, b)` — is not the call.)
+  if (worksOnResult(h.replace(/^return\s+/, '').replace(/^(?:(?:const|let|var|val|final|auto)\s+)?[^=(]*?:?=(?![=>])\s*/, ''))) return null;
   // Returned: return await prisma.user.findMany(...)
   if ((m = h.match(/^return\s+(.+)$/))) {
     const lib = sayLibraryCall(m[1]);
@@ -1803,7 +1867,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
       const msg = (head.match(/"([^"]{1,60})"/) || [])[1];
       return { kind: 'fail', says: `Fails with ${words(name)}${msg ? `: "${msg}"` : ''}`, code, error: name, ...(msg ? { message: msg } : {}) };
     }
-    const msg = firstText(head);
+    const msg = messageStart(head);
     const said = name && /^[a-z]/.test(name) ? `the error made by ${words(name)}` : name;
     return { kind: 'fail', says: `Fails${said ? ` with ${said}` : ''}${msg ? `: "${msg}"` : ''}`, code, ...(name ? { error: name } : {}), ...(msg ? { message: msg } : {}) };
   }
@@ -1873,6 +1937,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (/^\(?\s*\{/.test(expr)) {
       // Name what is in it: { org, repos, avg: x } -> "Returns org, repos, and avg".
       const keys = objectKeys(expr);
+      if (!keys) return { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) };
       return { kind: 'return', says: keys.length ? `Returns ${listWords(keys.map(words))}` : 'Returns an object', code, ...(keys.length ? { keys } : {}) };
     }
     if (/^\(?\s*</.test(expr)) return { kind: 'return', says: 'Returns what to show on screen', code };
@@ -2140,7 +2205,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
       }
       if (/^(?:''|""|``)$/.test(t)) return '""';
       if (t.startsWith('`')) { const q = templateWithValues(t, 60); return q != null ? `"${q}"` : null; }
-      if (/^["']/.test(t)) { const q = wholeWords(firstText(t, 60)); return q ? `"${q}"` : null; }
+      if (/^["']/.test(t)) { const q = wholeText(t) ? wholeWords(firstText(t, 60)) : null; return q ? `"${q}"` : null; }
       if (/^new\s+[A-Z]\w*/.test(t)) return `a new ${t.match(/^new\s+([A-Z]\w*)/)[1]}`;
       if (/^[A-Za-z_$][\w$]*$/.test(t)) return words(t);
       if (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(t)) return possessiveWords(t);
@@ -2168,8 +2233,9 @@ function classifyWords(raw, { inner = 0 } = {}) {
     const only = cl > o && /^\s*;?\s*$/.test(head.slice(cl + 1)) ? splitTopArgs(head.slice(o + 1, cl)) : [];
     if ((LANG === 'typescript' || LANG === 'javascript' || LANG === 'python') && only.length === 1 && !/^\s*(?:async\s*)?(?:\(|function\b|[A-Za-z_$][\w$]*\s*=>)/.test(only[0]) && !/^(?:exec|eval|compile|__import__|execfile|Function|setTimeout|setInterval)$/.test(c)) {
       const t = only[0].trim();
+      // (`"x" + a`, `"x".repeat(3)`, `"x" % a` are not the text "x": only a text that is the whole argument is named.)
       const w = t.startsWith('`') ? (templateWithValues(t, 60) ? `"${templateWithValues(t, 60)}"` : null)
-        : /^["']/.test(t) ? (wholeWords(firstText(t, 60)) ? `"${wholeWords(firstText(t, 60))}"` : null)
+        : /^["']/.test(t) ? (wholeText(t) && wholeWords(firstText(t, 60)) ? `"${wholeWords(firstText(t, 60))}"` : null)
         : /^[A-Za-z_$][\w$]*$/.test(t) ? words(t)
         : /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(t) ? possessiveWords(t)
         : callee(t) && closeOf(t, t.indexOf('(')) === t.length - 1 && !/^new\s/.test(t) ? `the result of ${callWords(callee(t), t)}` : null;

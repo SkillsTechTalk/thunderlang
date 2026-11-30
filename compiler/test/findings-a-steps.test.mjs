@@ -72,3 +72,71 @@ test('F063: pop(i) removes what is at i, not the value i', () => {
   assert.equal(said(py('order.pop(key)'), 'python')[0], 'Removes the item at key from order');
   assert.ok(!said(cls('void f(List<String> items, int i) {\n  items.remove(0);\n  items.remove(i);\n}'), 'java').some((s) => /Removes/.test(s) && !/item at/.test(s)));
 });
+
+test('F073: setting a status without sending anything does not end the request', () => {
+  const s = said('function h(req, res) {\n  res.status(400);\n  audit(req);\n  res.status(404).set("x", "y");\n  audit(req);\n  res.status(404).send("gone");\n}\n', 'javascript');
+  assert.equal(s.length, 5);
+  assert.match(s[0], /^Sets the response status to 400/);
+  assert.doesNotMatch(s[2], /Fails/);
+  assert.match(s[4], /^Fails with 404 Not Found: "gone"$/);
+});
+
+test('F074: one of two redirects is not "always that one"', () => {
+  for (const code of ["return redirect('/dashboard') if a else redirect('/login')", "return redirect('/a') or redirect('/b')"]) {
+    assert.ok(!said(py(code), 'python').some((s) => /Sends the person to/.test(s)), code);
+  }
+  assert.equal(said(py("return redirect('/login')"), 'python')[0], 'Sends the person to /login');
+  // The same for two responses.
+  assert.ok(!said(py('return jsonify(a) if b else jsonify(order)'), 'python').some((s) => /^Returns a$/.test(s)));
+});
+
+test('F076: keys of a returned object, whatever its texts hold', () => {
+  const one = (stmt) => said(js(stmt), 'javascript')[0];
+  assert.equal(one('return { a: ")", b: 1 };'), 'Returns a and b');
+  assert.equal(one('return { a: "x, zed, y", b: 1 };'), 'Returns a and b');
+  assert.equal(one('return { a: "x(", b: 1, c: 2 };'), 'Returns a, b, and c');
+  assert.equal(one('return { a: "x, b: y", c: ")", d: \'}\', e: f("{") };'), 'Returns a, c, d, and e');
+  assert.notEqual(said(py('return {"a": 1} if b else {"c": 2}'), 'python')[0], 'Returns a');
+});
+
+test('F087: every status name is an error or a success as its number says; an unknown one is not a success', () => {
+  const go = (stmt) => said(`package main\n\nfunc h(c *gin.Context) {\n\t${stmt}\n}\n`, 'go')[0];
+  assert.equal(go('c.JSON(http.StatusTooManyRequests, err)'), 'Fails with 429 Too Many Requests');
+  assert.equal(go('c.JSON(http.StatusServiceUnavailable, err)'), 'Fails with 503 Service Unavailable');
+  assert.equal(go('c.JSON(http.StatusTeapot, err)'), 'Fails with 418 Teapot');
+  assert.equal(go('c.JSON(http.StatusCreated, user)'), 'Returns user (201 Created)');
+  assert.equal(go('c.JSON(code, user)'), 'Returns user, with the status in code');
+  assert.match(said(cls('ResponseEntity f(int a) {\n  return ResponseEntity.status(HttpStatus.GONE).body(a);\n}'), 'java')[0], /^Fails with 410 Gone$/);
+});
+
+test('F088: commas, brackets, and statuses inside a text are text', () => {
+  const one = (stmt) => said(js(stmt, 'req, res'), 'javascript')[0];
+  assert.equal(one('res.json({ error: "a, b) c", ok: true });'), 'Returns error ("a, b) c") and ok (yes)');
+  assert.equal(one('res.status(201).send("x, y");'), 'Returns "x, y" (201 Created)');
+  assert.ok(!said(py('return JSONResponse(content="x, status_code=404", status_code=201)'), 'python').some((s) => /404/.test(s) && !s.startsWith('`')));
+  assert.equal(said(py('return JSONResponse({"m": "oops)"}, status_code=422)'), 'python')[0], 'Fails with 422 Unprocessable Content');
+  assert.equal(said(py('return jsonify({"m": "a, b: c"}), 201'), 'python')[0], 'Returns m ("a, b: c") (201 Created)');
+});
+
+test('F133: what is done with the result of a library call is not dropped', () => {
+  const body = (stmt) => said(`async function f(id) {\n  ${stmt}\n}\n`, 'javascript')[0];
+  for (const stmt of ['const n = await prisma.user.count() + 1;', 'const ok = await prisma.user.count() > 5;', 'return await prisma.user.count() * 2;', 'const none = !(await prisma.user.findUnique({ where: { id } }));']) assert.doesNotMatch(body(stmt), /Counts|Finds/, stmt);
+  assert.match(body('const n = await prisma.user.count();'), /^Counts the users/);
+  for (const stmt of ['n = requests.get(url).status_code == 200', 'm = session.query(User).count() + 1']) assert.doesNotMatch(said(py(stmt), 'python')[0], /^(?:Sends|Finds|Writes)/, stmt);
+});
+
+test('F248: exec is a pattern match only when its receiver is a pattern', () => {
+  const one = (stmt) => said(`function f(db, re, sqlMatch) {\n  ${stmt}\n}\n`, 'typescript')[0];
+  assert.doesNotMatch(one('const a = db.exec(sqlMatch);'), /first match/);
+  assert.equal(one('const a = re.exec(sqlMatch);'), 'Sets a to the first match of re in sql match');
+});
+
+test('F249: a text is named only when it is the whole argument', () => {
+  for (const arg of ['"x" + a', '"x".repeat(3)', '"x" || b', '"x" ? a : b']) assert.equal(said(js(`go(${arg});`), 'typescript')[0], 'Calls go', arg);
+  for (const arg of ['"x" + a', '"x" % a', '"x".format(a)', '"x" if a else "y"']) assert.equal(said(py(`go(${arg})`), 'python')[0], 'Calls go', arg);
+  assert.equal(said(js('go("x");'), 'typescript')[0], 'Calls go (with "x")');
+  assert.equal(said(js('items.push("x" + a);'), 'typescript')[0], 'Adds to items');
+  assert.equal(said(js('console.log("Total: " + a);'), 'typescript')[0], 'Writes a log or message: "Total: …"');
+  assert.equal(said(js('console.log("x".repeat(80));'), 'typescript')[0], 'Writes a log or message');
+  assert.equal(said(js('throw new Error("No " + a);'), 'typescript')[0], 'Fails with Error: "No …"');
+});

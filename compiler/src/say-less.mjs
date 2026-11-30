@@ -315,7 +315,7 @@ function exactIn(inner, code, open) {
   return true;
 }
 
-const STATUS_NAMES = { 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 409: 'conflict', 410: 'gone', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 422: 'unprocessable', 429: 'toomanyrequests', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable' };
+const STATUS_NAMES = { 201: 'created', 202: 'accepted', 204: 'nocontent', 400: 'badrequest', 401: 'unauthorized', 402: 'paymentrequired', 403: 'forbidden', 404: 'notfound', 405: 'methodnotallowed', 406: 'notacceptable', 408: 'requesttimeout', 409: 'conflict', 410: 'gone', 411: 'lengthrequired', 412: 'preconditionfailed', 413: 'payloadtoolarge', 415: 'unsupportedmediatype', 416: 'rangenotsatisfiable', 417: 'expectationfailed', 418: 'teapot', 421: 'misdirectedrequest', 422: 'unprocessable', 423: 'locked', 424: 'faileddependency', 425: 'tooearly', 426: 'upgraderequired', 428: 'preconditionrequired', 429: 'toomanyrequests', 431: 'requestheaderfieldstoolarge', 451: 'unavailableforlegalreasons', 500: 'internalservererror', 501: 'notimplemented', 502: 'badgateway', 503: 'serviceunavailable', 504: 'gatewaytimeout', 507: 'insufficientstorage', 508: 'loopdetected', 511: 'networkauthenticationrequired' };
 /** An HTTP status the code writes by name (`Abort(.notFound)`, `NotFoundException`). */
 const statusNamed = (n, text) => !!STATUS_NAMES[n] && String(text).toLowerCase().replace(/[^a-z]/g, '').includes(STATUS_NAMES[n]);
 
