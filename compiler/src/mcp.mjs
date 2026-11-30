@@ -336,7 +336,8 @@ const TOOLS = [
         behaviour: { type: 'boolean', description: 'Python only: run each edited function before and after on inputs made from its code (this runs the code) and report changed answers' },
       },
     },
-    run: ({ files, edits, behaviour }) => {
+    run: ({ files, edits, behaviour }, { allowRun = false } = {}) => {
+      if (behaviour && !allowRun) throw new Error('behaviour runs the code it is given, so it works only in the local MCP server (thunder mcp). Leave behaviour out here.');
       if (!Array.isArray(files) || !files.length) throw new Error('Give the files as [{ path, source }].');
       const given = files.map((f) => ({ path: String(f.path), source: String(f.source) }));
       const r = thunderWrite(given, edits);
@@ -389,12 +390,20 @@ export const REMOTE_SAFE_TOOLS = ['intent_check', 'intent_verify_diff', 'intent_
 
 export const MCP_TOOLS = TOOLS.map((t) => t.name);
 
+// A tool as a handler that must not run code offers it: without the options that run the caller's code.
+function withoutRunning(tool) {
+  if (!tool.inputSchema?.properties?.behaviour) return tool;
+  const { behaviour, ...properties } = tool.inputSchema.properties;
+  return { ...tool, description: tool.description.replace(/ behaviour: true [^]*$/, ''), inputSchema: { ...tool.inputSchema, properties } };
+}
+
 /**
  * A transport-free MCP handler: give it one JSON-RPC message, get back the response object (or
- * null for notifications). Shared by the stdio server and the hosted HTTP endpoint.
+ * null for notifications). Shared by the stdio server and the hosted HTTP endpoint. It never runs the
+ * caller's code unless allowRun is set, which only the local stdio server does.
  */
-export function createMcpHandler({ tools = MCP_TOOLS } = {}) {
-  const allowed = TOOLS.filter((t) => tools.includes(t.name));
+export function createMcpHandler({ tools = MCP_TOOLS, allowRun = false } = {}) {
+  const allowed = TOOLS.filter((t) => tools.includes(t.name)).map((t) => (allowRun ? t : withoutRunning(t)));
   const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
   const err = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
   return function handle(msg) {
@@ -417,7 +426,7 @@ export function createMcpHandler({ tools = MCP_TOOLS } = {}) {
         const tool = allowed.find((t) => t.name === params?.name);
         if (!tool) return err(id, -32602, `Unknown tool: ${params?.name}`);
         try {
-          const result = tool.run(params.arguments || {});
+          const result = tool.run(params.arguments || {}, { allowRun });
           const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
           return ok(id, { content: [{ type: 'text', text }] });
         } catch (e) {
@@ -432,7 +441,7 @@ export function createMcpHandler({ tools = MCP_TOOLS } = {}) {
 
 /** Start the ThunderLang MCP server over the given streams (default: process stdio). */
 export function startMcpServer({ readable = process.stdin, writable = process.stdout } = {}) {
-  const respondTo = createMcpHandler();
+  const respondTo = createMcpHandler({ allowRun: true });
   const handle = (msg) => { const reply = respondTo(msg); if (reply) writable.write(`${JSON.stringify(reply)}\n`); };
 
   let buffer = '';
