@@ -12,6 +12,9 @@ export const metadata = pageMeta({
   path: "/site-map",
 });
 
+/** An id for a heading: no spaces, so aria-labelledby finds it. */
+const idOf = (kind: string, title: string) => `${kind}-${title.replace(/\W+/g, "-").toLowerCase()}`;
+
 export default function SiteMapPage() {
   const { sections, rest } = getSiteMap();
   const docs = getDocCategories();
@@ -26,8 +29,8 @@ export default function SiteMapPage() {
       <Section className="!pt-0">
         <div className="grid gap-x-10 gap-y-12 md:grid-cols-2">
           {sections.map((s) => (
-            <section key={s.title} aria-labelledby={`map-${s.title.replace(/\W+/g, "-").toLowerCase()}`}>
-              <h2 id={`map-${s.title.replace(/\W+/g, "-").toLowerCase()}`} className="text-xl font-semibold text-white">{s.title}</h2>
+            <section key={s.title} aria-labelledby={idOf("map", s.title)}>
+              <h2 id={idOf("map", s.title)} className="text-xl font-semibold text-white">{s.title}</h2>
               <p className="mt-1 text-sm text-haze-400">{s.says}</p>
               <ul className="mt-4 space-y-3">
                 {s.links.map((l) => (
@@ -55,8 +58,8 @@ export default function SiteMapPage() {
         <h2 className="text-2xl font-semibold text-white">Every guide</h2>
         <div className="mt-8 grid gap-x-10 gap-y-10 md:grid-cols-2 lg:grid-cols-3">
           {docs.map((c) => (
-            <section key={c.title} aria-labelledby={`docs-${c.title}`}>
-              <h3 id={`docs-${c.title}`} className="font-semibold text-white">{c.title}</h3>
+            <section key={c.title} aria-labelledby={idOf("docs", c.title)}>
+              <h3 id={idOf("docs", c.title)} className="font-semibold text-white">{c.title}</h3>
               <ul className="mt-3 space-y-1.5 text-sm">
                 {c.docs.map((d) => <li key={d.slug}><Link href={`/docs/${d.slug}`} className="text-haze-200 hover:text-white">{d.label}</Link></li>)}
               </ul>

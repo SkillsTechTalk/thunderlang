@@ -218,13 +218,20 @@ export function parseStack(text) {
 export function parseStacks(text) {
   const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const starts = [];
+  // A line that names an error right after another stack's frames starts the next stack, when its own frames follow
+  // (its message may take several lines).
+  const errorLine = (l) => /^(?:Uncaught )?(?:[A-Za-z_$][\w$.]*(?:Error|Exception|Throwable|Warning)|Error)(?: \[\w+\])?(?::|$)/.test(l);
+  const framesFollow = (i) => { for (let k = i + 1; k < Math.min(lines.length, i + 25); k++) { if (/^\s*at /.test(lines[k])) return true; if (!lines[k].trim() || errorLine(lines[k])) return false; } return false; };
+  let open = -1; // an error line whose frames have not come yet
   lines.forEach((l, i) => {
+    if (/^\s*at /.test(l)) open = -1;
     const prev = lines[i - 1] ?? '';
     if (/^Traceback \(most recent call last\):/.test(l.trim()) && !PY_CHAIN.test(lines[i - 2]?.trim() ?? '')) starts.push(i);
     else if (/^_{3,} .+ _{3,}$/.test(l)) starts.push(i);
     else if (/^(?:panic|fatal error): /.test(l)) starts.push(i);
     else if (/^(?:Exception in thread |Unhandled exception\.)/.test(l)) starts.push(i);
-    else if (/^\s*at /.test(lines[i + 1] ?? '') && !/^\s*at /.test(l) && l.trim() && !/^\s/.test(l) && !/^Caused by:/.test(l) && !/^\s*at /.test(prev) && !/^\s*\.\.\. \d+ more/.test(prev)) starts.push(i);
+    else if (errorLine(l) && /^\s*(at |\.\.\. \d+ more)/.test(prev) && framesFollow(i)) { starts.push(i); open = i; }
+    else if (open < 0 && /^\s*at /.test(lines[i + 1] ?? '') && !/^\s*at /.test(l) && l.trim() && !/^\s/.test(l) && !/^Caused by:/.test(l) && !/^\s*at /.test(prev) && !/^\s*\.\.\. \d+ more/.test(prev)) starts.push(i);
   });
   // A Python chain keeps its sections together; everything else is cut at each start.
   const cuts = [...new Set(starts)].sort((a, b) => a - b);
@@ -329,12 +336,14 @@ export function fromOtlp(input) {
           const failed = sp.status && (sp.status.code === 2 || sp.status.code === 'STATUS_CODE_ERROR');
           const exc = (sp.events || []).find((e) => e.name === 'exception');
           const ex = exc ? otlpAttrs(exc.attributes) : {};
-          if (!file && !fnFull) { noCode++; continue; }
+          const stack = typeof ex['exception.stacktrace'] === 'string' ? fromStack(ex['exception.stacktrace']) : [];
+          // A span that names no code can still say where it failed: its exception's stack is the failure.
+          if (!file && !fnFull) { if (stack.length) out.push(...stack.map((e) => ({ ...e, source: 'otlp' }))); else noCode++; continue; }
           // code.function.name may be fully qualified ("Library.borrow"); the last part is the function.
           const fn = fnFull ? String(fnFull).split(/[.:]+/).pop() : null;
           const owner = ns ?? (fnFull && /[.:]/.test(String(fnFull)) ? String(fnFull).split(/[.:]+/).slice(-2, -1)[0] : null);
           out.push({ source: 'otlp', kind: 'call', file, line: line != null ? Number(line) : null, function: fn, ...(owner ? { namespace: String(owner).split('.').pop() } : {}), span: sp.name, count: 1, ...(durationMs != null ? { durationMs } : {}), failed: failed ? 1 : 0, ...(failed ? { error: ex['exception.type'] ? String(ex['exception.type']).split('.').pop() : 'error', message: ex['exception.message'] ?? sp.status.message ?? '' } : {}) });
-          if (typeof ex['exception.stacktrace'] === 'string') out.push(...fromStack(ex['exception.stacktrace']).map((e) => ({ ...e, source: 'otlp', ends: false })));
+          out.push(...stack.map((e) => ({ ...e, source: 'otlp', ends: false })));
         }
       }
     }
@@ -491,8 +500,11 @@ export function runtimeOverlay(model, evidence = []) {
       else if (line != null && ev.kind !== 'call') member = memberAt(model, file, line);
       else if (ev.kind === 'call' && ev.fnLine == null) {
         if (line != null) {
-          const starts = model.members.filter((m) => m.file === file && m.lines[0] <= line && line <= m.lines[0] + 3).sort((a, b) => a.lines[0] - b.lines[0]);
-          member = starts.find((m) => m.lines[0] === line) ?? starts[0] ?? null;
+          // A name the span gives, with its line in (or just above) that function, decides first; a line only counts
+          // for a function whose own lines hold it.
+          const called = f.function ? membersNamed(model, f.function, { file, namespace: ev.namespace }).filter((m) => m.lines[0] - 3 <= line && line <= m.lines[1]) : [];
+          const starts = model.members.filter((m) => m.file === file && m.lines[0] <= line && line <= Math.min(m.lines[1], m.lines[0] + 3)).sort((a, b) => a.lines[0] - b.lines[0]);
+          member = called.length === 1 ? called[0] : starts.find((m) => m.lines[0] === line) ?? starts[0] ?? null;
           // A span placed on a decorator or the line of a call into it: fall back to the function name.
           if (!member && f.function) { const named = membersNamed(model, f.function, { file, namespace: ev.namespace }); if (named.length === 1) member = named[0]; }
           if (!member) member = memberAt(model, file, line);

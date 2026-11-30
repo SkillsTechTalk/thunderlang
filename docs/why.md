@@ -55,13 +55,13 @@ It understands the OpenTelemetry **GenAI** conventions (`gen_ai.operation.name`,
 `gen_ai.response.finish_reasons`), the **OpenInference** conventions (`openinference.span.kind`, `tool.name`,
 `input.value`, `llm.output_messages.*`), and the plain **HTTP** and **database** conventions. A span it does not
 recognize is shown as its name; a wrapper span (a chain, a function) is left out unless it failed and nothing inside
-it explains why.
+it explains why, or it declares what it does (`thunder.effect`).
 
 ## How Thunder decides
 
 - **The problem** is the last step that failed and that no later step recovered from. If the run carried on after a
   failure, it is listed under "Problems along the way" instead.
-- **Tries.** Back-to-back attempts at the same thing, where the earlier ones failed, are one step: "it couldn't reach
+- **Tries.** Back-to-back attempts at the same thing with the same values, where the earlier ones failed, are one step: "it couldn't reach
   the service (3 tries)", or "it worked on the second try (before that, it asked too often…)".
 - **What would have changed the outcome** is said only as far as the record supports it: "if this step had worked,
   the run would not have stopped here". Thunder never guesses what the agent would have done next.
@@ -77,11 +77,14 @@ it explains why.
   A tool whose name says nothing (`run_python`) is listed as "can't tell what it does", never as safe. A step that
   failed is never reported as done; it may have partly happened, so Thunder says that too.
 - **Allowed kinds.** `--allow read,send` names every step that went beyond them ("\"refund_payment\" tried to move
-  money. Only read and send are allowed.") and exits 1, so a pipeline can stop on it.
+  money. Only read and send are allowed.") and exits 1, so a pipeline can stop on it. It looks inside every step: a
+  `DELETE` inside an allowed `send_email` is named. Only the plain `POST` by which an allowed step does its work, and
+  what that step reads on the way, are left out. A step Thunder cannot judge is listed, and does not fail the check.
 - **Errors in plain words.** "It couldn't reach the service", "It wasn't allowed to do that", "A value it needed was
   empty". The original error stays on the `Details` line and in `--step`.
 - **Secrets are hidden**: values under names like `password`, `token`, `api_key`, `authorization`, and values
-  shaped like keys (`sk-…`, `ghp_…`, `Bearer …`, JSON web tokens).
+  shaped like keys (`sk-…`, `ghp_…`, `Bearer …`, JSON web tokens). In a web address, sign-ins (`user:password@`) and
+  parameters with such names are hidden too.
 
 ## Limits
 

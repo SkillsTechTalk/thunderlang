@@ -15,6 +15,27 @@ const git = (dir, args) => {
 
 const SKIP = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'build', '__pycache__', '.venv', 'venv', 'target', '.next']);
 
+// Files that decide which packages and settings a part is built and tested with. Not read as code, but a test result
+// depends on them, so their contents are recorded.
+const MANIFEST = /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|tsconfig(\.[\w-]+)?\.json|requirements[\w.-]*\.(txt|in)|constraints\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(\.lock)?|setup\.cfg|tox\.ini|pytest\.ini|[\w.-]+\.(cs|fs|vb)proj|Directory\.(Packages|Build)\.(props|targets)|packages\.lock\.json|packages\.config|global\.json|nuget\.config|go\.(mod|sum|work)|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.(properties|lockfile)|libs\.versions\.toml|build\.sbt|Cargo\.(toml|lock)|Gemfile(\.lock)?|composer\.(json|lock)|mix\.(exs|lock))$/i;
+function manifestsIn(root, known) {
+  const out = [];
+  const walk = (dir) => {
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => byText(a.name, b.name)); } catch { return; }
+    for (const e of entries) {
+      const full = join(dir, e.name);
+      if (e.isDirectory()) { if (!SKIP.has(e.name)) walk(full); continue; }
+      if (!e.isFile() || !MANIFEST.test(e.name)) continue;
+      const path = relative(root, full).split('\\').join('/');
+      if (known.has(path)) continue;
+      try { out.push({ path, source: readFileSync(full, 'utf8'), manifest: true }); } catch { /* a file that cannot be opened is not recorded */ }
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /** Packages a part declares: package.json dependencies, requirements.txt, and .csproj PackageReference. */
 function packagesIn(root) {
   const out = [];
@@ -85,7 +106,7 @@ export function accessEvidence(report, partOf = () => null) {
   const words = { guarded: 'checks that the record belongs to the caller on every path', unguarded: 'has a path with no ownership check (every step was followed)', 'cannot tell': 'cannot be told: Thunder could not follow every step', 'cannot-tell': 'cannot be told: Thunder could not follow every step' };
   return (report?.routes ?? []).filter((r) => r.verdict).map((r) => {
     const part = r.part ?? partOf(r.file);
-    const files = [...new Set([r.file, ...(r.paths ?? []).flatMap((x) => (x.steps ?? []).map((st) => st.file))].filter(Boolean))];
+    const files = [...new Set([r.file, ...(r.files ?? []), ...(r.paths ?? []).flatMap((x) => (x.steps ?? []).map((st) => st.file))].filter(Boolean))];
     return {
       kind: 'access-flow', status: 'read',
       claim: `${r.method && r.path ? `${r.method} ${r.path}` : r.route ?? 'A route'}${part ? ` in ${part}` : ''} ${words[r.verdict] ?? `has the verdict "${r.verdict}"`}.`,
@@ -132,6 +153,7 @@ export function buildPassport({ parts, base = null, head = null, run = [], purpo
       changes = changesSince(root, base);
     }
     const files = collectReadableFiles(root).map((f) => ({ path: f.path, source: f.source }));
+    files.push(...manifestsIn(root, new Set(files.map((f) => f.path))));
     return { name, root, path: relative(relativeTo, root).split('\\').join('/') || '.', sha, dirty, files, packages: packagesIn(root), ...(changes ? { changes } : {}) };
   });
 
@@ -152,7 +174,7 @@ export function buildPassport({ parts, base = null, head = null, run = [], purpo
   // The ownership check, when given (the CLI passes accessFlow when src/flow/access.mjs is there): run per part.
   if (typeof access === 'function') {
     for (const p of read) {
-      try { extra.push(...accessEvidence(access(p.files), () => p.name)); } catch { /* a part the check cannot read adds no evidence */ }
+      try { extra.push(...accessEvidence(access(p.files.filter((f) => !f.manifest)), () => p.name)); } catch { /* a part the check cannot read adds no evidence */ }
     }
   }
   for (const e of evidence) {

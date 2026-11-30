@@ -636,7 +636,7 @@ export const WRITE_LESSONS = [
     part: "write",
     concept: "Conditions: the program chooses what to do",
     title: "Write a choice and run it",
-    idea: "Open hello/src/main.thunder, write your own lines, and run it again. Thunder checks what you wrote first and explains any mistake by its line. By default your program runs as Python (Python 3.10 or newer); add --engine thunder to run it without Python. Python is the only full target today.",
+    idea: "Open hello/src/main.thunder, write your own lines, and run it again. Delete hello/tests/greet.thunder too: it tests the greeting you just replaced. Thunder checks what you wrote first and explains any mistake by its line. By default your program runs as Python (Python 3.10 or newer); add --engine thunder to run it without Python. Python is the only full target today.",
     picture: "A fork in a path with a sign: one way when the total is big enough, the other way otherwise.",
     commands: ["thunder run hello", "thunder run hello --engine thunder"],
     files: [{ language: "thunder", label: "hello/src/main.thunder", code: CHOOSE }],

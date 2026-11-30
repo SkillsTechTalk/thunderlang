@@ -92,7 +92,7 @@ function checkMain(argv) {
   const L = [`Thunder passport check: ${r.current} current, ${r.stale} stale (nothing was re-run)`, ''];
   for (const x of r.items) {
     L.push(`  ${x.freshness === 'current' ? '✓ current' : x.freshness === 'stale' ? '! stale' : '○ unknown'}: ${x.claim}`);
-    for (const c of x.changed) L.push(`      ${c.part}/${c.file} ${c.now === 'missing' ? 'is gone' : 'changed since the passport was built'}`);
+    for (const c of x.changed) L.push(`      ${c.part}/${c.file} ${c.now === 'missing' ? 'is gone' : c.now === 'back' ? 'was removed by the change and is back' : 'changed since the passport was built'}`);
   }
   if (r.changedFiles.length) L.push('', `Files that changed since the passport was built: ${r.changedFiles.map((c) => `${c.part}/${c.file}${c.now === 'missing' ? ' (gone)' : ''}`).join(', ')}`);
   if (r.stale) L.push('', 'Stale claims are not evidence about the code as it is now. Build a new passport to re-run them.');

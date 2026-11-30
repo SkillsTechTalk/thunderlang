@@ -282,15 +282,19 @@ const TOOLS = [
       if (!thing && !diff) return { trace };
       if (thing) { const r = traceImpactOf(trace, String(thing)); return { ...r, text: renderImpact(r) }; }
       // With diff, a changed Thunder Core program is also run before and after, to say what changes in its answers.
-      const changes = [], behaviour = new Map();
+      const changes = [], behaviour = new Map(), notCompared = [];
       for (const repo of repos) {
         const g = gitChanges(repo, base);
+        if (!g.base) { notCompared.push({ repo: repo.name, why: g.why }); continue; }
         changes.push(...g.changes);
-        const cc = g.base ? coreBehaviourOf(repo, g) : null;
+        const cc = coreBehaviourOf(repo, g);
         if (cc) behaviour.set(repo.name, cc);
       }
+      // No answer is not "no impact": with nothing to compare, the tool fails; with some, it names the rest.
+      if (notCompared.length === repos.length) throw new Error(`Nothing could be compared: ${notCompared.map((x) => x.why).join('; ')}.`);
       const r = withCoreBehaviour(traceImpact(trace, changes), behaviour);
-      return { ...r, text: renderImpact(r) };
+      if (!notCompared.length) return { ...r, text: renderImpact(r) };
+      return { ...r, notCompared, text: `${renderImpact(r)}\n\nNot compared: ${notCompared.map((x) => x.why).join('; ')}.` };
     },
   },
   {

@@ -5,10 +5,11 @@ import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
 import type { CodeLang } from "@/lib/code-tokens";
-import { KNOW, ReadCard, SourceView, field, linesOf, isDrawable, hasSteps, type ReadFacet } from "./parts";
+import { KNOW, ReadCard, SourceView, field, linesOf, isDrawable, hasSteps, needsPerson, type ReadFacet } from "./parts";
 import { FolderReader } from "./FolderReader";
 import { ShareLink } from "@/components/thunder/ShareLink";
-import { makePastedLink } from "@/lib/share-messages";
+import { makePastedLink, shareRef } from "@/lib/share-messages";
+import { pastedFileName } from "@/lib/share-link.mjs";
 
 const LANGS: { key: string; label: string }[] = [
   { key: "auto", label: "Detect automatically" },
@@ -151,7 +152,7 @@ function FileReader({ know }: { know: CodeLang }) {
   const extras = items.filter((it) => it.kind === "error" || it.kind === "test");
   const rulesDrawn = main.filter(isDrawable);
   const asSteps = main.filter(hasSteps);
-  const forPerson = main.filter((it) => !isDrawable(it) && !hasSteps(it));
+  const forPerson = main.filter(needsPerson);
   const shown = view === "rules" ? rulesDrawn : view === "steps" ? asSteps : view === "person" ? forPerson : main;
   void kinds; void setKinds; void partialOnly; void setPartialOnly;
 
@@ -253,7 +254,12 @@ function FileReader({ know }: { know: CodeLang }) {
               <div className="rounded-xl border border-white/10 p-3">
                 <ShareLink resetKey={`${selected}|${source.length}|${sample}`}
                   label={selectedItem ? `Copy link to ${selectedItem.name}` : "Copy link to this reading"}
-                  make={() => makePastedLink({ code: source, file, fn: selectedItem?.name ?? null, level: selectedItem ? "flow" : "big-picture" })} />
+                  make={async () => {
+                    // The link needs a name Thunder can tell the language from, and the exact function (two can share a name).
+                    const name = language === "auto" && file ? file : pastedFileName(reading.language);
+                    const fn = selectedItem ? await shareRef(source, name, selectedItem.name, selectedItem.line) : null;
+                    return makePastedLink({ code: source, file: name, fn, level: selectedItem ? "flow" : "big-picture" });
+                  }} />
                 <p className="mt-1 text-xs text-haze-400">{selectedItem ? "The link opens this function in Thunder's reading levels." : "Select a card’s title to link to that one function."} Reading a public GitHub file? <Link href="/r" className="text-gold-300 hover:text-gold-200">Open it by its GitHub address</Link> for a shorter link.</p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">

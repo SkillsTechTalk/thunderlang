@@ -46,8 +46,8 @@ for (const r of runs) {
   out.runs.push({ root: r.root, lang: res.language, summary: s, runs: res.runs, contradicted: res.members.filter((m) => m.status === 'contradicted') });
   if (!args.includes('--json')) console.log(`proof by running: ${r.root}\n${executedText(res)}`);
   if (s.contradicted) failures.push(`${r.root}: ${s.contradicted} member(s) contradicted by a run`);
-  // A fixture that stops running is a broken gate, not a pass.
-  if (FIXTURE_RUNS.includes(r) && !s.executed) failures.push(`${r.root}: no member was proved by a run (did the recorder run? ${JSON.stringify(res.runs.map((x) => x.errors ?? x.exit))})`);
+  // A run that proves nothing (the recorder or the command did not work) is a broken gate, not a pass.
+  if (!s.executed && !s.contradicted) failures.push(`${r.root}: no member was proved by a run (did the recorder run? ${JSON.stringify(res.runs.map((x) => x.errors ?? x.exit))})`);
 }
 
 if (!args.includes('--no-static')) {

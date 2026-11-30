@@ -64,7 +64,10 @@ export function GitHubReading({ loc, fn, level }: { loc: FileLocation; fn: strin
     if (!readable) return;
     const ctrl = new AbortController();
     setLoad({ state: "loading" });
-    fetchFile(loc, ctrl.signal).then(setLoad, () => {});
+    fetchFile(loc, ctrl.signal).then(setLoad, () => {
+      // Left the page (or asked again): say nothing. Anything else is a connection that broke while the file came in.
+      if (!ctrl.signal.aborted) setLoad({ state: "error", title: "The connection broke", body: "The file stopped coming in before it was complete, so nothing was read. Check your connection, then try again.", retry: true });
+    });
     return () => ctrl.abort();
   }, [loc, readable, attempt]);
 

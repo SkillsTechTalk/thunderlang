@@ -52,6 +52,7 @@ export function traceMain(argv) {
     const cc = coreBehaviourOf(repo, g);
     if (cc) behaviour.set(repo.name, cc);
   }
+  if (notes.length === repos.length) { console.error(`thunder trace: nothing could be compared: ${notes.join('; ')}.`); return 2; }
   const r = withCoreBehaviour(traceImpact(trace, changes), behaviour);
   if (a.json) console.log(JSON.stringify({ ...r, notes }, null, 2));
   else {

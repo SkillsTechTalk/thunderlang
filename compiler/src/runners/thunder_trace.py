@@ -46,19 +46,24 @@ class FileInfo:
     def __init__(self, path, rel):
         self.path, self.rel = path, rel
         with open(path, encoding='utf-8') as fh:
-            self.tree = ast.parse(fh.read(), path)
+            text = fh.read()
+        self.lines = text.split('\n')
+        self.tree = ast.parse(text, path)
         self.parent, self.field, self.depth = {}, {}, {}
         self.starts, self.covers = {}, {}
         self.handler_first = {}   # id(first stmt of an except body) -> except line
         self.in_finally = set()   # ids of statements inside a finally body
         self.funcs = {}           # (first line incl. decorators, name) -> def line
-        self.returns = {}         # return line -> line of the innermost if / case that holds it
+        self.returns = {}         # return line -> line of the innermost if / elif / else / case that holds it
         self.spans = {}           # first line of a compound statement -> its last line
         self._walk(self.tree, None, None, 0, None, False)
 
     def _walk(self, node, parent, field, depth, encl, fin):
         for name, value in ast.iter_fields(node):
             items = value if isinstance(value, list) else [value]
+            outer = encl
+            if isinstance(node, ast.If) and name == 'orelse' and items:
+                encl = self._else_line(node, items[0])
             for idx, child in enumerate(items):
                 if not isinstance(child, ast.AST):
                     continue
@@ -98,6 +103,17 @@ class FileInfo:
                 elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
                     self._walk(child, child, name, depth + 1, encl, fin)
                 # expressions hold no statements (except lambdas, which have none either)
+            encl = outer
+
+    def _else_line(self, node, first):
+        """The line of an if's `else:` (Python's parser does not keep it); an elif keeps its own line."""
+        for line in range(first.lineno, node.body[-1].end_lineno, -1):
+            word = self.lines[line - 1].lstrip() if line <= len(self.lines) else ''
+            if word.startswith('elif') and line == first.lineno:
+                return line
+            if word.startswith('else') and word[4:].lstrip().startswith(':'):
+                return line
+        return None
 
     def at_line(self, line):
         """The statement a LINE event belongs to: the outermost one starting on the line, else the innermost one
@@ -335,28 +351,118 @@ class Timeout(Exception):
     pass
 
 
-def looks_pure(fn, module_names, imported):
-    """True when a function calls only builtins, plain text/list/dict methods, and this module's own functions and
-    classes: safe to call with made-up inputs (no files, network, processes, or clocks)."""
-    for n in ast.walk(fn):
-        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.Await, ast.Yield, ast.YieldFrom)):
+MUTATORS = set('pop append extend insert add discard update setdefault'.split())
+
+
+def names_in(target):
+    return {n.id for n in ast.walk(target) if isinstance(n, ast.Name)}
+
+
+class Purity:
+    """Which of a module's own functions and classes are safe to call with made-up inputs: no files, network,
+    processes, clocks, or changes to the module itself, in the function and in everything of the module it uses."""
+
+    def __init__(self, tree):
+        self.defs, self.values, self.unknown = {}, set(), set()
+        for n in tree.body:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                # A name defined twice is whichever ran last: not judged.
+                (self.unknown.add(n.name) if n.name in self.defs else self.defs.__setitem__(n.name, n))
+            elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+                # A module value is safe to use only when it is written out as plain data.
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                plain_data = n.value is None or all(isinstance(x, (ast.Constant, ast.List, ast.Tuple, ast.Set, ast.Dict, ast.UnaryOp, ast.BinOp, ast.operator, ast.unaryop, ast.expr_context)) or (isinstance(x, ast.Name) and x.id in self.values) for x in ast.walk(n.value))
+                for t in targets:
+                    (self.values if plain_data and isinstance(t, ast.Name) else self.unknown).update(names_in(t))
+            elif not isinstance(n, ast.Expr):
+                # Imports, and names made inside an if / try / for / with at the top of the module.
+                for x in ast.walk(n):
+                    if isinstance(x, (ast.Import, ast.ImportFrom)):
+                        self.unknown.update(a.asname or a.name.split('.')[0] for a in x.names)
+                    elif isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
+                        self.unknown.add(x.id)
+                    elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        self.unknown.add(x.name)
+        self.known = {}
+        # The standard library's own class makers: dataclass, field, and the Enum bases.
+        self.std = {a.asname or a.name: a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module in ('dataclasses', 'enum', 'typing') for a in n.names}
+
+    def std_is(self, node, *names):
+        return isinstance(node, ast.Name) and self.std.get(node.id) in names
+
+    def field_ok(self, v):
+        if v is None or isinstance(v, ast.Constant):
+            return True
+        return isinstance(v, ast.Call) and self.std_is(v.func, 'field') and all(isinstance(k.value, ast.Constant) or (k.arg == 'default_factory' and isinstance(k.value, ast.Name) and k.value.id in ('list', 'dict', 'set', 'tuple')) for k in v.keywords) and not v.args
+
+    def named(self, name):
+        if name in self.unknown:
             return False
-        if isinstance(n, ast.Call):
-            f = n.func
-            if isinstance(f, ast.Name):
-                if f.id not in SAFE_CALLS and f.id not in module_names:
-                    return False
-            elif isinstance(f, ast.Attribute):
-                base = f.value
-                while isinstance(base, ast.Attribute):
-                    base = base.value
-                if isinstance(base, ast.Name) and base.id in imported:
-                    return False
-                if f.attr not in SAFE_METHODS:
-                    return False
-            else:
+        if name not in self.defs:
+            return None
+        if name not in self.known:
+            self.known[name] = True  # a function that calls itself
+            ok = self.judge(self.defs[name])
+            self.known[name] = ok
+            if not ok:
+                # Whatever was judged safe while this name was assumed safe is judged again.
+                self.known = {k: v for k, v in self.known.items() if not v or k == name}
+        return self.known[name]
+
+    def judge(self, d):
+        if isinstance(d, ast.AsyncFunctionDef):
+            return False
+        if isinstance(d, ast.ClassDef):
+            if not all(self.std_is(x.func if isinstance(x, ast.Call) else x, 'dataclass') for x in d.decorator_list):
                 return False
-    return True
+            if d.keywords or any(not (isinstance(b, ast.Name) and (b.id in SAFE_CALLS or b.id == 'object' or self.std_is(b, 'Enum', 'IntEnum', 'StrEnum', 'NamedTuple') or self.named(b.id))) for b in d.bases):
+                return False
+            return all(self.judge(x) if isinstance(x, ast.FunctionDef) else isinstance(x, ast.Pass) or (isinstance(x, ast.AnnAssign) and self.field_ok(x.value)) or (isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant)) or (isinstance(x, ast.Assign) and isinstance(x.value, ast.Constant)) for x in d.body)
+        return not d.decorator_list and self.body_ok(d)
+
+    def body_ok(self, fn):
+        stored = {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)}
+        stored |= {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+        stored |= {n.name for n in ast.walk(fn) if isinstance(n, ast.ExceptHandler) and n.name}
+        skip = set()  # annotations say nothing about what runs
+        for n in ast.walk(fn):
+            for ann in (getattr(n, 'annotation', None), getattr(n, 'returns', None)):
+                if ann is not None:
+                    skip.update(id(x) for x in ast.walk(ann))
+        for n in ast.walk(fn):
+            if id(n) in skip:
+                continue
+            if isinstance(n, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal, ast.Await, ast.Yield, ast.YieldFrom, ast.With, ast.AsyncWith, ast.AsyncFor, ast.ClassDef)):
+                return False
+            if isinstance(n, ast.Attribute) and n.attr.startswith('__'):
+                return False
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id not in stored:
+                if self.named(n.id) is False:
+                    return False
+                if n.id not in self.defs and n.id not in self.values and n.id not in SAFE_CALLS and n.id not in ('NotImplemented', 'Ellipsis', 'object') and not (n.id.endswith(('Error', 'Exception', 'Iteration'))):
+                    return False
+            if isinstance(n, (ast.Attribute, ast.Subscript)) and not isinstance(n.ctx, ast.Load):
+                base = n
+                while isinstance(base, (ast.Attribute, ast.Subscript)):
+                    base = base.value
+                if not (isinstance(base, ast.Name) and base.id in stored):
+                    return False
+            if isinstance(n, ast.Call):
+                f = n.func
+                if isinstance(f, ast.Name):
+                    if f.id in stored or not (f.id in SAFE_CALLS and f.id not in self.defs or self.named(f.id)):
+                        return False
+                elif isinstance(f, ast.Attribute):
+                    if f.attr not in SAFE_METHODS:
+                        return False
+                    base = f.value
+                    while isinstance(base, (ast.Attribute, ast.Subscript)):
+                        base = base.value
+                    if f.attr in MUTATORS and isinstance(base, ast.Name) and base.id not in stored:
+                        return False
+                else:
+                    return False
+        return True
 
 
 def literals(fn):
@@ -417,19 +523,12 @@ def values_for(arg, default, nums, texts):
 
 
 def generated_calls(tree, module, cap):
-    module_names = {n.name for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef))}
-    imported = set()
-    for n in tree.body:
-        if isinstance(n, ast.Import):
-            imported.update(a.asname or a.name.split('.')[0] for a in n.names)
-        elif isinstance(n, ast.ImportFrom):
-            imported.update(a.asname or a.name for a in n.names)
-    module_names -= imported
+    purity = Purity(tree)
     for fn in tree.body:
         if not isinstance(fn, ast.FunctionDef) or fn.decorator_list:
             continue
         target = getattr(module, fn.name, None)
-        if not callable(target) or not looks_pure(fn, module_names, imported):
+        if not callable(target) or not purity.named(fn.name):
             continue
         a = fn.args
         if a.vararg or a.kwarg or a.posonlyargs or any(d is None for d in a.kw_defaults):

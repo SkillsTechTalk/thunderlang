@@ -59,7 +59,9 @@ is a SHA-256 of everything except the build time, so the same inputs give the sa
 `thunder passport check passport.json` (or `checkPassport` in code) re-hashes each item's inputs:
 
 - **current**: every file it depended on is unchanged.
-- **stale**: a file changed or is gone. The check names each one.
+- **stale**: a file changed or is gone, or a file the change removed is back. The check names each one. Package
+  manifests and lock files (`package.json`, `requirements.txt`, `.csproj`, and similar) count, and an ownership claim
+  depends on every file its verdict was read from, helpers included.
 - **unknown**: the item recorded no inputs.
 
 Nothing is re-run. A stale claim is not evidence about the code as it is now: build a new passport to run it again.

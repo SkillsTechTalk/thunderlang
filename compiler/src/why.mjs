@@ -96,9 +96,20 @@ const SECRET_KEY = /pass(word|wd)?$|secret|token|api[_-]?key|authori[sz]ation|^a
 const SECRET_VALUE = /\b(sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,}|xox[abp]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+)|Bearer\s+[A-Za-z0-9._~+/=-]{8,}/g;
 const HIDDEN = '(hidden)';
 
+// In running text and web addresses: ?api_key=…, user:password@host, and JSON written inside a string.
+const URL_SECRET = /([?&;#])([^=&;#\s"'?]{1,60})=([^&;#\s"'<>]+)/g;
+const secretParam = (k) => { try { k = decodeURIComponent(k); } catch { /* as written */ } return SECRET_KEY.test(k) || /^(key|sig|signature|x-amz-signature|x-amz-credential|x-goog-signature|code)$/i.test(k); };
+function hideText(v) {
+  const inner = maybeJson(v);
+  if (inner !== v && inner && typeof inner === 'object') { const h = hide(inner); if (JSON.stringify(h) !== JSON.stringify(inner)) return JSON.stringify(h); }
+  return v.replace(SECRET_VALUE, HIDDEN)
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'<>]+@/gi, `$1${HIDDEN}@`)
+    .replace(URL_SECRET, (m, sep, k) => (secretParam(k) ? `${sep}${k}=${HIDDEN}` : m));
+}
+
 function hide(v, key = '') {
   if (key && SECRET_KEY.test(key)) return HIDDEN;
-  if (typeof v === 'string') return v.replace(SECRET_VALUE, HIDDEN);
+  if (typeof v === 'string') return hideText(v);
   if (Array.isArray(v)) return v.map((x) => hide(x));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x, k)]));
   return v;
@@ -169,8 +180,8 @@ function declaredFromAnnotations(ann) {
 
 /** What this step does to the world: { effect, basis, resource }. */
 function effectOf(s, tools) {
-  if (s.kind === 'model' || s.kind === 'agent') return { effect: 'none', basis: 'kind' };
   if (s.declared && EFFECT_KINDS.includes(s.declared)) return { effect: s.declared, basis: 'declared' };
+  if (s.kind === 'model' || s.kind === 'agent' || s.declared === 'none') return { effect: 'none', basis: 'kind' };
   if (s.kind === 'tool') {
     const d = declaredFromAnnotations(tools?.get(s.tool));
     if (d) return { effect: d, basis: 'declared' };
@@ -214,7 +225,7 @@ function stepOf(r, tools) {
   else if (method) kind = 'http';
   else if (db) kind = 'db';
   const s = {
-    id: r.id, parent: r.parent, trace: r.trace, name: r.name, start: r.start, end: r.end, service: r.service ?? null,
+    id: r.id, parent: r.parent, trace: r.trace, name: hideText(r.name), start: r.start, end: r.end, service: r.service ?? null,
     durationMs: r.start != null && r.end != null && r.end >= r.start ? (r.end - r.start) / 1e6 : null,
     kind,
   };
@@ -235,11 +246,13 @@ function stepOf(r, tools) {
   if (kind === 'http') {
     s.method = String(method).toUpperCase();
     s.url = a['url.full'] ?? a['http.url'] ?? [a['server.address'] ?? a['net.peer.name'] ?? a['http.host'], a['url.path'] ?? a['http.target']].filter(Boolean).join('') ?? null;
+    s.url = s.url == null ? null : hideText(String(s.url));
     s.status = a['http.response.status_code'] ?? a['http.status_code'] ?? null;
   }
   if (kind === 'db') {
     const q = a['db.query.text'] ?? a['db.statement'];
     s.db = String(db);
+    s.query = typeof q === 'string' ? q : null;
     s.dbOp = a['db.operation.name'] ?? a['db.operation'] ?? (typeof q === 'string' ? q.trim().split(/\s+/)[0] : null);
     s.table = a['db.collection.name'] ?? a['db.sql.table'] ?? (typeof q === 'string' ? (q.match(/\b(?:from|into|update|table)\s+["`]?([\w.]+)/i) || [])[1] : null) ?? null;
   }
@@ -250,7 +263,7 @@ function stepOf(r, tools) {
   if (s.failed) {
     s.error = {
       type: exc?.attrs['exception.type'] ?? a['error.type'] ?? null,
-      message: exc?.attrs['exception.message'] ?? r.statusMessage ?? null,
+      message: hide(exc?.attrs['exception.message'] ?? r.statusMessage ?? null),
       status: s.status ?? a['http.response.status_code'] ?? null,
     };
   }
@@ -359,19 +372,20 @@ function arrange(all) {
     for (const s of order([...(kids.get(pid) || [])])) {
       const children = build(s.id);
       // A wrapper span (a chain, a function) is shown only if it failed and nothing inside it explains why.
-      if (!MEANINGFUL.has(s.kind) && !(s.failed && !hasFailedMeaningful(s))) out.push(...children);
+      // So is one that says what it does to the world (thunder.effect): dropping it would hide the action.
+      if (!MEANINGFUL.has(s.kind) && !(s.declared && s.declared !== 'none') && !(s.failed && !hasFailedMeaningful(s))) out.push(...children);
       else out.push({ ...s, children });
     }
     return groupTries(out);
   };
   const top = build(null);
-  if (top.length === 1 && top[0].kind === 'agent' && top[0].children.length && (!top[0].failed || hasFailedMeaningful(top[0]))) return top[0].children;
+  if (top.length === 1 && top[0].kind === 'agent' && !EFFECT_KINDS.includes(top[0].effect) && top[0].children.length && (!top[0].failed || hasFailedMeaningful(top[0]))) return top[0].children;
   return top;
 }
 
-/** Back-to-back attempts at the same thing, where the earlier ones failed, become one step with `tries`. */
+/** Back-to-back attempts at the same thing with the same values, where the earlier ones failed, become one step with `tries`. */
 function groupTries(steps) {
-  const key = (s) => `${s.kind}|${s.tool ?? ''}|${s.method ?? ''}|${s.url ?? ''}|${s.db ?? ''}|${s.dbOp ?? ''}|${s.kind === 'other' ? s.name : ''}`;
+  const key = (s) => `${s.kind}|${s.tool ?? ''}|${s.method ?? ''}|${s.url ?? ''}|${s.db ?? ''}|${s.dbOp ?? ''}|${s.table ?? ''}|${s.query ?? ''}|${s.kind === 'other' ? s.name : ''}|${s.args == null ? '' : JSON.stringify(maybeJson(s.args))}`;
   const out = [];
   for (const s of steps) {
     const prev = out[out.length - 1];
@@ -425,7 +439,17 @@ export function explainRun(input, { run, tools = null, allow = null } = {}) {
   // The problem: the last failed step that nothing later recovered from. A run whose top step failed stopped;
   // otherwise its failures were recovered from along the way.
   const failedSteps = flat.map((f) => f.step).filter((s) => s.failed && !(s.children || []).some((k) => k.failed));
-  const stopped = roots.some((r) => r.failed) || (failedSteps.length > 0 && failedSteps[failedSteps.length - 1] === [...flat].reverse().find((f) => !(f.step.children || []).length)?.step);
+  // A failed top step whose retry worked did not stop the run.
+  const everyId = new Map(all.map((s) => [s.id, s]));
+  const above = (s, id) => { const seen = new Set(); for (let p = everyId.get(s?.parent); p && !seen.has(p.id); p = everyId.get(p.parent)) { if (p.id === id) return true; seen.add(p.id); } return false; };
+  const retried = new Map(flat.flatMap((f) => (f.step.failed ? [] : (f.step.tries ?? []).filter((t) => t.failed).map((t) => [t.id, f.step]))));
+  const recoveredRoot = (r) => {
+    if (retried.has(r.id)) return true;
+    if (MEANINGFUL.has(r.kind)) return false;
+    const inside = all.filter((s) => s.failed && MEANINGFUL.has(s.kind) && above(s, r.id));
+    return inside.length > 0 && inside.every((s) => retried.has(s.id) && !above(retried.get(s.id), r.id));
+  };
+  const stopped = roots.some((r) => r.failed && !recoveredRoot(r)) || (failedSteps.length > 0 && failedSteps[failedSteps.length - 1] === [...flat].reverse().find((f) => !(f.step.children || []).length)?.step);
   const problemStep = stopped ? failedSteps[failedSteps.length - 1] ?? flat.find((f) => f.step.failed)?.step ?? null : null;
   const lastFinal = [...flat].reverse().find((f) => f.step.kind === 'model' && f.step.said && !f.step.failed)?.step ?? null;
 
@@ -453,17 +477,24 @@ export function explainRun(input, { run, tools = null, allow = null } = {}) {
     };
   }
 
-  const stepById = new Map(flat.map((f) => [f.step.id, f.step]));
-  const underChange = (s) => { for (let p = stepById.get(s.parent); p; p = stepById.get(p.parent)) if ((EFFECT_KINDS.includes(p.effect) && p.effect !== 'read') || p.effect === 'unknown') return true; return false; };
-  // Effects: what the run did to the world, outermost step only (a tool's own request is not counted again).
-  const effects = flat.map((f) => f.step).filter((s) => EFFECT_KINDS.includes(s.effect) && !underChange(s)).map((s) => ({
+  const under = (s, test) => { const seen = new Set(); for (let p = everyId.get(s.parent); p && !seen.has(p.id); p = everyId.get(p.parent)) { if (test(p)) return true; seen.add(p.id); } return false; };
+  const changing = (p) => EFFECT_KINDS.includes(p.effect) && p.effect !== 'read';
+  const underChange = (s) => under(s, changing);
+  // Effects: what the run did to the world, outermost step only (a tool's own request is not counted again). A step
+  // Thunder cannot judge hides nothing: a known change inside it is a change.
+  const effectAt = (s) => ({
     step: s.n, kind: s.effect, basis: s.basis, text: doing(s), name: s.tool ?? (s.kind === 'http' ? `${s.method} ${hostPath(s.url)}` : s.kind === 'db' ? `${s.db} ${s.table ?? ''}`.trim() : s.name),
     worked: !s.failed, tries: s.tries?.length ?? 1,
-  }));
+  });
+  const acting = flat.map((f) => f.step).filter((s) => EFFECT_KINDS.includes(s.effect));
+  const effects = acting.filter((s) => !underChange(s)).map(effectAt);
   const changes = effects.filter((e) => e.kind !== 'read');
   const allowed = allow ? new Set(allow) : null;
-  const notAllowed = allowed ? effects.filter((e) => !allowed.has(e.kind)) : [];
-  const unknown = flat.map((f) => f.step).filter((s) => s.effect === 'unknown' && !underChange(s)).map((s) => ({ step: s.n, text: doing(s) }));
+  // --allow looks inside every step: a delete inside an allowed send is still a delete. Only a plain POST inside a step
+  // that already changes something is left out: it is how that step does its work, not a second kind of action.
+  const ownRequest = (s) => s.kind === 'http' && s.basis === 'method' && s.method === 'POST' && underChange(s);
+  const notAllowed = allowed ? acting.filter((s) => !ownRequest(s) && !allowed.has(s.effect) && !(s.effect === 'read' && underChange(s))).map(effectAt) : [];
+  const unknown = flat.map((f) => f.step).filter((s) => s.effect === 'unknown' && !under(s, (p) => changing(p) || p.effect === 'unknown')).map((s) => ({ step: s.n, text: doing(s) }));
   const recovered = stopped ? [] : [...failedSteps, ...flat.map((f) => f.step).filter((s) => !s.failed && (s.tries || []).some((t) => t.failed))]
     .sort((x, y) => x.n - y.n).map((s) => ({ step: s.n, text: sentence(s), short: shortTrouble(s) }));
   const warnings = flat.map((f) => f.step).filter((s) => s.warning).map((s) => ({ step: s.n, text: plainError({ finish: s.warning }).what, short: plainError({ finish: s.warning }).what }));

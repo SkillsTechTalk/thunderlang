@@ -221,3 +221,11 @@ test('end to end on two real commits: comment false writes the summary and the o
   assert.match(out, /says<<THUNDER_EOF\n1 change in meaning, 0 risks, 0 form-only\.\nTHUNDER_EOF/);
   assert.match(out, /comment<<THUNDER_EOF\nskipped\n/);
 });
+
+test('F156: commas inside { } do not split a pattern, and patterns inside { } work like any other', () => {
+  const i = readInputs({ INPUT_PATHS: 'web/*.{ts,tsx}, api/**\n{src/**,lib/{a,b}/*}.py' });
+  assert.deepEqual(i.paths, ['web/*.{ts,tsx}', 'api/**', '{src/**,lib/{a,b}/*}.py']);
+  for (const f of ['web/a.ts', 'web/a.tsx', 'api/x/y.py', 'src/x/y.py', 'lib/b/z.py']) assert.ok(matchesPaths(f, i.paths), f);
+  for (const f of ['web/a.css', 'web/x/a.ts', 'lib/c/z.py']) assert.ok(!matchesPaths(f, i.paths), f);
+  assert.deepEqual(readInputs({ INPUT_PATHS: 'a{b,c' }).paths, ['a{b', 'c']);
+});
