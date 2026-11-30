@@ -45,7 +45,9 @@ export interface ReadStep {
   /** On a fail step: the error's name and its message, apart from `says`. */
   error?: string; message?: string;
   /** The other side of an If; error handlers; what always runs at the end. */
-  otherwise?: ReadStep[]; handlers?: { says: string; line: number; steps: ReadStep[] }[]; always?: { line: number; steps: ReadStep[] };
+  otherwise?: ReadStep[]; handlers?: { says: string; line: number; steps: ReadStep[]; depends?: VersionMeaning[] }[]; always?: { line: number; steps: ReadStep[] };
+  /** What this step means in each version of the language, when that differs (docs/language-versions.md). */
+  depends?: VersionMeaning[];
   /** The wording only restates the code's syntax ("Works out actives"); show the code, do not count it as read. */
   restates?: true;
   /** A command Thunder only names ("Runs `x`"), without explaining it. */
@@ -63,7 +65,13 @@ export interface ReadStep {
   /** When `explained` is false: why, in a few plain words ("the reader did not recognize this form", "block structure uncertain"). */
   notExplainedWhy?: string;
 }
+export interface VersionMeaning { versions: string; says: string }
+/** The versions of its language a file can be, with the reasons. */
+export interface LanguageVersion { atLeast: string | null; before: string | null; exact?: string; because: { says: string; line?: number }[]; conflict: boolean }
+/** What a project's files say about each language's version. */
+export type ProjectVersions = Record<string, { atLeast: string | null; before: string | null; from: string; language?: string }>;
 export interface Reading {
+  version?: LanguageVersion;
   schema: 'thunder-reading-v1'; language: string; detected: boolean; items: ReadItem[];
   counts: Record<ReadKind | 'partial' | 'guarded' | 'route', number>; limitations: string[];
   /** Infrastructure and delivery files: the file's own name for itself (a workflow's name:). */
@@ -76,7 +84,7 @@ export const READ_LANGUAGES: string[];
 /** Formats read as infrastructure and delivery (spec section 12). */
 export const INFRA_LANGUAGES: string[];
 export function detectLanguage(source: string, file?: string): string;
-export function readCode(source: string, options?: { language?: string; file?: string; /** Decisions also carry their steps. */ allSteps?: boolean }): Reading;
+export function readCode(source: string, options?: { language?: string; file?: string; /** Decisions also carry their steps. */ allSteps?: boolean; /** The version of the language to read it as. */ languageVersion?: string; versions?: ProjectVersions }): Reading;
 export function searchReading(reading: Reading, filter?: { query?: string; kinds?: Array<ReadKind | 'route' | 'guard'>; status?: string[] }): ReadItem[];
 export function terminatorEffect(stmt: string, language: string): ReadGuard['effect'] | { kind: 'passes-error' } | null;
 export function toThunderCondition(text: string, inputs?: string[]): string | null;

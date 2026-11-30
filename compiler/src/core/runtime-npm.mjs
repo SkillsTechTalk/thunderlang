@@ -41,7 +41,7 @@ export function fromJs(v, what) {
     return Number.isInteger(v) && Math.abs(v) <= Number.MAX_SAFE_INTEGER ? BigInt(v) : Dec.parse(String(v));
   }
   if (typeof v === 'bigint' || typeof v === 'string' || typeof v === 'boolean') return v;
-  if (Array.isArray(v)) return v.map((x) => fromJs(x, what));
+  if (Array.isArray(v)) return Array.from(v, (x) => fromJs(x, what)); // a place with nothing in it is nothing
   if (v instanceof Map) { const d = new PyDict(); for (const [k, x] of v) d.set(fromJs(k, what), fromJs(x, what)); return d; }
   if (isPlainObject(v)) { const d = new PyDict(); for (const [k, x] of Object.entries(v)) d.set(k, fromJs(x, what)); return d; }
   if (typeof v.then === 'function') throw new ThunderErr('TC508', `${what} works asynchronously (it gave back a promise), and Thunder Core runs one step after another. Use a function of the package that gives its answer straight away.`, 'LibraryError');
@@ -58,22 +58,27 @@ export function library(ns, name) {
 
 const describeJsError = (e) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
+/** Run the package's own code (a function, or a getter): what it throws is a Thunder error at this line. */
+function inLibrary(run, reading = false) {
+  try { return run(); } catch (e) {
+    if (e && e.thunder) throw e;
+    if (reading && e instanceof RangeError && e.message.includes('call stack')) throw e; // a value that holds itself
+    throw new ThunderErr('TC508', `JavaScript code used by this line failed: ${describeJsError(e)}`, 'LibraryError');
+  }
+}
+
 /** <library>.<attr>(<args>): call the package with JavaScript values and take its answer as a Thunder value. */
 export function callLibrary(lib, attr, args) {
   const what = `${lib.name}.${attr}`;
-  const fn = lib.get(attr);
+  const fn = inLibrary(() => lib.get(attr));
   if (typeof fn !== 'function') throw new ThunderErr('TC508', fn === undefined ? `The npm package "${lib.name}" has nothing named "${attr}".` : `"${what}" is not something to call.`, 'LibraryError');
-  let out;
-  try { out = fn.apply(lib.bind(attr), args.map(toJs)); } catch (e) {
-    if (e && e.thunder) throw e;
-    throw new ThunderErr('TC508', `JavaScript code used by this line failed: ${describeJsError(e)}`, 'LibraryError');
-  }
-  return fromJs(out, what);
+  const out = inLibrary(() => fn.apply(lib.bind(attr), args.map(toJs)));
+  return inLibrary(() => fromJs(out, what), true);
 }
 
 /** <library>.<attr> without a call: a value the package exports. */
 export function getLibrary(lib, attr) {
-  const v = lib.get(attr);
+  const v = inLibrary(() => lib.get(attr));
   if (v === undefined) throw new ThunderErr('TC508', `The npm package "${lib.name}" has nothing named "${attr}".`, 'LibraryError');
-  return fromJs(v, `${lib.name}.${attr}`);
+  return inLibrary(() => fromJs(v, `${lib.name}.${attr}`), true);
 }

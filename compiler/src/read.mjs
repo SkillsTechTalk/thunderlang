@@ -10,6 +10,7 @@
 //   return cond ? X : Y   (nested ternaries)  Python: return X if cond else Y
 //   Rust/Go tail forms: if cond { X } else { Y }, if cond { return X }
 // Conditions may use comparisons, &&/||/!, and/or/not, parentheses, literals, and inputs or fields.
+import { applyVersion } from './language-versions.mjs';
 import { sayLess, certainlyYesNo } from './say-less.mjs';
 import { splitLogic, templateEnd } from './faithful.mjs';
 import { sqlItems, sqlTemplateReason } from './sql.mjs';
@@ -3499,7 +3500,8 @@ export function readCode(source, opts = {}) {
     // How completely each function is explained is settled by what the pass kept in words.
     for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
   }
-  return held === src ? reading : unmask(reading);
+  // What the code means in the version it is written in is settled last, on the code itself.
+  return applyVersion(held === src ? reading : unmask(reading), source, opts);
 }
 
 /** The language a source is read as: the one named (by any of its names), else the one it looks like. */

@@ -193,7 +193,7 @@ class Gen {
   }
 
   record(r) {
-    const fields = r.fields.map((f) => `new T.Field(${javaString(f.py)}, ${javaString(f.type?.k ?? 'any')})`).join(', ');
+    const fields = r.fields.map((f) => `new T.Field(${javaString(f.py)}, ${javaString(r.alts && f.py === 'which' ? 'alternative' : f.type?.k ?? 'any')})`).join(', ');
     const rules = r.rulesToCheck ?? [];
     const head = `public static final T.RecordKind ${id(r.py)} = T.recordKind(${javaString(r.py)}, new T.Field[] { ${fields} }`;
     if (!rules.length) { this.emit(`${head});`, r.line); return; }

@@ -18,7 +18,7 @@ import {
   attrErr, strMethod, splitLines, pySplit, pyStrip, jsonParse, jsonText, isInt, isNumber,
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
-import { storeFromText, storeToText, storeFile, recordFrom, dataJson, unreachableReason } from './store-format.mjs';
+import { storeFromText, storeToText, storeFile, recordFrom, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
 import { shownText, copyValue, typedNumber, problemText } from './screen-values.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { firstLine } from './target-typescript.mjs';
@@ -109,7 +109,8 @@ class Engine {
     const rules = new Map();
     for (const rule of r.rulesToCheck ?? []) { const f = r.fieldMap.get(rule.subject); (rules.get(f.py) ?? rules.set(f.py, []).get(f.py)).push(rule); }
     const alts = r.alts ? Object.fromEntries(r.alts.map((a) => [a.name, a.fields.map((f) => f.py)])) : null;
-    return { isRecord: true, py: r.py, fields: r.fields.map((f) => ({ py: f.py, type: f.type })), rules, mod, alts };
+    const needs = r.alts ? neededFields(r) : null; // the fields each alternative must have a value for
+    return { isRecord: true, py: r.py, fields: r.fields.map((f) => ({ py: f.py, type: f.type })), rules, mod, alts, needs };
   }
 
   // ── frames, lines, errors ───────────────────────────────────────────────────────────────────────────────────
@@ -160,15 +161,18 @@ class Engine {
   /** the answer from GET "…" [with …] [as Rate]: the answer's text, or records read from it. */
   httpCall(e, env) {
     const url = this.x(e.url, env);
-    const body = e.body ? dataJson(this.x(e.body, env)) : null;
+    const given = e.body ? this.x(e.body, env) : null;
+    const body = given === null ? null : dataJson(given); // nothing to send: no body
     if (!this.http) throw V.CallFailed(`${e.method} ${pyStr(url)} can't be called here: calls to other services run with the thunder command, not in the browser.`);
+    const wrong = addressProblem(url);
+    if (wrong) throw V.CallFailed(`${e.method} ${pyStr(url)} could not be reached (${wrong}).`);
     const out = this.http(e.method, url, body);
     if (out.error) throw V.CallFailed(`${e.method} ${url} could not be reached (${unreachableReason(out)}).`);
     if (out.status < 200 || out.status > 299) throw V.CallFailed(`${e.method} ${url} answered ${out.status}: ${out.text.trim().slice(0, 300)}`);
     if (!e.record) return out.text;
     const where = `The answer from ${e.method} ${url}`;
-    let data;
-    try { data = JSON.parse(out.text); } catch { throw V.ConversionFailed(`${where} is not JSON Thunder can read.`); }
+    const { value: data, problem } = readJson(out.text, () => V.ConversionFailed(`${where} is not JSON Thunder can read.`));
+    if (problem) throw problem;
     const cls = env.mod.globals.get(e.record.py);
     const make = (given) => this.newRecord(cls, given);
     if (e.as.k === 'list') {
@@ -490,7 +494,7 @@ class Engine {
       case 'paren': return sub2(e.e);
       case 'httpCall': return this.httpCall(e, env);
       case 'today': return PyDate.today();
-      case 'date': { const d = PyDate.parse(e.text); if (!d) throw new PyErr('ValueError', `Invalid isoformat string: '${e.text}'`); return d; }
+      case 'date': return V.date(e.text);
       case 'str': return this.str(e, env, ctx);
       case 'list': return e.items ? e.items.map(sub2) : new PyDict();
       case 'map': return new PyDict();
@@ -629,7 +633,9 @@ class Engine {
 
   saveStores(mod) {
     if (!this.dataFiles) return;
-    for (const st of mod.stores ?? []) this.dataFiles.save(storeFile(st.s), storeToText(st.list, st.cls));
+    // Every list is written as text first, so one that can't be saved stops the save before any file is changed.
+    const texts = (mod.stores ?? []).map((st) => this.withFrame({ file: mod.file, line: st.s.line }, () => storeToText(st.list, st.cls, storeFile(st.s))));
+    (mod.stores ?? []).forEach((st, i) => this.dataFiles.save(storeFile(st.s), texts[i]));
   }
 
   runTest(mod, t) {
@@ -744,7 +750,7 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
     call: (mod, f, args) => fresh(() => eng.call(mod.globals.get(f.py), args)),
     endpoint: (mod, f, args) => fresh(() => eng.answer(mod, f, args)),
     test: (mod, t) => fresh(() => eng.runTest(mod, t)),
-    record: (cls, row) => fresh(() => recordFrom(row, cls, `the ${cls.py}`, (given) => eng.newRecord(cls, given), 'it has')),
+    record: (cls, row) => fresh(() => recordFrom(V.jsonParse(JSON.stringify(row)), cls, `the ${cls.py}`, (given) => eng.newRecord(cls, given), 'it has')),
   };
 }
 

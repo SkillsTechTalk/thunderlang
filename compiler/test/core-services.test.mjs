@@ -20,6 +20,7 @@ const APP = join(HERE, '..', '..', 'examples', 'apps', 'refund-desk');
 const desk = ['src/desk.thunder', 'tests/desk-tests.thunder'].map((p) => ({ path: p, source: readFileSync(join(APP, p), 'utf8') }));
 const lowered = desk.map((f) => ({ ...f, source: f.source.replace('Keep review limit at $100', 'Keep review limit at $50') }));
 const web = [{ path: 'src/refunds.ts', source: 'export async function askRefund(order: number, amount: string) {\n  const r = await fetch(`https://desk.example.com/orders/${order}/refunds`, { method: \'POST\', body: JSON.stringify({ amount }) });\n  return r.json();\n}\n' }];
+const REFUNDS_LINE = desk[0].source.split('\n').findIndex((l) => l.startsWith('When someone calls POST /orders/{number}/refunds')) + 1;
 const KEEP_LINE = desk[0].source.split('\n').findIndex((l) => l.startsWith('Keep review limit')) + 1;
 
 test('a Thunder Core program offers its endpoints to Trace, each with the rules it reaches', () => {
@@ -82,7 +83,7 @@ test('a removed Thunder Core endpoint that another service still calls is a high
   const before = coreServiceFacts(desk);
   const gone = lowered.map((f) => (f.path === 'src/desk.thunder' ? { ...f, source: f.source.replace(/When someone calls POST \/orders\/\{number\}\/refunds:[\s\S]*?Give decision with status 201\n/, '') } : f));
   const t = buildTrace([{ name: 'desk', files: gone }, { name: 'web', files: web }], { core: coreServiceFacts });
-  const r = traceImpact(t, [{ repo: 'desk', file: 'src/desk.thunder', ranges: [[84, 84]], status: 'changed', before: { routes: before.routes, listeners: [], publishes: [], tables: [] } }]);
+  const r = traceImpact(t, [{ repo: 'desk', file: 'src/desk.thunder', ranges: [[REFUNDS_LINE, REFUNDS_LINE]], status: 'changed', before: { routes: before.routes, listeners: [], publishes: [], tables: [] } }]);
   const f = r.findings.find((x) => x.kind === 'route-removed');
   assert.equal(f.risk, 'high');
   assert.equal(f.says, 'POST /orders/{number}/refunds was removed, but 1 caller in other repositories still sends it');
@@ -136,7 +137,7 @@ test('thunder review --services names the callers of a changed endpoint; --evide
     const r = thunder(['review', 'HEAD', '--services', '../web'], join(dir, 'desk'));
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /\*\*2 changes in meaning, 2 risks, 0 form-only\.\*\*/);
-    assert.match(r.stdout, /- \*\*POST \/orders\/\{number\}\/refunds\*\* · `src\/desk\.thunder:84`: POST \/orders\/\{number\}\/refunds changed \(through review limit, which changed\), and 1 caller in other repositories depends on it\. Called from: web: Ask refund \(`web@[0-9a-f]{7}:src\/refunds\.ts:2`\)\. What changes: review limit: Now \$50 \(was \$100\)\. decide refund: now a review Refund instead of an approved Refund/);
+    assert.match(r.stdout, new RegExp(/- \*\*POST \/orders\/\{number\}\/refunds\*\* · `src\/desk\.thunder:LINE`: POST \/orders\/\{number\}\/refunds changed \(through review limit, which changed\), and 1 caller in other repositories depends on it\. Called from: web: Ask refund \(`web@[0-9a-f]{7}:src\/refunds\.ts:2`\)\. What changes: review limit: Now \$50 \(was \$100\)\. decide refund: now a review Refund instead of an approved Refund/.source.replace('LINE', REFUNDS_LINE)));
     const json = JSON.parse(thunder(['review', 'HEAD', '--services', '../web', '--json'], join(dir, 'desk')).stdout);
     assert.equal(json.root, undefined); // the folder on this computer stays out of the JSON
     assert.deepEqual(json.services, { repos: ['desk', 'web'], links: 1, findings: 1 });

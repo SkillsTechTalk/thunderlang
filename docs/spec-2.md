@@ -88,7 +88,8 @@ alternative  = name [ "with" name "as" kind { ( "," | "and" ) name "as" kind } ]
 
 rule         = "Never allow" condition
 use          = "Use" module-name [ "as" name ]
-             | "Use" text "from" ( "npm" | ".NET" | "NuGet" ) [ "as" name ]
+             | "Use" text "from" ( "npm" | ".NET" ) "as" name
+             | "Use" text "from NuGet" text "version" text "as" name
 keep         = "Keep" name "at" expr
 store        = "Store" name "as a list of" name
 test         = "Test" text ":" INDENT { expect | statement } DEDENT
@@ -123,7 +124,8 @@ for-each     = "For each" name [ "and" name ] "in" expr ":" INDENT block-lines D
 repeat       = "Repeat" ( "while" condition | "until" condition | expr "times" ) ":" INDENT block-lines DEDENT
 ```
 
-`Give … with status` and `Stop … and status` are only for endpoints (TC218). `Depending on` must name every
+`Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
+program is answering a request. `Depending on` must name every
 alternative of the data type, or have `Otherwise:` (TC215).
 
 ### 3.4 Expressions
@@ -144,7 +146,7 @@ comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is m
 sum          = product { ( "+" | "-" | "plus" | "minus" ) product }
 product      = unary { ( "*" | "/" | "times" | "divided by" | "mod" ) unary }
 unary        = [ "-" ] postfix
-postfix      = primary { "'s" name | "at" expr [ "otherwise" expr ] | "as" kind
+postfix      = primary { "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
              | "where" condition | "sorted" [ "by" name ] [ "descending" | "ascending" ]
              | "joined with" expr | "split at" expr | "replacing" expr "with" expr
              | "starts with" expr | "ends with" expr }
@@ -158,7 +160,7 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | ( "a" | "an" ) alternative-name name [ "with" name expr { "and" name expr } ] (an alternative)
              | "the" op "of" unary
              | name "from" unary                        (a field of each item)
-             | "round" unary [ "to" expr "places" ]
+             | "round" unary [ "to" unary "places" ]
              | "read file" unary
              | "the answer from" method text [ "with" expr ] [ "as" kind ]
              | "?" [ kind ]                             (a hole: the program is a draft and does not run)
@@ -166,8 +168,12 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
 op           = "sum" | "total" | "average" | "count" | "smallest" | "largest" | "length" | "first" | "last" | "words"
              | "lines" | "parts" | "lowercase" | "uppercase" | "trimmed" | "keys" | "values" | "absolute value"
              | "JSON data in" | "JSON text"
+plain-kind   = "number" | "whole number" | "money" | "text" | "yes/no" | "yes or no" | "date" | "list" [ "of" kind ]
 method       = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 ```
+
+`'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
+`customers at 1` a name first. `at` takes the value right before it.
 
 ### 3.5 Kinds of value
 
@@ -194,7 +200,7 @@ show         = "Show" expr
              | "Show" name ":" INDENT { name ":" expr } DEDENT
 
 endpoint     = "When someone calls" method path ":" INDENT { receive } block-lines DEDENT
-path         = "/" { path-part | "{" name "}" }
+path         = "/" { path-part | "{" name "}" }        (the name between { } is one word)
 ```
 
 A program with screens is built for React (TC406). Endpoints and calls to other services run on Python, the Thunder

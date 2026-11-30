@@ -12,6 +12,7 @@
 
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
+import { neededFields } from './store-format.mjs';
 import { firstLine } from './target-typescript.mjs';
 
 /** A Go string literal for any text. */
@@ -26,6 +27,7 @@ export function goStr(s) {
     else if (ch === '\t') out += '\\t';
     else if (cp < 0x20 || cp === 0x7f) out += `\\x${cp.toString(16).padStart(2, '0')}`;
     else if (cp >= 0xd800 && cp <= 0xdfff) out += '\\uFFFD';
+    else if (cp === 0xfeff) out += '\\uFEFF'; // Go refuses a byte order mark inside a file
     else out += ch;
   }
   return `${out}"`;
@@ -142,7 +144,10 @@ class Gen {
 
   record(r) {
     const fields = r.fields.map((f) => `{Py: ${goStr(f.py)}, Kind: ${goStr(f.type?.k ?? 'any')}}`).join(', ');
-    this.emit(`var ${this.g(r.py)} = T.Kind(${goStr(r.py)}, []T.Field{${fields}}, nil)`, r.line);
+    if (r.alts) {
+      const alts = Object.entries(neededFields(r)).map(([name, fs]) => `{Name: ${goStr(name)}, Needs: []string{${fs.map(goStr).join(', ')}}}`).join(', ');
+      this.emit(`var ${this.g(r.py)} = T.KindWithAlts(${goStr(r.py)}, []T.Field{${fields}}, []T.Alt{${alts}})`, r.line);
+    } else this.emit(`var ${this.g(r.py)} = T.Kind(${goStr(r.py)}, []T.Field{${fields}}, nil)`, r.line);
   }
 
   recordRules(r) {
@@ -235,7 +240,7 @@ class Gen {
     const target = this.nameOf(name);
     if (!s.rules?.length) { this.line(s.line, `${target} = ${valueCode}`); return; }
     const v = this.fresh('new');
-    this.line(s.line, `{ ${v} := ${valueCode}`);
+    this.line(s.line, `{ ${this.init(v, valueCode)}`);
     this.ind++;
     for (const rule of s.rules) this.emit(`T.Never(${this.x(rule.rule.cond, { subject: v })}, ${goStr(rule.text)}, ${rule.line}, ${v})`, s.line);
     this.emit(`${target} = ${v} }`, s.line);
@@ -256,6 +261,9 @@ class Gen {
     return '';
   }
 
+  /** A new name holding a value (Go can't work out a kind for nothing on its own). */
+  init(v, code) { return /^\(*nil\b/.test(code) ? `var ${v} T.V = ${code}` : `${v} := ${code}`; }
+
   stmt(s, isVoid) {
     const L = s.line;
     switch (s.k) {
@@ -264,7 +272,7 @@ class Gen {
         const t = s.target;
         if (t.k === 'name') { this.assign(s, t.ref.py, this.x(s.e)); return; }
         const v = this.fresh('v');
-        this.line(L, `{ ${v} := ${this.x(s.e)}; ${this.storeCode(t, v)} }`);
+        this.line(L, `{ ${this.init(v, this.x(s.e))}; ${this.storeCode(t, v)} }`);
         return;
       }
       case 'give': this.line(L, this.giveCode(s.e.k === 'nothing' ? 'nil' : this.x(s.e), isVoid)); return;
@@ -380,7 +388,7 @@ class Gen {
     const isName = s.target.k === 'name';
     const py = isName ? s.target.ref?.py ?? 'unknown' : null;
     const v = this.fresh('v'), t = this.fresh('t');
-    const head = `${v} := ${this.x(s.e)}; ${t} := ${this.x(s.target)}`;
+    const head = `${this.init(v, this.x(s.e))}; ${t} := ${this.x(s.target)}`;
     if (s.guard) {
       // A list a Never rule watches: change a copy, check it, then keep it (the old list stays if refused).
       const n = this.fresh('new');

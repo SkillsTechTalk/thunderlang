@@ -10,6 +10,7 @@
 
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
+import { neededFields } from './store-format.mjs';
 
 /** The Thunder line of the first generated line of a function, or null when that line carries no mark. */
 export function firstLine(f) {
@@ -57,10 +58,17 @@ export function npmUses(info) {
   return (info.modules ?? []).filter((m) => !info.imported?.has(m) && m.ecosystem === 'npm').map((m) => ({ module: m.module, line: m.line }));
 }
 
+/** TC305 for every "Depending on" whose value has no known kind: no compiled target can choose its case. */
+export function undecidedRefusals(info, diag) {
+  return (info.undecided ?? []).map((u) => diag('TC305', u.line,
+    `"Depending on ${u.what}" can't be compiled, because the kind of ${u.what} is not known, so no case could be chosen.`,
+    `Give it a kind where it is received: Receive ${u.what} as <the data type>.`));
+}
+
 /** TC408 for every npm package a file uses, when it is compiled for `target` (anything but TypeScript). */
 export function npmRefusals(info, targetName, diag) {
   return npmUses(info).map((u) => diag('TC408', u.line,
-    `"${u.module}" is an npm package, and this program is compiled to ${targetName}, which cannot use it.`,
+    `"${u.module}" is an npm package, and this program ${targetName ? `is compiled to ${targetName}` : 'runs on the Thunder engine'}, which cannot use it.`,
     'Build for TypeScript to use npm packages: --target typescript, or target = "typescript" under [build] in thunder.toml. Thunder never swaps in a different library.'));
 }
 
@@ -72,7 +80,7 @@ export function dotnetUses(info) {
 /** TC409 for every .NET type a file uses, when it is compiled for `target` (anything but C#). */
 export function dotnetRefusals(info, targetName, diag) {
   return dotnetUses(info).map((u) => diag('TC409', u.line,
-    `"${u.module}" is ${u.ecosystem === 'nuget' ? 'from a NuGet package' : 'a .NET type'}, and this program is compiled to ${targetName}, which cannot use it.`,
+    `"${u.module}" is ${u.ecosystem === 'nuget' ? 'from a NuGet package' : 'a .NET type'}, and this program ${targetName ? `is compiled to ${targetName}` : 'runs on the Thunder engine'}, which cannot use it.`,
     'Build for C# to use .NET libraries: --target csharp, or target = "csharp" under [build] in thunder.toml. Thunder never swaps in a different library.'));
 }
 
@@ -184,6 +192,7 @@ export class Gen {
     this.recordKind(r);
     // A data type with alternatives: each alternative's own fields, so JSON carries only the fields it has.
     if (r.alts) this.emit(`(${id(r.py)} as any).alts = {${r.alts.map((a) => `${js(a.name)}: [${a.fields.map((f) => js(f.py)).join(', ')}]`).join(', ')}};`, r.line);
+    if (r.alts) this.emit(`(${id(r.py)} as any).needs = {${Object.entries(neededFields(r)).map(([name, fs]) => `${js(name)}: [${fs.map((f) => js(f)).join(', ')}]`).join(', ')}};`, r.line);
   }
 
   recordKind(r) {

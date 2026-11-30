@@ -63,7 +63,11 @@ When someone calls POST /products:
   Receive code as text and name as text and price as money and stock as whole number (0 if not given)
   When product exists with code:
     Stop with "There is already a product {code}." and status 409
-  Add a Product with code code and name name and price price and stock stock to products
+  Add a Product to products:
+    code: code
+    name: name
+    price: price
+    stock: stock
   Give the last of products with status 201
 
 When someone calls POST /orders:
@@ -74,7 +78,12 @@ When someone calls POST /orders:
   When product's stock is less than quantity:
     Stop with "Only {product's stock} of {product's name} left." and status 409
   Set product's stock to product's stock - quantity
-  Add an Order with number (the count of orders) + 1 and code code and quantity quantity and total product's price * quantity and refunded $0 to orders
+  Add an Order to orders:
+    number: (the count of orders) + 1
+    code: code
+    quantity: quantity
+    total: product's price * quantity
+    refunded: $0
   Give the last of orders with status 201
 
 When someone calls GET /orders/{number}:
@@ -83,6 +92,8 @@ When someone calls GET /orders/{number}:
 
 When someone calls POST /orders/{number}/refunds:
   Receive number as whole number and amount as money
+  When amount is at most $0:
+    Stop with "Refund more than $0." and status 400
   Set order to find order with number
   Set decision to decide refund with order and amount
   Add decision to refunds

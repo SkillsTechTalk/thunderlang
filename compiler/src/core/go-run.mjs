@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { toGo, pythonOnlyUses, id, goStr, goNamespaces as namespaces } from './target-go.mjs';
-import { npmRefusals, dotnetRefusals, httpRefusals } from './target-typescript.mjs';
+import { undecidedRefusals, npmRefusals, dotnetRefusals, httpRefusals } from './target-typescript.mjs';
 import { diag } from './diagnostics.mjs';
 import { removeStale } from './stale-files.mjs';
 
@@ -18,7 +18,7 @@ export const GO_RUNTIME = readFileSync(join(dirname(fileURLToPath(import.meta.ur
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function goDiagnostics(result) {
-  return [...npmRefusals(result.info, 'Go', diag), ...dotnetRefusals(result.info, 'Go', diag), ...httpRefusals(result.info, 'Go', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...undecidedRefusals(result.info, diag), ...npmRefusals(result.info, 'Go', diag), ...dotnetRefusals(result.info, 'Go', diag), ...httpRefusals(result.info, 'Go', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to Go, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }

@@ -11,8 +11,9 @@
 
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { resolve, relative, join, basename } from 'node:path';
+import { checkLanguage } from './project-root.mjs';
 import { findProjectRoot, buildProject, findPython, runPython, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
-import { runTypeScript } from './typescript-run.mjs';
+import { runTypeScript, missingPackages } from './typescript-run.mjs';
 import { runCSharp, csharpFile } from './csharp-run.mjs';
 import { runRust, rustModule } from './rust-run.mjs';
 import { runGo, goFile } from './go-run.mjs';
@@ -163,7 +164,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     }
     if (a.target !== null && a.target !== 'python' && a.engine === 'thunder') { warn(`thunder ${cmd}: choose one: --target ${a.target} runs compiled ${TARGET_NAMES[a.target] ?? a.target}, --engine thunder runs Thunder directly.`); return 2; }
     if (a.target === 'react' && cmd === 'test') { warn('thunder test: tests run on Python (the default) or on the Thunder engine (--engine thunder). --target react builds the app: thunder build --target react.'); return 2; }
-    const build = buildProject({ root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, refuseScreens: cmd === 'build' });
+    const build = buildProject({ root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, engine: a.engine, refuseScreens: cmd === 'build' });
     if (cmd === 'check') {
       if (a.json) { process.stdout.write(`${JSON.stringify({ ok: build.ok, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: r.diagnostics })) }, null, 2)}\n`); return build.ok ? 0 : 1; }
       const n = report(build, cwd);
@@ -283,6 +284,8 @@ function showScreens(build, warn) {
 function runCompiledTypeScript(cmd, build, warn, say) {
   if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
   if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const missing = missingPackages(build.results, build.outDir);
+  if (missing.length) { for (const m of missing) warn(`${m.file}, line ${m.line}: The npm package "${m.package}" is not installed. Install it with: npm install ${m.package}  [TC508]`); return 1; }
   const r = runTypeScript(build.outDir, cmd === 'run' ? `${build.entryModule}.ts` : 'run_tests.ts', { cwd: build.base, stdio: 'inherit', serving: cmd === 'run' && answersRequests(build) });
   if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.error}`); return 2; }
   return r.status ?? 1;
@@ -374,6 +377,7 @@ function format(t, a, cwd) {
     const b = buildProject({ root: t.root, includeTests: true, write: false });
     files = b.results.map((r) => r.path);
   }
+  for (const f of files) checkLanguage(f);
   let changed = 0;
   for (const f of files) {
     const src = readFileSync(f, 'utf8');

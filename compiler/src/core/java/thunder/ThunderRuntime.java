@@ -217,7 +217,7 @@ public class ThunderRuntime {
       Dec d = this;
       if (places != null) d = d.roundHalfEven(-places);
       String digits = d.c.toString();
-      int dot = d.e + digits.length();
+      int dot = (d.c.signum() == 0 && d.e > 0 ? 0 : d.e) + digits.length(); // 0E+1 is 0
       String ip, fp;
       if (dot < 0) { ip = "0"; fp = "0".repeat(-dot) + digits; }
       else if (dot > digits.length()) { ip = digits + "0".repeat(dot - digits.length()); fp = ""; }
@@ -596,16 +596,22 @@ public class ThunderRuntime {
     Dec x = money ? ((Money) a).amount : toDec(a);
     Dec y = b instanceof Money ? ((Money) b).amount : toDec(b);
     if (y.isZero()) throw DividedByZero("You divided by zero.");
+    if (a instanceof BigInteger && b instanceof BigInteger) {
+      BigInteger n = ((BigInteger) a).remainder((BigInteger) b);
+      return n.signum() != 0 && (n.signum() < 0) != (((BigInteger) b).signum() < 0) ? n.add((BigInteger) b) : n;
+    }
     Dec r = Dec.rem(x, y);
     if (!r.isZero() && (r.s == 1) != (y.s == 1 && !y.isZero())) r = Dec.add(r, y);
     if (money) return new Money(r);
-    return a instanceof BigInteger && b instanceof BigInteger ? r.toBigInt() : r;
+    return r;
   }
 
   /** round_to(x, places). */
   public static Object roundTo(Object x) { return roundTo(x, BigInteger.ZERO); }
   public static Object roundTo(Object x, Object places) {
-    int p = asBig(places instanceof Dec ? ((Dec) places).toBigInt() : places).intValue();
+    BigInteger n = places instanceof Dec && ((Dec) places).isIntegral() ? ((Dec) places).toBigInt() : places instanceof BigInteger || places instanceof Boolean ? asBig(places) : null;
+    if (n == null || n.abs().compareTo(BigInteger.valueOf(999999)) > 0) throw KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + ".");
+    int p = n.intValue();
     if (x instanceof Money) return new Money(((Money) x).amount.quantizeHalfUp(-p));
     if (x instanceof BigInteger) return x;
     Dec d = toDec(x).quantizeHalfUp(-p);
@@ -738,7 +744,7 @@ public class ThunderRuntime {
     return out;
   }
   // JavaScript's \s (with the u flag) plus Python's extra whitespace: \x1c-\x1f and \x85.
-  static final String WS = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u001c-\\u001f\\u0085";
+  static final String WS = "\\t\\n\\u000b\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\u001c-\\u001f\\u0085";
   static final Pattern PY_SPACE = Pattern.compile("[" + WS + "]+");
   static final Pattern PY_STRIP = Pattern.compile("^[" + WS + "]+|[" + WS + "]+$");
   static ArrayList<Object> pySplit(String s) { ArrayList<Object> out = new ArrayList<>(); for (String p : PY_SPACE.split(s, -1)) if (!p.isEmpty()) out.add(p); return out; }
@@ -775,7 +781,7 @@ public class ThunderRuntime {
           int lo = Integer.parseInt(s.substring(i + 2, i + 6), 16);
           if (lo >= 0xdc00 && lo <= 0xdfff) { cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00); i += 6; }
         }
-        out.appendCodePoint(cp);
+        out.appendCodePoint(cp >= 0xd800 && cp <= 0xdfff ? 0xfffd : cp); // half of a surrogate pair is not text
       }
     }
     Object[] value(int i) {
@@ -791,7 +797,13 @@ public class ThunderRuntime {
       m.region(i, n);
       if (m.lookingAt()) {
         String t = m.group();
-        if (m.group(1) != null || m.group(2) != null) return new Object[] { Dec.parse(t), i + t.length() };
+        if (m.group(1) != null || m.group(2) != null) {
+          // Past this, writing the number out could take all the memory there is.
+          String ex = m.group(2) == null ? "" : m.group(2).replaceAll("^[eE][-+]?0*", "");
+          Dec d = ex.length() > 7 ? null : Dec.parse(t);
+          if (d == null || Math.abs(d.e) > 999999 || Math.abs(d.e + d.c.toString().length() - 1) > 999999) throw ConversionFailed("This is not JSON: a number is too large.");
+          return new Object[] { d, i + t.length() };
+        }
         return new Object[] { new BigInteger(t), i + t.length() };
       }
       throw new JsonError("Expecting value", i);
@@ -1116,7 +1128,7 @@ public class ThunderRuntime {
   public static Dec dec(String text) { return Dec.parse(text); }
   public static Money money(String text) { return Money.of(text); }
   public static PyDate today() { return PyDate.todayDate(); }
-  public static PyDate date(String text) { PyDate d = PyDate.parse(text); if (d == null) throw PyErr("ValueError", "Invalid isoformat string: '" + text + "'"); return d; }
+  public static PyDate date(String text) { PyDate d = PyDate.parse(text); if (d == null) throw ConversionFailed(describe(text) + " is not a date (write it as YYYY-MM-DD)."); return d; }
   public static PyDict newMap() { return new PyDict(); }
   public static ArrayList<Object> list(Object... items) { return new ArrayList<>(items == null ? Collections.singletonList(null) : Arrays.asList(items)); } // (one nothing arrives as null)
 
@@ -1305,7 +1317,12 @@ public class ThunderRuntime {
   }
   public static void setField(Object obj, String key, Object value) {
     if (obj instanceof PyDict) { ((PyDict) obj).set(key, value); return; }
-    for (String k : fieldNames(key)) if (obj instanceof RecordVal && ((RecordVal) obj).f.containsKey(k)) { setAttr(obj, k, value); return; }
+    for (String k : fieldNames(key)) if (obj instanceof RecordVal && ((RecordVal) obj).f.containsKey(k)) {
+      RecordKind cls = ((RecordVal) obj).cls;
+      for (Field f : cls.fields) if (f.py.equals(k) && f.kind.equals("alternative")) throw KindMismatch("Which alternative a " + cls.py + " is can't be changed.");
+      setAttr(obj, k, value);
+      return;
+    }
     throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
   }
   /** A record: the fields it is given, the others defaulted; each set through setAttr (its Never rules). */

@@ -511,7 +511,9 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
   program that stops with a problem saves nothing, so the file is never left half changed.
 - **Where.** `data/habits.json`, next to the program (the project's folder). It is plain JSON, one object per
   record, each field written by its kind: whole numbers as numbers, numbers and money as exact text (`"1.50"`),
-  dates as `"2026-11-27"`, yes/no as `true`/`false`, nothing as `null`. A file Thunder cannot read is reported at the
+  dates as `"2026-11-27"`, yes/no as `true`/`false`, nothing as `null`. Money is never grouped (`"1500.00"`); a file
+  saved by 2.0.0 (`"1,500.00"`) is still read. A JSON number is read exactly, where a number fits. A value that does
+  not fit its field stops the save (TC509), and no file is changed. A file Thunder cannot read is reported at the
   `Store` line with the item and field (TC509), nothing runs, and the file is left as it was.
 - **Tests** start with an empty store and never save, so `thunder test` never touches your data.
 - **Targets.** Python, compiled TypeScript, compiled Go, and the Thunder engine read and write the same file, byte
@@ -583,7 +585,8 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
   `with (a Charge with amount $5) as Receipt`.
 - The program waits for the answer, up to 30 seconds. A service that can't be reached, or that answers with a status
   that isn't 2xx, is a failure in words (TC510) that `If this fails:` can handle:
-  `GET https://… answered 404: {"problem":"No rate"}`, `… could not be reached (nothing is answering there).`
+  `GET https://… answered 404: {"problem":"No rate"}`, `… could not be reached (nothing is answering there).` Only
+  `http://` and `https://` addresses are called, also after a redirect.
 - **Targets:** Python, compiled TypeScript, and the Thunder engine answer and call the same way, with the same
   statuses and the same bytes. Other targets refuse it for now (TC411). Only the standard library is used (Python's
   `http.server` and `urllib`, Node's `http` and `fetch`). Not yet: sign-in, HTTPS (put a proxy in front), and

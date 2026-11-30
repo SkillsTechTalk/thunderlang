@@ -94,11 +94,8 @@ class Gen {
     const consts = this.info.consts.filter(own);
     this.blank();
     if (consts.length) {
-      this.emit('thread_local! {');
-      this.ind++;
-      for (const k of consts) this.emit(`static ${this.slot(k.py)}: T::Kept = T::Kept::new();`, k.line);
-      this.ind--;
-      this.emit('}');
+      // One block each: the macro reads its block one value at a time, and Rust limits how far that goes.
+      for (const k of consts) this.emit(`thread_local! { static ${this.slot(k.py)}: T::Kept = T::Kept::new(); }`, k.line);
       for (const k of consts) this.emit(`pub fn ${keptFn(k.py)}() -> Value { ${this.slot(k.py)}.with(|k| k.get()) }`, k.line);
       this.blank();
     }
@@ -143,7 +140,7 @@ class Gen {
   slot(py) { return `KEPT_${py.toUpperCase()}`; }
 
   record(r) {
-    const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(f.type?.k ?? 'any')})`).join(', ');
+    const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(r.alts && f.py === 'which' ? 'alternative' : f.type?.k ?? 'any')})`).join(', ');
     const rules = r.rulesToCheck ?? [];
     const bySubject = new Map();
     for (const rule of rules) { const f = r.fieldMap.get(rule.subject); (bySubject.get(f.py) ?? bySubject.set(f.py, []).get(f.py)).push(rule); }
