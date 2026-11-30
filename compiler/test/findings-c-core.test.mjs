@@ -3,13 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { pythonToCore } from '../src/core/from-python.mjs';
 import { verifyRoundTrip } from '../src/core/round-trip.mjs';
 import { compileCore } from '../src/core/index.mjs';
 import { formatCore } from '../src/core/format.mjs';
+import { TS_RUNTIME } from '../src/core/runtime-typescript.mjs';
 import { toTypeScript } from '../src/core/target-typescript.mjs';
 import { toCSharp } from '../src/core/target-csharp.mjs';
 import { toJava } from '../src/core/target-java.mjs';
@@ -338,6 +339,14 @@ test('F261: Sort and Reverse do not change a screen\'s input', () => {
   assert.deepEqual(screen('Sort ys'), ['TC213']);
   assert.deepEqual(screen('Reverse ys'), ['TC213']);
   assert.deepEqual(screen('Sort own'), []);
+});
+
+test('F217: compiled TypeScript knows its entry file by a Windows path', () => {
+  const text = /export function isEntry\(url\) \{\n[\s\S]*?\n\}/.exec(TS_RUNTIME)[0].replace('export ', '');
+  const isEntry = new Function('process', 'nodeRealpath', 'nodeResolve', 'nodeFileURLToPath', `${text}\nreturn isEntry;`)(
+    { argv: ['node', 'C:\\Users\\x y\\out\\main.ts'] }, (p) => p, win32.resolve, (u) => decodeURIComponent(new URL(u).pathname).slice(1).replace(/\//g, '\\'));
+  assert.equal(isEntry('file:///C:/Users/x%20y/out/main.ts'), true);
+  assert.equal(isEntry('file:///C:/Users/x%20y/out/other.ts'), false);
 });
 
 // ── Type declarations ──
