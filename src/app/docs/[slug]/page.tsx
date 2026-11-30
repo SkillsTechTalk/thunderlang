@@ -72,8 +72,8 @@ export default function DocPage({ params }: { params: { slug: string } }) {
         <div className="min-w-0 max-w-[46rem]">
           <div className="mb-6">
             <DraftNote>
-              Draft documentation. Syntax and behavior are illustrative and will
-              change before v1.
+              Thunder language 2 is stable; <Link href="/docs/spec-2">its specification</Link> says what stays the
+              same. Older designs and features still being worked on are described in some pages.
             </DraftNote>
           </div>
           <article

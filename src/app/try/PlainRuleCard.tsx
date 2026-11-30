@@ -200,7 +200,7 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
       <summary className="flex cursor-pointer items-center gap-2 font-semibold text-white"><ExampleGlyph />Examples ·{" "}
         <span className={failing.length ? "text-red-300" : "text-emerald-300"}>{proposed.tests.passed} of {proposed.tests.total} pass</span>
       </summary>
-      <table className="mt-3 w-full text-left text-sm" aria-label="Examples">
+      <div className="overflow-x-auto" role="region" aria-label="Examples, scrolls sideways" tabIndex={0}><table className="mt-3 w-full text-left text-sm" aria-label="Examples">
         <thead className="text-haze-400"><tr><th scope="col" className="py-2 pr-3 font-medium">Example</th><th scope="col" className="py-2 pr-3 font-medium">Request</th><th scope="col" className="py-2 pr-3 font-medium">Expected</th><th scope="col" className="py-2 pr-3 font-medium">Rule gives</th><th scope="col" className="py-2 font-medium">Result</th></tr></thead>
         <tbody>{proposed.tests.results.map(r => <tr key={r.name} className={`border-t border-white/10 ${r.pass ? "" : "bg-red-400/[0.07]"}`}>
           <th scope="row" className="py-2 pr-3 font-medium text-white">{r.name}</th>
@@ -209,7 +209,7 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
           <td className="py-2 pr-3 text-haze-200">{String(r.actual)}</td>
           <td className={`py-2 font-medium ${r.pass ? "text-emerald-300" : "text-red-300"}`}>{r.pass ? "Passes" : `Fails: expected ${r.expected}`}</td>
         </tr>)}</tbody>
-      </table>
+      </table></div>
       <p className="mt-3 text-xs text-haze-400">Examples check this rule only, on these inputs. They do not show what your application does. Outcomes: {outcomesOf(draft).join(", ")}.</p>
     </details>
     <div className="mt-4 flex justify-end"><button type="button" className={`${button} text-haze-300`} onClick={reset}>Reset</button></div>

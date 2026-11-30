@@ -263,7 +263,7 @@ function FileReader({ know }: { know: CodeLang }) {
                 <p className="mt-1 text-xs text-haze-400">{selectedItem ? "The link opens this function in Thunder's reading levels." : "Select a card’s title to link to that one function."} Reading a public GitHub file? <Link href="/r" className="text-gold-300 hover:text-gold-200">Open it by its GitHub address</Link> for a shorter link.</p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <div role="radiogroup" aria-label="Show" className="inline-flex rounded-lg border border-white/12 p-0.5">
+                <div role="radiogroup" aria-label="Show" className="flex flex-wrap rounded-lg sm:inline-flex border border-white/12 p-0.5">
                   {([["all", "Everything", main.length], ["rules", "Rules", rulesDrawn.length], ["steps", "Steps", asSteps.length], ["person", "Needs a person", forPerson.length]] as const).map(([k, label, n]) => (
                     <button key={k} type="button" role="radio" aria-checked={view === k} onClick={() => setView(k)}
                       className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300 ${view === k ? "bg-white/12 font-medium text-white" : "text-haze-300 hover:text-white"}`}>{label} <span className="text-haze-400">{n}</span></button>

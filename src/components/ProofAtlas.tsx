@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Proof-painted Intent Atlas: a defined ThunderLang product rendered as a tree,
@@ -130,17 +130,17 @@ function labelOf(id: string) { return findById(MODEL, id)?.label ?? id; }
 const NODE_H = 32, XGAP = 234, YGAP = 44, PAD_L = 12, STRIPE = 4, MAXW = 200, MINW = 100;
 const LABEL_FONT = '520 12.5px ui-sans-serif, system-ui, sans-serif';
 let measurer: CanvasRenderingContext2D | null = null;
-function textW(str: string) {
-  if (typeof document === "undefined") return str.length * 7;
+function textW(str: string, measured: boolean) {
+  if (!measured || typeof document === "undefined") return str.length * 7;
   if (!measurer) measurer = document.createElement("canvas").getContext("2d");
   if (!measurer) return str.length * 7;
   measurer.font = LABEL_FONT;
   return measurer.measureText(str).width;
 }
-function truncate(str: string, max: number) {
-  if (textW(str) <= max) return str;
+function truncate(str: string, max: number, measured: boolean) {
+  if (textW(str, measured) <= max) return str;
   let s = str;
-  while (s.length > 1 && textW(s + "…") > max) s = s.slice(0, -1);
+  while (s.length > 1 && textW(s + "…", measured) > max) s = s.slice(0, -1);
   return s + "…";
 }
 function rollup(n: PNode) {
@@ -159,6 +159,9 @@ function findById(n: PNode, id: string): PNode | null {
 
 export function ProofAtlas() {
   const widthCache = useRef(new Map<string, number>()).current;
+  // As in AtlasMap: hydrate with the server's estimates, then measure the real glyphs.
+  const [measured, setMeasured] = useState(false);
+  useEffect(() => { widthCache.clear(); setMeasured(true); }, [widthCache]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(["resetpassword", "placeorder"]));
   const [selected, setSelected] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -166,11 +169,11 @@ export function ProofAtlas() {
   const cover = rollup(MODEL);
 
   function nodeWidth(n: PNode) {
-    const inner = truncate(n.label, MAXW - PAD_L - STRIPE - 16);
+    const inner = truncate(n.label, MAXW - PAD_L - STRIPE - 16, measured);
     n._display = inner;
     const cached = widthCache.get(n.id + inner);
     if (cached) return cached;
-    let w = STRIPE + PAD_L + textW(inner) + 16;
+    let w = STRIPE + PAD_L + textW(inner, measured) + 16;
     if (n.children && n.children.length) w += 22;
     w = Math.max(MINW, Math.min(MAXW, w));
     widthCache.set(n.id + inner, w);

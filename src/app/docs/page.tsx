@@ -93,7 +93,7 @@ export default function DocsPage() {
       <PageHero
         eyebrow="Documentation"
         title="Everything from your first mission to the full specification."
-        intro="Start with the mental model and a runnable tutorial, then go as deep as the reference. The language and its schemas are pre-1.0, but the compiler, CLI, and these docs are real today."
+        intro="Start with the mental model and a runnable tutorial, then go as deep as the reference. Thunder language 2 is stable: a valid program keeps working in every 2.x release."
       />
 
       <Section>
@@ -139,7 +139,7 @@ export default function DocsPage() {
               ))}
             </nav>
             <div className="mt-8">
-              <Pill>Draft · v0</Pill>
+              <Pill>Language 2 · stable</Pill>
             </div>
           </aside>
 
@@ -320,9 +320,9 @@ export default function DocsPage() {
                 Status &amp; stability
               </h2>
               <DraftNote>
-                ThunderLang has no released compiler or CLI yet. This documentation
-                describes the intended model and draft syntax. Nothing here is
-                stable, and everything is subject to change before v1.
+                The compiler and command line are released on npm. A valid Thunder 2.0 program keeps working in
+                every 2.x release; <Link href="/docs/spec-2">the specification</Link> says what that covers.
+                Data formats other tools read carry their own version.
               </DraftNote>
               <p className="mt-5 text-sm text-haze-400">
                 Rolling it out with your team?{" "}

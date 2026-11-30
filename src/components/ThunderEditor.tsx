@@ -29,7 +29,7 @@ export function ThunderEditor({
   highlight?: (source: string) => ReactNode;
 }) {
   const layer = useRef<HTMLPreElement>(null);
-  const text = "p-4 font-mono text-[13px] leading-6 sm:text-sm";
+  const text = "p-4 font-mono text-[13px] leading-6 sm:text-sm editor-text";
   return (
     <div className="relative">
       <pre ref={layer} aria-hidden="true" className={`pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre text-haze-200 ${text}`}>

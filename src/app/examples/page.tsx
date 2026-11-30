@@ -106,7 +106,7 @@ export default function ExamplesPage() {
         <DraftNote>
           The executable parts run for real via{" "}
           <strong>@skillstech/thunderlang</strong> , no AI, no generated code. Try one in the{" "}
-          <Link href="/playground">playground</Link>. The language is pre-1.0 and can still change.
+          <Link href="/playground">playground</Link>. Valid programs keep working in every 2.x release.
         </DraftNote>
       </PageHero>
 
@@ -129,7 +129,7 @@ export default function ExamplesPage() {
             <Link key={f.slug} href={`/examples/${f.slug}`}>
               <Card className="h-full">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="text-base font-semibold text-white">{f.title}</h3>
+                  <h3 className="min-w-0 break-words text-base font-semibold text-white">{f.title}</h3>
                   <span
                     className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
                       f.runnable

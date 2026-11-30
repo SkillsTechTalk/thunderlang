@@ -294,3 +294,33 @@ pre.terminal-code code {
   background-clip: text;
   color: transparent;
 }
+
+/* Phones. A grid or flex item is as wide as its longest line unless told otherwise, so one long line of code pushed
+   the whole page sideways: items may be narrower than their content, and the code scrolls inside its own box. */
+@layer base {
+  .grid > * {
+    min-width: 0;
+  }
+  :not(pre) > code,
+  .font-mono:not(pre) {
+    overflow-wrap: break-word;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  li,
+  dd {
+    overflow-wrap: break-word;
+  }
+}
+
+/* iOS zooms the page when a field with text under 16px is focused, and does not zoom back. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea:not(.inputarea),
+  pre.editor-text {
+    font-size: 16px !important;
+  }
+}

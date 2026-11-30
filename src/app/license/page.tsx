@@ -4,7 +4,7 @@ import { pageMeta } from "@/lib/seo";
 export const metadata = pageMeta({
   title: "License and governance",
   description:
-    "How ThunderLang is licensed and governed: the compiler, CLI, specification, and examples are Apache-2.0, and the project is founder-led while pre-1.0. The ThunderLang name and marks are protected separately.",
+    "How ThunderLang is licensed and governed: the compiler, CLI, specification, and examples are Apache-2.0, and the project is founder-led. The ThunderLang name and marks are protected separately.",
   path: "/license",
 });
 
@@ -13,7 +13,7 @@ const rows: [string, string][] = [
   ["Language specification", "Public, Apache-2.0. The grammar and the diagnostics catalog are documented and versioned."],
   ["Examples", "Public. Every .thunder example in the docs is Apache-2.0 alongside the compiler."],
   ["Intent Graph schema (intent-graph-v1)", "Public and versioned, so any tool can bind to it."],
-  ["Governance", "Founder-led while pre-1.0. Breaking changes are versioned; nothing that already parses is broken silently."],
+  ["Governance", "Founder-led. A valid 2.0 program stays valid in every 2.x release; a change that would break programs waits for language 3."],
 ];
 
 export default function LicensePage() {
@@ -22,7 +22,7 @@ export default function LicensePage() {
       <PageHero
         eyebrow="Trust"
         title="License and governance"
-        intro="We would rather you inspect this than take our word for it. ThunderLang's compiler is open-source and its schemas are public; the language is pre-1.0 and evolves without breaking what already works."
+        intro="We would rather you inspect this than take our word for it. ThunderLang's compiler is open-source and its schemas are public; the language is stable, and a valid program keeps working in every 2.x release."
       />
       <Section>
         <div className="overflow-x-auto">
