@@ -25,7 +25,7 @@ export const ALWAYS_NOT_VERIFIED = [
 const MAX_BEHAVIOR = 60;
 const fileHash = (source) => sha256(String(source)); // 'sha256:<hex>'
 
-const EFFECT = { find: 'reads', save: 'writes', send: 'sends', ask: 'calls another part', redirect: 'sends the person to' };
+const EFFECT = { __proto__: null, find: 'reads', save: 'writes', send: 'sends', ask: 'calls another part', redirect: 'sends the person to' };
 function effectKind(node) {
   if (node.does === 'save' && /^(Deletes|Removes)\b/.test(node.text || '')) return 'deletes';
   return EFFECT[node.does] ?? null;
@@ -206,8 +206,8 @@ export function checkPassport(passport, { read }) {
   return { schema: 'thunder-passport-check-v1', current: items.filter((x) => x.freshness === 'current').length, stale: items.filter((x) => x.freshness === 'stale').length, items, changedFiles: files };
 }
 
-const MARK = { passed: '✓', failed: '✗', read: '○' };
-const STATUS_WORDS = { passed: 'ran and passed', failed: 'ran and failed', read: 'read from code, not run' };
+const MARK = { __proto__: null, passed: '✓', failed: '✗', read: '○' };
+const STATUS_WORDS = { __proto__: null, passed: 'ran and passed', failed: 'ran and failed', read: 'read from code, not run' };
 
 /** A passport as short plain text for the terminal: the counts, then each evidence item with a mark and words. */
 export function renderPassportSummary(p) {

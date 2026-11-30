@@ -26,7 +26,7 @@ export function unmask(value, seen = new Set()) {
 const QUOTES = /["'`]/;
 const bracketsBalance = (t) => {
   const st = [];
-  const pair = { ')': '(', ']': '[', '}': '{' };
+  const pair = { __proto__: null, ')': '(', ']': '[', '}': '{' };
   for (const c of t) { if ('([{'.includes(c)) st.push(c); else if (pair[c] && st.pop() !== pair[c]) return false; }
   return !st.length;
 };

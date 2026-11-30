@@ -1745,7 +1745,7 @@ function stoppedPath(u, known = false) {
 /** Looking up who is calling, by a cookie or a header, is signing in, not a record the request picks. */
 const signIn = (rec) => /\.(headers|cookies|signedCookies)\b|\.(get|header)\(/.test(rec.keyed?.value ?? '') && /session|token|key|user|account|credential/i.test(rec.model ?? '');
 
-const RANK = { unguarded: 3, 'cannot tell': 2, guarded: 1 };
+const RANK = { __proto__: null, unguarded: 3, 'cannot tell': 2, guarded: 1 };
 
 /**
  * Access flow for the web routes in these files. Returns { schema, routes, summary, unread }, and `partial` (why) when not every route was checked.

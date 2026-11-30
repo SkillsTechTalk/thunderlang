@@ -33,7 +33,7 @@ import { fileKind } from './core/kind.mjs';
 export const TEMPLATE_SCHEMA = 'thunder-template-v1';
 
 /** The kinds of value that are not made of parts, and the input name each template uses for one. */
-const ATOMIC = {
+const ATOMIC = { __proto__: null,
   number: { input: 'number', type: { k: 'number' }, text: 'number' },
   'whole number': { input: 'count', type: { k: 'whole' }, text: 'whole number' },
   text: { input: 'text', type: { k: 'text' }, text: 'text' },

@@ -18,7 +18,7 @@ export const named = (typeW, name) => (name === 'this' || name === 'default' ? `
 
 const RESERVED = new Set(['var', 'local', 'each', 'count', 'path', 'terraform', 'self', 'data', 'module']);
 const META = new Set(['count', 'for_each', 'depends_on', 'provider', 'providers', 'lifecycle', 'source', 'version']);
-const BACKENDS = { s3: 'an S3 bucket', azurerm: 'an Azure storage account', gcs: 'a Google Cloud Storage bucket', remote: 'HCP Terraform', cloud: 'HCP Terraform', local: 'a file on the computer that runs it', consul: 'Consul', http: 'a web service', kubernetes: 'a Kubernetes secret', pg: 'a PostgreSQL database' };
+const BACKENDS = { __proto__: null, s3: 'an S3 bucket', azurerm: 'an Azure storage account', gcs: 'a Google Cloud Storage bucket', remote: 'HCP Terraform', cloud: 'HCP Terraform', local: 'a file on the computer that runs it', consul: 'Consul', http: 'a web service', kubernetes: 'a Kubernetes secret', pg: 'a PostgreSQL database' };
 
 /** The address a reference points to ('azurerm_storage_account.main', 'data.x.y', 'module.net'), or null. */
 export function tfTarget(ref) {
@@ -344,8 +344,8 @@ function forEachWords(n, refWords) {
 }
 function typeExprWords(n, src) {
   const raw = src.slice(n.s, n.e).replace(/\s+/g, ' ');
-  if (n.t === 'ref') return { string: 'words', number: 'a number', bool: 'yes or no', any: 'anything' }[n.path[0]] ?? raw;
-  if (n.t === 'call' && n.args.length === 1) { const inner = typeExprWords(n.args[0], src); return { list: `a list of ${inner}`, set: `a set of ${inner}`, map: `a map of ${inner}` }[n.name] ?? raw; }
+  if (n.t === 'ref') return { __proto__: null, string: 'words', number: 'a number', bool: 'yes or no', any: 'anything' }[n.path[0]] ?? raw;
+  if (n.t === 'call' && n.args.length === 1) { const inner = typeExprWords(n.args[0], src); return { __proto__: null, list: `a list of ${inner}`, set: `a set of ${inner}`, map: `a map of ${inner}` }[n.name] ?? raw; }
   return raw.length > 60 ? `${raw.slice(0, 59)}…` : raw;
 }
 
@@ -463,7 +463,7 @@ function gcpMember(n, refWords) {
   if (v === 'allUsers') return 'anyone on the internet';
   if (v === 'allAuthenticatedUsers') return 'anyone with a Google account';
   const [kind, id] = v.split(':');
-  return { serviceAccount: `the service account ${id}`, user: `the user ${id}`, group: `the group ${id}`, domain: `everyone in ${id}` }[kind] ?? v;
+  return { __proto__: null, serviceAccount: `the service account ${id}`, user: `the user ${id}`, group: `the group ${id}`, domain: `everyone in ${id}` }[kind] ?? v;
 }
 
 // ── Open ports ──────────────────────────────────────────────────────────────────────────────────────────────

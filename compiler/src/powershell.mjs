@@ -16,7 +16,7 @@ function lineFinder(src) {
 
 // ── Tokens ────────────────────────────────────────────────────────────────────────────────────────────
 
-const OPENERS = { '{': '}', '(': ')', '$(': ')', '@(': ')', '@{': '}', '[': ']' };
+const OPENERS = { __proto__: null, '{': '}', '(': ')', '$(': ')', '@(': ')', '@{': '}', '[': ']' };
 const WORD_OPS = /^-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split|join|and|or|xor|not|is|isnot|as|band|bor|bxor|bnot|f|shl|shr)$/i;
 const PUNCT = ['::', '++', '--', '+=', '-=', '*=', '/=', '%=', '2>&1', '*>', '2>>', '2>', '>>', '..', '&&', '||', '{', '}', '(', ')', ';', ',', '|', '=', '.', '+', '-', '*', '/', '%', '!', '&', '>', '<', ']', '?'];
 
@@ -154,7 +154,7 @@ function tokenize(src) {
 
 // ── Values and conditions in words ───────────────────────────────────────────────────────────────────
 
-const SPECIAL_VARS = { _: 'it', psitem: 'it', true: 'yes', false: 'no', null: 'nothing', psscriptroot: "this script's folder", pscommandpath: 'this script', args: 'the inputs', lastexitcode: "the last program's exit code", pwd: 'the current folder', home: 'the home folder', error: 'the errors so far', this: 'it' };
+const SPECIAL_VARS = { __proto__: null, _: 'it', psitem: 'it', true: 'yes', false: 'no', null: 'nothing', psscriptroot: "this script's folder", pscommandpath: 'this script', args: 'the inputs', lastexitcode: "the last program's exit code", pwd: 'the current folder', home: 'the home folder', error: 'the errors so far', this: 'it' };
 // Inside a catch block, `$_` is the error that was caught.
 let IN_CATCH = 0;
 function varWords(name) {
@@ -314,7 +314,7 @@ function sayValue(toks, plain = false) {
     }
   }
   // Arithmetic and text joined with + - * /.
-  const AR = { '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by', '%': 'remainder after dividing by' };
+  const AR = { __proto__: null, '+': 'plus', '-': 'minus', '*': 'times', '/': 'divided by', '%': 'remainder after dividing by' };
   const opAt = g.findIndex((x) => x.length === 1 && AR[x[0].text]);
   if (opAt > 0) { const a = sayValue(g.slice(0, opAt).flat()), b = sayValue(g.slice(opAt + 1).flat()); if (a && b) return `${a} ${AR[g[opAt][0].text]} ${b}`; }
   if (g.some((x) => x.length === 1 && x[0].t === 'op' && /^-[ci]?f$/i.test(x[0].text)) && first[0].t === 'str') {
@@ -346,13 +346,13 @@ function splitCommas(toks) {
   return out.filter((x) => at0(x).length);
 }
 
-const CMP = { eq: ['is', 'is not'], ne: ['is not', 'is'], gt: ['is more than', 'is at most'], ge: ['is at least', 'is less than'], lt: ['is less than', 'is at least'], le: ['is at most', 'is more than'], like: ['matches', 'does not match'], notlike: ['does not match', 'matches'], match: ['matches the pattern', 'does not match the pattern'], notmatch: ['does not match the pattern', 'matches the pattern'], contains: ['includes', 'does not include'], notcontains: ['does not include', 'includes'], in: ['is one of', 'is not one of'], notin: ['is not one of', 'is one of'], is: ['is a', 'is not a'], isnot: ['is not a', 'is a'], as: ['can be turned into a', 'cannot be turned into a'] };
+const CMP = { __proto__: null, eq: ['is', 'is not'], ne: ['is not', 'is'], gt: ['is more than', 'is at most'], ge: ['is at least', 'is less than'], lt: ['is less than', 'is at least'], le: ['is at most', 'is more than'], like: ['matches', 'does not match'], notlike: ['does not match', 'matches'], match: ['matches the pattern', 'does not match the pattern'], notmatch: ['does not match the pattern', 'matches the pattern'], contains: ['includes', 'does not include'], notcontains: ['does not include', 'includes'], in: ['is one of', 'is not one of'], notin: ['is not one of', 'is one of'], is: ['is a', 'is not a'], isnot: ['is not a', 'is a'], as: ['can be turned into a', 'cannot be turned into a'] };
 const BASE_OPS = new Set(['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'like', 'notlike', 'match', 'notmatch', 'contains', 'notcontains', 'in', 'notin', 'is', 'isnot', 'as', 'and', 'or', 'xor', 'not', 'replace', 'split', 'join', 'f', 'band', 'bor', 'bxor', 'bnot', 'shl', 'shr']);
 const opName = (t) => { const x = t.text.toLowerCase().slice(1); return BASE_OPS.has(x) ? x : x.replace(/^[ci]/, ''); };
 
 // The faithfulness gate (faithful.mjs) counts `!`, `!=`, `&&`, `||` and comparisons; PowerShell spells them as
 // -not, -ne, -and, -or, -gt, … So the condition is first written with those symbols, then checked against the words.
-const GATE_OPS = { eq: '==', ne: '!=', gt: '>', ge: '>=', lt: '<', le: '<=', and: '&&', or: '||', xor: '||', not: '!', like: '~', match: '~', contains: '~', notlike: '!~', notmatch: '!~', notcontains: '!~', in: 'in', notin: 'not in', is: 'is', isnot: 'is not', as: 'as' };
+const GATE_OPS = { __proto__: null, eq: '==', ne: '!=', gt: '>', ge: '>=', lt: '<', le: '<=', and: '&&', or: '||', xor: '||', not: '!', like: '~', match: '~', contains: '~', notlike: '!~', notmatch: '!~', notcontains: '!~', in: 'in', notin: 'not in', is: 'is', isnot: 'is not', as: 'as' };
 export function psCondCode(toks) {
   const code = at0(toks).map((t, k, a) => {
     const sp = k && t.at > a[k - 1].end ? ' ' : '';
@@ -437,7 +437,7 @@ export function condJs(toks) {
   for (const t of at0(toks)) {
     if (t.t === 'op') {
       const o = opName(t);
-      const m = { eq: '==', ne: '!=', gt: '>', ge: '>=', lt: '<', le: '<=', and: '&&', or: '||', not: '!' }[o];
+      const m = { __proto__: null, eq: '==', ne: '!=', gt: '>', ge: '>=', lt: '<', le: '<=', and: '&&', or: '||', not: '!' }[o];
       if (!m) return null;
       out.push(m);
     } else if (t.t === 'var') {
@@ -507,7 +507,7 @@ function argsOf(toks) {
 const SWITCH = new Set(['leaf', 'parent', 'verbose', 'debug', 'force', 'recurse', 'whatif', 'confirm', 'passthru', 'asjob', 'noprofile', 'nonewline', 'raw', 'descending', 'unique', 'wait', 'erroraction', 'append', 'notypeinformation']);
 SWITCH.delete('erroraction');
 
-const VERB = { get: 'Gets', set: 'Sets', new: 'Makes', remove: 'Removes', add: 'Adds', clear: 'Clears', copy: 'Copies', move: 'Moves', rename: 'Renames', start: 'Starts', stop: 'Stops', restart: 'Restarts', invoke: 'Runs', test: 'Checks', write: 'Writes', read: 'Reads', import: 'Loads', export: 'Saves', install: 'Installs', uninstall: 'Uninstalls', update: 'Updates', wait: 'Waits for', join: 'Joins', split: 'Splits', enable: 'Turns on', disable: 'Turns off', register: 'Registers', unregister: 'Unregisters', publish: 'Publishes', send: 'Sends', receive: 'Receives', connect: 'Connects to', disconnect: 'Disconnects from', resolve: 'Works out', push: 'Saves and moves to', pop: 'Goes back to', enter: 'Enters', exit: 'Leaves', find: 'Finds', search: 'Searches for', show: 'Shows', hide: 'Hides', format: 'Formats', compare: 'Compares', confirm: 'Confirms', use: 'Uses', grant: 'Grants', revoke: 'Revokes', protect: 'Protects', unprotect: 'Unprotects', lock: 'Locks', unlock: 'Unlocks', mount: 'Mounts', dismount: 'Unmounts', deploy: 'Deploys', build: 'Builds', merge: 'Merges', initialize: 'Sets up', reset: 'Resets', edit: 'Edits', expand: 'Unpacks', compress: 'Packs', save: 'Saves', sync: 'Syncs', restore: 'Restores', backup: 'Backs up', submit: 'Submits', request: 'Requests', close: 'Closes', open: 'Opens', convert: 'Turns', convertto: 'Turns', convertfrom: 'Reads', measure: 'Measures', select: 'Picks', sort: 'Sorts', group: 'Groups', out: 'Sends', assert: 'Checks', approve: 'Approves', block: 'Blocks', unblock: 'Unblocks', suspend: 'Pauses', resume: 'Resumes', repair: 'Repairs', debug: 'Debugs', trace: 'Traces', limit: 'Limits', optimize: 'Optimizes', redo: 'Redoes', undo: 'Undoes', complete: 'Finishes', checkpoint: 'Checkpoints', watch: 'Watches', step: 'Steps', skip: 'Skips', switch: 'Switches', ping: 'Pings', mock: 'Fakes' };
+const VERB = { __proto__: null, get: 'Gets', set: 'Sets', new: 'Makes', remove: 'Removes', add: 'Adds', clear: 'Clears', copy: 'Copies', move: 'Moves', rename: 'Renames', start: 'Starts', stop: 'Stops', restart: 'Restarts', invoke: 'Runs', test: 'Checks', write: 'Writes', read: 'Reads', import: 'Loads', export: 'Saves', install: 'Installs', uninstall: 'Uninstalls', update: 'Updates', wait: 'Waits for', join: 'Joins', split: 'Splits', enable: 'Turns on', disable: 'Turns off', register: 'Registers', unregister: 'Unregisters', publish: 'Publishes', send: 'Sends', receive: 'Receives', connect: 'Connects to', disconnect: 'Disconnects from', resolve: 'Works out', push: 'Saves and moves to', pop: 'Goes back to', enter: 'Enters', exit: 'Leaves', find: 'Finds', search: 'Searches for', show: 'Shows', hide: 'Hides', format: 'Formats', compare: 'Compares', confirm: 'Confirms', use: 'Uses', grant: 'Grants', revoke: 'Revokes', protect: 'Protects', unprotect: 'Unprotects', lock: 'Locks', unlock: 'Unlocks', mount: 'Mounts', dismount: 'Unmounts', deploy: 'Deploys', build: 'Builds', merge: 'Merges', initialize: 'Sets up', reset: 'Resets', edit: 'Edits', expand: 'Unpacks', compress: 'Packs', save: 'Saves', sync: 'Syncs', restore: 'Restores', backup: 'Backs up', submit: 'Submits', request: 'Requests', close: 'Closes', open: 'Opens', convert: 'Turns', convertto: 'Turns', convertfrom: 'Reads', measure: 'Measures', select: 'Picks', sort: 'Sorts', group: 'Groups', out: 'Sends', assert: 'Checks', approve: 'Approves', block: 'Blocks', unblock: 'Unblocks', suspend: 'Pauses', resume: 'Resumes', repair: 'Repairs', debug: 'Debugs', trace: 'Traces', limit: 'Limits', optimize: 'Optimizes', redo: 'Redoes', undo: 'Undoes', complete: 'Finishes', checkpoint: 'Checkpoints', watch: 'Watches', step: 'Steps', skip: 'Skips', switch: 'Switches', ping: 'Pings', mock: 'Fakes' };
 const NOUN_PREFIX = [[/^AzureRm/, 'Azure '], [/^AzureAD/, 'Azure AD '], [/^Az(?=[A-Z])/, 'Azure '], [/^Mg(?=[A-Z])/, 'Microsoft Graph '], [/^AD(?=[A-Z])/, 'Active Directory '], [/^Exo(?=[A-Z])/, 'Exchange Online '], [/^Pnp(?=[A-Z])/i, 'SharePoint '], [/^Pode(?=[A-Z])/, 'Pode ']];
 function nounWords(noun) {
   let pre = '', n = noun;
@@ -517,7 +517,7 @@ function nounWords(noun) {
 }
 const pluralNoun = (n) => (/(?:s|sh|ch|x)$/.test(n) ? `${n}es` : /[^aeiou]y$/.test(n) ? `${n.slice(0, -1)}ies` : `${n}s`);
 
-const ALIASES = { ls: 'Get-ChildItem', dir: 'Get-ChildItem', gci: 'Get-ChildItem', cd: 'Set-Location', sl: 'Set-Location', chdir: 'Set-Location', rm: 'Remove-Item', del: 'Remove-Item', ri: 'Remove-Item', rmdir: 'Remove-Item', erase: 'Remove-Item', cp: 'Copy-Item', copy: 'Copy-Item', cpi: 'Copy-Item', mv: 'Move-Item', move: 'Move-Item', mi: 'Move-Item', cat: 'Get-Content', gc: 'Get-Content', type: 'Get-Content', echo: 'Write-Output', write: 'Write-Output', '%': 'ForEach-Object', foreach: 'ForEach-Object', '?': 'Where-Object', where: 'Where-Object', select: 'Select-Object', sort: 'Sort-Object', iex: 'Invoke-Expression', irm: 'Invoke-RestMethod', iwr: 'Invoke-WebRequest', md: 'New-Item', mkdir: 'New-Item', pwd: 'Get-Location', cls: 'Clear-Host', ni: 'New-Item', sc: 'Set-Content', ac: 'Add-Content', ipmo: 'Import-Module', gm: 'Get-Member', measure: 'Measure-Object', group: 'Group-Object', tee: 'Tee-Object', sleep: 'Start-Sleep', start: 'Start-Process', saps: 'Start-Process', kill: 'Stop-Process', ps: 'Get-Process', gps: 'Get-Process', gsv: 'Get-Service', ft: 'Format-Table', fl: 'Format-List' };
+const ALIASES = { __proto__: null, ls: 'Get-ChildItem', dir: 'Get-ChildItem', gci: 'Get-ChildItem', cd: 'Set-Location', sl: 'Set-Location', chdir: 'Set-Location', rm: 'Remove-Item', del: 'Remove-Item', ri: 'Remove-Item', rmdir: 'Remove-Item', erase: 'Remove-Item', cp: 'Copy-Item', copy: 'Copy-Item', cpi: 'Copy-Item', mv: 'Move-Item', move: 'Move-Item', mi: 'Move-Item', cat: 'Get-Content', gc: 'Get-Content', type: 'Get-Content', echo: 'Write-Output', write: 'Write-Output', '%': 'ForEach-Object', foreach: 'ForEach-Object', '?': 'Where-Object', where: 'Where-Object', select: 'Select-Object', sort: 'Sort-Object', iex: 'Invoke-Expression', irm: 'Invoke-RestMethod', iwr: 'Invoke-WebRequest', md: 'New-Item', mkdir: 'New-Item', pwd: 'Get-Location', cls: 'Clear-Host', ni: 'New-Item', sc: 'Set-Content', ac: 'Add-Content', ipmo: 'Import-Module', gm: 'Get-Member', measure: 'Measure-Object', group: 'Group-Object', tee: 'Tee-Object', sleep: 'Start-Sleep', start: 'Start-Process', saps: 'Start-Process', kill: 'Stop-Process', ps: 'Get-Process', gps: 'Get-Process', gsv: 'Get-Service', ft: 'Format-Table', fl: 'Format-List' };
 
 let STOP_ON_ERROR = false;
 let KNOWN_FNS = new Set();
@@ -667,7 +667,7 @@ function pipelineWords(toks) {
       if (opTok) a.switches.add(opTok.text.slice(1).toLowerCase());
       const prop = at0(a.named.property ?? a.pos[0] ?? []);
       const val = a.named.value ?? a.pos[1];
-      const OPS = { match: 'matches the pattern', notmatch: 'does not match the pattern', eq: 'is', ne: 'is not', like: 'is like', notlike: 'is not like', gt: 'is more than', ge: 'is at least', lt: 'is less than', le: 'is at most', contains: 'contains', in: 'is one of' };
+      const OPS = { __proto__: null, match: 'matches the pattern', notmatch: 'does not match the pattern', eq: 'is', ne: 'is not', like: 'is like', notlike: 'is not like', gt: 'is more than', ge: 'is at least', lt: 'is less than', le: 'is at most', contains: 'contains', in: 'is one of' };
       const op = [...a.switches].map((x) => String(x).toLowerCase().replace(/^c|^i(?=[a-z]{2})/, '')).find((x) => OPS[x]);
       const v = val ? sayValue(val) : null;
       if (prop.length === 1 && prop[0].t === 'word' && op && v) { said.push(`keeps only those whose ${words(prop[0].text)} ${OPS[op]} ${v}`); command = true; continue; }
@@ -703,7 +703,7 @@ function pipelineWords(toks) {
     if (lower === 'select-object') { const a = argsOf(p.slice(1)); const first = a.named.first ? sayValue(a.named.first) : null; const props = a.named.property ?? a.pos[0]; const xp = a.named.expandproperty ? at0(a.named.expandproperty) : null; said.push(xp?.length === 1 ? `takes each one's ${words(xp[0].text)}` : first ? `takes the first ${first}` : a.named.last ? `takes the last ${sayValue(a.named.last)}` : a.switches.has('unique') ? 'keeps one of each' : props ? `picks ${listWords(splitCommas(props).map((x) => words(at0(x)[0]?.text ?? '')))}` : 'picks some of them'); command = true; continue; }
     if (lower === 'sort-object') { const a = argsOf(p.slice(1)); const by = a.named.property ?? a.pos[0]; said.push(`sorts them${by ? ` by ${listWords(splitCommas(by).map((x) => words(at0(x)[0]?.text ?? '')))}` : ''}${a.switches.has('descending') ? ', highest first' : ''}`); command = true; continue; }
     // (`Measure-Object -Property Length -Sum` adds up their lengths; with no -Sum / -Average / … it counts them.)
-    if (lower === 'measure-object') { const a = argsOf(p.slice(1)); const prop = at0(a.named.property ?? a.pos[0] ?? []); const what = prop.length === 1 && prop[0].t === 'word' ? words(prop[0].text) : null; const kinds = ['sum', 'average', 'maximum', 'minimum'].filter((k) => [...a.switches].some((x) => String(x).toLowerCase() === k)); said.push(kinds.length ? `works out the ${listWords(kinds.map((k) => ({ sum: 'total', average: 'average', maximum: 'largest', minimum: 'smallest' }[k])))} of ${what ? `their ${what}` : 'them'}` : 'counts them'); command = true; continue; }
+    if (lower === 'measure-object') { const a = argsOf(p.slice(1)); const prop = at0(a.named.property ?? a.pos[0] ?? []); const what = prop.length === 1 && prop[0].t === 'word' ? words(prop[0].text) : null; const kinds = ['sum', 'average', 'maximum', 'minimum'].filter((k) => [...a.switches].some((x) => String(x).toLowerCase() === k)); said.push(kinds.length ? `works out the ${listWords(kinds.map((k) => ({ __proto__: null, sum: 'total', average: 'average', maximum: 'largest', minimum: 'smallest' }[k])))} of ${what ? `their ${what}` : 'them'}` : 'counts them'); command = true; continue; }
     if (lower === 'group-object') { const a = argsOf(p.slice(1)); const by = a.named.property ?? a.pos[0]; said.push(`groups them${by ? ` by ${words(at0(by)[0]?.text ?? '')}` : ''}`); command = true; continue; }
     if (lower === 'format-table' || lower === 'format-list') { said.push(`shows them as a ${lower === 'format-table' ? 'table' : 'list'}`); command = true; continue; }
     if (lower === 'tee-object') { said.push('keeps a copy as it goes'); command = true; continue; }

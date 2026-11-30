@@ -376,7 +376,7 @@ export function extractFactsCpp(source, file = 'input.cpp') {
 // ── PHP adapter (Type $name params, test* methods, *Exception) ───────────────
 export function extractFactsPhp(source, file = 'input.php') {
   let m; const functions = []; const tests = []; const seen = new Set();
-  const fnRe = /(?:public|private|protected|static|final|abstract)?\s*function\s+(\w+)\s*\(([^)]*)\)\s*(?::\s*\??([\w\\]+))?/g;
+  const fnRe = /(?:(?:public|private|protected|static|final|abstract)\s*)?function\s+(\w+)\s*\(([^)]*)\)\s*(?::\s*\??([\w\\]+))?/g;
   while ((m = fnRe.exec(source))) {
     const name = m[1];
     if (/^test/i.test(name)) { tests.push({ name, file, line: lineOf(source, m.index) }); continue; }
@@ -496,7 +496,7 @@ export function extractFactsElixir(source, file = 'input.ex') {
   return { schemaVersion: IR_SCHEMA_VERSION, sourceLanguage: 'elixir', sourceRoot: file, functions, tests, errors };
 }
 
-const ADAPTERS = {
+const ADAPTERS = { __proto__: null,
   typescript: extractFactsTypeScript, ts: extractFactsTypeScript,
   javascript: extractFactsTypeScript, js: extractFactsTypeScript,
   rust: extractFactsRust, rs: extractFactsRust,
@@ -524,7 +524,7 @@ export function extractFacts(source, language, file) {
 export const SUPPORTED_LANGUAGES = ['typescript', 'javascript', 'python', 'java', 'csharp', 'go', 'rust', 'c', 'cpp', 'swift', 'php', 'ruby', 'perl', 'kotlin', 'scala', 'elixir'];
 const DYNAMIC_LANGUAGES = new Set(['perl', 'javascript', 'python', 'ruby', 'php', 'elixir']);
 
-const LANG_DISPLAY = {
+const LANG_DISPLAY = { __proto__: null,
   typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', java: 'Java',
   csharp: 'C#', go: 'Go', rust: 'Rust', c: 'C', cpp: 'C++', swift: 'Swift', php: 'PHP', ruby: 'Ruby', perl: 'Perl',
   kotlin: 'Kotlin', scala: 'Scala', elixir: 'Elixir',
@@ -765,7 +765,7 @@ export function liftRepo(files, { language } = {}) {
 }
 
 // Default source file extension per language (for accurate source-map evidence in the draft).
-const LANG_EXT = {
+const LANG_EXT = { __proto__: null,
   typescript: 'ts', javascript: 'js', python: 'py', java: 'java', csharp: 'cs',
   go: 'go', rust: 'rs', c: 'c', cpp: 'cpp', swift: 'swift', php: 'php', ruby: 'rb', perl: 'pl',
   kotlin: 'kt', scala: 'scala', elixir: 'ex',

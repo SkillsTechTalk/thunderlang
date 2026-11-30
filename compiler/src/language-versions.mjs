@@ -20,7 +20,7 @@ export const KNOWN_VERSIONS = {
 };
 
 // Syntax only some versions have: [from, before, the pattern in code (texts and comments blanked), what it is].
-const MARKS = {
+const MARKS = { __proto__: null,
   python: [
     [null, '3', /^\s*print\s+(?!(?:in|is|and|or|if|not\s+in)\b)[\w\"'`]/, 'a print statement'],
     [null, '3', /^\s*print\s*>>\s*[\w.]+\s*,/, 'print to a file'],

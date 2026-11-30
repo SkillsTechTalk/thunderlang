@@ -36,7 +36,7 @@ export const INFRA_LANGUAGES = ['dockerfile', 'github-actions', 'terraform', 'bi
 // Languages whose `if` condition needs no parentheses: `if a && b {` (a leading parenthesis may wrap only part of it).
 const BARE_IF = new Set(['go', 'rust', 'swift']);
 /** Languages read by their own module (shell.mjs, powershell.mjs, rlang.mjs) into the same reading shape. */
-const SCRIPT_READERS = { shell: shellReading, powershell: powershellReading, r: rReading };
+const SCRIPT_READERS = { __proto__: null, shell: shellReading, powershell: powershellReading, r: rReading };
 const KEYWORDS_NOT_FN = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else', 'using', 'lock', 'synchronized', 'foreach', 'match', 'loop', 'sizeof', 'typeof', 'nameof', 'try', 'throw', 'super', 'assert', 'do', 'fixed', 'checked', 'unchecked', 'stackalloc', 'when']);
 
 /** Best-effort language guess for pasted code (a file name, when known, is more reliable). */
@@ -122,7 +122,7 @@ const lineAt = (src, idx) => {
 
 /** Index of the bracket that closes the one at `open`, skipping strings and comments. */
 function matchClose(src, open) {
-  const pairs = { '{': '}', '(': ')', '[': ']' };
+  const pairs = { __proto__: null, '{': '}', '(': ')', '[': ']' };
   const stack = [pairs[src[open]]];
   for (let i = open + 1; i < src.length; i++) {
     const c = src[i];
@@ -466,7 +466,7 @@ function findFunctions(src, language) {
   if (language === 'ruby') return findRubyFunctions(src);
   if (language === 'c' || language === 'cpp') return findCFunctions(src, language);
   if (language === 'swift') return findSwiftFunctions(src);
-  const patterns = {
+  const patterns = { __proto__: null,
     typescript: [
       /(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*(?:\*\s*)?(\w+)\s*(?:<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<(?:[-=]>|[^<>]|<[^<>]*>)*>)*>)*>\s*)?\(/g,
       // (One with a type, `const f: Handler = (…) =>`, is found by typedDeclarations.)
@@ -1232,7 +1232,7 @@ function maskCode(src) {
 
 /** Index of the bracket closing the one at `open` in masked text (no strings or comments left to skip). */
 function closeIn(masked, open) {
-  const o = masked[open], c = { '{': '}', '(': ')', '[': ']' }[o];
+  const o = masked[open], c = { __proto__: null, '{': '}', '(': ')', '[': ']' }[o];
   let depth = 0;
   for (let i = open; i < masked.length; i++) {
     if (masked[i] === o) depth++;
@@ -2078,7 +2078,7 @@ function lex(text) {
 }
 
 // The text a quoted literal stands for: `'\t'` is a tab, not a backslash and a t (written back with JSON escapes).
-const ESCAPES = { t: '\t', n: '\n', r: '\r', 0: '\0', '\\': '\\', '"': '"', "'": "'", '`': '`' };
+const ESCAPES = { __proto__: null, t: '\t', n: '\n', r: '\r', 0: '\0', '\\': '\\', '"': '"', "'": "'", '`': '`' };
 const unquote = (t) => t.slice(1, -1).replace(/\\([tnr0\\"'`])/g, (m, c) => ESCAPES[c]);
 
 /** Convert a condition to ThunderLang, or return null with nothing guessed. */
@@ -3213,10 +3213,10 @@ function readRubyBody(body, inputs) {
 
 // ── Plain English ───────────────────────────────────────────────────────────────────────────
 
-const OP_WORDS = { '>=': 'is at least', '>': 'is more than', '<=': 'is at most', '<': 'is less than', '==': 'is', '!=': 'is not' };
+const OP_WORDS = { __proto__: null, '>=': 'is at least', '>': 'is more than', '<=': 'is at most', '<': 'is less than', '==': 'is', '!=': 'is not' };
 
 /** Read a ThunderLang condition aloud: `amount <= 100 and withinWindow` -> "amount is at most 100 and withinWindow". */
-const NOT_OP_WORDS = { '>=': 'is less than', '>': 'is at most', '<=': 'is more than', '<': 'is at least', '==': 'is not', '!=': 'is' };
+const NOT_OP_WORDS = { __proto__: null, '>=': 'is less than', '>': 'is at most', '<=': 'is more than', '<': 'is at least', '==': 'is not', '!=': 'is' };
 
 export function sayCondition(cond) {
   // (Text in quotes is that text: `== "x >= 2"` compares with it, and says nothing about x.)
@@ -3738,12 +3738,12 @@ function infraReading(lang, src, file) {
 
 // ── Shell, PowerShell, and R: read by their own modules, shown in the same shape ──────────────────────────
 
-const SCRIPT_TRIVIA = {
+const SCRIPT_TRIVIA = { __proto__: null,
   shell: SHELL_TRIVIA,
   powershell: /^\s*(?:[{}()\[\];,]+|<#.*|#>.*|\.[A-Z]+\b.*|\[CmdletBinding\(\)\]|param\s*\(?)\s*$/i,
   r: /^\s*(?:[{}()\[\],]+\s*)*$/,
 };
-const SCRIPT_NOTES = {
+const SCRIPT_NOTES = { __proto__: null,
   shell: 'Shell has no classes, so a shell file has no Things; its functions and its top-level script are read as steps.',
   powershell: 'Cmdlets are read by their Verb-Noun names; native tools (git, docker, az, kubectl, …) by what their arguments show.',
   r: 'Data-frame pipelines (|> and %>%) are read one verb at a time; S3 methods are read as plain functions.',

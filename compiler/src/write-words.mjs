@@ -51,7 +51,7 @@ function namesOf(source, scope) {
 const THUNDER_MARKERS = /\b(is (not )?(at least|at most|more than|less than|greater than|fewer than|below|above|under|over|nothing|missing|between|true|false|empty)|the (length|number|count|lowercase|uppercase|first|last|sum|total|trimmed) of|contains|starts with|ends with|plus|minus|times|divided by|equals)\b|'s\b/i;
 
 const lit = (type, value, raw) => ({ kind: 'literal', type, value, raw });
-const NULL_RAW = { python: 'None', go: 'nil', typescript: 'null', javascript: 'null' };
+const NULL_RAW = { __proto__: null, python: 'None', go: 'nil', typescript: 'null', javascript: 'null' };
 
 class Unsaid extends Error {}
 class Unknown extends Error { constructor(word) { super(word); this.word = word; } }
@@ -119,7 +119,7 @@ function toTree(n, language, names) {
         for (const side of [n.l, n.r]) { const t = T(side); if (t.kind === 'logic' && t.op === n.op) operands.push(...t.operands); else operands.push(t); }
         return { kind: 'logic', op: n.op, operands };
       }
-      const op = { '+': '+', '-': '-', '*': '*', '/': '/', mod: '%', '%': '%' }[n.op];
+      const op = { __proto__: null, '+': '+', '-': '-', '*': '*', '/': '/', mod: '%', '%': '%' }[n.op];
       if (!op) no(`"${n.op}"`);
       return { kind: 'binary', op, left: T(n.l), right: T(n.r) };
     }
@@ -224,7 +224,7 @@ export function thunderStep(text, language, source, scope = '') {
 }
 
 // Names every program in the language has without writing them: built-in functions, types, and globals.
-const BUILTINS = {
+const BUILTINS = { __proto__: null,
   python: 'abs all any ascii bin bool bytearray bytes callable chr dict dir divmod enumerate filter float format frozenset getattr globals hasattr hash hex id int isinstance issubclass iter len list locals map max min next object oct open ord pow print range repr reversed round set setattr slice sorted str sum super tuple type vars zip Exception ValueError TypeError KeyError IndexError RuntimeError AttributeError NotImplementedError StopIteration LookupError ArithmeticError ZeroDivisionError OSError NotImplemented Ellipsis __name__ __file__',
   typescript: 'Math JSON Object Array String Number Boolean Date Error TypeError RangeError Promise Map Set WeakMap Symbol BigInt RegExp console parseInt parseFloat isNaN isFinite undefined NaN Infinity globalThis window document process require module exports',
   go: 'len cap append make new copy delete panic recover print println close complex real imag min max clear error string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 bool byte rune any iota',

@@ -247,7 +247,7 @@ export function evalExpr(src, inputs = {}) {
 // ===, C# ==, Java Objects.equals for correct string value equality); `inList` builds membership.
 // C-family boolean/logic defaults (js, csharp, java share these).
 const C_LOGIC = { and: (a, b) => `(${a} && ${b})`, or: (a, b) => `(${a} || ${b})`, not: (a) => `!${a}`, bool: (v) => String(v) };
-const DIALECTS = {
+const DIALECTS = { __proto__: null,
   js: { ...C_LOGIC, eq: (a, b) => `${a} === ${b}`, neq: (a, b) => `${a} !== ${b}`, inList: (list, x) => `[${list.join(', ')}].includes(${x})`, nil: 'undefined' },
   csharp: { ...C_LOGIC, eq: (a, b) => `${a} == ${b}`, neq: (a, b) => `${a} != ${b}`, inList: (list, x) => `new[]{${list.join(', ')}}.Contains(${x})`, nil: 'null' },
   java: { ...C_LOGIC, boxes: true, eq: (a, b) => `java.util.Objects.equals(${a}, ${b})`, neq: (a, b) => `!java.util.Objects.equals(${a}, ${b})`, inList: (list, x) => `java.util.List.of(${list.join(', ')}).contains(${x})`, nil: 'null' },
@@ -337,7 +337,7 @@ function renderExpr(src, inputs, D, money = {}, dialect = 'js', currencies = {})
  * uses a construct this printer does not cover (lists, `in`).
  */
 export function simplifyExpr(src) {
-  const PREC = { or: 1, and: 2, not: 3, cmp: 4, arith: 5, neg: 6, lit: 7, ref: 7 };
+  const PREC = { __proto__: null, or: 1, and: 2, not: 3, cmp: 4, arith: 5, neg: 6, lit: 7, ref: 7 };
   let unsupported = false;
   const p = (n, parent = 0) => {
     const me = PREC[n.k];

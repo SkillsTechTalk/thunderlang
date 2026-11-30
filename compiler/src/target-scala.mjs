@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { exprToScala } from './expr.mjs';
 import { parseLastJsonObject, cachedSmoke, strLit, litFor, prepareRun, plansFor, argLit, finishRun, runFailure, classifySpawn, spawnStep } from './target-util.mjs';
 
-const SCALA_TYPE = { number: 'Double', bool: 'Boolean', string: 'String' };
+const SCALA_TYPE = { __proto__: null, number: 'Double', bool: 'Boolean', string: 'String' };
 const SCALA_RUN = { translate: exprToScala, target: 'Scala', dialect: 'scala' };
 const SCALA_RUNTIME = /Exception in thread|\n\s+at [\w.$]+\(/;
 // Which runner worked during the smoke, so run reuses it: [cmd, argsFor(file)].

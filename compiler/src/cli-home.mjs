@@ -39,7 +39,7 @@ Programs you write in Thunder run as Python today. Docs: https://thunderlang.dev
 }
 
 /** Commands the full help names only as another name, or not at all. */
-const MORE_HELP = {
+const MORE_HELP = { __proto__: null,
   plain: ['text'], '12factor': ['twelve-factor'],
   help: '  help [command]             the home screen, or help for one command; --all lists every command',
   version: '  version                    print the Thunder compiler version   [also: --version, -v]',

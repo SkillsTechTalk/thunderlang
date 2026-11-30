@@ -17,10 +17,10 @@ import { planDecision } from './target-types.mjs';
 // Decision inputs as plain names with one type each (declared, else from the examples, else from how the rules use
 // them), so generated code type-checks: `amount >= 0` needs a number, not unknown or Object. Money inputs keep an
 // exact type (bigint minor units, decimal, BigDecimal, Decimal), never a float.
-const TS_PARAM = { number: 'number', bool: 'boolean', string: 'string', money: 'Money' };
-const CS_PARAM = { number: 'double', bool: 'bool', string: 'string', money: 'decimal' };
-const JAVA_PARAM = { number: 'double', bool: 'boolean', string: 'String', money: 'java.math.BigDecimal' };
-const PY_PARAM = { number: 'float', bool: 'bool', string: 'str', money: 'Decimal' };
+const TS_PARAM = { __proto__: null, number: 'number', bool: 'boolean', string: 'string', money: 'Money' };
+const CS_PARAM = { __proto__: null, number: 'double', bool: 'bool', string: 'string', money: 'decimal' };
+const JAVA_PARAM = { __proto__: null, number: 'double', bool: 'boolean', string: 'String', money: 'java.math.BigDecimal' };
+const PY_PARAM = { __proto__: null, number: 'float', bool: 'bool', string: 'str', money: 'Decimal' };
 
 // Plan every decision for one target: params, translated conditions, and IL-GEN-001 diagnostics for any rule
 // condition the target cannot express.
@@ -54,7 +54,7 @@ const TS_MONEY_HELPERS = [
 ];
 
 // Semantic type -> TypeScript type. Unknown/domain types become a named type (interface stub).
-const TS_TYPES = {
+const TS_TYPES = { __proto__: null,
   Email: 'string', Url: 'string', UserId: 'string', AccountId: 'string', OrderId: 'string',
   InvoiceId: 'string', CustomerId: 'string', PaymentId: 'string', EventId: 'string',
   Secret: 'string', Token: 'string', Jwt: 'string', Password: 'string', IdempotencyKey: 'string',
@@ -155,7 +155,7 @@ function buildTypeScript(ast) {
 }
 
 // ── C# ───────────────────────────────────────────────────────────────────────
-const CS_TYPES = {
+const CS_TYPES = { __proto__: null,
   Email: 'string', Url: 'string', UserId: 'string', AccountId: 'string', OrderId: 'string',
   InvoiceId: 'string', CustomerId: 'string', Secret: 'string', Token: 'string', Jwt: 'string',
   IdempotencyKey: 'string', Currency: 'string', Date: 'DateTime', DateTime: 'DateTime',
@@ -222,7 +222,7 @@ function buildCSharp(ast) {
 }
 
 // ── Java ─────────────────────────────────────────────────────────────────────
-const JAVA_TYPES = {
+const JAVA_TYPES = { __proto__: null,
   Email: 'String', Url: 'String', UserId: 'String', AccountId: 'String', OrderId: 'String',
   InvoiceId: 'String', CustomerId: 'String', Secret: 'String', Token: 'String', Jwt: 'String',
   IdempotencyKey: 'String', Currency: 'String', Date: 'java.time.LocalDate', DateTime: 'java.time.Instant',
@@ -284,7 +284,7 @@ function buildJava(ast) {
 }
 
 // ── Python ───────────────────────────────────────────────────────────────────
-const PY_TYPES = {
+const PY_TYPES = { __proto__: null,
   Email: 'str', Url: 'str', UserId: 'str', AccountId: 'str', OrderId: 'str',
   InvoiceId: 'str', CustomerId: 'str', Secret: 'str', Token: 'str', Jwt: 'str',
   IdempotencyKey: 'str', Currency: 'str', Date: 'str', DateTime: 'str',
@@ -366,7 +366,7 @@ function buildPython(ast) {
   return { code: L.join('\n'), diagnostics };
 }
 
-const BUILDERS = {
+const BUILDERS = { __proto__: null,
   typescript: buildTypeScript, ts: buildTypeScript,
   csharp: buildCSharp, cs: buildCSharp,
   java: buildJava,

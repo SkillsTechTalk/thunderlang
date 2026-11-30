@@ -11,7 +11,7 @@
 
 import { Dec, Money, PyDate, RecordVal, PyDict, Tuple, ConversionFailed, KindMismatch, show, describe, jsonParse, asPyErr, PyErr, isNumber } from './engine-values.mjs';
 
-const kindWords = { whole: 'a whole number', number: 'a number', money: 'money', text: 'text', bool: 'yes or no', date: 'a date' };
+const kindWords = { __proto__: null, whole: 'a whole number', number: 'a number', money: 'money', text: 'text', bool: 'yes or no', date: 'a date' };
 const inWords = (t) => kindWords[t.k] ?? 'a value';
 /** Whether a number's size in digits is one a program can work with: less from outside than from its own files. */
 const fits = (d, has) => { const most = has === 'the file has' ? 999999 : 9999; return Math.abs(d.e) <= most && Math.abs(d.e + d.c.toString().length - 1) <= most; };

@@ -553,7 +553,7 @@ function selectStatement(ts, t, base, ctx) {
     if (p.length === 1 && isW(p[0])) return sqlWords(unq(p[0].v));
     if (p.length === 3 && isW(p[0]) && isP(p[1], '.') && isW(p[2])) return sqlWords(unq(p[2].v));
     const agg = ctx.src.slice(p[0].s, p.at(-1).e).match(/^(count|sum|avg|min|max)\s*\(\s*(\*|[\w.]+)\s*\)$/i);
-    if (agg) { const what = agg[2] === '*' ? 'rows' : sqlWords(sqlBare(agg[2])); return { count: `how many ${what}`, sum: `the total of ${what}`, avg: `the average ${what}`, min: `the lowest ${what}`, max: `the highest ${what}` }[agg[1].toLowerCase()]; }
+    if (agg) { const what = agg[2] === '*' ? 'rows' : sqlWords(sqlBare(agg[2])); return { __proto__: null, count: `how many ${what}`, sum: `the total of ${what}`, avg: `the average ${what}`, min: `the lowest ${what}`, max: `the highest ${what}` }[agg[1].toLowerCase()]; }
     return null;
   });
   if (!colWords.every(Boolean) || colWords.length !== targets.length) return asCode(t, base);

@@ -8,7 +8,7 @@
 import { parseCore } from './parser.mjs';
 import { checkCore } from './check.mjs';
 import { toPython } from './target-python.mjs';
-import { formatDiagnostic } from './diagnostics.mjs';
+import { diag, formatDiagnostic } from './diagnostics.mjs';
 
 export { parseCore } from './parser.mjs';
 export { checkCore } from './check.mjs';
@@ -32,7 +32,18 @@ export function seedFrom(imported = []) {
     alts: imported.flatMap((r) => [...(r.program.names.alts ?? [])]), altsOf: imported.flatMap((r) => [...(r.program.names.altsOf ?? [])]) } : null;
 }
 
-export function compileCore(source, { file = 'main.thunder', imported = [], srcModules = [] } = {}) {
+export function compileCore(source, opts = {}) {
+  try { return compileProgram(source, opts); } catch (e) {
+    if (!(e instanceof RangeError && /call stack/i.test(e.message))) throw e;
+    // A value with thousands of parts, or thousands of brackets inside each other: say so, at the longest line.
+    const lines = String(source).split('\n');
+    const line = lines.reduce((best, l, i) => (l.length > lines[best].length ? i : best), 0) + 1;
+    const d = diag('TC105', line, 'This line has too many parts inside each other for Thunder to read.', 'Split it into several lines, with a name for each part.');
+    return { ...compileProgram('', { file: opts.file }), ok: false, diagnostics: [d], python: null };
+  }
+}
+
+function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [] } = {}) {
   const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
   const { diagnostics, info } = checkCore(program, { imported: imported.map((r) => r.info) });

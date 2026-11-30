@@ -232,7 +232,7 @@ const colWords = (expr) => {
   const as = e.match(/\s+(?:AS\s+)?([\w"]+)$/i);
   if (as && !/^(DESC|ASC|END)$/i.test(as[1]) && /[\s)]/.test(e.slice(0, as.index + 1))) return words(unquote(as[1]));
   const agg = e.match(/^(count|sum|avg|min|max)\s*\(\s*(distinct\s+)?([^)]*)\)$/i);
-  if (agg) { const what = agg[3].trim() === '*' ? 'rows' : words(bare(agg[3])); return { count: `how many ${what === 'rows' ? 'rows' : what}`, sum: `the total of ${what}`, avg: `the average ${what}`, min: `the lowest ${what}`, max: `the highest ${what}` }[agg[1].toLowerCase()]; }
+  if (agg) { const what = agg[3].trim() === '*' ? 'rows' : words(bare(agg[3])); return { __proto__: null, count: `how many ${what === 'rows' ? 'rows' : what}`, sum: `the total of ${what}`, avg: `the average ${what}`, min: `the lowest ${what}`, max: `the highest ${what}` }[agg[1].toLowerCase()]; }
   if (e === '*') return 'every column';
   if (/^\w+\.\*$/.test(e)) return `every column of ${words(e.split('.')[0])}`;
   return /^[\w."]+$/.test(e) ? words(bare(e)) : 'a worked-out value';
@@ -338,7 +338,7 @@ export function sqlItems(src) {
   }
   // Triggers: when the database runs a function by itself.
   for (const t of m.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\s+([\w."]+)\s+(BEFORE|AFTER|INSTEAD\s+OF)\s+([\w\s,]+?)\s+ON\s+([\w."]+)[\s\S]*?EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+([\w.]+)/gi)) {
-    const events = t[3].split(/\s+OR\s+/i).map((e) => ({ INSERT: 'added', UPDATE: 'changed', DELETE: 'removed', TRUNCATE: 'emptied' })[e.trim().split(/\s+/)[0].toUpperCase()] || words(e)).filter(Boolean);
+    const events = t[3].split(/\s+OR\s+/i).map((e) => ({ __proto__: null, INSERT: 'added', UPDATE: 'changed', DELETE: 'removed', TRUNCATE: 'emptied' })[e.trim().split(/\s+/)[0].toUpperCase()] || words(e)).filter(Boolean);
     const what = article(singular(words(bare(t[4]))));
     const when = `${t[2].toUpperCase() === 'BEFORE' ? 'Before' : t[2].toUpperCase() === 'AFTER' ? 'After' : 'Instead of when'} ${what} is ${events.join(' or ')}`;
     // (`UPDATE OF a` and `WHEN (…)` run it only for some rows: the whole trigger is shown as code.)

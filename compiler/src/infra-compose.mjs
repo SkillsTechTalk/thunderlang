@@ -68,7 +68,7 @@ function testWords(n) {
   return str(n) ?? '';
 }
 
-const RESTART = { no: 'never (it stays stopped)', always: 'always', 'unless-stopped': 'always, unless someone stops it', 'on-failure': 'when it fails', none: 'never (it stays stopped)', any: 'always' };
+const RESTART = { __proto__: null, no: 'never (it stays stopped)', always: 'always', 'unless-stopped': 'always, unless someone stops it', 'on-failure': 'when it fails', none: 'never (it stays stopped)', any: 'always' };
 
 /**
  * Read a Compose file: services, named volumes, networks, secrets, and configs as Resources, their settings, facts,

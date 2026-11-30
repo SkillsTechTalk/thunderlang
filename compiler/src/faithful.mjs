@@ -41,7 +41,7 @@ function skipQuote(s, i) {
 
 /** Index of the bracket that closes the one at `open` (quote-aware), or -1. */
 export function closeOf(s, open) {
-  const pairs = { '(': ')', '[': ']', '{': '}' };
+  const pairs = { __proto__: null, '(': ')', '[': ']', '{': '}' };
   const want = pairs[s[open]];
   if (!want) return -1;
   let depth = 0;

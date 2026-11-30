@@ -94,8 +94,8 @@ export function buildReviewAtlas(files, opts = {}) {
     if (!['not-imported', 'matched'].includes(row.snapshot.status)) row.nextActions.push(row.snapshot.reason);
     if (!row.nextActions.length) row.nextActions.push('Run corresponding tests against the application implementation and review the requirements.');
   }
-  const severity = { invalid: 0, failed: 1, 'needs-evidence': 2, checked: 3 };
-  const risk = { high: 0, medium: 1, low: 2 };
+  const severity = { __proto__: null, invalid: 0, failed: 1, 'needs-evidence': 2, checked: 3 };
+  const risk = { __proto__: null, high: 0, medium: 1, low: 2 };
   const queue = [...rows].sort((a, b) => severity[a.status] - severity[b.status] || risk[a.risk] - risk[b.risk] || compare(a.file, b.file));
   const claims = rows.flatMap((r) => r.claims);
   return { schema: REVIEW_ATLAS_SCHEMA, compilerVersion: COMPILER_VERSION, product: opts.product || null, scope: SCOPE,

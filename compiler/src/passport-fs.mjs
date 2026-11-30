@@ -103,7 +103,7 @@ function changesSince(root, base) {
  * per route that has a verdict. `partOf(file)` names the part a file is in when the report does not say.
  */
 export function accessEvidence(report, partOf = () => null) {
-  const words = { guarded: 'checks that the record belongs to the caller on every path', unguarded: 'has a path with no ownership check (every step was followed)', 'cannot tell': 'cannot be told: Thunder could not follow every step', 'cannot-tell': 'cannot be told: Thunder could not follow every step' };
+  const words = { __proto__: null, guarded: 'checks that the record belongs to the caller on every path', unguarded: 'has a path with no ownership check (every step was followed)', 'cannot tell': 'cannot be told: Thunder could not follow every step', 'cannot-tell': 'cannot be told: Thunder could not follow every step' };
   const partial = report?.partial ? [{ kind: 'access-flow', status: 'read', claim: `The ownership check is not complete: ${report.partial}`, basis: { schema: report.schema ?? 'thunder-access-v1' }, scope: 'The routes that were not checked have no evidence here.', inputs: [] }] : [];
   return partial.concat((report?.routes ?? []).filter((r) => r.verdict).map((r) => {
     const part = r.part ?? partOf(r.file);

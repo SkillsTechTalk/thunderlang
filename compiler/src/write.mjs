@@ -22,7 +22,7 @@ const category = (t) => (t.t === 'op' ? 'cmp' : t.t);
 const sameTok = (a, b) => a.t === b.t && a.v === b.v;
 const normWhen = (w) => tokenize(w).map((t) => (t.t === 'str' ? JSON.stringify(t.v) : String(t.v))).join(' ');
 
-const COMMENT = { python: ['#'], ruby: ['#'], php: ['#', '//', '/*'], r: ['#'], shell: ['#'], powershell: ['<#', '#'] };
+const COMMENT = { __proto__: null, python: ['#'], ruby: ['#'], php: ['#', '//', '/*'], r: ['#'], shell: ['#'], powershell: ['<#', '#'] };
 const commentStarts = (language) => COMMENT[language] || ['//', '/*'];
 
 /** Numbers, comparison operators, and text literals in a slice of the original file, with exact offsets. */
@@ -56,7 +56,7 @@ function scanSource(source, from, to, language) {
       // 0xFF, 0o17, 0b101: one number, written back in the same base.
       const based = source.slice(i, to).match(/^0([xXoObB])([0-9A-Fa-f_]+)/);
       if (based) {
-        const radix = { x: 16, o: 8, b: 2 }[based[1].toLowerCase()];
+        const radix = { __proto__: null, x: 16, o: 8, b: 2 }[based[1].toLowerCase()];
         out.push({ t: 'num', v: parseInt(based[2].replace(/_/g, ''), radix), start: i, end: i + based[0].length, raw: based[0], suffix: '', decimal: false, base: based[1], upper: /[A-F]/.test(based[2]) });
         i += based[0].length;
         continue;
@@ -98,7 +98,7 @@ function spell(srcTok, next) {
   }
   if (next.t === 'num') {
     if (srcTok.base && Number.isInteger(next.v) && next.v >= 0) {
-      const d = next.v.toString({ x: 16, o: 8, b: 2 }[srcTok.base.toLowerCase()]);
+      const d = next.v.toString({ __proto__: null, x: 16, o: 8, b: 2 }[srcTok.base.toLowerCase()]);
       return `0${srcTok.base}${srcTok.upper ? d.toUpperCase() : d}`;
     }
     let s = String(next.v);
@@ -273,7 +273,7 @@ export function changedCases(before, after) {
   return { checked: a.all.length, changed, note: `Checked ${a.all.length} boundary input${a.all.length === 1 ? '' : 's'}; ${changed.length} now get${changed.length === 1 ? 's' : ''} a different answer. These are the values on each side of every limit, not every possible input.` };
 }
 
-const CMP_WORDS = { '<=': 'at most', '<': 'less than', '>=': 'at least', '>': 'more than', '==': 'is', '!=': 'is not' };
+const CMP_WORDS = { __proto__: null, '<=': 'at most', '<': 'less than', '>=': 'at least', '>': 'more than', '==': 'is', '!=': 'is not' };
 /** The comparisons a person can choose between, in plain words. */
 export const COMPARISON_CHOICES = Object.entries(CMP_WORDS).map(([op, words]) => ({ op, words }));
 

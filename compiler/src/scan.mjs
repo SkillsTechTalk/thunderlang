@@ -14,7 +14,7 @@ import { toFinding, RISK_CATEGORIES } from './fable.mjs';
 
 export const SCAN_SCHEMA = 'intent-scan-v1';
 
-const severityRank = { blocker: 0, error: 1, warning: 2, info: 3 };
+const severityRank = { __proto__: null, blocker: 0, error: 1, warning: 2, info: 3 };
 
 // Group findings into risk themes: one entry per risk category that has findings.
 function groupRisks(findings) {

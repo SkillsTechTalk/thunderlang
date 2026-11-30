@@ -40,7 +40,7 @@ export function gerund(phrase) {
   const m = String(phrase).match(/^(\S+)(.*)$/s);
   if (!m) return String(phrase).toLowerCase();
   const w = m[1].toLowerCase();
-  const special = { is: 'being', has: 'having', does: 'doing', goes: 'going', sees: 'seeing', lets: 'letting' };
+  const special = { __proto__: null, is: 'being', has: 'having', does: 'doing', goes: 'going', sees: 'seeing', lets: 'letting' };
   let g;
   if (special[w]) g = special[w];
   else if (/ies$/.test(w)) g = `${w.slice(0, -3)}ying`;
@@ -56,7 +56,7 @@ export function gerund(phrase) {
 
 // ── Cloud and container tools ─────────────────────────────────────────────────────────────────────────
 
-const VERBS = {
+const VERBS = { __proto__: null,
   create: 'Creates', delete: 'Deletes', show: 'Shows', list: 'Lists', update: 'Updates', set: 'Sets', start: 'Starts',
   stop: 'Stops', restart: 'Restarts', deploy: 'Deploys', upload: 'Uploads', download: 'Downloads', add: 'Adds',
   remove: 'Removes', assign: 'Assigns', wait: 'Waits for', purge: 'Purges', import: 'Imports', export: 'Exports',
@@ -74,7 +74,7 @@ const thePhrase = (verb, noun, name, v) => {
   return `${V} the ${n}${name ? ` ${v(name)}` : ''}`;
 };
 
-const AZ_NOUNS = {
+const AZ_NOUNS = { __proto__: null,
   group: 'resource group', webapp: 'web app', functionapp: 'function app', acr: 'container registry', aks: 'Kubernetes cluster (AKS)',
   vm: 'virtual machine', vmss: 'virtual machine scale set', keyvault: 'key vault', 'keyvault secret': 'key vault secret',
   'storage account': 'storage account', 'storage container': 'storage container', 'storage blob': 'storage file (blob)',
@@ -114,14 +114,14 @@ function azure(args, v) {
   return `${thePhrase(verb, `Azure ${noun}`, name, v)}${inRg}`;
 }
 
-const AWS_SERVICES = { s3: 'Amazon S3', ec2: 'Amazon EC2', ecr: 'Amazon ECR', ecs: 'Amazon ECS', eks: 'Amazon EKS', lambda: 'AWS Lambda', cloudformation: 'AWS CloudFormation', iam: 'AWS IAM', sts: 'AWS', sqs: 'Amazon SQS', sns: 'Amazon SNS', dynamodb: 'Amazon DynamoDB', rds: 'Amazon RDS', ssm: 'AWS Systems Manager', secretsmanager: 'AWS Secrets Manager', logs: 'CloudWatch Logs', route53: 'Amazon Route 53', cloudfront: 'Amazon CloudFront', elbv2: 'load balancer', autoscaling: 'auto scaling' };
+const AWS_SERVICES = { __proto__: null, s3: 'Amazon S3', ec2: 'Amazon EC2', ecr: 'Amazon ECR', ecs: 'Amazon ECS', eks: 'Amazon EKS', lambda: 'AWS Lambda', cloudformation: 'AWS CloudFormation', iam: 'AWS IAM', sts: 'AWS', sqs: 'Amazon SQS', sns: 'Amazon SNS', dynamodb: 'Amazon DynamoDB', rds: 'Amazon RDS', ssm: 'AWS Systems Manager', secretsmanager: 'AWS Secrets Manager', logs: 'CloudWatch Logs', route53: 'Amazon Route 53', cloudfront: 'Amazon CloudFront', elbv2: 'load balancer', autoscaling: 'auto scaling' };
 function amazon(args, v) {
   const pos = positional(args, ['--region', '--profile', '--output', '--query']);
   const [svc, op] = pos;
   if (!svc) return null;
   if (svc === 'configure') return 'Sets up the AWS command line';
   const S = AWS_SERVICES[svc] ?? `AWS ${svc}`;
-  if (svc === 's3' && ['cp', 'mv', 'sync'].includes(op)) return `${{ cp: 'Copies', mv: 'Moves', sync: 'Syncs' }[op]} ${v(pos[2] ?? '?')} to ${v(pos[3] ?? '?')}${has(args, '--recursive') ? ', with everything inside' : ''} (Amazon S3)`;
+  if (svc === 's3' && ['cp', 'mv', 'sync'].includes(op)) return `${{ __proto__: null, cp: 'Copies', mv: 'Moves', sync: 'Syncs' }[op]} ${v(pos[2] ?? '?')} to ${v(pos[3] ?? '?')}${has(args, '--recursive') ? ', with everything inside' : ''} (Amazon S3)`;
   if (svc === 's3' && op === 'rm') return `Deletes ${v(pos[2] ?? '?')}${has(args, '--recursive') ? ' and everything inside' : ''} (Amazon S3)`;
   if (svc === 's3' && op === 'ls') return `Lists the files in ${v(pos[2] ?? 'Amazon S3')}`;
   if (svc === 's3' && op === 'mb') return `Makes the Amazon S3 bucket ${v(pos[2] ?? '?')}`;
@@ -200,7 +200,7 @@ function compose(args, v) {
   }
 }
 
-const K8S_KINDS = { deploy: 'deployment', deployment: 'deployment', deployments: 'deployment', po: 'pod', pod: 'pod', pods: 'pod', svc: 'service', service: 'service', ns: 'namespace', namespace: 'namespace', sts: 'stateful set', statefulset: 'stateful set', ds: 'daemon set', daemonset: 'daemon set', cm: 'config map', configmap: 'config map', secret: 'secret', job: 'job', cronjob: 'scheduled job', ing: 'ingress', ingress: 'ingress', node: 'node', nodes: 'node', pvc: 'storage claim' };
+const K8S_KINDS = { __proto__: null, deploy: 'deployment', deployment: 'deployment', deployments: 'deployment', po: 'pod', pod: 'pod', pods: 'pod', svc: 'service', service: 'service', ns: 'namespace', namespace: 'namespace', sts: 'stateful set', statefulset: 'stateful set', ds: 'daemon set', daemonset: 'daemon set', cm: 'config map', configmap: 'config map', secret: 'secret', job: 'job', cronjob: 'scheduled job', ing: 'ingress', ingress: 'ingress', node: 'node', nodes: 'node', pvc: 'storage claim' };
 const k8sTarget = (pos, v) => {
   const t = pos[0];
   if (!t) return 'the Kubernetes resources';
@@ -360,13 +360,13 @@ export function sayCommand(name, args, v) {
     case 'node': return p()[0] ? `Runs the JavaScript program ${v(p()[0])}` : null;
     case 'ruby': return p()[0] ? `Runs the Ruby program ${v(p()[0])}` : null;
     case 'Rscript': return p()[0] ? `Runs the R program ${v(p()[0])}` : null;
-    case 'go': return { build: 'Builds the Go program', test: 'Runs the Go tests', run: 'Runs the Go program', mod: 'Updates the Go modules', install: 'Installs the Go program', vet: 'Checks the Go code for mistakes' }[args[0]] ?? null;
-    case 'cargo': return { build: 'Builds the Rust program', test: 'Runs the Rust tests', run: 'Runs the Rust program', publish: 'Publishes the Rust crate', fmt: 'Formats the Rust code', clippy: 'Checks the Rust code for mistakes' }[args[0]] ?? null;
-    case 'dotnet': return { build: 'Builds the .NET project', test: 'Runs the .NET tests', run: 'Runs the .NET program', restore: 'Downloads the .NET packages', publish: 'Packs the .NET app for release', pack: 'Packs the .NET library' }[args[0]] ?? null;
+    case 'go': return { __proto__: null, build: 'Builds the Go program', test: 'Runs the Go tests', run: 'Runs the Go program', mod: 'Updates the Go modules', install: 'Installs the Go program', vet: 'Checks the Go code for mistakes' }[args[0]] ?? null;
+    case 'cargo': return { __proto__: null, build: 'Builds the Rust program', test: 'Runs the Rust tests', run: 'Runs the Rust program', publish: 'Publishes the Rust crate', fmt: 'Formats the Rust code', clippy: 'Checks the Rust code for mistakes' }[args[0]] ?? null;
+    case 'dotnet': return { __proto__: null, build: 'Builds the .NET project', test: 'Runs the .NET tests', run: 'Runs the .NET program', restore: 'Downloads the .NET packages', publish: 'Packs the .NET app for release', pack: 'Packs the .NET library' }[args[0]] ?? null;
     case 'mvn': case 'mvnw': case './mvnw': return `Runs Maven (${list(p().map(v)) || 'the default build'})`;
     case 'gradle': case 'gradlew': case './gradlew': return `Runs Gradle (${list(p().map(v)) || 'the default build'})`;
     case 'make': return p().length ? `Runs the make target${p().length > 1 ? 's' : ''} ${list(p().map(v))}` : 'Runs make (the default target)';
-    case 'terraform': case 'tofu': return { init: 'Sets up Terraform', plan: 'Works out what Terraform would change', apply: 'Applies the Terraform changes', destroy: 'Deletes everything Terraform made', validate: 'Checks the Terraform files for mistakes', fmt: 'Formats the Terraform files', output: 'Reads the Terraform outputs', import: 'Brings an existing resource under Terraform' }[args[0]] ?? (args[0] === 'workspace' ? `Switches to the Terraform workspace ${v(args[2] ?? '?')}` : null);
+    case 'terraform': case 'tofu': return { __proto__: null, init: 'Sets up Terraform', plan: 'Works out what Terraform would change', apply: 'Applies the Terraform changes', destroy: 'Deletes everything Terraform made', validate: 'Checks the Terraform files for mistakes', fmt: 'Formats the Terraform files', output: 'Reads the Terraform outputs', import: 'Brings an existing resource under Terraform' }[args[0]] ?? (args[0] === 'workspace' ? `Switches to the Terraform workspace ${v(args[2] ?? '?')}` : null);
     case 'ansible-playbook': return `Runs the Ansible playbook ${v(p()[0] ?? '?')}`;
     case 'ssh': return p().length > 1 ? `Runs a command on ${v(p()[0])} over SSH` : `Connects to ${v(p()[0] ?? '?')} over SSH`;
     case 'scp': return `Copies ${v(p()[0] ?? '?')} to ${v(p()[1] ?? '?')} over SSH`;
@@ -417,7 +417,7 @@ export function sayCommand(name, args, v) {
       // Tests Thunder does not put into words (`!`, -o, -prune, -links, -exec …) are shown as code, never dropped.
       const tests = args.slice(1);
       if (tests.some((a) => !/^(?:-name|-iname|-type|-maxdepth|-mindepth|-delete|-print)$/.test(a) && /^[-!(]/.test(a) && a !== '-L')) return `Finds the files in ${v(p()[0] ?? '.')} that match \`${tests.join(' ')}\``;
-      return `Finds the ${{ d: 'folders', f: 'files', l: 'links' }[opt(args, ['-type'])] ?? 'files'} in ${v(p()[0] ?? '.')}${opt(args, ['-name', '-iname']) ? ` named ${v(opt(args, ['-name', '-iname']))}` : ''}${has(args, '-delete') ? ', and deletes them' : ''}`;
+      return `Finds the ${{ __proto__: null, d: 'folders', f: 'files', l: 'links' }[opt(args, ['-type'])] ?? 'files'} in ${v(p()[0] ?? '.')}${opt(args, ['-name', '-iname']) ? ` named ${v(opt(args, ['-name', '-iname']))}` : ''}${has(args, '-delete') ? ', and deletes them' : ''}`;
     }
     case 'sort': return 'Sorts the lines';
     case 'uniq': return 'Removes repeated lines';
@@ -438,8 +438,8 @@ export function sayCommand(name, args, v) {
     case 'wait': return 'Waits for the background commands to finish';
     case 'kill': return `Stops the process ${v(p()[0] ?? '?')}`;
     case 'pkill': case 'killall': return `Stops the processes named ${v(p()[0] ?? '?')}`;
-    case 'systemctl': return p()[0] && p()[1] ? `${{ start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', enable: 'Turns on', disable: 'Turns off', status: 'Shows the state of' }[p()[0]] ?? cap(words(p()[0]))} the service ${v(p()[1])}` : null;
-    case 'service': return p()[1] ? `${{ start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', status: 'Shows the state of' }[p()[1]] ?? cap(words(p()[1]))} the service ${v(p()[0])}` : null;
+    case 'systemctl': return p()[0] && p()[1] ? `${{ __proto__: null, start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', enable: 'Turns on', disable: 'Turns off', status: 'Shows the state of' }[p()[0]] ?? cap(words(p()[0]))} the service ${v(p()[1])}` : null;
+    case 'service': return p()[1] ? `${{ __proto__: null, start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', status: 'Shows the state of' }[p()[1]] ?? cap(words(p()[1]))} the service ${v(p()[0])}` : null;
     case 'apt-get': case 'apt': case 'yum': case 'dnf': case 'apk': case 'brew': case 'choco': case 'winget': case 'snap': {
       const verb = p()[0];
       // The value after -s / --source (and a --version written apart from its value) is not a package.

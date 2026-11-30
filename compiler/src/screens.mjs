@@ -58,7 +58,7 @@ function jsxStartsAt(src, i) {
 
 /** The index of the bracket closing the one at i ( { [ ( ), skipping strings, comments, and JSX. */
 export function matchBrace(src, i) {
-  const open = src[i], close = { '{': '}', '(': ')', '[': ']' }[open];
+  const open = src[i], close = { __proto__: null, '{': '}', '(': ')', '[': ']' }[open];
   let depth = 0;
   for (let j = i; j < src.length; j++) {
     const c = src[j];
@@ -258,7 +258,7 @@ export function parseTemplate(html, fileSrc = null, offset = 0) {
 const CONTAINERS = new Set(['div', 'span', 'section', 'main', 'article', 'aside', 'Fragment', 'React.Fragment', 'ng-container', 'ng-template', 'template', 'body', 'html']);
 const INLINE = new Set(['strong', 'em', 'b', 'i', 'small', 'code', 'mark', 'u', 'sup', 'sub', 'abbr', 'time']);
 const SKIP = new Set(['br', 'hr', 'wbr', 'script', 'style', 'meta', 'link']);
-const TAG_WORDS = {
+const TAG_WORDS = { __proto__: null,
   h1: 'a heading', h2: 'a heading', h3: 'a heading', h4: 'a heading', h5: 'a heading', h6: 'a heading',
   p: 'a paragraph', button: 'a button', a: 'a link', img: 'an image', textarea: 'a text area', select: 'a dropdown',
   option: 'a choice', label: 'a label', li: 'a row', tr: 'a row', td: 'a cell', th: 'a column heading', table: 'a table',
@@ -267,8 +267,8 @@ const TAG_WORDS = {
   thead: 'the table heading', tbody: 'the table rows', fieldset: 'a group of fields', legend: 'a group title', blockquote: 'a quote', pre: 'a block of code',
   'router-outlet': 'the page for the current address',
 };
-const INPUT_WORDS = { checkbox: 'a checkbox', radio: 'a choice button', submit: 'a submit button', email: 'an email box', password: 'a password box', number: 'a number box', search: 'a search box', date: 'a date box', file: 'a file picker', range: 'a slider', tel: 'a phone box', url: 'an address box', hidden: null, color: 'a color picker' };
-const EVENT_WORDS = { click: 'is pressed', dblclick: 'is double-clicked', change: 'changes', input: 'is typed in', submit: 'is sent', ngsubmit: 'is sent', keydown: 'gets a key press', keyup: 'gets a key press', keypress: 'gets a key press', blur: 'is left', focus: 'is chosen', mouseenter: 'is pointed at', mouseleave: 'is no longer pointed at', scroll: 'is scrolled', load: 'loads', select: 'is selected' };
+const INPUT_WORDS = { __proto__: null, checkbox: 'a checkbox', radio: 'a choice button', submit: 'a submit button', email: 'an email box', password: 'a password box', number: 'a number box', search: 'a search box', date: 'a date box', file: 'a file picker', range: 'a slider', tel: 'a phone box', url: 'an address box', hidden: null, color: 'a color picker' };
+const EVENT_WORDS = { __proto__: null, click: 'is pressed', dblclick: 'is double-clicked', change: 'changes', input: 'is typed in', submit: 'is sent', ngsubmit: 'is sent', keydown: 'gets a key press', keyup: 'gets a key press', keypress: 'gets a key press', blur: 'is left', focus: 'is chosen', mouseenter: 'is pointed at', mouseleave: 'is no longer pointed at', scroll: 'is scrolled', load: 'loads', select: 'is selected' };
 
 const attr = (el, ...names) => el.attrs.find((a) => names.includes(a.name));
 const attrText = (el, ...names) => { const a = attr(el, ...names); return a && a.kind === 'text' ? a.value : null; };

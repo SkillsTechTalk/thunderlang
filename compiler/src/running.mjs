@@ -249,7 +249,7 @@ export function fromStack(text, { count = 1 } = {}) {
   return parseStacks(text).map((s) => ({ source: 'stack', kind: 'raise', file: s.frames[0]?.file ?? null, line: s.frames[0]?.line ?? null, error: s.error, message: s.message, frames: s.frames, language: s.language, count, ends: true }));
 }
 
-const LEVEL_NUM = { 10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal' };
+const LEVEL_NUM = { __proto__: null, 10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal' };
 // A field by name: flat ("log.origin" as one key, as ECS writes it), or nested (log -> origin).
 const pick = (o, keys) => {
   for (const k of keys) {

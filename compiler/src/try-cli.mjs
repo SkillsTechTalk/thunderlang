@@ -21,7 +21,7 @@ const squash = (s) => String(s ?? '').toLowerCase().replace(/^(the|it is|is)\s+/
 const human = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
 const outcomeText = (o) => { const h = human(o); return h.charAt(0).toUpperCase() + h.slice(1); };
 const inputName = (i) => String(i.label).replace(/^(the|it is)\s+/, '');
-const kindText = { number: 'a number', yesno: 'yes or no', text: 'some text', any: 'a value' };
+const kindText = { __proto__: null, number: 'a number', yesno: 'yes or no', text: 'some text', any: 'a value' };
 
 /** A typed value from what a person wrote, or { error } saying what to write instead. */
 export function parseValue(input, raw) {

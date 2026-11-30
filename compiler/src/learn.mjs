@@ -21,7 +21,7 @@ export const LEARN_SCHEMA = 'thunder-learn-v1';
 export { READ_LESSONS, WRITE_LESSONS };
 
 const squash = (s) => String(s).replace(/[_\s]/g, '').toLowerCase();
-const EXT = { python: 'py', typescript: 'ts', javascript: 'js', java: 'java', go: 'go', csharp: 'cs', ruby: 'rb', php: 'php', rust: 'rs', kotlin: 'kt' };
+const EXT = { __proto__: null, python: 'py', typescript: 'ts', javascript: 'js', java: 'java', go: 'go', csharp: 'cs', ruby: 'rb', php: 'php', rust: 'rs', kotlin: 'kt' };
 const MODEL_SHOWS = new Set(['thing', 'flow']);
 
 /** What a lesson's quiz checks may look at: only what the compiler produced from the lesson's code. */

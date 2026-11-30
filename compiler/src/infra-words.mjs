@@ -17,7 +17,7 @@ export const SECRET_NAME = /(pass(word|wd)?|secret|token|api[_-]?key|private[_-]
 
 // ── GitHub Actions expressions: ${{ … }} ───────────────────────────────────────────────────────────────────
 
-const GITHUB_WORDS = {
+const GITHUB_WORDS = { __proto__: null,
   'github.ref': 'the branch or tag', 'github.ref_name': 'the branch or tag name', 'github.head_ref': "the pull request's branch",
   'github.base_ref': 'the branch it will be merged into', 'github.event_name': 'the event that started it', 'github.actor': 'the person who started it',
   'github.triggering_actor': 'the person who started it', 'github.repository': 'the repository', 'github.repository_owner': "the repository's owner",
@@ -29,7 +29,7 @@ const GITHUB_WORDS = {
   'github.event.release.tag_name': "the release's tag", 'github.event.action': 'what happened', 'runner.os': "the computer's system",
   'runner.temp': 'the temporary folder', 'runner.arch': "the computer's processor type", 'job.status': 'how the job is going',
 };
-const EVENT_WORDS = { push: 'a push', pull_request: 'a pull request', pull_request_target: 'a pull request', workflow_dispatch: 'someone starting it by hand', schedule: 'the schedule', release: 'a release', workflow_call: 'another workflow', workflow_run: 'another workflow finishing', merge_group: 'the merge queue', issues: 'an issue', issue_comment: 'a comment', repository_dispatch: 'another system' };
+const EVENT_WORDS = { __proto__: null, push: 'a push', pull_request: 'a pull request', pull_request_target: 'a pull request', workflow_dispatch: 'someone starting it by hand', schedule: 'the schedule', release: 'a release', workflow_call: 'another workflow', workflow_run: 'another workflow finishing', merge_group: 'the merge queue', issues: 'an issue', issue_comment: 'a comment', repository_dispatch: 'another system' };
 
 /** A context value (`steps.check.outputs.version`) in words. Secrets are named, never shown. */
 export function valueWords(path) {
@@ -168,7 +168,7 @@ function clause(n, negate = false) {
     const path = l.path ?? r.path, lit = l.path ? r.lit : l.lit;
     const isNot = (n.cmp === '!=') !== negate;
     if (['<', '>', '<=', '>='].includes(n.cmp)) {
-      const words = { '<': 'less than', '>': 'more than', '<=': 'at most', '>=': 'at least' }[n.cmp];
+      const words = { __proto__: null, '<': 'less than', '>': 'more than', '<=': 'at most', '>=': 'at least' }[n.cmp];
       return `${valueOf(l)} is ${negate ? 'not ' : ''}${words} ${valueOf(r)}`;
     }
     if (path === 'github.ref' && lit != null) {
@@ -241,7 +241,7 @@ function questionOf(text) {
 // ── Schedules: cron in words ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const DAY_ABBR = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+const DAY_ABBR = { __proto__: null, sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const dayOf = (d) => (/^\d$/.test(d) ? DAYS[Number(d) % 7] : DAY_ABBR[d.toLowerCase().slice(0, 3)] != null ? DAYS[DAY_ABBR[d.toLowerCase().slice(0, 3)]] : null);
 const num = (x) => /^\d{1,2}$/.test(x);
 const hhmm = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -324,7 +324,7 @@ const installs = (pkgs, how) => (pkgs.length ? `Installs ${listWords(pkgs.map((p
 const hostOf = (url) => { const m = /^[a-z]+:\/\/([^/:?#]+)/i.exec(url); return m ? m[1] : url; };
 const scriptName = (w) => w.replace(/^\.\//, '');
 
-const JS_TOOLS = {
+const JS_TOOLS = { __proto__: null,
   vsce: (a) => (a.includes('publish') ? 'Publishes the extension to the VS Code Marketplace' : a.includes('package') ? 'Packages the extension' : a.includes('show') ? 'Looks up the extension on the VS Code Marketplace' : null),
   tsc: () => 'Checks the types (tsc)', eslint: () => 'Checks the code style (eslint)', prettier: (a) => (a.includes('--check') ? 'Checks the formatting (prettier)' : 'Formats the code (prettier)'),
   jest: () => 'Runs the tests', vitest: () => 'Runs the tests', mocha: () => 'Runs the tests', playwright: (a) => (a.includes('install') ? 'Installs the test browsers' : 'Runs the browser tests'),
@@ -477,13 +477,13 @@ export function commandSays(cmd) {
         if (sub === 'del') return `Removes ${listWords(pkgList(args.slice(1)))}`;
         return null;
       case 'go':
-        return { build: 'Builds it', test: 'Runs the tests', vet: 'Checks the code (go vet)', generate: 'Makes generated code (go generate)' }[sub]
+        return { __proto__: null, build: 'Builds it', test: 'Runs the tests', vet: 'Checks the code (go vet)', generate: 'Makes generated code (go generate)' }[sub]
           ?? (sub === 'mod' && args[1] === 'download' ? 'Downloads what it needs' : sub === 'mod' && args[1] === 'tidy' ? 'Tidies the list of what it needs' : sub === 'run' ? `Runs ${args[1] ?? 'the program'}` : sub === 'install' ? `Installs ${args[1] ?? 'the program'}` : null);
       case 'cargo':
-        return { build: 'Builds it', test: 'Runs the tests', clippy: 'Checks the code (cargo clippy)', publish: 'Publishes the package to crates.io', run: 'Runs the program', check: 'Checks that it compiles' }[sub] ?? (sub === 'fmt' ? (args.includes('--check') ? 'Checks the formatting' : 'Formats the code') : sub === 'install' ? `Installs ${args[1] ?? 'a program'}` : null);
+        return { __proto__: null, build: 'Builds it', test: 'Runs the tests', clippy: 'Checks the code (cargo clippy)', publish: 'Publishes the package to crates.io', run: 'Runs the program', check: 'Checks that it compiles' }[sub] ?? (sub === 'fmt' ? (args.includes('--check') ? 'Checks the formatting' : 'Formats the code') : sub === 'install' ? `Installs ${args[1] ?? 'a program'}` : null);
       case 'dotnet':
         if (sub === 'nuget' && args[1] === 'push') return 'Publishes the package to NuGet';
-        return { restore: 'Installs what it needs (dotnet restore)', build: 'Builds it', test: 'Runs the tests', publish: 'Packages it for release (dotnet publish)', pack: 'Packages it (dotnet pack)', run: 'Runs the program', format: 'Checks the formatting (dotnet format)' }[sub] ?? null;
+        return { __proto__: null, restore: 'Installs what it needs (dotnet restore)', build: 'Builds it', test: 'Runs the tests', publish: 'Packages it for release (dotnet publish)', pack: 'Packages it (dotnet pack)', run: 'Runs the program', format: 'Checks the formatting (dotnet format)' }[sub] ?? null;
       case 'mvn': case 'mvnw': case 'gradle': case 'gradlew': {
         const goals = args.filter((a) => !a.startsWith('-'));
         if (goals.includes('deploy') || goals.includes('publish')) return `Publishes it (${tool} ${goals.join(' ')})`;
@@ -503,7 +503,7 @@ export function commandSays(cmd) {
       case 'kubectl': return kubectlWords(args);
       case 'helm': return helmWords(args);
       case 'terraform': case 'tofu':
-        return { init: 'Gets Terraform ready (terraform init)', plan: 'Works out what Terraform would change', apply: 'Applies the Terraform changes', destroy: 'Removes everything Terraform made', validate: 'Checks the Terraform files', fmt: 'Checks the Terraform formatting' }[sub] ?? null;
+        return { __proto__: null, init: 'Gets Terraform ready (terraform init)', plan: 'Works out what Terraform would change', apply: 'Applies the Terraform changes', destroy: 'Removes everything Terraform made', validate: 'Checks the Terraform files', fmt: 'Checks the Terraform formatting' }[sub] ?? null;
       case 'git': return gitWords(args);
       case 'gh': return sub === 'release' && args[1] === 'create' ? 'Makes a GitHub release' : sub === 'pr' && args[1] === 'create' ? 'Opens a pull request' : `Runs the GitHub command gh ${args.slice(0, 2).join(' ')}`;
       case 'curl': case 'wget': { const url = args.find((a) => /^https?:\/\//i.test(a)); const sends = args.some((a, i) => (a === '-X' && /^(POST|PUT|PATCH|DELETE)$/i.test(args[i + 1] ?? '')) || a === '-d' || a === '--data' || a.startsWith('--data')); return url ? `${sends ? 'Sends a request to' : 'Downloads from'} ${hostOf(url)}` : 'Downloads a file'; }
@@ -626,7 +626,7 @@ function helmWords(args) {
 }
 function gitWords(args) {
   const [a, ...rest] = args;
-  return { clone: `Downloads the repository ${pkgList(rest)[0] ?? ''}`.trim(), config: 'Sets a git setting', commit: 'Records a commit', push: 'Pushes commits to the repository', tag: 'Tags the commit', add: 'Adds files to the next commit', fetch: 'Fetches the latest changes', pull: 'Pulls the latest changes', diff: 'Shows what changed', status: 'Shows what changed' }[a]
+  return { __proto__: null, clone: `Downloads the repository ${pkgList(rest)[0] ?? ''}`.trim(), config: 'Sets a git setting', commit: 'Records a commit', push: 'Pushes commits to the repository', tag: 'Tags the commit', add: 'Adds files to the next commit', fetch: 'Fetches the latest changes', pull: 'Pulls the latest changes', diff: 'Shows what changed', status: 'Shows what changed' }[a]
     ?? (a === 'checkout' || a === 'switch' ? `Switches to ${pkgList(rest)[0] ?? 'a branch'}` : a ? `Runs git ${a}` : null);
 }
 
@@ -692,7 +692,7 @@ function shellQuestion(cond) {
     const w = shellWords(m[1]).map((x) => x.replace(/^\$\{?(\w+)\}?$/, '$1'));
     const not = (b) => (b !== negate ? 'not ' : '');
     if (w.length === 3 && ['=', '==', '!='].includes(w[1])) return `Is ${w[0] || 'empty'} ${not(w[1] === '!=')}${w[2] || 'empty'}?`;
-    if (w.length === 3 && ['-eq', '-ne', '-lt', '-gt', '-le', '-ge'].includes(w[1])) return `Is ${w[0]} ${negate ? 'not ' : ''}${{ '-eq': '', '-ne': 'not ', '-lt': 'less than ', '-gt': 'more than ', '-le': 'at most ', '-ge': 'at least ' }[w[1]]}${w[2]}?`;
+    if (w.length === 3 && ['-eq', '-ne', '-lt', '-gt', '-le', '-ge'].includes(w[1])) return `Is ${w[0]} ${negate ? 'not ' : ''}${{ __proto__: null, '-eq': '', '-ne': 'not ', '-lt': 'less than ', '-gt': 'more than ', '-le': 'at most ', '-ge': 'at least ' }[w[1]]}${w[2]}?`;
     if (w.length === 2 && w[0] === '-z') return `Is ${w[1]} ${negate ? 'set' : 'empty'}?`;
     if (w.length === 2 && w[0] === '-n') return `Is ${w[1]} ${negate ? 'empty' : 'set'}?`;
     if (w.length === 2 && (w[0] === '-f' || w[0] === '-e')) return `Does the file ${w[1]} ${negate ? 'not ' : ''}exist?`;

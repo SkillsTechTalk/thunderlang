@@ -13,7 +13,7 @@
 
 export const EVIDENCE_LEVELS = ['proven', 'tested', 'partial', 'unverified', 'violated'];
 
-export const EVIDENCE_WORDS = {
+export const EVIDENCE_WORDS = { __proto__: null,
   proven: { word: 'Proven', means: 'holds for every possible input: checked exhaustively, or proved by a solver' },
   tested: { word: 'Tested', means: 'passed on the cases that ran, and only on those' },
   partial: { word: 'Partially checked', means: 'some parts are checked and passed; others are not checked yet' },

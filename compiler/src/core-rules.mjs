@@ -46,7 +46,7 @@ export function coreSide(files) {
   return { files: core, results, units, usedBy, records, named, engine: null };
 }
 
-export const KIND_WORD = { function: 'function', endpoint: 'endpoint', keep: 'kept value', record: 'data type', never: 'rule', store: 'stored list', test: 'test', main: 'main program' };
+export const KIND_WORD = { __proto__: null, function: 'function', endpoint: 'endpoint', keep: 'kept value', record: 'data type', never: 'rule', store: 'stored list', test: 'test', main: 'main program' };
 
 /** The rules of one compiled file: each top-level block, with its own lines (comments and blank lines left out). */
 export function unitsOf(r) {

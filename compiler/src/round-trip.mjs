@@ -17,7 +17,7 @@ import { renderStatement, renderExpr, parseStatementSpans, sameExpr, normalizeEx
 
 export const ROUND_TRIP_LANGUAGES = ['typescript', 'javascript', 'python', 'go'];
 
-const WRAP = {
+const WRAP = { __proto__: null,
   typescript: (code) => `function thunderRoundTrip() {\n${code}\nthunderEnd();\n}\n`,
   javascript: (code) => `function thunderRoundTrip() {\n${code}\nthunderEnd();\n}\n`,
   python: (code) => `def thunder_round_trip():\n${code.split('\n').map((l) => `    ${l}`).join('\n')}\n    thunder_end()\n`,
@@ -25,7 +25,7 @@ const WRAP = {
 };
 
 // A case label is only code inside a switch (match): it is written in one, and its step read from there.
-const IN_SWITCH = {
+const IN_SWITCH = { __proto__: null,
   typescript: (code) => `switch (thunderSubject) {\n${code}\n  thunderCase();\n}`,
   javascript: (code) => `switch (thunderSubject) {\n${code}\n  thunderCase();\n}`,
   python: (code) => `match thunder_subject:\n    ${code}\n        thunder_case()`,

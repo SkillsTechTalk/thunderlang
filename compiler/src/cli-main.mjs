@@ -39,7 +39,7 @@ let versionsNear, versionSays, versionFilesFor, collectReadableFiles, readableFi
     buildImplementationPrompt, resolveState, productionGate, adoptRegion, parseMarkers, contractHash,
     implementationHash, recordDecision, approvalFor, emptyApprovals, makeEvent, parseEventLog,
     serializeEventLog, recordEvent, timeline;
-const LAZY = {
+const LAZY = { __proto__: null,
   './language-versions.mjs': (m) => ({ versionsNear, versionSays } = m),
   './read-repo-fs.mjs': (m) => ({ versionFilesFor, collectReadableFiles } = m),
   './read-repo.mjs': (m) => ({ readableFile, readRepo, searchRepo, groupByFile } = m),
@@ -145,7 +145,7 @@ const LAZY = {
   './ai-events.mjs': (m) => ({ parseEventLog, serializeEventLog, recordEvent, timeline } = m),
 };
 // The modules each command can reach. A command that is not listed loads them all.
-const COMMAND_MODULES = {
+const COMMAND_MODULES = { __proto__: null,
   "": [22, 32, 47, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
   "--help": [22, 32, 47, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
   "--version": [3, 22, 48, 51, 80, 81, 82, 83, 84, 85, 86, 87, 88],
@@ -262,7 +262,7 @@ const RUNNABLE_TARGETS = new Set([
   'go', 'golang', 'rust', 'rs', 'kotlin', 'kt', 'scala', 'sc', 'elixir', 'ex',
 ]);
 // Map an alias to its canonical target key + the adapter that executes it.
-const TARGET_ALIASES = {
+const TARGET_ALIASES = { __proto__: null,
   ts: 'typescript', js: 'javascript', py: 'python', cs: 'csharp', 'c#': 'csharp',
   golang: 'go', rs: 'rust', kt: 'kotlin', sc: 'scala', ex: 'elixir',
 };
@@ -1352,7 +1352,7 @@ function main() {
   // The whole canonical diagnostic catalog (IL owns it; editors/CI/OT consume it).
   if (cmd === 'rules') {
     if (args.json) { console.log(JSON.stringify(ALL_DIAGNOSTICS, null, 2)); return; }
-    const byArea = {};
+    const byArea = { __proto__: null };
     for (const r of ALL_DIAGNOSTICS) (byArea[r.area] ||= []).push(r);
     console.log(`thunder rules: ${ALL_DIAGNOSTICS.length} diagnostics in ${Object.keys(byArea).length} areas\n`);
     for (const area of Object.keys(byArea).sort()) {
@@ -1381,7 +1381,7 @@ function main() {
     const scope = args.lens ? ` (lens: ${args.lens})` : '';
     console.log(`thunder notes ${basename(file)}${scope}: ${notes.length} note${notes.length === 1 ? '' : 's'}`);
     const known = new Set(KNOWN_LENSES);
-    const byLens = {};
+    const byLens = { __proto__: null };
     for (const n of notes) (byLens[n.lens] ||= []).push(n);
     for (const lens of Object.keys(byLens).sort()) {
       console.log(`\n${lens}${known.has(lens) ? '' : '  (unknown lens)'}`);
@@ -2173,7 +2173,7 @@ test Example
       });
       const bad = report.some((r) => r.status === 'fail' || r.status === 'error');
       if (args.json) { console.log(JSON.stringify({ schema: 'thunder-all-targets-v1', mission: ast.mission, file: basename(file), targets: report }, null, 2)); process.exit(bad ? 1 : 0); return; }
-      const cap = (s) => ({ typescript: 'TypeScript', csharp: 'C#', javascript: 'JavaScript' })[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
+      const cap = (s) => ({ __proto__: null, typescript: 'TypeScript', csharp: 'C#', javascript: 'JavaScript' })[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
       const ran = report.filter((r) => r.status !== 'skipped');
       console.log(`thunder test ${basename(file)} --all-targets: ${ran.length}/${report.length} target(s) executed`);
       for (const r of report) {
@@ -2244,7 +2244,7 @@ test Example
         try { results = existsSync(args.results) ? JSON.parse(readFileSync(args.results, 'utf8')) : JSON.parse(args.results); }
         catch { console.error('thunder test --evals: --results must be a JSON file path or inline JSON of {metric: value}'); process.exit(2); return; }
       }
-      const cmp = { '>=': (a, b) => a >= b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '<': (a, b) => a < b, '==': (a, b) => a === b, '!=': (a, b) => a !== b };
+      const cmp = { __proto__: null, '>=': (a, b) => a >= b, '<=': (a, b) => a <= b, '>': (a, b) => a > b, '<': (a, b) => a < b, '==': (a, b) => a === b, '!=': (a, b) => a !== b };
       const evals = (ast.evaluations || []).map((ev) => {
         if (!results) return { name: ev.name, dataset: ev.dataset, status: 'declared', requires: ev.requires };
         const checks = ev.requires.map((r) => {
@@ -2468,7 +2468,7 @@ test Example
     if (args.json) { console.log(JSON.stringify(rep, null, 2)); process.exit(bad ? 1 : 0); return; }
     if (!rep.total) { console.log(`thunder conform ${basename(file)}: no test cases to conform.`); return; }
 
-    const cap = (s) => ({ typescript: 'TypeScript', csharp: 'C#', javascript: 'JavaScript' })[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
+    const cap = (s) => ({ __proto__: null, typescript: 'TypeScript', csharp: 'C#', javascript: 'JavaScript' })[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
     const cols = ['Semantic', ...rep.columns.map(cap)];
     const labelW = Math.max(12, ...rep.cases.map((c) => c.key.length));
     const cw = (h) => Math.max(h.length, 8);

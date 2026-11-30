@@ -603,7 +603,7 @@ export function coreChanges(oldFiles, newFiles) {
     }
     for (const c of changes) for (const x of c.affects ?? []) if (x.id === id) x.test = after.passed ? 'passes' : 'fails';
   }
-  const order = { risk: 0, meaning: 1 };
+  const order = { __proto__: null, risk: 0, meaning: 1 };
   changes.sort((x, y) => order[x.severity] - order[y.severity] || byText(String(x.file), String(y.file)) || x.line - y.line);
   return { schema: CORE_CHANGES_SCHEMA, files: [...new Set([...A.files, ...B.files].map((f) => f.path))], changes, unchanged, problems };
 }

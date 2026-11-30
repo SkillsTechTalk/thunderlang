@@ -175,7 +175,7 @@ export function comparePlainRules(a, b) {
 // differ are not proven the same: a + b and a - b read alike in short words, and must never be called "same".
 // Control words are syntax here: the step's kind (a question, a repeat) already carries their meaning.
 const SYNTAX = new Set('const let var val final auto def fn func function return async new public private protected static self this my local export mut ref out in of for foreach if elif elsif while do then end each as range'.split(' '));
-const OPS = { '&&': 'and', '||': 'or', '!': 'not', '===': '==', '!==': '!=', '<>': '!=', '**': '^', and: 'and', or: 'or', not: 'not', is: '==', None: 'null', nil: 'null', undefined: 'null', NULL: 'null', nullptr: 'null', True: 'true', False: 'false' };
+const OPS = { __proto__: null, '&&': 'and', '||': 'or', '!': 'not', '===': '==', '!==': '!=', '<>': '!=', '**': '^', and: 'and', or: 'or', not: 'not', is: '==', None: 'null', nil: 'null', undefined: 'null', NULL: 'null', nullptr: 'null', True: 'true', False: 'false' };
 const signature = (code, language) => {
   let t = codeTokens(String(code || ''), language ?? 'typescript').filter((x) => !['nl', 'indent', 'dedent'].includes(x.k)).map((x) => (x.k === 'str' ? { ...x, t: `"${x.t.replace(/^(["'`]{3}|["'`])([\s\S]*)\1$/, '$2')}"` } : x));
   const asked = /^(if|elif|while|for|foreach|switch|return|\})$/.test(t[0]?.t ?? '');
@@ -198,8 +198,8 @@ const flatSteps = (steps, language, depth = 0, branch = '') => (steps || []).fla
 
 // Two operators give different answers in different languages: / drops the fraction of whole numbers in some, and %
 // of a negative number differs.
-const DIVIDES = { python: 'fraction', typescript: 'fraction', javascript: 'fraction', php: 'fraction', r: 'fraction' };
-const REMAINDER = { python: 'floor', ruby: 'floor', r: 'floor' };
+const DIVIDES = { __proto__: null, python: 'fraction', typescript: 'fraction', javascript: 'fraction', php: 'fraction', r: 'fraction' };
+const REMAINDER = { __proto__: null, python: 'floor', ruby: 'floor', r: 'floor' };
 const operatorDiffers = (o, n, codes) => codes.some((c) => (/(^| )\/=?( |$)/.test(c) && (DIVIDES[o.language] ?? 'whole') !== (DIVIDES[n.language] ?? 'whole')) || (/(^| )%=?( |$)/.test(c) && (REMAINDER[o.language] ?? 'trunc') !== (REMAINDER[n.language] ?? 'trunc')));
 
 /** Each name on one side stands for one name on the other, all through the function (order and Order stay apart). */
@@ -323,7 +323,7 @@ export function renderSame(r) {
   const how = r.evidence ? ` ${evidenceWord(r.evidence)}${r.evidence === 'tested' ? ' (answers compared on edge cases, not every input)' : r.evidence === 'partial' ? ' (some parts compared by running, others only by reading)' : ''}.` : '';
   const lines = [`${head}${how} ${r.counts.same} same, ${r.counts.different} different, ${r.counts['only-old']} only in the old code, ${r.counts['only-new']} only in the new code, ${r.counts['cannot-check']} not checked.`];
   const order = ['different', 'only-old', 'only-new', 'cannot-check', 'same'];
-  const label = { different: 'different', 'only-old': 'only old', 'only-new': 'only new', 'cannot-check': 'not checked', same: 'same' };
+  const label = { __proto__: null, different: 'different', 'only-old': 'only old', 'only-new': 'only new', 'cannot-check': 'not checked', same: 'same' };
   for (const st of order) for (const it of r.items.filter((x) => x.status === st)) {
     const loc = [it.old && `${it.old.file}:${it.old.line}`, it.new && `${it.new.file}:${it.new.line}`].filter(Boolean).join(' → ');
     lines.push(`  ${label[st].padEnd(11)} ${it.name}  (${loc})  ${it.reason}`);

@@ -14,7 +14,7 @@
 export const TWELVE_FACTOR_SCHEMA = 'twelve-factor-v1';
 
 const VERDICTS = ['satisfied', 'partial', 'absent'];
-const WEIGHT = { satisfied: 1, partial: 0.5, absent: 0 };
+const WEIGHT = { __proto__: null, satisfied: 1, partial: 0.5, absent: 0 };
 
 const len = (x) => (Array.isArray(x) ? x.length : 0);
 const typedFields = (fields) => (fields || []).filter((f) => f.type && f.type !== 'Unknown');

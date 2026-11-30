@@ -444,7 +444,7 @@ class Engine {
     let c = s.check, negate = false;
     if (c.k === 'not') { negate = true; c = c.e; }
     let op, want = null;
-    const OPS = { '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
+    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
     if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r, env); }
     else if (c.k === 'adj') op = c.adj;
     else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
@@ -589,7 +589,7 @@ class Engine {
       case 'adj': {
         const v = sub2(e.e);
         if (e.adj === 'empty') return eq(pyLen(v), 0n);
-        return compare({ positive: '>', negative: '<', zero: '==' }[e.adj], v, 0n);
+        return compare({ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj], v, 0n);
       }
       case 'isNothing': { const v = sub2(e.e); return e.neg ? v !== null : v === null; }
       default: return null;

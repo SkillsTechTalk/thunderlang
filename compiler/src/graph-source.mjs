@@ -135,7 +135,7 @@ export function graphToSource(graph) {
   if (approvals.length) { push('approval required from'); for (const a of approvals) push(`  ${title(a)}`); }
 
   // Role-scoped constraints (`<role> requires`), grouped by role.
-  const constraintsByRole = {};
+  const constraintsByRole = { __proto__: null };
   for (const c of byType('Constraint')) (constraintsByRole[c.owner || 'product'] ||= []).push(title(c));
   for (const [role, stmts] of Object.entries(constraintsByRole)) {
     push(`${role} requires`);

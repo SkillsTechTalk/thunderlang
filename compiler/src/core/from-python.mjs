@@ -513,7 +513,7 @@ class FunctionPrinter {
         return `${this.owner(e.object, item)}'s ${e.property}`;
       case 'index': return this.indexed(e, item);
       case 'binary': {
-        const op = { '+': '+', '-': '-', '*': '*', '/': '/', '%': 'mod' }[e.op];
+        const op = { __proto__: null, '+': '+', '-': '-', '*': '*', '/': '/', '%': 'mod' }[e.op];
         if (!op) nt(e.op === '//' ? 'Python // rounds down to a whole number, which Core cannot say yet' : `Core has no ${e.op} operator`);
         if (op !== '+' && [e.left, e.right].some((x) => lit(x)?.type === 'text')) nt(`${e.op} with text means something else in Python here (a path, a repeat, or a format), not arithmetic`);
         return `${paren(this.value(e.left, item))} ${op} ${paren(this.value(e.right, item))}`;
@@ -577,7 +577,7 @@ class FunctionPrinter {
     const r = e.right;
     if (r && lit(r)?.type === 'null' && (e.op === 'is' || e.op === '==')) return `${paren(l)} is nothing`;
     if (r && lit(r)?.type === 'null' && (e.op === 'is not' || e.op === '!=')) return `${paren(l)} is not nothing`;
-    const words = { '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', in: 'is in' }[e.op];
+    const words = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', in: 'is in' }[e.op];
     const side = (x) => { this.inMembership = true; try { return this.value(x, item); } finally { this.inMembership = false; } };
     if (e.op === 'not in') return `not (${paren(l)} is in ${paren(side(r))})`;
     if (e.op === 'in') return `${paren(l)} is in ${paren(side(r))}`;

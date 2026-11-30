@@ -9,19 +9,19 @@ import { listWords, cap } from './infra-words.mjs';
 export const APPLIED = 'worked out when it is applied';
 
 const UPPER = new Set(['iam', 'vpc', 's3', 'ec2', 'ecs', 'eks', 'rds', 'sql', 'dns', 'ip', 'nat', 'acm', 'kms', 'sns', 'sqs', 'ssm', 'api', 'cdn', 'aks', 'acr', 'nsg', 'vm', 'lb', 'alb', 'elb', 'waf', 'ssl', 'tls', 'url', 'id', 'arn', 'http', 'https', 'tcp', 'udp', 'cidr', 'ebs', 'efs', 'ecr', 'gke', 'vnet', 'ad', 'ipv4', 'ipv6', 'acl', 'tags', 'ddos', 'oidc', 'saml', 'mssql', 'vpn', 'gcs', 'pubsub', 'ttl', 'cpu', 'gpu', 'dynamodb', 'msk', 'sso']);
-const KEEP = { tags: 'tags', dynamodb: 'DynamoDB', pubsub: 'Pub/Sub', mssql: 'SQL Server', ipv4: 'IPv4', ipv6: 'IPv6', vnet: 'virtual network' };
+const KEEP = { __proto__: null, tags: 'tags', dynamodb: 'DynamoDB', pubsub: 'Pub/Sub', mssql: 'SQL Server', ipv4: 'IPv4', ipv6: 'IPv6', vnet: 'virtual network' };
 /** snake_case or camelCase in plain words, with well-known short names kept upper case: "vpc_id" -> "VPC id". */
 export function words(s) {
   return String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\-.]+/g, ' ').trim().split(/\s+/)
     .map((w) => { const l = w.toLowerCase(); return KEEP[l] ?? (UPPER.has(l) && l !== 'id' ? l.toUpperCase() : l); }).join(' ');
 }
 
-const PROVIDERS = { azurerm: 'Azure', azuread: 'Microsoft Entra ID', azapi: 'Azure', aws: 'AWS', google: 'Google Cloud', 'google-beta': 'Google Cloud', kubernetes: 'Kubernetes', helm: 'Helm', github: 'GitHub', cloudflare: 'Cloudflare', datadog: 'Datadog', random: 'Terraform (random values)', null: 'Terraform', local: 'this computer', tls: 'Terraform (keys and certificates)', time: 'Terraform (time)', vault: 'HashiCorp Vault', docker: 'Docker', archive: 'Terraform (archives)', http: 'the web' };
+const PROVIDERS = { __proto__: null, azurerm: 'Azure', azuread: 'Microsoft Entra ID', azapi: 'Azure', aws: 'AWS', google: 'Google Cloud', 'google-beta': 'Google Cloud', kubernetes: 'Kubernetes', helm: 'Helm', github: 'GitHub', cloudflare: 'Cloudflare', datadog: 'Datadog', random: 'Terraform (random values)', null: 'Terraform', local: 'this computer', tls: 'Terraform (keys and certificates)', time: 'Terraform (time)', vault: 'HashiCorp Vault', docker: 'Docker', archive: 'Terraform (archives)', http: 'the web' };
 /** A Terraform provider name in words ("azurerm" -> "Azure"). */
 export const providerWords = (p) => PROVIDERS[p] ?? p;
 
 // Terraform types that read better with their own words than with the type name.
-const TF_TYPES = {
+const TF_TYPES = { __proto__: null,
   azurerm_linux_web_app: 'web app (Linux)', azurerm_windows_web_app: 'web app (Windows)', azurerm_service_plan: 'app service plan',
   azurerm_app_service_plan: 'app service plan', azurerm_linux_function_app: 'function app (Linux)', azurerm_windows_function_app: 'function app (Windows)',
   azurerm_kubernetes_cluster: 'Kubernetes cluster (AKS)', azurerm_mssql_server: 'SQL server', azurerm_mssql_database: 'SQL database',
@@ -31,7 +31,7 @@ const TF_TYPES = {
   aws_iam_role_policy_attachment: 'IAM policy attachment', aws_s3_bucket: 'S3 bucket', aws_eip: 'public IP address (Elastic IP)', aws_vpc: 'VPC',
   google_compute_instance: 'virtual machine (Compute Engine)', google_container_cluster: 'Kubernetes cluster (GKE)', google_sql_database_instance: 'SQL instance',
 };
-const AZ_TYPES = {
+const AZ_TYPES = { __proto__: null,
   'microsoft.web/sites': 'web app', 'microsoft.web/serverfarms': 'app service plan', 'microsoft.web/sites/config': 'web app setting',
   'microsoft.resources/resourcegroups': 'resource group', 'microsoft.keyvault/vaults': 'key vault', 'microsoft.keyvault/vaults/secrets': 'key vault secret',
   'microsoft.insights/components': 'Application Insights', 'microsoft.operationalinsights/workspaces': 'Log Analytics workspace',
@@ -79,7 +79,7 @@ export function resourceLabel(type, name) {
 // ── Roles: well-known Azure roles by id, what they let someone do, and which are wide ──────────────────────────
 
 /** Built-in Azure role ids (checked against the Azure Verified Modules' own tables). */
-export const AZURE_ROLES = {
+export const AZURE_ROLES = { __proto__: null,
   '8e3af657-a8ff-443c-a75c-2fe8c4bcb635': 'Owner', 'b24988ac-6180-42a0-ab88-20f7382dd24c': 'Contributor', 'acdd72a7-3385-48ef-bd42-f606fba81ae7': 'Reader',
   '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9': 'User Access Administrator', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168': 'Role Based Access Control Administrator',
   '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1': 'Storage Blob Data Reader', 'ba92f5b4-2d11-453d-a403-e96b0029c9fe': 'Storage Blob Data Contributor',
@@ -108,7 +108,7 @@ export const AZURE_ROLES = {
   '516239f1-63e1-4d78-a4de-a74fb236a071': 'App Configuration Data Reader', '5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b': 'App Configuration Data Owner',
 };
 
-const ROLE_CAN = {
+const ROLE_CAN = { __proto__: null,
   Owner: 'do anything, including give others access', Contributor: 'change anything except who has access', Reader: 'read everything',
   'User Access Administrator': 'give anyone access', 'Role Based Access Control Administrator': 'give others access',
 };
@@ -271,7 +271,7 @@ export function conditionWords(n, refWords) {
     if (x.t === 'bin' && (x.op === '!=' || x.op === '!~')) return x.b.t === 'null' ? `${say(x.a)} is set` : `${say(x.a)} is not ${say(x.b)}`;
     if (x.t === 'bin' && x.op === '&&') return `${inner(x.a)} and ${inner(x.b)}`;
     if (x.t === 'bin' && x.op === '||') return `${inner(x.a)} or ${inner(x.b)}`;
-    if (x.t === 'bin' && /^[<>]=?$/.test(x.op)) return `${say(x.a)} is ${{ '<': 'less than', '>': 'more than', '<=': 'at most', '>=': 'at least' }[x.op]} ${say(x.b)}`;
+    if (x.t === 'bin' && /^[<>]=?$/.test(x.op)) return `${say(x.a)} is ${{ __proto__: null, '<': 'less than', '>': 'more than', '<=': 'at most', '>=': 'at least' }[x.op]} ${say(x.b)}`;
     if (x.t === 'call' && x.name === 'length' && x.args.length === 1) return `${say(x.args[0])} has items`;
     if (x.t === 'call' && x.name === 'contains' && x.args.length === 2) return `${say(x.args[0])} includes ${say(x.args[1])}`;
     if (x.t === 'call' && /^(can|try)$/.test(x.name)) return `${say(x.args[0])} can be worked out`;

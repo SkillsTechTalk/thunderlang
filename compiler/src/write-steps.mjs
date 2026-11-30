@@ -42,7 +42,7 @@ export const WRITE_STEPS_SCHEMA = 'thunder-write-steps-v1';
 export const WRITE_STEPS_LANGUAGES = ['typescript', 'javascript', 'python', 'go'];
 export const EDIT_OPS = ['setValue', 'setCondition', 'addStep', 'removeStep', 'moveStep', 'addStop', 'removeStop', 'addInput', 'removeInput', 'setGivesBack', 'rename', 'addFunction'];
 
-const LANG_NAME = { typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', go: 'Go', java: 'Java', csharp: 'C#', kotlin: 'Kotlin', php: 'PHP', ruby: 'Ruby', rust: 'Rust', swift: 'Swift', scala: 'Scala', elixir: 'Elixir', c: 'C', cpp: 'C++' };
+const LANG_NAME = { __proto__: null, typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', go: 'Go', java: 'Java', csharp: 'C#', kotlin: 'Kotlin', php: 'PHP', ruby: 'Ruby', rust: 'Rust', swift: 'Swift', scala: 'Scala', elixir: 'Elixir', c: 'C', cpp: 'C++' };
 const langName = (l) => LANG_NAME[l] || l;
 
 // Two ways an edit cannot be written deterministically.
@@ -242,8 +242,8 @@ function literalOf(value, language, like = null) {
     // The file's own way of writing the number: 0xFF stays hex, 0o17 octal, 0b101 binary, 1_000 keeps its groups.
     const base = was.match(/^0([xXoObB])/);
     if (base) {
-      if (!Number.isInteger(value) || value < 0) refuse(`${value} cannot be written as a ${{ x: 'hex', o: 'octal', b: 'binary' }[base[1].toLowerCase()]} number like ${was}.`);
-      const digits = value.toString({ x: 16, o: 8, b: 2 }[base[1].toLowerCase()]);
+      if (!Number.isInteger(value) || value < 0) refuse(`${value} cannot be written as a ${{ __proto__: null, x: 'hex', o: 'octal', b: 'binary' }[base[1].toLowerCase()]} number like ${was}.`);
+      const digits = value.toString({ __proto__: null, x: 16, o: 8, b: 2 }[base[1].toLowerCase()]);
       return { kind: 'literal', type: 'number', value, raw: `0${base[1]}${/[A-F]/.test(was.slice(2)) ? digits.toUpperCase() : digits}` };
     }
     if (was.includes('_') && Number.isInteger(value)) raw = String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '_');
@@ -776,7 +776,7 @@ function ownsLines(source, step) {
 
 // ── The operations ─────────────────────────────────────────────────────────────────────────────────────────
 
-const SIDES = { yes: 'c', no: 'o' };
+const SIDES = { __proto__: null, yes: 'c', no: 'o' };
 const sayStep = (s) => s?.says ?? sayFull(s?.expr ?? { kind: 'code', text: s?.code ?? '' });
 const q = (s) => `"${s}"`;
 
@@ -1293,7 +1293,7 @@ function opAddFunction(state, edit) {
   return { path, source: next, name, nodes, inputs: inputs.map((p) => p.name), says: `Added ${name}(${inputs.map((p) => p.name).join(', ')}) with ${nodes.length} step${nodes.length === 1 ? '' : 's'}` };
 }
 
-const OPS = { setValue: opSetValue, setCondition: opSetCondition, setGivesBack: opSetGivesBack, addStep: opAddStep, removeStep: opRemoveStep, moveStep: opMoveStep, addStop: opAddStop, removeStop: opRemoveStop, addInput: opAddInput, removeInput: opRemoveInput, rename: opRename };
+const OPS = { __proto__: null, setValue: opSetValue, setCondition: opSetCondition, setGivesBack: opSetGivesBack, addStep: opAddStep, removeStep: opRemoveStep, moveStep: opMoveStep, addStop: opAddStop, removeStop: opRemoveStop, addInput: opAddInput, removeInput: opRemoveInput, rename: opRename };
 
 // ── Applying one edit ──────────────────────────────────────────────────────────────────────────────────────
 

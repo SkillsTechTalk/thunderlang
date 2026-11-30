@@ -25,7 +25,7 @@ export const MODEL_SCHEMA = 'thunder-model-v1';
 export const THING_LANGUAGES = ['python', 'typescript', 'javascript', 'java', 'csharp', 'kotlin', 'php', 'go', 'rust', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'powershell'];
 
 /** Which part of the whole application a file describes (spec section 12). */
-const CATEGORY = { dockerfile: 'infrastructure', 'github-actions': 'delivery', terraform: 'infrastructure', bicep: 'infrastructure', kubernetes: 'infrastructure', 'docker-compose': 'infrastructure' };
+const CATEGORY = { __proto__: null, dockerfile: 'infrastructure', 'github-actions': 'delivery', terraform: 'infrastructure', bicep: 'infrastructure', kubernetes: 'infrastructure', 'docker-compose': 'infrastructure' };
 const categoryOf = (language) => CATEGORY[language] ?? 'application';
 
 const words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().trim();
@@ -960,10 +960,10 @@ export function modelText(model, id, { note = null, full = false } = {}) {
 
 // ── The five reading levels: what each one shows, decided here so every product shows the same thing ─────────
 
-const SYMBOL_OF = { screen: 'screen', action: 'action', rule: 'rule', steps: 'steps', setup: 'setup', 'not-read': 'not-read', thing: 'thing', record: 'record', choices: 'choices', pipeline: 'action', 'image-build': 'steps', resource: 'resource' };
+const SYMBOL_OF = { __proto__: null, screen: 'screen', action: 'action', rule: 'rule', steps: 'steps', setup: 'setup', 'not-read': 'not-read', thing: 'thing', record: 'record', choices: 'choices', pipeline: 'action', 'image-build': 'steps', resource: 'resource' };
 
-const SETTING_WORDS = { parameter: 'given when it starts or is built', variable: 'a variable kept outside the file', secret: 'a secret (only its name is shown)', literal: 'written in the file', computed: 'worked out when it runs' };
-const APPLIED_WORDS = { parameter: 'given when it is applied', computed: 'worked out when it is applied' };
+const SETTING_WORDS = { __proto__: null, parameter: 'given when it starts or is built', variable: 'a variable kept outside the file', secret: 'a secret (only its name is shown)', literal: 'written in the file', computed: 'worked out when it runs' };
+const APPLIED_WORDS = { __proto__: null, parameter: 'given when it is applied', computed: 'worked out when it is applied' };
 /** A setting in words: where it comes from, its default when the file writes one, and whether it is a secret. */
 function settingWords(x, model) {
   const lang = model.files.find((f) => f.path === x.file)?.language;

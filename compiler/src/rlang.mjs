@@ -16,7 +16,7 @@ function lineFinder(src) {
 // ── Tokens ────────────────────────────────────────────────────────────────────────────────────────────
 
 const OPS = [':::', '<<-', '->>', '|>', '<-', '->', '<=', '>=', '==', '!=', '&&', '||', '::', '[[', '(', ')', '{', '}', '[', ']', ',', ';', '=', '+', '-', '*', '/', '^', '~', '?', ':', '$', '@', '!', '&', '|', '<', '>', '\\'];
-const CLOSE = { '(': ')', '{': '}', '[': ']', '[[': ']]' };
+const CLOSE = { __proto__: null, '(': ')', '{': '}', '[': ']', '[[': ']]' };
 
 function tokenize(src) {
   const toks = [];
@@ -31,7 +31,7 @@ function tokenize(src) {
     if (c === '#') { let e = src.indexOf('\n', i); if (e < 0) e = n; push('comment', src.slice(i, e), i, e); i = e; continue; }
     const raw = src.slice(i, i + 3).match(/^[rR](["'])(-*)[([{]/) && src.slice(i).match(/^[rR](["'])(-*)([([{])/);
     if (raw) {
-      const closer = { '(': ')', '[': ']', '{': '}' }[raw[3]] + raw[2] + raw[1];
+      const closer = { __proto__: null, '(': ')', '[': ']', '{': '}' }[raw[3]] + raw[2] + raw[1];
       const e = src.indexOf(closer, i + raw[0].length);
       const end = e < 0 ? n : e + closer.length;
       push('str', src.slice(i, end), i, end, { value: src.slice(i + raw[0].length, e < 0 ? n : e) });
@@ -198,7 +198,7 @@ function pasteText(args, sep) {
   const t = quote(textOf(args, s));
   return collapse === undefined ? t : `${t} (each, joined with "${collapse}")`;
 }
-const AGG = { sum: 'the total of', mean: 'the average of', median: 'the middle value of', max: 'the highest', min: 'the lowest', sd: 'how spread out', n_distinct: 'how many different', first: 'the first', last: 'the last' };
+const AGG = { __proto__: null, sum: 'the total of', mean: 'the average of', median: 'the middle value of', max: 'the highest', min: 'the lowest', sd: 'how spread out', n_distinct: 'how many different', first: 'the first', last: 'the last' };
 
 
 const VALUE_OPS = new Set(['||', '|', '&&', '&', '==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '^', ':']);
@@ -213,7 +213,7 @@ function sayValue(list) {
     const t = g[0][0];
     if (t.t === 'str') return quote(rawText(t));
     if (t.t === 'num') return t.text.replace(/L$/, '');
-    if (t.t === 'id') return { TRUE: 'yes', FALSE: 'no', T: 'yes', F: 'no', NULL: 'nothing', NA: 'missing (NA)', Inf: 'infinity' }[t.text] ?? rWords(t.text);
+    if (t.t === 'id') return { __proto__: null, TRUE: 'yes', FALSE: 'no', T: 'yes', F: 'no', NULL: 'nothing', NA: 'missing (NA)', Inf: 'infinity' }[t.text] ?? rWords(t.text);
   }
   if (g.length === 2 && isOp(g[0][0], '-') && g[1].length === 1 && g[1][0].t === 'num') return `-${g[1][0].text.replace(/L$/, '')}`;
   if (g.length === 2 && isOp(g[0][0], '-') && g[1].length === 1 && g[1][0].t === 'id') return `minus ${rWords(g[1][0].text)}`;
@@ -386,8 +386,8 @@ function messageText(args, glue) {
   return quote(textOf(parts, '', glue));
 }
 
-const CMP = { '==': ['is', 'is not'], '!=': ['is not', 'is'], '>': ['is more than', 'is at most'], '>=': ['is at least', 'is less than'], '<': ['is less than', 'is at least'], '<=': ['is at most', 'is more than'], '%in%': ['is one of', 'is not one of'] };
-const KIND_IS = { 'is.character': 'text', 'is.numeric': 'a number', 'is.function': 'a function', 'is.list': 'a list', 'is.data.frame': 'a table', 'is.logical': 'a true/false value', 'is.factor': 'a set of categories', 'is.environment': 'an environment' };
+const CMP = { __proto__: null, '==': ['is', 'is not'], '!=': ['is not', 'is'], '>': ['is more than', 'is at most'], '>=': ['is at least', 'is less than'], '<': ['is less than', 'is at least'], '<=': ['is at most', 'is more than'], '%in%': ['is one of', 'is not one of'] };
+const KIND_IS = { __proto__: null, 'is.character': 'text', 'is.numeric': 'a number', 'is.function': 'a function', 'is.list': 'a list', 'is.data.frame': 'a table', 'is.logical': 'a true/false value', 'is.factor': 'a set of categories', 'is.environment': 'an environment' };
 /** A condition in words: `x > 1 && !is.null(y)` -> "x is more than 1 and y is set". */
 function condWords(list, neg, preCall = null) {
   const v = at0(list);
@@ -508,7 +508,7 @@ function condJs(list) {
     if (t.t === 'id') { if (/^(TRUE|T)$/.test(t.text)) out.push('true'); else if (/^(FALSE|F)$/.test(t.text)) out.push('false'); else if (/^(NULL|NA)$/.test(t.text) || isOp(v[k + 1], '(')) return null; else out.push(t.text.replace(/\./g, '_')); continue; }
     if (t.t === 'num') { out.push(t.text.replace(/L$/, '')); continue; }
     if (t.t === 'str') { out.push(JSON.stringify(t.value)); continue; }
-    const m = { '==': '==', '!=': '!=', '<': '<', '>': '>', '<=': '<=', '>=': '>=', '&&': '&&', '&': '&&', '||': '||', '|': '||', '!': '!', '(': '(', ')': ')', $: '.' }[t.text];
+    const m = { __proto__: null, '==': '==', '!=': '!=', '<': '<', '>': '>', '<=': '<=', '>=': '>=', '&&': '&&', '&': '&&', '||': '||', '|': '||', '!': '!', '(': '(', ')': ')', $: '.' }[t.text];
     if (!m) return null;
     out.push(m);
   }
@@ -931,7 +931,7 @@ function makeReader(src) {
     const { doc } = docAbove(s);
     const thing = { kind: 'record', name: className || name, lines, ...(doc ? { doc } : {}), knows: [], choices: [], memberRanges: [] };
     const listArgs = (a) => { const c = a ? callOf(at0(a.toks)) : null; return c && /^(list|c|representation)$/.test(c.bare) ? c.args : null; };
-    const R_TYPE = { numeric: 'number', integer: 'int', character: 'string', logical: 'bool', Date: 'date', list: null, 'data.frame': null };
+    const R_TYPE = { __proto__: null, numeric: 'number', integer: 'int', character: 'string', logical: 'bool', Date: 'date', list: null, 'data.frame': null };
     const knowsFrom = (args, typed) => {
       for (const a of args || []) {
         if (!a.name) { const sv = at0(a.toks)[0]; if (sv?.t === 'str') thing.knows.push({ name: sv.value, type: null, start: null, line: lineAt(sv.at) }); continue; }

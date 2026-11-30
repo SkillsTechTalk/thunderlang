@@ -426,7 +426,7 @@ class Gen {
     if (s.mode === 'cmp') { this.line(L, `T::expect_value(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text});`); return; }
     let c = s.check, negate = false;
     if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
+    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
     let op, want = 'T::NOTHING';
     if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
     else if (c.k === 'adj') op = c.adj;
@@ -489,7 +489,7 @@ class Gen {
         return `${fn}(${sub(e.obj)}, ${sub(e.key)}, ${e.dflt ? `Some(${sub(e.dflt)})` : 'None'})`;
       }
       case 'conv': {
-        const fn = { list: 'T::py_list', number: 'T::to_number', whole: 'T::to_whole', money: 'T::to_money', text: 'T::show', bool: 'T::to_yes_no', date: 'T::to_date' }[e.to];
+        const fn = { __proto__: null, list: 'T::py_list', number: 'T::to_number', whole: 'T::to_whole', money: 'T::to_money', text: 'T::show', bool: 'T::to_yes_no', date: 'T::to_date' }[e.to];
         return fn ? `${fn}(${sub(e.e)})` : sub(e.e);
       }
       case 'where': {
@@ -515,7 +515,7 @@ class Gen {
       case 'bin': {
         if (e.op === 'and') return `T::yes(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `T::yes(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { '+': 'T::add', '-': 'T::sub', '*': 'T::mul', '/': 'T::divide' }[e.op]
+        const fn = { __proto__: null, '+': 'T::add', '-': 'T::sub', '*': 'T::mul', '/': 'T::divide' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T::int_mod' : 'T::modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'T::NOTHING';
       }
@@ -532,7 +532,7 @@ class Gen {
       case 'replacing': return `T::replacing(${sub(e.text)}, ${sub(e.from)}, ${sub(e.to)})`;
       case 'adj': {
         if (e.adj === 'empty') return `T::eq(T::len_of(${sub(e.e)}), T::int_n(0))`;
-        return `T::compare(${rs({ positive: '>', negative: '<', zero: '==' }[e.adj])}, ${sub(e.e)}, T::int_n(0))`;
+        return `T::compare(${rs({ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj])}, ${sub(e.e)}, T::int_n(0))`;
       }
       case 'isNothing': return `T::yes(${e.neg ? '!' : ''}T::is_nothing(${sub(e.e)}))`;
       default: return `T::NOTHING /* not generated: ${e.k} */`;

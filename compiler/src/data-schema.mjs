@@ -8,7 +8,7 @@ import { moneyTypeMinorUnits } from './money.mjs';
 // Known semantic types (with formats) and primitives, keyed lowercase. Module-level so the
 // security/type semantic pass (`isRecognizedType`) and the JSON-Schema mapping share ONE
 // source of truth , no drift between "what compiles" and "what the schema knows."
-const SEMANTIC = {
+const SEMANTIC = { __proto__: null,
   email: { type: 'string', format: 'email' },
   url: { type: 'string', format: 'uri' },
   uri: { type: 'string', format: 'uri' },
@@ -29,7 +29,7 @@ const SEMANTIC = {
   environmentname: { type: 'string' },
   idempotencykey: { type: 'string' },
 };
-const PRIMITIVE = {
+const PRIMITIVE = { __proto__: null,
   string: { type: 'string' }, text: { type: 'string' },
   int: { type: 'integer' }, integer: { type: 'integer' }, number: { type: 'number' }, float: { type: 'number' }, decimal: { type: 'number' },
   bool: { type: 'boolean' }, boolean: { type: 'boolean' },

@@ -366,7 +366,7 @@ function parse(src) {
 // no exact words for is shown as code, in backticks, never as a guess.
 
 const ORDINAL = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth'];
-const SPECIAL = { '@': 'all the inputs', '*': 'all the inputs', '#': 'how many inputs', '?': "the last command's exit code", '0': 'this script', $: "this script's process id", '!': 'the last background command', PWD: 'the current folder', HOME: 'the home folder', RANDOM: 'a random number', USER: 'the user name', BASH_SOURCE: 'this file', OLDPWD: 'the previous folder', PATH: 'the PATH (where commands are found)' };
+const SPECIAL = { __proto__: null, '@': 'all the inputs', '*': 'all the inputs', '#': 'how many inputs', '?': "the last command's exit code", '0': 'this script', $: "this script's process id", '!': 'the last background command', PWD: 'the current folder', HOME: 'the home folder', RANDOM: 'a random number', USER: 'the user name', BASH_SOURCE: 'this file', OLDPWD: 'the previous folder', PATH: 'the PATH (where commands are found)' };
 function varWords(name) {
   if (/^[1-9]$/.test(name)) return `the ${ORDINAL[name]} input`;
   if (SPECIAL[name]) return SPECIAL[name];
@@ -537,7 +537,7 @@ function printfText(fmt, args) {
   return { text: clip(text, 120), value: convs.length === 1 && f === convs[0][0] && /^%[sb]$/.test(f) ? (() => { const ps = partsOf(args[0]).filter((p) => !p.glob); return ps.length === 1 && ps[0].lit == null ? valueWords(ps[0]) : null; })() : null };
 }
 
-const ARITH_OPS = { '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', '&&': 'and', '||': 'or', '+': 'plus', '-': 'minus', '*': 'times', '**': 'to the power of', '/': 'divided by', '%': 'remainder after dividing by', '!': 'not' };
+const ARITH_OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', '&&': 'and', '||': 'or', '+': 'plus', '-': 'minus', '*': 'times', '**': 'to the power of', '/': 'divided by', '%': 'remainder after dividing by', '!': 'not' };
 /**
  * Arithmetic in words, or null when it has anything Thunder cannot say exactly (assignments, commas, ?:, ++, bit
  * operators, an expansion without words): every character must be accounted for.
@@ -577,7 +577,7 @@ function arithStatement(expr) {
   let m, w;
   if ((m = e.match(/^(\w+)\s*\+\+$|^\+\+\s*(\w+)$/))) return `Adds one to ${varWords(m[1] ?? m[2])}`;
   if ((m = e.match(/^(\w+)\s*--$|^--\s*(\w+)$/))) return `Subtracts one from ${varWords(m[1] ?? m[2])}`;
-  if ((m = e.match(/^(\w+)\s*([-+*/])=\s*(.+)$/)) && (w = arithWords(m[3]))) return { '+': `Adds ${w} to ${varWords(m[1])}`, '-': `Subtracts ${w} from ${varWords(m[1])}`, '*': `Multiplies ${varWords(m[1])} by ${w}`, '/': `Divides ${varWords(m[1])} by ${w}` }[m[2]];
+  if ((m = e.match(/^(\w+)\s*([-+*/])=\s*(.+)$/)) && (w = arithWords(m[3]))) return { __proto__: null, '+': `Adds ${w} to ${varWords(m[1])}`, '-': `Subtracts ${w} from ${varWords(m[1])}`, '*': `Multiplies ${varWords(m[1])} by ${w}`, '/': `Divides ${varWords(m[1])} by ${w}` }[m[2]];
   if ((m = e.match(/^(\w+)\s*=(?!=)\s*(.+)$/)) && (w = arithWords(m[2]))) return `Sets ${varWords(m[1])} to ${w}`;
   return null;
 }
@@ -589,7 +589,7 @@ const arithSays = (expr) => { const st = arithStatement(expr); if (st) return st
 // (A name says what it is only when it names that kind: `config_dir` is a folder, but `path` can be a file or a folder,
 // so `[ -d "$path" ]` is "the folder path exists", never just "path exists".)
 const fileLeaf = (noun, x, neg) => { const w = sayWord(x); const own = noun === 'file' ? /(?:^|\s)file$/.test(w) : /(?:^|\s)(?:dir|directory|folder)$/.test(w); return neg ? (own ? `${w} does not exist` : `there is no ${noun} ${w}`) : (own ? `${w} exists` : `the ${noun} ${w} exists`); };
-const UNARY = {
+const UNARY = { __proto__: null,
   '-f': (x, n) => fileLeaf('file', x, n), '-d': (x, n) => fileLeaf('folder', x, n),
   '-e': (x, n) => `${sayWord(x)} ${n ? 'does not exist' : 'exists'}`, '-a': (x, n) => `${sayWord(x)} ${n ? 'does not exist' : 'exists'}`,
   '-s': (x, n) => `${sayWord(x)} ${n ? 'is empty or missing' : 'has something in it'}`,
@@ -598,7 +598,7 @@ const UNARY = {
   '-z': (x, n) => `${sayWord(x)} is ${n ? 'set' : 'empty'}`, '-n': (x, n) => `${sayWord(x)} is ${n ? 'empty' : 'set'}`,
   '-v': (x, n) => `${varWords(x.replace(/["']/g, ''))} is ${n ? 'not ' : ''}set`, '-t': (x, n) => `it is ${n ? 'not ' : ''}running in a terminal`,
 };
-const BINARY = {
+const BINARY = { __proto__: null,
   '=': ['is', 'is not'], '==': ['is', 'is not'], '!=': ['is not', 'is'], '-eq': ['is', 'is not'], '-ne': ['is not', 'is'],
   '-lt': ['is less than', 'is at least'], '-le': ['is at most', 'is more than'], '-gt': ['is more than', 'is at most'], '-ge': ['is at least', 'is less than'],
   '=~': ['matches the pattern', 'does not match the pattern'], '<': ['comes before', 'does not come before'], '>': ['comes after', 'does not come after'],
@@ -699,7 +699,7 @@ let KNOWN_FNS = new Set();
 let DIES = new Map(); // functions whose last step stops the script: name -> exit code
 
 const SET_FLAGS = { e: 'stops at the first command that fails', u: 'treats a missing setting as a mistake', x: 'shows each command as it runs', o: '' };
-const SET_LONG = { errexit: 'e', nounset: 'u', xtrace: 'x', pipefail: 'pipefail' };
+const SET_LONG = { __proto__: null, errexit: 'e', nounset: 'u', xtrace: 'x', pipefail: 'pipefail' };
 function setWords(args) {
   if (args[0] === '--') return args.length > 1 ? `Replaces the inputs with ${listWords(args.slice(1).map(sayWord))}` : 'Clears the inputs';
   const on = [], off = [];
@@ -712,8 +712,8 @@ function setWords(args) {
       (m[1] === '-' ? on : off).push(f);
     }
   }
-  const phrase = { e: 'Stops at the first command that fails', u: 'Treats a missing setting as a mistake', x: 'Shows each command as it runs', pipefail: 'Counts a failure anywhere in a pipe as a failure' };
-  const offPhrase = { e: 'Carries on even when a command fails', u: 'Allows missing settings', x: 'Stops showing each command', pipefail: 'Counts only the last command of a pipe' };
+  const phrase = { __proto__: null, e: 'Stops at the first command that fails', u: 'Treats a missing setting as a mistake', x: 'Shows each command as it runs', pipefail: 'Counts a failure anywhere in a pipe as a failure' };
+  const offPhrase = { __proto__: null, e: 'Carries on even when a command fails', u: 'Allows missing settings', x: 'Stops showing each command', pipefail: 'Counts only the last command of a pipe' };
   const said = [...on.filter((f) => phrase[f]).map((f) => phrase[f]), ...off.filter((f) => offPhrase[f]).map((f) => offPhrase[f])];
   if (!said.length) return `Changes shell options (${args.join(' ')})`;
   return [said[0], ...said.slice(1).map((s) => s.charAt(0).toLowerCase() + s.slice(1))].join(', ').replace(/, ([^,]*)$/, said.length > 1 ? ', and $1' : ', $1');
