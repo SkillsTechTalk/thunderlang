@@ -2,6 +2,7 @@
 // choices), and members (actions, rules, steps, setup) with their flow as a graph, links between them, source lines,
 // and everything Thunder could not read. Thunder pictures and Thunder Text are projections of this model; nothing in
 // them may say more than the model does. Browser-safe: takes [{ path, source }].
+import { sameNamespace } from './infra-k8s.mjs';
 import { readScreens, screenText } from './screens.mjs';
 import { readCode, INFRA_LANGUAGES } from './read.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
@@ -663,11 +664,11 @@ function resolveAcrossFiles(pending, things, links, linkKeys) {
     if (p.language === 'terraform') { add(p, byDirAddr.get(`${p.dir}|${to}`)); continue; }
     if (typeof to === 'string' && to.startsWith('image:')) { const hit = byAddr.get(to); if (hit?.length === 1) add(p, hit[0].id); continue; }
     if (p.l.selector) {
-      const hits = resources.filter((t) => t.podLabels && (t.podLabels.ns ?? null) === (p.l.namespace ?? null) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
+      const hits = resources.filter((t) => t.podLabels && sameNamespace(t.podLabels.ns, p.l.namespace) && Object.entries(p.l.selector).every(([k, v]) => t.podLabels.labels[k] === v));
       for (const t of oneDir(hits, p.dir)) add(p, t.id);
       continue;
     }
-    const hits = oneDir(byAddr.get(to) ?? [], p.dir);
+    const hits = p.l.sameFolder ? (byAddr.get(to) ?? []).filter((t) => dirOf(t.file) === p.dir) : oneDir(byAddr.get(to) ?? [], p.dir);
     if (hits.length === 1) add(p, hits[0].id);
   }
 }

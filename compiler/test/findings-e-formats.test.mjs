@@ -126,3 +126,30 @@ test('F097: with no USER line the base image decides who it runs as', () => {
   assert.match(at('FROM scratch\nCOPY a /a\n')[0], /^root/);
   assert.match(at('FROM node\nUSER root\n')[0], /^root/);
 });
+
+test('F134: a Compose service or network declared in a sibling Compose file is linked, and only there', () => {
+  const web = 'services:\n  web:\n    image: a\n    environment:\n      API: http://api:3000\n    networks: [back]\n';
+  const api = 'services:\n  api:\n    image: b\nnetworks:\n  back: {}\n';
+  assert.deepEqual(linkList(model({ 'docker-compose.yml': web, 'docker-compose.override.yml': api })).sort(), [
+    'docker-compose.yml:services.web -> docker-compose.override.yml:networks.back (runs-in)',
+    'docker-compose.yml:services.web -> docker-compose.override.yml:services.api (sends-to)',
+  ]);
+  assert.deepEqual(linkList(model({ 'a/docker-compose.yml': web, 'b/docker-compose.yml': api })), [], 'another folder is another project');
+});
+
+const K8S_DEP = (name, ns) => `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${name}\n${ns ? `  namespace: ${ns}\n` : ''}spec:\n  selector:\n    matchLabels: {app: x}\n  template:\n    metadata:\n      labels: {app: x}\n    spec:\n      containers:\n        - name: c\n          image: a:1\n`;
+const K8S_SVC = (ns) => `apiVersion: v1\nkind: Service\nmetadata:\n  name: s\n${ns ? `  namespace: ${ns}\n` : ''}spec:\n  selector: {app: x}\n  ports:\n    - port: 80\n`;
+test('F135: no namespace and namespace: default are the same place', () => {
+  for (const [a, b] of [['default', ''], ['', 'default']]) {
+    assert.deepEqual(linkList(model({ 'a.yaml': `${K8S_SVC(a)}---\n${K8S_DEP('d', b)}` })), ['a.yaml:Service/s -> a.yaml:Deployment/d (sends-to)']);
+    assert.deepEqual(linkList(model({ 'a.yaml': K8S_SVC(a), 'b.yaml': K8S_DEP('d', b) })), ['a.yaml:Service/s -> b.yaml:Deployment/d (sends-to)']);
+  }
+  assert.deepEqual(linkList(model({ 'a.yaml': K8S_SVC(''), 'b.yaml': K8S_DEP('d', 'prod') })), []);
+});
+
+test('F136: a Service sends to every workload its selector picks, in its own file and in its siblings', () => {
+  assert.deepEqual(linkList(model({ 'a.yaml': `${K8S_SVC()}---\n${K8S_DEP('d1')}`, 'b.yaml': K8S_DEP('d2') })), [
+    'a.yaml:Service/s -> a.yaml:Deployment/d1 (sends-to)',
+    'a.yaml:Service/s -> b.yaml:Deployment/d2 (sends-to)',
+  ]);
+});
