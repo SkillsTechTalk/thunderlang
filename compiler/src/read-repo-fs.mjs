@@ -1,7 +1,8 @@
 // Node-only helper: collect readable source files from a folder on disk for readRepo().
 // Kept apart from read-repo.mjs so the reader itself stays browser-safe.
 import { readdirSync, readFileSync, statSync, openSync, readSync, closeSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve, dirname } from 'node:path';
+import { VERSION_FILE } from './language-versions.mjs';
 import { READ_SKIP_DIRS, READ_DOT_DIRS, readableLanguage, isShellScript } from './read-repo.mjs';
 
 /** A file with no extension is read when its first line is a shell shebang; only its first bytes are looked at. */
@@ -29,10 +30,13 @@ const MANIFEST = /^(go\.mod|package\.json|tsconfig\.json|jsconfig\.json)$/;
 export function collectReadableFiles(root, { maxFiles = 5000, maxFileBytes = 400000, manifests = false, manifestNames = MANIFEST, templates = false, thunder = false, unsupported = false } = {}) {
   const out = [];
   let others = 0;
+  const versionFiles = []; // what the project says about its language versions (pyproject.toml, go.mod, …)
+  Object.defineProperty(out, 'versionFiles', { value: versionFiles, configurable: true });
   const walk = (dir) => {
     let names;
     try { names = readdirSync(dir).sort(); } catch { return; }
     for (const name of names) {
+      if (VERSION_FILE.test(name)) addVersionFile(versionFiles, join(dir, name), relative(root, join(dir, name)).split('\\').join('/'));
       if (out.length - others > maxFiles) { Object.defineProperty(out, 'more', { value: true, configurable: true }); return; }
       if (READ_SKIP_DIRS.has(name) || (name.startsWith('.') && !READ_DOT_DIRS.has(name))) continue;
       const full = join(dir, name);
@@ -61,4 +65,24 @@ export function collectReadableFiles(root, { maxFiles = 5000, maxFileBytes = 400
   };
   walk(root);
   return out;
+}
+
+function addVersionFile(list, full, path) {
+  try { const st = statSync(full); if (st.isFile() && st.size <= 400000) list.push({ path, source: readFileSync(full, 'utf8') }); } catch { /* not readable: it says nothing */ }
+}
+
+/** The files above one file that say its language versions, from its folder up to the project's top (a .git folder). */
+export function versionFilesFor(file) {
+  const list = [];
+  let dir = dirname(resolve(file));
+  for (let up = 0; up < 32; up++) {
+    let names = [];
+    try { names = readdirSync(dir); } catch { /* not readable */ }
+    const here = [];
+    for (const n of names.sort()) if (VERSION_FILE.test(n)) addVersionFile(here, join(dir, n), join(dir, n).split('\\').join('/'));
+    list.push(...here);
+    if (names.includes('.git') || dirname(dir) === dir) break;
+    dir = dirname(dir);
+  }
+  return list;
 }

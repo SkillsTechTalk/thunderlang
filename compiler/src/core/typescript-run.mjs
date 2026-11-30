@@ -3,13 +3,13 @@
 // Running: Node strips the types itself from version 23.6 (22.6 with --experimental-strip-types). On an older Node,
 // Thunder uses the `typescript` package when it can find it (in the project, or next to Thunder) to remove the types
 // first. Otherwise it says plainly what is needed. The generated code uses only types Node can strip.
-import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { spawnServing } from './serving.mjs';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { toTypeScript, pythonOnlyUses, npmUses, dotnetRefusals } from './target-typescript.mjs';
+import { undecidedRefusals, toTypeScript, pythonOnlyUses, npmUses, dotnetRefusals } from './target-typescript.mjs';
 import { TS_RUNTIME, TS_RUNTIME_DTS } from './runtime-typescript.mjs';
 import { diag } from './diagnostics.mjs';
 
@@ -24,7 +24,7 @@ export function lastOf(imports) {
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function typescriptDiagnostics(result) {
-  return [...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...undecidedRefusals(result.info, diag), ...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to TypeScript, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -79,9 +79,16 @@ export function typescriptRunner({ nodeVersion = process.versions.node, searchFr
   if (maj > 23 || (maj === 23 && min >= 6)) return { args: [] };
   if ((maj === 22 && min >= 6) || maj === 23) return { args: ['--experimental-strip-types'] };
   const here = dirname(fileURLToPath(import.meta.url));
+  let tooNew = null;
   for (const from of [...searchFrom, ...(searchDefaults ? [process.cwd(), here] : [])]) {
-    try { const req = createRequire(join(from, 'x.js')); return { ts: req(req.resolve('typescript')) }; } catch { /* not there */ }
+    try {
+      const req = createRequire(join(from, 'x.js'));
+      const ts = req(req.resolve('typescript'));
+      if (typeof ts.transpileModule === 'function') return { ts };
+      tooNew ??= ts.version; // TypeScript 7 has no JavaScript API to remove types with
+    } catch { /* not there */ }
   }
+  if (tooNew) return { error: `Running TypeScript needs Node.js 22.6 or newer (this is Node ${nodeVersion}). The typescript package here is ${tooNew}, which can check types but not run TypeScript; version 5 or 6 can (npm install typescript@6). "thunder build --target typescript" works without either.` };
   return { error: `Running TypeScript needs Node.js 22.6 or newer (this is Node ${nodeVersion}), or the typescript package (npm install typescript). "thunder build --target typescript" works without either.` };
 }
 
@@ -119,9 +126,25 @@ export function typecheckTypeScript(outDir, { searchFrom = [] } = {}) {
   const here = dirname(fileURLToPath(import.meta.url));
   for (const from of [outDir, ...searchFrom, process.cwd(), here]) {
     let tsc;
-    try { tsc = createRequire(join(from, 'x.js')).resolve('typescript/bin/tsc'); } catch { continue; }
+    // (TypeScript 7 no longer lets a package ask for bin/tsc by name, so it is found next to package.json.)
+    try { tsc = join(dirname(createRequire(join(from, 'x.js')).resolve('typescript/package.json')), 'bin', 'tsc'); } catch { continue; }
+    if (!existsSync(tsc)) continue;
     const r = spawnSync(process.execPath, [tsc, '-p', join(outDir, 'tsconfig.json')], { encoding: 'utf8' });
     return { ok: r.status === 0, output: `${r.stdout}${r.stderr}`.trim() };
   }
   return { skipped: 'tsc was not found (install typescript to check the generated types)' };
+}
+
+/** The npm packages a program uses that are not installed where its compiled files would look for them. */
+export function missingPackages(results, outDir) {
+  const folders = [];
+  for (let dir = resolve(outDir); ; dir = dirname(dir)) { folders.push(dir); if (dirname(dir) === dir) break; }
+  if (folders.some((d) => existsSync(join(d, '.pnp.cjs')))) return []; // Yarn keeps packages elsewhere: Node finds them
+  const out = [];
+  for (const r of results) for (const u of npmUses(r.info)) {
+    if (u.module.startsWith('node:') || isBuiltin(u.module) || /^[./]|^[a-z]+:/i.test(u.module)) continue;
+    const name = u.module.split('/').slice(0, u.module.startsWith('@') ? 2 : 1).join('/');
+    if (!folders.some((d) => existsSync(join(d, 'node_modules', name)))) out.push({ file: r.file, line: u.line, package: name });
+  }
+  return out;
 }

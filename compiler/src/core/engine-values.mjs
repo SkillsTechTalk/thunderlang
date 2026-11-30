@@ -60,7 +60,7 @@ export function codeOf(e) {
 /** A JS error that is not a Thunder or Python error (a bug in the engine, or the JS stack running out). */
 export function asPyErr(e) {
   if (e instanceof ThunderErr || e instanceof PyErr) return e;
-  if (e instanceof RangeError && /call stack/i.test(e.message)) return new PyErr('RecursionError', 'maximum recursion depth exceeded');
+  if (e instanceof RangeError && e.message.includes('call stack')) return new PyErr('RecursionError', 'maximum recursion depth exceeded');
   throw e;
 }
 
@@ -162,7 +162,7 @@ export class Dec {
     let d = this;
     if (places != null) d = d.roundHalfEven(-places);
     const digits = d.c.toString();
-    const dot = d.e + digits.length;
+    const dot = (d.c === 0n && d.e > 0 ? 0 : d.e) + digits.length; // 0E+1 is 0
     let ip, fp;
     if (dot < 0) { ip = '0'; fp = '0'.repeat(-dot) + digits; }
     else if (dot > digits.length) { ip = digits + '0'.repeat(dot - digits.length); fp = ''; }
@@ -481,15 +481,22 @@ export function modulo(a, b) {
   const x = money ? a.amount : toDec(a);
   const y = b instanceof Money ? b.amount : toDec(b);
   if (y.isZero()) throw DividedByZero('You divided by zero.');
+  if (typeof a === 'bigint' && typeof b === 'bigint') { const n = a % b; return n !== 0n && (n < 0n) !== (b < 0n) ? n + b : n; }
   let r = Dec.rem(x, y);
   if (!r.isZero() && (r.s === 1) !== (y.s === 1 && !y.isZero())) r = Dec.add(r, y);
   if (money) return new Money(r);
-  return typeof a === 'bigint' && typeof b === 'bigint' ? r.toBigInt() : r;
+  return r;
 }
 
+/** A number of decimal places: a whole number a program can work with. */
+function placesOf(places) {
+  const n = places instanceof Dec && places.isIntegral() ? places.toBigInt() : typeof places === 'boolean' ? asBig(places) : places;
+  if (typeof n !== 'bigint' || n > 999999n || n < -999999n) throw KindMismatch(`"round" needs a whole number of places (at most 999999), but it is ${describe(places)}.`);
+  return Number(n);
+}
 /** round_to(x, places). */
 export function roundTo(x, places = 0n) {
-  const p = Number(asBig(places instanceof Dec ? places.toBigInt() : places));
+  const p = placesOf(places);
   if (x instanceof Money) return new Money(x.amount.quantizeHalfUp(-p));
   if (typeof x === 'bigint') return x;
   const d = toDec(x).quantizeHalfUp(-p);
@@ -594,9 +601,11 @@ export function splitLines(s) {
   }
   return out;
 }
-const PY_SPACE = /[\s\x1c-\x1f\x85]+/u;
-export const pySplit = (s) => s.split(PY_SPACE).filter((x) => x !== '');
-export const pyStrip = (s) => s.replace(/^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/gu, '');
+// What Python's str.split and strip take as space: JavaScript's \s without the byte order mark, and a few more.
+const PY_SPACE = '[^\\S\\ufeff]|[\\x1c-\\x1f\\x85]';
+const PY_SPLIT = new RegExp(`(?:${PY_SPACE})+`, 'u'), PY_STRIP = new RegExp(`^(?:${PY_SPACE})+|(?:${PY_SPACE})+$`, 'gu');
+export const pySplit = (s) => s.split(PY_SPLIT).filter((x) => x !== '');
+export const pyStrip = (s) => s.replace(PY_STRIP, '');
 
 // ── JSON, the way Python's json module reads and writes it ─────────────────────────────────────────────────────
 
@@ -642,7 +651,12 @@ export function jsonParse(text) {
     NUM.lastIndex = i;
     const m = NUM.exec(s);
     if (m) {
-      if (m[1] || m[2]) return [Dec.parse(m[0]), i + m[0].length];
+      if (m[1] || m[2]) {
+        const d = Dec.parse(m[0]);
+        // Past this, writing the number out could take all the memory there is.
+        if (Math.abs(d.e) > 999999 || Math.abs(d.e + ndigits(d.c) - 1) > 999999) throw ConversionFailed('This is not JSON: a number is too large.');
+        return [d, i + m[0].length];
+      }
       return [BigInt(m[0]), i + m[0].length];
     }
     throw new JsonError('Expecting value', i);
@@ -694,6 +708,14 @@ export function jsonParse(text) {
     const col = e.pos - before.lastIndexOf('\n');
     throw ConversionFailed(`This is not JSON: ${e.message} (line ${line}, column ${col}).`);
   }
+}
+
+/** JSON data whose text any target can show: half of a surrogate pair (\ud83d alone) becomes \ufffd. */
+function wholeText(v) {
+  if (typeof v === 'string') return v.replace(/[\ud800-\udfff]/gu, '\ufffd');
+  if (Array.isArray(v)) return v.map(wholeText);
+  if (v instanceof PyDict) { const out = new PyDict(); for (const [k, x] of v.m.values()) out.set(wholeText(k), wholeText(x)); return out; }
+  return v;
 }
 
 function jsonReady(v) {
@@ -825,7 +847,11 @@ export function getField(obj, key) {
 export function setFieldWith(setAttr, obj, key, value) {
   if (obj instanceof PyDict) { obj.set(key, value); return; }
   const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_')];
-  for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) { setAttr(obj, k, value); return; }
+  for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) {
+    if (k === 'which' && obj.cls.alts) throw KindMismatch(`Which alternative a ${obj.cls.py} is can't be changed.`);
+    setAttr(obj, k, value);
+    return;
+  }
   throw MissingValue(`${describe(obj)} has no field "${key}".`);
 }
 
@@ -885,7 +911,7 @@ export function applyOp(op, a) {
       return typeof a === 'bigint' ? (a < 0n ? -a : a) : a.abs();
     }
     case 'jsonText': return jsonText(a);
-    case 'jsonData': return jsonParse(textOf(a, '"the JSON data in"'));
+    case 'jsonData': return wholeText(jsonParse(textOf(a, '"the JSON data in"')));
     case 'keys': if (!(a instanceof PyDict)) throw attrErr(a, 'keys'); return a.keys();
     case 'values': if (!(a instanceof PyDict)) throw attrErr(a, 'values'); return a.values();
     default: throw new PyErr('NameError', `name '${op}' is not defined`);
@@ -956,7 +982,7 @@ export function describeError(e) {
 export const dec = (text) => Dec.parse(text);
 export const money = (text) => Money.of(text);
 export const today = () => PyDate.today();
-export function date(text) { const d = PyDate.parse(text); if (!d) throw new PyErr('ValueError', `Invalid isoformat string: '${text}'`); return d; }
+export function date(text) { const d = PyDate.parse(text); if (!d) throw ConversionFailed(`${describe(text)} is not a date (write it as YYYY-MM-DD).`); return d; }
 export const newMap = () => new PyDict();
 
 // ── conversions and text helpers (thunder_runtime.py) ──────────────────────────────────────────────────────────

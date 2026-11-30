@@ -90,7 +90,7 @@ export function isEntry(url) {
 }
 /** Stored lists: empty until the program runs (run fills them from data/<name>.json), saved when it finishes well. */
 const STORES = [];
-export function newStore(file, line, name, cls, fields) { const items = []; STORES.push({ file, line, name, cls, kinds: { fields }, items }); return items; }
+export function newStore(file, line, name, cls, fields) { const items = []; STORES.push({ file, line, name, cls, kinds: { fields, get alts() { return cls.alts; }, get needs() { return cls.needs; } }, items }); return items; }
 function fillStores() {
   for (const st of STORES) {
     const path = \`data/\${st.name}.json\`;
@@ -101,10 +101,12 @@ function fillStores() {
 }
 /** A save writes a new file next to the old one, then renames it, so a file is never left half written. */
 function saveStores() {
-  for (const st of STORES) {
+  // Every list is written as text first, so one that can't be saved stops the save before any file is changed.
+  const texts = STORES.map((st) => withFrame({ file: st.file, line: st.line }, () => storeToText(st.items, st.kinds, \`data/\${st.name}.json\`)));
+  for (const [i, st] of STORES.entries()) {
     const path = nodeResolve(process.cwd(), \`data/\${st.name}.json\`);
     nodeMkdir(nodeDirname(path), { recursive: true });
-    nodeWriteFile(\`\${path}.saving\`, storeToText(st.items, st.kinds));
+    nodeWriteFile(\`\${path}.saving\`, texts[i]);
     nodeRename(\`\${path}.saving\`, path);
   }
 }
@@ -115,21 +117,20 @@ export function answerStatus(status) { answeredStatus = status; }
 /** Stop with "…" and status 404: a Stop that an endpoint answers with that status. */
 export function stopWith(message, status) { const e = Stop(message); e.status = status; return e; }
 
-// A call to another service waits for its answer, as every step of a Thunder program does: Node's fetch runs in a
-// child process and the program reads what it printed.
-const FETCH = "let d='';process.stdin.on('data',(c)=>d+=c).on('end',async()=>{const q=JSON.parse(d);try{const r=await fetch(q.url,{method:q.method,headers:q.body==null?{accept:'application/json'}:{accept:'application/json','content-type':'application/json'},body:q.body??undefined,signal:AbortSignal.timeout(30000)});process.stdout.write(JSON.stringify({status:r.status,text:await r.text()}))}catch(e){process.stdout.write(JSON.stringify({error:String(e.cause?.code??e.cause?.message??e.message),name:e.name}))}})";
 /** the answer from GET "…": the answer's text, or records read from it (as = { cls, fields, many }). */
 export function httpCall(method, url, body, as) {
   const where = \`The answer from \${method} \${url}\`;
-  const r = nodeSpawnSync(process.execPath, ['-e', FETCH], { input: JSON.stringify({ method, url, body: body === null || body === undefined ? null : dataJson(body) }), encoding: 'utf8' });
+  const wrong = addressProblem(url);
+  if (wrong) throw CallFailed(\`\${method} \${pyStr(url)} could not be reached (\${wrong}).\`);
+  const r = nodeSpawnSync(process.execPath, ['-e', FETCH_SCRIPT], { input: JSON.stringify({ method, url, body: body === null || body === undefined ? null : dataJson(body) }), encoding: 'utf8', maxBuffer: Infinity });
   let out;
   try { out = JSON.parse(r.stdout); } catch { throw CallFailed(\`\${method} \${url} could not be reached.\`); }
   if (out.error) throw CallFailed(\`\${method} \${url} could not be reached (\${unreachableReason(out)}).\`);
   if (out.status < 200 || out.status > 299) throw CallFailed(\`\${method} \${url} answered \${out.status}: \${out.text.trim().slice(0, 300)}\`);
   if (!as) return out.text;
-  let data;
-  try { data = JSON.parse(out.text); } catch { throw ConversionFailed(\`\${where} is not JSON Thunder can read.\`); }
-  const kind = { fields: as.fields };
+  const { value: data, problem } = readJson(out.text, () => ConversionFailed(\`\${where} is not JSON Thunder can read.\`));
+  if (problem) throw problem;
+  const kind = { fields: as.fields, alts: as.cls.alts, needs: as.cls.needs };
   const make = (given) => newRecordWith(setAttr, as.cls, given);
   if (as.many) {
     if (!Array.isArray(data)) throw ConversionFailed(\`\${where} should be a list, written [ … ].\`);
@@ -138,83 +139,50 @@ export function httpCall(method, url, body, as) {
   return recordFrom(data, kind, where, make, 'it has');
 }
 
-const kindName = { whole: 'a whole number', number: 'a number', money: 'money', text: 'text', bool: 'yes or no', date: 'a date' };
 /** Answer requests on this machine, one at a time, until stopped (Ctrl+C). Stored lists are saved after each request that finishes well. */
 function serve(routes) {
   const host = process.env.THUNDER_HOST || '127.0.0.1';
   const port = Number(process.env.THUNDER_PORT || 8080);
-  const table = routes.map((r) => ({ ...r, parts: r.path.split('/').filter(Boolean) }));
-  const match = (parts, got) => {
-    if (parts.length !== got.length) return null;
-    const found = {};
-    for (let i = 0; i < parts.length; i++) {
-      const m = parts[i].match(/^\\{(.+)\\}$/);
-      if (m) found[m[1].trim().toLowerCase()] = decodeURIComponent(got[i]);
-      else if (parts[i] !== got[i]) return null;
-    }
-    return found;
+  const table = routes.map((r) => ({ ...r, parts: pathParts(r.path) }));
+  const told = (e0) => { try { const e = asPyErr(e0); return { e, text: explain(e), full: describeError(e) }; } catch { return { text: \`The program failed: \${e0?.message ?? e0}\`, full: e0?.stack ?? String(e0) }; } };
+  const handle = (req, res, bytes) => {
+    const send = (status, value, plain) => {
+      // A problem the server words itself is plain JSON; a value the program gave is written by its kind.
+      let data;
+      if (plain) data = JSON.stringify(value);
+      else { try { data = dataJson(value); } catch (e) { status = 500; data = JSON.stringify({ problem: told(e).text }); } }
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
+      res.end(data);
+      process.stdout.write(\`\${req.method} \${req.url} -> \${status}\n\`);
+    };
+    const problem = (status, text) => send(status, { problem: text }, true);
+    const failed = (e0) => { const t = told(e0); process.stderr.write(\`\${t.full}\n\`); return problem(500, t.text); };
+    try {
+      const target = requestTarget(req.url);
+      const { r, found, status, problem: why } = routeFor(table, req.method, target);
+      if (!r) return problem(status, why);
+      let given;
+      try { given = requestInputs(r, found, target.query, bytes, undefined); } catch (e) { return problem(400, explain(asPyErr(e))); }
+      if (given.problem) return problem(400, given.problem);
+      answeredStatus = null;
+      let value;
+      try { value = r.handler(...given.args); } catch (e0) {
+        const { e } = told(e0);
+        if (e?.pyType === 'Stop') return problem(e.status ?? 400, explain(e));
+        if (e?.pyType === 'RuleBroken') return problem(422, explain(e));
+        return failed(e0);
+      }
+      saveStores();
+      dataJson(value); // an answer that can't be written is reported with its line
+      return send(answeredStatus ?? 200, value);
+    } catch (e) { return failed(e); }
   };
   const server = nodeCreateServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      const send = (status, value) => {
-        // A problem the server words itself is plain JSON; a value the program gave is written by its kind.
-        let data;
-        if (value && value.problem !== undefined && Object.getPrototypeOf(value) === Object.prototype) data = JSON.stringify(value);
-        else { try { data = dataJson(value); } catch (e) { status = 500; data = JSON.stringify({ problem: explain(asPyErr(e)) }); } }
-        res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
-        res.end(data);
-        process.stdout.write(\`\${req.method} \${req.url} -> \${status}\n\`);
-      };
-      const url = new URL(req.url, 'http://localhost');
-      const got = url.pathname.split('/').filter(Boolean);
-      const query = Object.fromEntries(url.searchParams);
-      let chosen = null;
-      const methods = [];
-      for (const r of table) {
-        const found = match(r.parts, got);
-        if (!found) continue;
-        methods.push(r.method);
-        if (r.method === req.method) chosen = { r, found };
-      }
-      if (!chosen) {
-        if (methods.length) return send(405, { problem: \`\${url.pathname} answers only \${methods.join(', ')}.\` });
-        return send(404, { problem: \`Nothing here answers \${req.method} \${url.pathname}.\` });
-      }
-      const { r, found } = chosen;
-      let body = {};
-      const raw = Buffer.concat(chunks).toString('utf8');
-      if (raw) {
-        try { body = JSON.parse(raw); } catch { return send(400, { problem: "The request's body is not JSON Thunder can read." }); }
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return send(400, { problem: "The request's body should be a JSON object, written { … }." });
-      }
-      const args = [];
-      try {
-        for (const inp of r.inputs) {
-          const key = inp.text.toLowerCase();
-          const where = \`"\${inp.text}"\`;
-          if (inp.path) args.push(inputValue(found[key], inp.type, where, true));
-          else if (key in query || (inp.py && inp.py in query)) args.push(inputValue(key in query ? query[key] : query[inp.py], inp.type, where, true));
-          else if (inp.text in body || key in body || (inp.py && inp.py in body)) args.push(inputValue(inp.text in body ? body[inp.text] : key in body ? body[key] : body[inp.py], inp.type, where, false));
-          else if (inp.dflt) args.push(undefined); // its default applies
-          else if (inp.type.k === 'optional') args.push(null);
-          else return send(400, { problem: \`\${r.method} \${r.path} needs \${inp.text} (\${kindName[inp.type.k] ?? inp.type.k}).\` });
-        }
-      } catch (e) { return send(400, { problem: explain(asPyErr(e)) }); }
-      answeredStatus = null;
-      let value;
-      try { value = r.handler(...args); } catch (e0) {
-        const e = asPyErr(e0);
-        if (e.pyType === 'Stop') return send(e.status ?? 400, { problem: explain(e) });
-        if (e.pyType === 'RuleBroken') return send(422, { problem: explain(e) });
-        process.stderr.write(\`\${describeError(e)}\n\`);
-        return send(500, { problem: explain(e) });
-      }
-      try { saveStores(); dataJson(value); } catch (e0) { const e = asPyErr(e0); process.stderr.write(\`\${describeError(e)}\n\`); return send(500, { problem: explain(e) }); }
-      return send(answeredStatus ?? 200, value);
-    });
+    req.on('end', () => handle(req, res, Buffer.concat(chunks)));
   });
+  server.on('error', (e) => { process.stderr.write(\`\${listenProblem(e.code ?? e.message, host, port)}\n\`); process.exitCode = 1; });
   server.listen(port, host, () => {
     process.stdout.write(\`Thunder is answering on http://\${host}:\${port}\n\${routes.map((r) => \`  \${r.method} \${r.path}\n\`).join('')}Press Ctrl+C to stop.\n\`);
   });

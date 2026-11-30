@@ -119,7 +119,7 @@ class Gen {
   }
 
   record(r) {
-    const fields = r.fields.map((f) => `T.field(${cs(f.py)}, ${cs(f.type?.k ?? 'any')})`).join(', ');
+    const fields = r.fields.map((f) => `T.field(${cs(f.py)}, ${cs(r.alts && f.py === 'which' ? 'alternative' : f.type?.k ?? 'any')})`).join(', ');
     const rules = r.rulesToCheck ?? [];
     if (!rules.length) { this.emit(`public static readonly RecordKind ${id(r.py)} = T.recordKind(${cs(r.py)}, new FieldDef[] { ${fields} });`, r.line); return; }
     this.emit(`public static readonly RecordKind ${id(r.py)} = T.recordKind(${cs(r.py)}, new FieldDef[] { ${fields} }, new System.Collections.Generic.Dictionary<string, Rule[]>`, r.line);

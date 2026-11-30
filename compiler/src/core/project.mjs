@@ -25,43 +25,11 @@ export const TARGETS = ['python', 'typescript', 'csharp', 'rust', 'go', 'java', 
 /** How a target is named to people. */
 export const TARGET_NAMES = { python: 'Python', typescript: 'TypeScript', csharp: 'C#', rust: 'Rust', go: 'Go', java: 'Java', react: 'React' };
 
-import { PROJECT_FILE, findProjectRoot } from './project-root.mjs';
+import { PROJECT_FILE, findProjectRoot, parseToml, projectLanguage } from './project-root.mjs';
 
-export { PROJECT_FILE, findProjectRoot };
-
-/** A tiny TOML subset: [sections], key = "text" | number | true | false, and # comments. */
-export function parseToml(text) {
-  const out = {};
-  let section = out;
-  text.split(/\r?\n/).forEach((raw, i) => {
-    const line = raw.replace(/(^|\s)#.*$/, '').trim();
-    if (!line) return;
-    const sec = line.match(/^\[([A-Za-z0-9_.-]+)\]$/);
-    if (sec) { section = out[sec[1]] ??= {}; return; }
-    const kv = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(.+)$/);
-    if (!kv) throw new Error(`thunder.toml, line ${i + 1}: I can't read "${raw.trim()}". Write key = "value".`);
-    const v = kv[2].trim();
-    section[kv[1]] = /^".*"$/.test(v) ? JSON.parse(v) : v === 'true' ? true : v === 'false' ? false : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
-  });
-  return out;
-}
+export { PROJECT_FILE, findProjectRoot, parseToml, projectLanguage };
 
 export { LANGUAGE_VERSION };
-
-/**
- * The language a project is written in, from thunder.toml ([project] language = "2"). A project without it is read as
- * the current language. A newer major version is refused with what to do, never read as something else.
- */
-export function projectLanguage(value, where = 'thunder.toml') {
-  if (value == null || value === '') return LANGUAGE_VERSION;
-  const text = String(value).trim();
-  const m = /^(\d+)(?:\.(\d+))?$/.exec(text);
-  if (!m) throw new Error(`${where}: language = "${text}" is not a language version. Write language = "${LANGUAGE_VERSION}".`);
-  const major = Number(m[1]);
-  if (major > Number(LANGUAGE_VERSION)) throw new Error(`${where}: this project is written in Thunder language ${text}, and this compiler speaks language ${LANGUAGE_VERSION}. Install a newer ThunderLang: npm install -g @skillstech/thunderlang`);
-  if (major < Number(LANGUAGE_VERSION)) throw new Error(`${where}: language = "${text}" is older than any version Thunder keeps. Programs written before 2.0 are read as language ${LANGUAGE_VERSION}: write language = "${LANGUAGE_VERSION}".`);
-  return text;
-}
 
 export function loadProject(root) {
   const toml = parseToml(readFileSync(join(root, PROJECT_FILE), 'utf8'));
@@ -97,7 +65,7 @@ export function moduleNameFor(file) {
  * Compile a project (or a single file when `single` is given). Writes generated/python/<module>.py for every
  * file plus thunder_runtime.py. Returns { ok, results: [{ file, module, ok, diagnostics }], outDir, entryModule }.
  */
-export function buildProject({ root, single = null, includeTests = false, write = true, config = null, target = null, refuseScreens = false }) {
+export function buildProject({ root, single = null, includeTests = false, write = true, config = null, target = null, refuseScreens = false, engine = null }) {
   const cfg = config ?? (single && !findProjectRoot(single) ? null : loadProject(root));
   const base = cfg ? cfg.root : dirname(resolve(single));
   // --target overrides thunder.toml; a different target than the project's builds into generated/<target>.
@@ -131,7 +99,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
   if (tgt === 'rust') for (const r of results.filter((x) => x.ok)) { const d = rustDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   if (tgt === 'go') for (const r of results.filter((x) => x.ok)) { const d = goDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // An npm package (Use "<package>" from npm) exists only for the TypeScript target (TC408).
-  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...npmRefusals(r.info, 'Python', diag), ...dotnetRefusals(r.info, 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
+  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // The same for Java: Python modules exist only for the Python target.
   if (tgt === 'java') for (const r of results.filter((x) => x.ok)) { const d = javaDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   const entryPath = single ? resolve(single) : cfg?.entry ? join(cfg.root, cfg.entry) : join(base, cfg?.src ?? '.', 'main.thunder');

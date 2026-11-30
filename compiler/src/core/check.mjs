@@ -74,7 +74,7 @@ class Checker {
     this.rules = []; // top-level and record Never rules
     this.mainNames = new Map(); // key -> first line it is set in the main program
     this.elem = []; // stack of { type } for where / from / sorted
-    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
+    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], undecided: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
     this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
     this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>"
@@ -194,7 +194,11 @@ class Checker {
     const bodies = () => { for (const c of s.cases) this.branch(() => this.block(c.body, sc, ctx)); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); };
     if (!r?.altMap) {
       if (known(t)) this.err('TC305', line, `"Depending on" chooses by the alternative a value is, but this is ${typeWords(t)}, not a data type with alternatives.`, 'For other values, use When … / Otherwise when ….');
-      bodies(); s.k = 'if'; s.branches = []; return;
+      bodies();
+      if (!known(t) && s.cases.length) this.info.undecided.push({ line, what: s.subject.k === 'name' ? s.subject.text ?? s.subject.ref?.text ?? 'it' : 'it' });
+      s.k = 'if';
+      this.onlyOtherwise(s);
+      return;
     }
     if (!['name', 'field'].includes(s.subject.k)) this.err('TC305', line, `"Depending on" reads its value once for each case, so give it a name first.`, `Set result to …, then write: Depending on result:`);
     const seen = new Set();
@@ -214,6 +218,12 @@ class Checker {
     }
     const cases = s.cases.filter((c) => r.altMap.has(c.alt));
     Object.assign(s, { k: 'if', branches: cases.map((c) => ({ cond: this.altTest(s.subject, r, c.alt, false, c.line), body: c.body, line: c.line })), otherwise: s.otherwise });
+    if (!s.branches.length) this.onlyOtherwise(s);
+  }
+  /** No case to test: what is under Otherwise (or nothing) is done, written as one branch so every target can run it. */
+  onlyOtherwise(s) {
+    const yes = !!s.otherwise;
+    Object.assign(s, { branches: [{ cond: { k: 'bool', v: yes, line: s.line, type: T('bool') }, body: s.otherwise ?? [], line: s.line }], otherwise: null });
   }
 
   checkAlternatives(r) {
@@ -276,6 +286,10 @@ class Checker {
     const fieldOf = record ? (record.fieldMap.has(subject) ? [record] : []) : [...this.records.values()].filter((r) => r.fieldMap.has(subject));
     if (record && !fieldOf.length) { this.err('TC206', rule.line, `${record.text} has no field "${subject}" for this rule to watch.`); return; }
     const isVar = !record && (this.mainNames.has(subject) || this.anyParamOrLocal(subject));
+    if (!fieldOf.length && !isVar && this.global.vars.get(subject)?.kind === 'store') {
+      this.err('TC403', rule.line, `"${rule.text}" watches "${subject}", which is a stored list, and a Never rule can't watch a stored list yet.`, `Check it where ${subject} changes: When the count of ${subject} is more than …: Stop with "…". A rule about one record goes inside "A ${this.global.vars.get(subject).type.of.text ?? 'Record'} has:".`);
+      return;
+    }
     if (!fieldOf.length && !isVar) { this.err('TC201', rule.line, `"${rule.text}" watches "${subject}", but nothing in this program is called that.`); return; }
     // Type the condition with the subject as an unknown value (it is checked against each place it is set).
     const sc = new Scope(this.global, 'rule');

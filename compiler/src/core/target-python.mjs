@@ -5,6 +5,9 @@
 // `# thunder:N`, the line of the .thunder file it came from; the runtime uses those comments to report errors
 // against Thunder lines.
 
+import { neededFields } from './store-format.mjs';
+import { PyDate } from './engine-values.mjs';
+
 const P = { or: 1, and: 2, not: 3, cmp: 4, add: 5, mul: 6, unary: 7, atom: 9 };
 const wrap = (x, min) => (x.p < min ? `(${x.c})` : x.c);
 const py = (s) => JSON.stringify(s); // a valid Python string literal for any text
@@ -128,15 +131,16 @@ class Gen {
     // Fields that may be left out come with a default (nothing, or an empty list or map).
     for (const f of r.fields) {
       const t = pyType(f.type);
-      if (t === 'Decimal') this.needDecimal = true;
-      if (t === 'Money') this.R('Money');
-      if (t === 'date') this.needDate = true;
+      if (/\bDecimal\b/.test(t)) this.needDecimal = true;
+      if (/\bMoney\b/.test(t)) this.R('Money');
+      if (/\bdate\b/.test(t)) this.needDate = true;
       const dflt = f.type.k === 'optional' ? ' = None' : f.type.k === 'list' ? ' = field(default_factory=list)' : f.type.k === 'map' ? ' = field(default_factory=dict)' : '';
       this.emit(`${f.py}: ${t}${dflt}`, f.line);
     }
     if (!r.fields.length) this.emit('pass');
     // A data type with alternatives: each alternative's own fields, so JSON carries only the fields it has.
     if (r.alts) this.emit(`__thunder_alts__ = {${r.alts.map((a) => `${py(a.name)}: (${a.fields.map((f) => `${py(f.py)}, `).join('')})`).join(', ')}}`, r.line);
+    if (r.alts) this.emit(`__thunder_needs__ = {${Object.entries(neededFields(r)).map(([name, fs]) => `${py(name)}: (${fs.map((f) => `${py(f)}, `).join('')})`).join(', ')}}`, r.line);
     const rules = r.rulesToCheck ?? [];
     if (rules.length) {
       this.out.push('');
@@ -406,7 +410,10 @@ class Gen {
         return A(`${this.R('http_call')}(${py(e.method)}, ${sub(e.url).c}, ${e.body ? sub(e.body).c : 'None'}, ${as})`);
       }
       case 'today': this.needDate = true; return A('date.today()');
-      case 'date': this.needDate = true; return A(`date.fromisoformat(${py(e.text)})`);
+      case 'date':
+        if (!PyDate.parse(e.text) && !e.text.includes('W')) return A(`${this.R('to_date')}(${py(e.text)})`); // not a date: said when the line runs
+        this.needDate = true;
+        return A(`date.fromisoformat(${py(e.text)})`);
       case 'str': return A(this.str(e, ctx));
       case 'list': return A(e.items ? `[${e.items.map((i) => sub(i).c).join(', ')}]` : '{}');
       case 'map': return A('{}');
@@ -510,6 +517,8 @@ class Gen {
       }
       case 'isNothing': return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
       case 'hole': return A('None');
+      // "is paid" on a value whose kind is not known (the checker could not say which data type): it stops here, in words.
+      case 'isAlt': return A(`${this.R('yes_no')}(None)`);
       default: return A(`None  # not generated: ${e.k}`);
     }
   }

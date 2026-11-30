@@ -92,6 +92,8 @@ When someone calls GET /orders/{number}:
 
 When someone calls POST /orders/{number}/refunds:
   Receive number as whole number and amount as money
+  When amount is at most $0:
+    Stop with "Refund more than $0." and status 400
   Set order to find order with number
   Set decision to decide refund with order and amount
   Add decision to refunds
