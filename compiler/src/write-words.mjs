@@ -12,9 +12,12 @@ import { ExprParser } from './core/parser.mjs';
 import { tokenizeLine } from './core/lexer.mjs';
 
 /** The words a code name is made of: max_length, maxLength, MaxLength -> "max length". */
-export const nameWords = (id) => id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').replace(/_+/g, ' ').trim().toLowerCase();
+export const nameWords = (id) => id.replace(/([\p{Ll}0-9])(\p{Lu})/gu, '$1 $2').replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2').replace(/_+/g, ' ').trim().toLowerCase();
 
 const KEYWORDS = new Set(['def', 'return', 'if', 'elif', 'else', 'for', 'while', 'in', 'is', 'not', 'and', 'or', 'None', 'True', 'False', 'class', 'import', 'from', 'as', 'with', 'try', 'except', 'finally', 'raise', 'lambda', 'pass', 'break', 'continue', 'yield', 'function', 'const', 'let', 'var', 'new', 'this', 'null', 'undefined', 'true', 'false', 'typeof', 'instanceof', 'throw', 'catch', 'switch', 'case', 'default', 'func', 'package', 'nil', 'type', 'struct', 'interface', 'go', 'defer', 'chan', 'map', 'range', 'export', 'async', 'await', 'self', 'cls']);
+
+// A name in code, in any alphabet (größe, 価格).
+const NAME = /(?<![\p{L}\p{M}\p{N}_])[\p{L}_][\p{L}\p{M}\p{N}_]*/gu;
 
 // Code with its comments and text values blanked out: a word in a docstring ("Value of ...") is not a name.
 const codeOnly = (src) => String(src ?? '')
@@ -31,7 +34,7 @@ const codeOnly = (src) => String(src ?? '')
 function namesOf(source, scope) {
   const byWords = new Map(), exact = new Set();
   for (const text of [scope, source]) {
-    for (const m of codeOnly(text).matchAll(/\b[A-Za-z_][A-Za-z0-9_]*\b/g)) {
+    for (const m of codeOnly(text).matchAll(NAME)) {
       const id = m[0];
       if (KEYWORDS.has(id)) continue;
       exact.add(id);
@@ -61,7 +64,7 @@ export function inputsOf(scope) {
   for (; end < code.length; end++) { if (code[end] === '(') depth++; else if (code[end] === ')' && --depth === 0) break; }
   const out = [];
   for (const part of code.slice(open + 1, end).split(',')) {
-    const id = part.replace(/^\s*[*&.]*\s*/, '').match(/^[A-Za-z_]\w*/)?.[0];
+    const id = part.replace(/^\s*[*&.]*\s*/, '').match(/^[\p{L}_][\p{L}\p{M}\p{N}_]*/u)?.[0];
     if (id && !KEYWORDS.has(id) && id !== 'self' && id !== 'cls' && !out.includes(id)) out.push(id);
   }
   return out;
@@ -71,6 +74,15 @@ const unknownWord = (word, scope) => {
   return `"${word}" is not a name in this function or file${inputs.length ? `; its inputs are ${inputs.map((i) => `"${nameWords(i) || i}"`).join(', ')}` : ''}. Use one of its names, or add an input first (addInput).`;
 };
 const no = (why) => { throw new Unsaid(why); };
+
+/** The packages a Go file imports, by the name its code uses. */
+function goImports(source) {
+  const out = new Set();
+  for (const m of String(source ?? '').matchAll(/^\s*(?:import\s+)?(?:([A-Za-z_]\w*)\s+)?"([^"\n]+)"\s*$/gm)) out.add(m[1] ?? m[2].split('/').filter((x) => !/^v\d+$/.test(x)).pop());
+  return out;
+}
+/** A Go function's first line: its inputs, with their types. */
+const goHead = (scope) => String(scope ?? '').split('{')[0];
 
 /** A Core expression (core/parser.mjs) as a meaning tree for `language`. */
 function toTree(n, language, names) {
@@ -120,6 +132,7 @@ function toTree(n, language, names) {
     }
     case 'isNothing': {
       // "is nothing": Python's `is None`; JavaScript's `== null` (null or undefined); Go's `== nil`.
+      if (go && n.e.k === 'name' && new RegExp(`(?<![\\p{L}\\p{N}_])${names.get(n.e.name) ?? n.e.name}\\s*(?:,[^()]*?)?\\s(?:string|bool|byte|rune|u?int\\d*|float\\d+)\\b`, 'u').test(goHead(names.scope))) no(`"is nothing" for "${n.e.name}": its kind is never nothing`);
       const op = py ? (n.neg ? 'is not' : 'is') : n.neg ? '!=' : '==';
       return { kind: 'compare', op, left: T(n.e), right: lit('null', null, NULL_RAW[language]) };
     }
@@ -156,7 +169,7 @@ function toTree(n, language, names) {
 }
 
 function parseThunder(text, source, scope) {
-  const names = namesOf(source, scope);
+  const names = Object.assign(namesOf(source, scope), { source, scope });
   const known = new Map([...names.keys()].map((k) => [k, 'var']));
   const ep = new ExprParser({ known, fields: new Set(names.keys()), records: new Set(), recordFields: new Map(), funcInputs: new Map(), recordText: new Map(), screens: new Map() });
   const lexed = tokenizeLine(String(text), 1);
@@ -195,8 +208,15 @@ export function thunderStep(text, language, source, scope = '') {
   }
   if ((m = t.match(/^set\s+(.+?)\s+to\s+(.+)$/i))) {
     const target = thunderTree(m[1], language, source, scope), value = thunderTree(m[2], language, source, scope);
-    if (!target.tree) return { error: target.error };
     if (!value.tree) return { error: value.error };
+    // A name the code does not have is a new one this step makes, named the way the language names things.
+    const words = m[1].trim().replace(/^(?:the|a|an)\s+/i, '');
+    if (!target.tree && target.unknown && /^[\p{L}_][\p{L}\p{N}_]*(?: [\p{L}\p{N}_]+)*$/u.test(words) && !KEYWORDS.has(words)) {
+      const parts = words.split(' ');
+      const local = parts.length === 1 ? parts[0] : language === 'python' ? parts.join('_').toLowerCase() : parts.map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join('');
+      return language === 'python' ? { tree: { kind: 'assign', op: '=', target: { kind: 'name', name: local }, value: value.tree } } : { local, value: value.tree };
+    }
+    if (!target.tree) return { error: target.error };
     if (target.tree.kind !== 'name' && target.tree.kind !== 'member') return { error: `"${m[1]}" is not a name to set.` };
     return { tree: { kind: 'assign', op: '=', target: target.tree, value: value.tree } };
   }
@@ -207,7 +227,7 @@ export function thunderStep(text, language, source, scope = '') {
 const BUILTINS = {
   python: 'abs all any ascii bin bool bytearray bytes callable chr dict dir divmod enumerate filter float format frozenset getattr globals hasattr hash hex id int isinstance issubclass iter len list locals map max min next object oct open ord pow print range repr reversed round set setattr slice sorted str sum super tuple type vars zip Exception ValueError TypeError KeyError IndexError RuntimeError AttributeError NotImplementedError StopIteration LookupError ArithmeticError ZeroDivisionError OSError NotImplemented Ellipsis __name__ __file__',
   typescript: 'Math JSON Object Array String Number Boolean Date Error TypeError RangeError Promise Map Set WeakMap Symbol BigInt RegExp console parseInt parseFloat isNaN isFinite undefined NaN Infinity globalThis window document process require module exports',
-  go: 'len cap append make new copy delete panic recover print println close complex real imag min max clear error string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 bool byte rune any iota fmt errors strings strconv',
+  go: 'len cap append make new copy delete panic recover print println close complex real imag min max clear error string int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 float32 float64 bool byte rune any iota',
 };
 BUILTINS.javascript = BUILTINS.typescript;
 
@@ -215,10 +235,12 @@ BUILTINS.javascript = BUILTINS.typescript;
  * The first name in `tree` that the code does not have (not in the file, not built in), or null. Names the step
  * itself introduces are allowed: assignment and declaration targets, loop variables, and a function's own inputs.
  */
-export function unknownName(tree, language, source, scope = '') {
+export function unknownName(tree, language, source, scope = '', adding = null) {
   const known = new Set(BUILTINS[language]?.split(' ') ?? []);
+  if (adding) known.add(adding); // an import this change adds
+  if (language === 'go') for (const p of goImports(source)) known.add(p);
   // The function's own code counts as code even where the file is read as text around it (a docstring example).
-  for (const text of [codeOnly(source), codeOnly(scope)]) for (const m of text.matchAll(/\b[A-Za-z_][A-Za-z0-9_]*\b/g)) known.add(m[0]);
+  for (const text of [codeOnly(source), codeOnly(scope)]) for (const m of text.matchAll(NAME)) known.add(m[0]);
   for (const k of KEYWORDS) known.add(k);
   const bound = new Set();
   const all = [];

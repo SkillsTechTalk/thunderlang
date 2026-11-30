@@ -110,7 +110,7 @@ export async function writeAcrossMain(argv) {
     const key = `${p.part}/${p.file}`;
     const before = files.find((f) => f.part === p.part && f.path === p.file)?.source ?? '';
     const after = r.files[key] ?? before;
-    return { part: p.part, file: p.file, ...behaviourCheck({ path: dirOf(key), name: p.decision, before, after }) };
+    return { part: p.part, file: p.file, ...behaviourCheck({ path: dirOf(key), name: p.decision, within: p.change?.[0]?.line ?? null, before, after }) };
   }) : [];
 
   if (a.json) {
@@ -138,7 +138,7 @@ export async function writeAcrossMain(argv) {
   if (behaviour.length) {
     say('\nWhat the change does, run before and after on inputs made from the code (tested on these inputs only; not a proof):');
     for (const b of behaviour) {
-      say(`  ${b.part}/${b.file}  ${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? `all ${b.inputs} inputs give the same answer` : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not run (${b.reason})`}`);
+      say(`  ${b.part}/${b.file}  ${b.status === 'changed' ? `${b.changes.length} of ${b.inputs} inputs give a different answer` : b.status === 'same' ? `${b.compared === b.inputs ? `all ${b.inputs} inputs give the same answer` : `${b.compared} of ${b.inputs} inputs gave an answer, the same both times`}` : b.status === 'broken' ? `the changed file does not load (${b.reason})` : `not run (${b.reason})`}`);
       for (const ex of (b.examples ?? []).slice(0, 3)) say(`    ${ex}`);
     }
   }

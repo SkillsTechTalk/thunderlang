@@ -80,14 +80,17 @@ function caseLines(fields, { input, fn, hole, prefix, indent }) {
     const local = prefix ? `${input} ${f.name}` : f.name;
     lines.push(`${indent}Set ${local} to ${input}'s ${f.name}`);
     const r = recursion(f.type, fn.self);
-    if (r) recursive.push({ local, r });
+    if (r) recursive.push({ local, r, optional: f.type?.k === 'optional' });
     return { name: f.name, kind: kindText(f.type, fn.textOf), local, recursion: r };
   });
-  for (const { local, r } of recursive) {
-    if (r === 'self') lines.push(`${indent}Set ${local} result to ${fn.name} with ${local}`);
+  for (const { local, r, optional } of recursive) {
+    // A part that can be nothing ends the recursion there: the call is made only when there is something.
+    if (optional) lines.push(`${indent}When ${local} is not nothing:`);
+    const pad = optional ? `${indent}  ` : indent;
+    if (r === 'self') lines.push(`${pad}Set ${local} result to ${fn.name} with ${local}`);
     else {
       const item = singular(local, out.map((x) => x.local));
-      lines.push(`${indent}For each ${item} in ${local}:`, `${indent}  Set ${item} result to ${fn.name} with ${item}`);
+      lines.push(`${pad}For each ${item} in ${local}:`, `${pad}  Set ${item} result to ${fn.name} with ${item}`);
     }
   }
   lines.push(`${indent}Give ${hole}`);

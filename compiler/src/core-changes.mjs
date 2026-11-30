@@ -24,7 +24,7 @@ import { isCoreProgram } from './core/kind.mjs';
 import { coreSide as side, KIND_WORD, SKIP_KEYS, usesOf, reach, dependents } from './core-rules.mjs';
 import { engineForCalls, OutOfSteps } from './core/engine-core.mjs';
 import { inputValue, dataJson } from './core/store-format.mjs';
-import { RecordVal, Dec, asPyErr, explain, show } from './core/engine-values.mjs';
+import { RecordVal, Dec, NOT_GIVEN, asPyErr, explain, show } from './core/engine-values.mjs';
 import { byText } from './text-order.mjs';
 
 export const CORE_CHANGES_SCHEMA = 'thunder-core-changes-v1';
@@ -41,7 +41,21 @@ export { isCoreProgram };
 
 // ── 2. Pairing and comparing ───────────────────────────────────────────────────────────────────────────────────
 
-const sameText = (a, b) => a.length === b.length && a.every((l, i) => l.trim() === b[i].trim());
+/** How deep each line is indented, as a level (0, 1, 2…): the blocks are the indentation, so it is part of the code. */
+function levels(lines) {
+  const open = [];
+  return lines.map((l) => {
+    const n = l.length - l.trimStart().length;
+    while (open.length && open[open.length - 1] >= n) open.pop();
+    open.push(n);
+    return open.length;
+  });
+}
+function sameText(a, b) {
+  if (a.length !== b.length || !a.every((l, i) => l.trim() === b[i].trim())) return false;
+  const la = levels(a), lb = levels(b);
+  return la.every((n, i) => n === lb[i]);
+}
 
 /** Pairs by name, then a function or endpoint renamed with the same steps. Gives [[old, new]] (either may be null). */
 function pair(A, B) {
@@ -69,59 +83,90 @@ function engineOf(s) {
 }
 const modOf = (s, u) => engineOf(s).mods?.[s.results.indexOf(u.result)];
 
-/** Numbers and text written in a program: the values the inputs are made from. */
-function literals(sides) {
-  // kept: the numbers written in kept values (Keep review limit at $100): limits, so they and their neighbours come first.
-  const lit = { money: new Set(), whole: new Set(), number: new Set(), text: new Set(), date: new Set(), kept: new Set() };
+const LITERAL_KINDS = ['money', 'whole', 'number', 'text', 'date'];
+
+/** The numbers and text written in `nodes`, in order: [{ kind, text, kept }]. A minus written before a number is its own. */
+function literalsIn(nodes) {
+  const out = [];
   const seen = new Set();
-  const walk = (x, inKeep = false) => {
+  const walk = (x, kept, sign = '') => {
     if (!x || typeof x !== 'object' || seen.has(x)) return;
     seen.add(x);
-    if (Array.isArray(x)) { for (const y of x) walk(y, inKeep); return; }
-    if (x.k === 'keep') inKeep = true;
-    if ((x.k === 'money' || x.k === 'num') && x.text && inKeep) lit.kept.add(String(x.text).replace(/[$,]/g, ''));
-    if (x.k === 'money' && x.text) lit.money.add(String(x.text).replace(/[$,]/g, ''));
-    else if (x.k === 'num' && x.text) (x.whole ? lit.whole : lit.number).add(String(x.text).replace(/,/g, ''));
-    else if (x.k === 'str' && Array.isArray(x.parts) && x.parts.every((p) => typeof p === 'string')) { const t = x.parts.join(''); if (t.length <= 40) lit.text.add(t); }
-    else if (x.k === 'date' && x.text) lit.date.add(String(x.text));
-    for (const [k, v] of Object.entries(x)) if (!SKIP_KEYS.has(k)) walk(v, inKeep);
+    if (Array.isArray(x)) { for (const y of x) walk(y, kept); return; }
+    // kept: the numbers written in kept values (Keep review limit at $100): limits, so they and their neighbours come first.
+    if (x.k === 'keep') kept = true;
+    const push = (kind, text) => out.push({ kind, text, kept });
+    if (x.k === 'money' && x.text) push('money', sign + String(x.text).replace(/[$,]/g, ''));
+    else if (x.k === 'num' && x.text) push(x.whole ? 'whole' : 'number', sign + String(x.text).replace(/,/g, ''));
+    else if (x.k === 'str' && Array.isArray(x.parts) && x.parts.every((p) => typeof p === 'string')) push('text', x.parts.join(''));
+    else if (x.k === 'date' && x.text) push('date', String(x.text));
+    for (const [k, v] of Object.entries(x)) if (!SKIP_KEYS.has(k)) walk(v, kept, x.k === 'neg' && k === 'e' ? '-' : '');
   };
-  for (const s of sides) for (const r of s.results) walk(r.program);
-  return lit;
+  walk(nodes, false);
+  return out;
+}
+
+const bySort = (list) => Object.fromEntries(LITERAL_KINDS.map((k) => [k, [...new Set(list.filter((l) => l.kind === k).map((l) => l.text))]]));
+
+/** Numbers and text written in a program: the values the inputs are made from. `changed`: the ones that differ between the versions. */
+function literals(sides) {
+  const each = sides.map((s) => literalsIn(s.results.map((r) => r.program)));
+  const all = each.flat();
+  const count = new Map();
+  each.forEach((list, i) => { for (const l of list) { const k = JSON.stringify([l.kind, l.text]); count.set(k, (count.get(k) ?? 0) + (i ? -1 : 1)); } });
+  const changed = [...count].filter(([, n]) => n).map(([k]) => { const [kind, text] = JSON.parse(k); return { kind, text }; });
+  return { all: bySort(all), kept: new Set(all.filter((l) => l.kept).map((l) => l.text)), changed: bySort(changed) };
+}
+
+/** The same, with the ones the function reaches (its own steps, and everything it uses, in either version). */
+function literalsFor(lit, pairs) {
+  const nodes = pairs.flatMap(([s, u]) => [u.id, ...reach(s, u.id)].map((id) => s.units.get(id)?.node).filter(Boolean));
+  return { ...lit, reached: bySort(literalsIn(nodes)) };
 }
 
 const decStr = (d) => d.toString();
 const sortDec = (xs) => [...new Map(xs.map((x) => [decStr(x), x])).values()].sort((a, b) => Dec.cmp(a, b));
 /**
- * At most `n` values, in order: kept values and their neighbours, the edges, then the other numbers written in the
- * program and their neighbours, in the order they are written. Given back sorted.
+ * At most `n` values, in order: the numbers that changed and their neighbours (always, up to 60), kept values and
+ * theirs, the edges, then the other numbers (the function's own first), in the order they are written. Given back sorted.
  */
-function capped(groups, n) {
+function capped(changed, groups, n) {
   const out = new Map();
-  for (const g of groups) for (const d of g) { if (out.size >= n) break; if (!out.has(decStr(d))) out.set(decStr(d), d); }
+  for (const d of changed.slice(0, 60)) out.set(decStr(d), d);
+  const most = Math.max(n, out.size + 8);
+  for (const g of groups) for (const d of g) { if (out.size >= most) break; if (!out.has(decStr(d))) out.set(decStr(d), d); }
   return sortDec([...out.values()]);
 }
 
+/** The values to try for one input, and how many of the function's own numbers or texts were left out. */
 function candidates(kind, lit) {
+  const left = (texts, tried) => texts.filter((t) => !tried.has(t)).length;
   switch (kind) {
     case 'money': {
       const step = Dec.parse('0.01');
-      const near = (ts) => ts.map((t) => Dec.parse(t)).filter(Boolean).flatMap((d) => [Dec.sub(d, step), d, Dec.add(d, step)]).filter((d) => !d.s || d.isZero());
-      const kept = near([...lit.kept].filter((t) => lit.money.has(t)));
-      const edges = ['0', '1000', '0.01', '1'].map((t) => Dec.parse(t));
-      return capped([kept, edges, near([...lit.money])], 24).map((d) => d.toFixed(2));
+      const near = (ts) => ts.flatMap((t) => { const d = Dec.parse(t); return d ? [Dec.sub(d, step), d, Dec.add(d, step)].filter((x) => !x.s || x.isZero() || t.startsWith('-')) : []; });
+      const values = capped(near(lit.changed.money), [near(lit.all.money.filter((t) => lit.kept.has(t))), ['0', '1000', '0.01', '1'].map((t) => Dec.parse(t)), near(lit.reached.money), near(lit.all.money)], 24).map((d) => d.toFixed(2));
+      const tried = new Set(values);
+      return { values, untried: left(lit.reached.money.map((t) => Dec.parse(t)?.toFixed(2)).filter(Boolean), tried) };
     }
     case 'whole': case 'number': {
       const one = Dec.parse('1');
-      const pool = [...lit.whole, ...(kind === 'number' ? lit.number : [])];
+      const of = (x) => (kind === 'number' ? [...x.whole, ...x.number] : x.whole);
       const near = (ts) => ts.map((t) => Dec.parse(t)).filter(Boolean).flatMap((d) => [Dec.sub(d, one), d, Dec.add(d, one)]);
-      const kept = near([...lit.kept].filter((t) => pool.includes(t)));
-      const edges = ['0', '1', '1000', '-1', '2'].map((t) => Dec.parse(t));
-      return capped([kept, edges, near(pool)], 18).map((d) => (kind === 'whole' ? Number(decStr(d)) : decStr(d)));
+      const decs = capped(near(of(lit.changed)), [near(of(lit.all).filter((t) => lit.kept.has(t))), ['0', '1', '1000', '-1', '2'].map((t) => Dec.parse(t)), near(of(lit.reached)), near(of(lit.all))], 18);
+      const tried = new Set(decs.map(decStr));
+      return { values: decs.map((d) => (kind === 'whole' ? Number(decStr(d)) : decStr(d))), untried: left(of(lit.reached).map((t) => Dec.parse(t)).filter(Boolean).map(decStr), tried) };
     }
-    case 'text': return [...new Set(['', 'x', ...lit.text])].slice(0, 10);
-    case 'bool': return [false, true];
-    case 'date': return [...new Set(['2026-01-01', '2026-12-31', ...lit.date])].slice(0, 6);
+    case 'text': {
+      const short = (ts) => ts.filter((t) => t.length <= 40);
+      const values = [...new Set(['', 'x', ...lit.changed.text.slice(0, 20), ...short(lit.reached.text), ...short(lit.all.text)])].slice(0, Math.max(10, Math.min(lit.changed.text.length, 20) + 4));
+      return { values, untried: left(lit.reached.text, new Set(values)) };
+    }
+    case 'bool': return { values: [false, true], untried: 0 };
+    case 'date': {
+      const values = [...new Set(['2026-01-01', '2026-12-31', ...lit.changed.date.slice(0, 12), ...lit.reached.date, ...lit.all.date])].slice(0, Math.max(6, Math.min(lit.changed.date.length, 12) + 2));
+      return { values, untried: left(lit.reached.date, new Set(values)) };
+    }
     default: return null;
   }
 }
@@ -136,13 +181,18 @@ const SCALAR = new Set(['money', 'whole', 'number', 'text', 'bool', 'date']);
 function slotsFor(params, recordsInfo, lit) {
   const slots = [];
   const plan = [];
-  for (const p of params) {
+  const asked = new Map();
+  let untried = 0;
+  const valuesOf = (kind) => { if (!asked.has(kind)) { const c = candidates(kind, lit); asked.set(kind, c.values); untried += c.untried; } return asked.get(kind); };
+  for (const [pi, p] of params.entries()) {
     let t = p.type;
+    // Left out, when it has a default: the default is part of what the function does.
+    const orNot = (values) => (p.dflt ? [...values, NOT_GIVEN] : values);
     const optional = t?.k === 'optional';
     if (optional) t = t.of;
     if (SCALAR.has(t?.k)) {
-      const values = candidates(t.k, lit);
-      slots.push({ label: p.text, kind: t.k, values: optional ? [null, ...values] : values });
+      const values = valuesOf(t.k);
+      slots.push({ key: `${pi}`, label: p.text, kind: t.k, values: orNot(optional ? [null, ...values] : values) });
       plan.push({ p, at: slots.length - 1 });
     } else if (t?.k === 'record') {
       const rec = recordsInfo.get(t.name);
@@ -151,21 +201,43 @@ function slotsFor(params, recordsInfo, lit) {
       for (const f of rec.fields) {
         let ft = f.type, opt = ft?.k === 'optional';
         if (opt) ft = ft.of;
-        if (rec.alts && f.py === 'which') { slots.push({ label: `${p.text}'s alternative`, kind: 'which', values: rec.alts.map((a) => a.name) }); fields.push({ f, at: slots.length - 1 }); continue; }
-        if (SCALAR.has(ft?.k)) { slots.push({ label: `${p.text}'s ${f.name}`, kind: ft.k, values: candidates(ft.k, lit) }); fields.push({ f, at: slots.length - 1 }); continue; }
+        if (rec.alts && f.py === 'which') { slots.push({ key: `${pi}|which`, label: `${p.text}'s alternative`, kind: 'which', values: rec.alts.map((a) => a.name) }); fields.push({ f, at: slots.length - 1 }); continue; }
+        if (SCALAR.has(ft?.k)) { slots.push({ key: `${pi}|${f.name}`, label: `${p.text}'s ${f.name}`, kind: ft.k, values: valuesOf(ft.k) }); fields.push({ f, at: slots.length - 1 }); continue; }
         if (opt) { fields.push({ f, fixed: null }); continue; }
         if (ft?.k === 'list') { fields.push({ f, fixed: [] }); continue; }
         return { why: `its input "${p.text}" has a field (${f.text}) the comparison does not make values for yet` };
       }
       plan.push({ p, rec, fields });
     } else if (t?.k === 'list' && SCALAR.has(t.of?.k)) {
-      const one = candidates(t.of.k, lit);
-      slots.push({ label: p.text, kind: 'list', values: [[], [one[Math.floor(one.length / 2)]], one.slice(0, 3)] });
+      const one = valuesOf(t.of.k);
+      // The sizes the code asks about (the count of xs is more than 5), and one more, besides a few small ones.
+      const sizes = [...lit.changed.whole, ...lit.reached.whole].map(Number).filter((n) => n > 2 && n <= 60).flatMap((n) => [n, n + 1]);
+      const ofSize = (n) => Array.from({ length: n }, (_, i) => one[i % one.length]);
+      slots.push({ key: `${pi}`, label: p.text, kind: 'list', values: orNot([[], [one[Math.floor(one.length / 2)]], one.slice(0, 3), ...[...new Set(sizes)].slice(0, 12).map(ofSize)]) });
       plan.push({ p, at: slots.length - 1 });
     } else if (optional) plan.push({ p, fixed: null });
     else return { why: `its input "${p.text}" is a kind the comparison does not make values for yet` };
   }
-  return { slots, plan };
+  return { slots, plan, untried };
+}
+
+/**
+ * One list of slots for both versions. Inputs match by place, as a call gives them; a data type's fields match by name,
+ * so a field that moved is the same input, and a field only one version has is a slot only that version reads. { slots, planA, planB } or { why }.
+ */
+function bothSlots(A, B) {
+  const slots = B.slots.map((s) => ({ ...s }));
+  const at = new Map(slots.map((s, i) => [s.key, i]));
+  const to = [];
+  for (const [i, s] of A.slots.entries()) {
+    const j = at.get(s.key);
+    if (j === undefined) { to[i] = slots.length; slots.push({ ...s }); continue; }
+    if (slots[j].kind !== s.kind) return { why: `its input ${s.label} changed kind, so the two versions take different values` };
+    slots[j].values = [...slots[j].values, ...s.values.filter((v) => !slots[j].values.some((w) => JSON.stringify(w) === JSON.stringify(v)))];
+    to[i] = j;
+  }
+  const moved = (x) => ('at' in x ? { ...x, at: to[x.at] } : x);
+  return { slots, planA: A.plan.map((step) => (step.fields ? { ...step, fields: step.fields.map(moved) } : moved(step))), planB: B.plan };
 }
 
 /** Seeded, so the same function always gets the same inputs. */
@@ -203,16 +275,18 @@ const article = (w) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
 const stopShape = (m) => m.replace(/\$?-?\d[\d,]*(\.\d+)?/g, '…');
 
 /** What one call did, in words, with a key that says exactly what it gave (and its fields, for a record). */
-function outcome(fn) {
+function answer(fn) {
   try {
     const v = fn();
-    let key;
-    try { key = dataJson(v); } catch { key = show(v); }
+    let json = null;
+    try { json = dataJson(v); } catch { /* not JSON: compared as shown */ }
+    // The kind is part of the answer: $5 and the text "5.00" are not the same.
+    const key = `${v?.constructor?.name ?? typeof v} ${json ?? ''} ${show(v)}`;
     if (v instanceof RecordVal) {
       const which = v.cls.alts ? v.f.get('which') : null;
       const label = which ? `${article(which)} ${which} ${v.cls.py}` : `${article(v.cls.py)} ${v.cls.py}`;
       let fields = null;
-      try { fields = JSON.parse(key); } catch { /* not JSON: compared whole */ }
+      try { fields = JSON.parse(json); } catch { /* not JSON: compared whole */ }
       return { key, label, group: label, fields };
     }
     const label = Array.isArray(v) ? `a list of ${v.length}` : typeof v === 'string' ? JSON.stringify(v) : show(v);
@@ -223,8 +297,27 @@ function outcome(fn) {
     const msg = explain(err);
     if (err.pyType === 'Stop') return { key: `stop:${msg}`, label: `stops with "${msg}"`, group: `stops with "${stopShape(msg)}"` };
     if (err.pyType === 'RuleBroken') return { key: `rule:${msg}`, label: `breaks a rule (${msg})`, group: `breaks a rule (${stopShape(msg)})` };
-    return { key: `fail:${msg}`, label: `fails (${msg})`, group: `fails (${stopShape(msg)})` };
+    return { key: `fail:${msg}`, label: `fails (${msg})`, group: `fails (${stopShape(msg)})`, failed: true };
   }
+}
+
+const jsonOf = (v) => { try { return JSON.parse(dataJson(v)); } catch { return show(v); } };
+
+/** What one call did: its answer, what it said, and what it left in the records and lists it was given. */
+function outcome(api, mod, u, args) {
+  const was = args.map((a) => (a && a !== NOT_GIVEN && typeof a === 'object' ? JSON.stringify(jsonOf(a)) : null));
+  const o = answer(() => api.call(mod, u.node, args));
+  if (o.unknown) return o;
+  const said = api.eng.out.join('').trimEnd();
+  const left = {};
+  args.forEach((a, i) => {
+    if (was[i] === null || a === NOT_GIVEN) return;
+    const now = jsonOf(a), before = JSON.parse(was[i]);
+    if (JSON.stringify(now) === was[i]) return;
+    const name = u.node.params[i]?.text ?? `input ${i + 1}`;
+    if (a instanceof RecordVal && now && typeof now === 'object') { for (const k of Object.keys(now)) if (JSON.stringify(now[k]) !== JSON.stringify(before?.[k])) left[`${name}'s ${fieldWords(k)}`] = now[k]; } else left[name] = now;
+  });
+  return { ...o, said, left, key: JSON.stringify([o.key, said, left]) };
 }
 
 const fieldWords = (k) => k.replace(/_/g, ' ');
@@ -243,6 +336,15 @@ function difference(oa, ob) {
       return { key: `${ob.group}: ${names.join(',')}`, says: `still ${ob.group}, but ${shown.join(', and ')}${names.length > 2 ? ` (and ${names.length - 2} more fields)` : ''}` };
     }
   }
+  if (oa.label === ob.label && oa.said !== ob.said) {
+    const words = (t) => (t ? JSON.stringify(t.length > 120 ? `${t.slice(0, 120)}…` : t) : 'nothing');
+    return { key: `${ob.group}: says ${stopShape(oa.said ?? '')} -> ${stopShape(ob.said ?? '')}`, says: `still ${ob.group}, but it says ${words(ob.said)} instead of ${words(oa.said)}` };
+  }
+  if (oa.label === ob.label) {
+    const names = [...new Set([...Object.keys(oa.left ?? {}), ...Object.keys(ob.left ?? {})])].filter((k) => JSON.stringify(oa.left?.[k]) !== JSON.stringify(ob.left?.[k]));
+    const words = (v) => (v === undefined ? 'unchanged' : typeof v === 'object' && v !== null ? JSON.stringify(v) : fieldValue(v));
+    if (names.length) return { key: `${ob.group}: leaves ${names.join(',')}`, says: `still ${ob.group}, but ${names.slice(0, 2).map((k) => `${k} is left as ${words(ob.left?.[k])} instead of ${words(oa.left?.[k])}`).join(', and ')}${names.length > 2 ? ` (and ${names.length - 2} more)` : ''}` };
+  }
   return { key: `${oa.label} -> ${ob.label}`, says: `now ${ob.label} instead of ${oa.label}` };
 }
 
@@ -253,10 +355,11 @@ function argsFor(api, mod, plan, slots, idx) {
   const args = [];
   for (const step of plan) {
     if ('fixed' in step && !step.rec) { args.push(step.fixed); continue; }
-    if (!step.rec) { const raw = slots[step.at].values[idx[step.at]]; args.push(raw === null ? null : step.p.type.k === 'list' ? raw.map((x) => inputValue(x, step.p.type.of, step.p.text, false)) : inputValue(raw, step.p.type.k === 'optional' ? step.p.type.of : step.p.type, step.p.text, false)); continue; }
+    if (!step.rec) { const raw = slots[step.at].values[idx[step.at]]; args.push(raw === null || raw === NOT_GIVEN ? raw : step.p.type.k === 'list' ? raw.map((x) => inputValue(x, step.p.type.of, step.p.text, false)) : inputValue(raw, step.p.type.k === 'optional' ? step.p.type.of : step.p.type, step.p.text, false)); continue; }
     const row = {};
     const altAt = step.fields.find((x) => x.f.py === 'which' && 'at' in x);
     const alt = altAt ? step.rec.alts.find((a) => a.name === slots[altAt.at].values[idx[altAt.at]]) : null;
+    if (altAt && !alt) return { absent: true }; // an alternative this version does not have
     for (const x of step.fields) {
       if (x.f.py === 'which') { row.which = alt?.name; continue; }
       if (alt && !alt.fields.some((af) => af.py === x.f.py)) { row[x.f.py] = null; continue; }
@@ -268,7 +371,7 @@ function argsFor(api, mod, plan, slots, idx) {
   return { args };
 }
 
-const fmtSlot = (s, v) => (v === null ? 'nothing' : s.kind === 'money' ? `$${v}` : s.kind === 'text' ? JSON.stringify(v) : s.kind === 'bool' ? (v ? 'yes' : 'no') : Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
+const fmtSlot = (s, v) => (v === NOT_GIVEN ? 'not given' : v === null ? 'nothing' : s.kind === 'money' ? `$${v}` : s.kind === 'text' ? JSON.stringify(v) : s.kind === 'bool' ? (v ? 'yes' : 'no') : Array.isArray(v) ? `[${v.join(', ')}]` : String(v));
 
 /** The inputs a function reads ("order's total", "amount"): shown first in an example. */
 function readSlots(u, slots) {
@@ -296,34 +399,41 @@ function compareRuns(A, B, a, b, lit, until = Infinity) {
   }
   const sig = (u) => u.node.params.map((p) => JSON.stringify(p.type, ['k', 'of', 'name'])).join('|');
   if (sig(a) !== sig(b)) return { why: 'its inputs changed, so the two versions take different values' };
-  const made = slotsFor(b.node.params, recordsInfoOf(b), lit);
+  const own = literalsFor(lit, [[A, a], [B, b]]);
+  const made = slotsFor(b.node.params, recordsInfoOf(b), own);
   if (made.why) return { why: made.why };
-  const madeA = slotsFor(a.node.params, recordsInfoOf(a), lit);
+  const madeA = slotsFor(a.node.params, recordsInfoOf(a), own);
   if (madeA.why) return { why: madeA.why };
-  const { slots, plan } = made;
+  const both = bothSlots(madeA, made);
+  if (both.why) return { why: both.why };
+  const { slots, planA, planB } = both;
   const inputs = inputsFor(slots, b.id);
   const apiA = engineOf(A), apiB = engineOf(B), modA = modOf(A, a), modB = modOf(B, b);
-  let unknown = 0, stopped = false;
+  let unknown = 0, stopped = false, failed = 0, failure = null;
   const done = []; // [idx, group key or null (the same answer)]
   const groups = new Map();
   const deadline = Math.min(until, Date.now() + MS_PER_FUNCTION);
   for (const idx of inputs) {
     if (Date.now() > deadline) { stopped = true; break; }
-    const ga = argsFor(apiA, modA, madeA.plan, slots, idx), gb = argsFor(apiB, modB, plan, slots, idx);
+    const ga = argsFor(apiA, modA, planA, slots, idx), gb = argsFor(apiB, modB, planB, slots, idx);
+    if (ga.absent || gb.absent) continue;
     if (ga.refused && gb.refused) continue;
-    const oa = ga.refused ? { key: `refused:${ga.refused}`, label: `not allowed (${ga.refused})`, group: 'not allowed' } : outcome(() => apiA.call(modA, a.node, ga.args));
-    const ob = gb.refused ? { key: `refused:${gb.refused}`, label: `not allowed (${gb.refused})`, group: 'not allowed' } : outcome(() => apiB.call(modB, b.node, gb.args));
+    const oa = ga.refused ? { key: `refused:${ga.refused}`, label: `not allowed (${ga.refused})`, group: 'not allowed' } : outcome(apiA, modA, a, ga.args);
+    const ob = gb.refused ? { key: `refused:${gb.refused}`, label: `not allowed (${gb.refused})`, group: 'not allowed' } : outcome(apiB, modB, b, gb.args);
     if (oa.unknown || ob.unknown) { unknown++; continue; }
-    if (oa.key === ob.key) { done.push([idx, null]); continue; }
+    if (oa.key === ob.key) { if (oa.failed && ob.failed) { failed++; failure ??= oa.label; } done.push([idx, null]); continue; }
     const d = difference(oa, ob);
     if (!groups.has(d.key)) groups.set(d.key, { says: d.says, otherKind: !!d.otherKind, inputs: [] });
     groups.get(d.key).inputs.push(idx);
     done.push([idx, d.key]);
   }
+  // No answer on either side: nothing was compared, so nothing is called the same.
+  if (done.length && failed === done.length) return { why: `every input tried ${failure} in both versions, so its answers can't be compared` };
+  if (!done.length && !unknown && !stopped) return { why: 'no input could be made that the data types allow, so its answers can\'t be compared' };
   const read = readSlots(b, slots);
   // Another kind of answer first (approved -> review), then changed fields; the most inputs first within each.
   const list = [...groups.entries()].sort((x, y) => (y[1].otherKind - x[1].otherKind) || y[1].inputs.length - x[1].inputs.length).map(([key, g]) => ({ says: g.says, ...describeGroup(key, g, slots, done, read) }));
-  return { tried: done.length, unknown, stopped, changed: list.reduce((n, g) => n + g.count, 0), groups: list };
+  return { tried: done.length, unknown, stopped, ...(failed ? { failed } : {}), ...(made.untried ? { untried: made.untried } : {}), changed: list.reduce((n, g) => n + g.count, 0), groups: list };
 }
 
 /**
@@ -343,7 +453,7 @@ function describeGroup(key, g, slots, done, read) {
     }
     const runs = new Map();
     for (const pts of lines.values()) {
-      if (pts.length < 3 || !pts.some((x) => x[1])) continue;
+      if (pts.length < 3 || slots[si].values.includes(NOT_GIVEN) && pts.some((x) => slots[si].values[x[0]] === NOT_GIVEN && x[1]) || !pts.some((x) => x[1])) continue;
       pts.sort((x, y) => x[0] - y[0]);
       const inside = pts.map((x, i) => (x[1] ? i : -1)).filter((i) => i >= 0);
       const lo = inside[0], hi = inside[inside.length - 1];
@@ -374,7 +484,8 @@ function describeGroup(key, g, slots, done, read) {
 function behaviourWords(run) {
   if (run.why) return `Not run: ${run.why}.`;
   const tried = `${run.tried} input${run.tried === 1 ? '' : 's'} tried`;
-  const notDone = [run.unknown ? `${run.unknown} more did not finish within the step limit` : '', run.stopped ? 'stopped there to stay within the time limit' : ''].filter(Boolean).map((x) => ` (${x})`).join('');
+  const notDone = [run.unknown ? `${run.unknown} more did not finish within the step limit` : '', run.stopped ? 'stopped there to stay within the time limit' : '', run.failed ? `${run.failed} of them fail the same way in both` : '', run.untried ? `${run.untried} of the numbers and texts it uses were not tried` : ''].filter(Boolean).map((x) => ` (${x})`).join('');
+  if (!run.tried) return `Not compared: no input gave an answer${notDone}.`;
   if (!run.changed) return `The same answer before and after on all ${tried}${notDone}.`;
   const shown = run.groups.slice(0, MAX_SHOWN_GROUPS).map((g) => `${g.says}${g.where ? ` when ${g.where}` : ''} (${g.count} input${g.count === 1 ? '' : 's'}; for example ${g.example})`);
   const more = run.groups.length > MAX_SHOWN_GROUPS ? `; and ${run.groups.length - MAX_SHOWN_GROUPS} more kinds of change` : '';
@@ -394,6 +505,8 @@ function runTest(s, u) {
 
 // ── The comparison ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/** An endpoint's method and path, whatever its parts are called: POST /orders/{}. */
+const address = (u) => u.subject.replace(/\{[^}]*\}/g, '{}');
 const whereOf = (u) => ({ file: u.file, line: u.line });
 const ref = (s, id) => { const u = s.units.get(id); return u ? { id, subject: u.subject, kind: u.kind, ...whereOf(u) } : null; };
 
@@ -445,6 +558,10 @@ export function coreChanges(oldFiles, newFiles) {
       says = u.kind === 'never' ? `${u.record.text} no longer has this rule, so values it refused are now allowed.` : `Removed ${kw}.`;
       if (u.kind === 'never' || u.kind === 'test' || affects.length) severity = 'risk';
       if (affects.length && u.kind !== 'never') says += ` It was used by ${affects.slice(0, 3).map((x) => x.subject).join(', ')}${affects.length > 3 ? `, and ${affects.length - 3} more` : ''}.`;
+    } else if (change === 'renamed' && u.kind === 'endpoint' && address(a) !== address(b)) {
+      // Its address is what its callers know it by: a new one is the old one gone.
+      severity = 'risk';
+      says = `${a.subject} is no longer answered; ${b.subject} answers instead, with the same steps.`;
     } else if (change === 'renamed') says = `Renamed from ${a.subject}, with the same steps.`;
     else if (u.kind === 'keep') { const value = (x) => x.text.join(' ').trim().replace(/^Keep\s+/i, '').replace(new RegExp(`^${x.node.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(at|as|to)\\s+`, 'i'), ''); says = `Now ${value(b)} (was ${value(a)}).`; }
     else if (u.kind === 'never') says = `The rule changed: "${a.node.text}" is now "${b.node.text}".`;
@@ -464,7 +581,8 @@ export function coreChanges(oldFiles, newFiles) {
     const b = B.units.get(id), a = A.units.get(id);
     if (!a || b.kind !== 'function') continue;
     const run = runOf(a, b);
-    if (!run.why && !run.changed) continue; // the same answers: it stays in the "look again" list of what changed
+    // The same answers: it stays in the "look again" list of what changed. A run that tried nothing is not that.
+    if (!run.why && !run.changed && run.tried) continue;
     const through = chain.map((x) => B.units.get(x)?.subject ?? x);
     changes.push({ id, kind: 'function', subject: b.subject, change: 'affected', severity: 'meaning', file: b.file, line: b.line, before: null, after: null, through,
       says: `Its own steps are the same, but it uses ${through.slice().reverse().join(', which uses ')}, which changed. ${behaviourWords(run)}`, behaviour: run, affects: affectsOf(id, B) });
@@ -533,7 +651,7 @@ export function affectedBy(files, change) {
     if (u.kind !== 'test') continue;
     for (const st of u.node.body ?? []) {
       if (st.k !== 'expect') continue;
-      const uses = usesOf({ id: '', kind: 'expect', node: st }, s.units, s.records);
+      const uses = usesOf({ id: '', kind: 'expect', file: u.file, node: st }, s.units, s.named);
       const hit = [...uses].find((d) => reachedIds.has(d));
       if (hit) examples.push({ file: u.file, line: st.line, test: u.subject, says: st.raw ?? null, reaches: s.units.get(hit)?.subject ?? hit });
     }

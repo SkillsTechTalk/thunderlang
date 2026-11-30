@@ -10,9 +10,10 @@ export const claimStatus = (status) => CLAIM_STATUS[status] ?? 'needs_verificati
  * of the tests that ran for it, and its evidence word. Claims are matched by id, then by order.
  */
 export function foldObligations(proof, resolved) {
-  const byId = new Map(resolved.obligations.filter((o) => o.id).map((o) => [o.id, o]));
   const fold = (claims, kind) => {
     const ofKind = resolved.obligations.filter((o) => o.kind === kind);
+    // By id within its kind: a guarantee and a never rule in the same words have the same id.
+    const byId = new Map(ofKind.filter((o) => o.id).map((o) => [o.id, o]));
     return claims.map((claim, i) => {
       const o = (claim.id && byId.get(claim.id)) || ofKind[i];
       return o ? { ...claim, status: claimStatus(o.status), provenBy: o.provenBy || null, evidenceLevel: o.evidenceLevel, evidenceWord: o.evidenceWord } : claim;

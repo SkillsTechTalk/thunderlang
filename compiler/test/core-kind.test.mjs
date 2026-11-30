@@ -41,7 +41,7 @@ test('the first line decides, and anything that could be a mission stays one', (
     ['Use csv as csv', 'program'],
     ['Use "date-fns" from npm as dates', 'program'],
     ['Test "adds":\n  Expect 1 + 1 is 2', 'program'],
-    ['  mission Indented', 'program'],
+    ['  mission Indented', 'mission'], // never a valid program, and a mission in every 1.x
   ];
   for (const [src, kind] of cases) assert.equal(fileKind(src).kind, kind, JSON.stringify(src));
   assert.match(fileKind('Set total to 0').reason, /cannot start a mission/);

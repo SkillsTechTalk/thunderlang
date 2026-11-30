@@ -52,6 +52,16 @@ updates or deletes it).
 | **unguarded** | every step between the request and the response was followed, and none limits the record to the caller | the lines of the path |
 | **cannot tell** | something on the path could not be followed | exactly what stopped it, with its file and line |
 
+A route is said to **read no record chosen by the request** only when every data call in it was followed and none uses a
+value from the request. A call that could not be followed and is handed request data (`Order.findByIdAndDelete(id)` from
+a file that was not read), a handler in a file that was not read, a record the request picks that is neither sent back nor
+changed, and a query that asks for records other than the caller's (`tenantId: { not: user.tenantId }`) are each "cannot
+tell". Only calls known to tell someone (logging, email) or to turn a value into another are left out, and looking up
+the caller's own session by a cookie or header.
+
+A change keyed by a field of a record the request picked (`delete({ where: { id: order.id } })`) is followed back to that
+record: what checked the record covers the change of it, and of its children by its id.
+
 **"Unguarded" is said only when nothing on the path was left unresolved.** A call outside these files that sees the
 record or the caller, a middleware Thunder cannot see, a query built at run time, a database client made for the caller,
 or a route only admins reach: each makes the path "cannot tell", never "unguarded". A wrong "unguarded" sends someone
@@ -73,7 +83,7 @@ These limit the record to the caller:
   branch has to be limited; a branch that is not (`OR: [{ tenantId }, { public: true }]`) makes the path "cannot tell".
 - **A comparison** of the record's owner field with the caller that stops the path when they differ, before the
   response: `if (!invoice || invoice.tenantId !== user.tenantId) return 404`, a `throw`, Next.js `notFound()`, a 4xx
-  response, or only answering inside `if (invoice.tenantId === user.tenantId) { … }`. `String(…)` on either side,
+  response that is returned, or only answering inside `if (invoice.tenantId === user.tenantId) { … }`. `String(…)` on either side,
   `.equals(…)`, a comparison kept in a name (`const allowed = …; if (!allowed) …`), and a membership check
   (`user.teamIds.includes(invoice.teamId)`, `user.teams.some((t) => t.id === invoice.teamId)`) count too.
 - **A helper in the project** that does one of these: `assertSameTenant(invoice, user)` that throws, a predicate
@@ -86,9 +96,19 @@ These limit the record to the caller:
 Once a record chosen by a request value has been checked, a later update or delete by the same value is covered too
 (`findFirst({ where: { id, tenantId } })`, a 404 when missing, then `update({ where: { id } })`).
 
+A comparison counts only when its failing path **ends** before the change or the answer: a `return`, a `throw` nobody
+swallows, Next.js `notFound()` / `redirect()`, `process.exit`, or an `else` that holds the data call. Sending a 403 without
+a `return`, `next(err)` without a `return`, logging, a `catch` that goes on, an async helper nobody awaits, and a
+`return` inside an inner function do not end it. When only a later answer follows a 403 that was not returned, the path is
+"cannot tell". Middleware counts with what holds on the paths that call `next()`.
+
+At most 2,000 routes are checked; when there are more, the report says how many were not (`partial`,
+`summary.notChecked`).
+
 These do **not** count, and the path stays "unguarded" when nothing else does: a check on another field
 (`invoice.status`), a comparison with a tenant the request names, a check after the response was sent, a check on only
-one branch, and being signed in.
+one branch (`strict && assertOwner(…)`, a ternary, a function handed to other code), a filter that excludes or ranges
+(`not`, `$ne`, `gte`), and being signed in.
 
 ## Frameworks and databases it follows
 
@@ -112,7 +132,8 @@ one branch, and being signed in.
 - **Real code** (three private TypeScript repositories, about 14,500 files, read without changing them): 504 routes
   found; 0 called unguarded; 166 "cannot tell" (almost all a data store passed in at run time, such as
   `store.getOrgBySlug(slug)`); the rest read no record chosen by the request. These repositories rarely call a database
-  directly, so this shows the absence of false alarms more than coverage. About 6% of their files could not be read
+  directly, so this shows the absence of false alarms more than coverage. These counts were measured before a call
+  that was not followed kept a route out of "read no record": more of the rest are "cannot tell" now. About 6% of their files could not be read
   (mostly JSX), and are listed rather than guessed.
 
 ## Limits

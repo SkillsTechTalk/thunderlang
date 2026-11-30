@@ -30,17 +30,20 @@ export function coreSide(files) {
   }
   const units = new Map();
   const records = new Map(); // a data type's name (lowercase) -> its unit id
+  const named = new Map(); // "function:compute fee" (the checker's name) -> [{ id, file }], each place that defines it
   for (const r of results) for (const u of unitsOf(r)) {
     let id = u.id;
     if (units.has(id)) id = `${u.id} (${r.path})`; // the same name in two files: told apart by the file
     units.set(id, { ...u, id });
-    if (u.kind === 'record') records.set(u.node.name, id);
+    if (u.kind === 'record' && !records.has(u.node.name)) records.set(u.node.name, id);
+    const name = u.kind === 'never' ? `never:${u.record.name}: ${u.node.text}` : u.node?.name ? `${u.kind}:${u.node.name}` : null;
+    if (name) (named.get(name) ?? named.set(name, []).get(name)).push({ id, file: r.path });
   }
-  for (const u of units.values()) u.uses = usesOf(u, units, records);
+  for (const u of units.values()) u.uses = usesOf(u, units, named);
   // Who uses each rule, for impact.
   const usedBy = new Map();
   for (const u of units.values()) for (const d of u.uses) { if (!usedBy.has(d)) usedBy.set(d, new Set()); usedBy.get(d).add(u.id); }
-  return { files: core, results, units, usedBy, records, engine: null };
+  return { files: core, results, units, usedBy, records, named, engine: null };
 }
 
 export const KIND_WORD = { function: 'function', endpoint: 'endpoint', keep: 'kept value', record: 'data type', never: 'rule', store: 'stored list', test: 'test', main: 'main program' };
@@ -82,14 +85,23 @@ export function unitsOf(r) {
 export const SKIP_KEYS = new Set(['type', 'ref', 'rulesToCheck', 'records', 'fieldMap', 'record', 'mod', 'f']);
 
 /** What a rule uses, as rule ids: functions it calls, kept values, stored lists, data types and their rules. */
-export function usesOf(u, units, records) {
+export function usesOf(u, units, named) {
   const uses = new Set();
-  const addRecord = (name) => {
-    const id = records.get(name);
-    if (!id) return;
+  // By the checker's name ("compute fee" for Compute Fee or the compute fee); the file's own comes first.
+  const add = (kind, name) => {
+    const at = named.get(`${kind}:${name}`);
+    if (!at) return null;
+    const id = (at.find((x) => x.file === u.file) ?? at[0]).id;
     uses.add(id);
-    const rec = units.get(id);
-    for (const n of rec.node.rules ?? []) if (n.k === 'never') uses.add(`never:${rec.node.text}: ${n.text}`);
+    return id;
+  };
+  const addRecord = (name) => {
+    const rec = units.get(add('record', name));
+    if (!rec) return;
+    for (const n of rec.node.rules ?? []) if (n.k === 'never') {
+      const at = named.get(`never:${rec.node.name}: ${n.text}`);
+      if (at) uses.add((at.find((x) => x.file === rec.file) ?? at[0]).id);
+    }
   };
   const recordType = (t) => { while (t && (t.k === 'optional' || t.k === 'list')) t = t.of; return t?.k === 'record' ? t.name : null; };
   const seen = new Set();
@@ -98,10 +110,11 @@ export function usesOf(u, units, records) {
     seen.add(x);
     if (Array.isArray(x)) { for (const y of x) walk(y); return; }
     const ref = x.ref;
-    if (ref?.kind === 'const') uses.add(`keep:${ref.text ?? x.text}`);
-    else if (ref?.kind === 'store') uses.add(`store:${ref.text ?? x.text}`);
+    if (ref?.kind === 'const') add('keep', ref.name ?? x.name);
+    else if (ref?.kind === 'func') add('function', ref.name);
+    else if (ref?.kind === 'store') add('store', ref.name ?? x.name);
     if (x.k === 'call' && x.method) { const e = endpointFor(units, x.method, x.path); if (e) uses.add(e); } // a test's "calling POST /orders/1"
-    else if (x.k === 'call' && x.text) uses.add(`function:${x.text}`);
+    else if (x.k === 'call' && x.name) add('function', x.name);
     else if (x.k === 'new' && x.record) addRecord(x.record);
     else if (x.k === 'httpCall') uses.add('http');
     else if (x.k === 'callEndpoint') { const e = endpointFor(units, x.method, x.path); if (e) uses.add(e); }
