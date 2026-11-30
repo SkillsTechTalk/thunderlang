@@ -278,3 +278,28 @@ test('F103: a URL in a default value is not a comment (C++, Swift)', () => {
   assert.deepEqual(thingOf(m, 'C'), ['record', ['u', 'm'], []]);
   assert.deepEqual(m.things.find((t) => t.name === 'A').knows.map((k) => k.start), ['"https://x.com/a" at first', '3 at first']);
 });
+
+const PS = (body) => read('a.ps1', `$ErrorActionPreference = 'Stop'\nfunction F($x) {\n${body}\n}\n`).items.find((i) => i.name === 'F');
+test('F104: -ErrorAction on Write-Error wins over $ErrorActionPreference', () => {
+  assert.deepEqual(says(PS("  Write-Error 'a' -ErrorAction Continue\n  Write-Error 'b' -EA SilentlyContinue\n  Write-Error -Message 'c' -ErrorAction:Continue\n  Write-Error 'v' -ErrorAction $p\n  Write-Error 's' -ErrorAction Stop").steps), [
+    'Reports an error: "a" and carries on', 'Raises an error that is not shown: "b", and carries on', 'Reports an error: "c" and carries on', 'Reports an error: "v", and stops or carries on as $p says', 'Fails with an error: "s"',
+  ]);
+  assert.deepEqual(says(PS("  Write-Error 'plain'").steps), ['Fails with an error: "plain"']);
+});
+
+test('F105: a PowerShell branch that only outputs a value is not an answer unless it is last', () => {
+  const kind = (body) => PS(body).kind;
+  assert.equal(kind("  if ($x -lt 0) { 'neg' }\n  'ok'"), 'function');
+  assert.equal(kind("  if ($x -lt 0) { return 'neg' }\n  'ok'"), 'decision');
+  assert.equal(kind("  if ($x -lt 0) { 'neg' } elseif ($x -gt 9) { 'big' } else { 'ok' }"), 'decision');
+  assert.equal(kind("  if ($x -lt 0) { return 'neg' } elseif ($x -gt 9) { 'big' }\n  return 'ok'"), 'function');
+});
+
+test('F106: R return() of a pipeline keeps the pipeline', () => {
+  assert.deepEqual(stepsOf('a.R', 'f <- function(x) {\n  return(x |> filter(ok))\n}\n'), ['Starts from x', 'Keeps only the rows where ok', 'Returns the result']);
+  assert.deepEqual(stepsOf('a.R', 'f <- function(x) {\n  if (n == 0) return(x %>% head(1))\n  y\n}\n'), [['If n is 0', ['Starts from x', 'Takes the first 1 rows', 'Returns the result']], 'Returns y']);
+});
+
+test('F154: httr::stop_for_status stops only a failed request', () => {
+  assert.deepEqual(stepsOf('a.R', "f <- function(r) {\n  httr::stop_for_status(r)\n  stop_server(r)\n  abort_if(r)\n  stop('bad')\n}\n"), ['Checks the status of r (an HTTP error stops it)', 'Calls stop server', 'Calls abort if', 'Fails with an error: "bad"']);
+});
