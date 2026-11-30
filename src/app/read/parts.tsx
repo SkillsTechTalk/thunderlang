@@ -61,6 +61,12 @@ export function hasSteps(item: ReadItem): boolean {
   return item.kind === "function" && !!it.steps?.length && (it.stepsReadable ?? 0) >= 0.5;
 }
 
+/** True when a person must read part of it: Thunder drew nothing of it, or drew a rule but left some lines unread. */
+export function needsPerson(item: ReadItem): boolean {
+  if (isDrawable(item)) return item.status !== "read" || !!item.unread?.length;
+  return !hasSteps(item);
+}
+
 /** True when Thunder can draw this item as a Thunder card. */
 export function isDrawable(item: ReadItem): boolean {
   if (item.kind !== "decision") return false;
@@ -175,13 +181,13 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write 
       )}
 
 
-      {!compact && (
+      {(!compact || item.thunder) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/10 pt-3 text-sm">
-          {card && <button type="button" aria-expanded={asking} onClick={() => setAsking((v) => !v)} className={`rounded-lg border px-3 py-1.5 font-medium ${asking ? "border-gold-300/60 text-white" : "border-white/20 text-haze-100 hover:bg-white/10"} focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300`}>{asking ? "Hide Ask it" : "Ask it"}</button>}
-          {canWrite && <button type="button" aria-expanded={changing} onClick={() => setChanging((v) => !v)} className={`rounded-lg border px-3 py-1.5 font-medium ${changing ? "border-gold-300/60 text-white" : "border-white/20 text-haze-100 hover:bg-white/10"} focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300`}>{changing ? "Hide Change a rule" : "Change a rule"}</button>}
-          {item.kind === "decision" && <button type="button" aria-expanded={promoting} onClick={() => setPromoting((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{promoting ? "Hide the contract" : "Turn into a contract"}</button>}
-          {!!card?.needsReview?.length && <button type="button" aria-expanded={reviewing} onClick={() => setReviewing((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{card.needsReview.length} to confirm</button>}
-          {!!item.unread?.length && <button type="button" aria-expanded={showUnread} onClick={() => setShowUnread((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{item.unread.length} line{item.unread.length === 1 ? "" : "s"} not read</button>}
+          {!compact && card && <button type="button" aria-expanded={asking} onClick={() => setAsking((v) => !v)} className={`rounded-lg border px-3 py-1.5 font-medium ${asking ? "border-gold-300/60 text-white" : "border-white/20 text-haze-100 hover:bg-white/10"} focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300`}>{asking ? "Hide Ask it" : "Ask it"}</button>}
+          {!compact && canWrite && <button type="button" aria-expanded={changing} onClick={() => setChanging((v) => !v)} className={`rounded-lg border px-3 py-1.5 font-medium ${changing ? "border-gold-300/60 text-white" : "border-white/20 text-haze-100 hover:bg-white/10"} focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300`}>{changing ? "Hide Change a rule" : "Change a rule"}</button>}
+          {!compact && item.kind === "decision" && <button type="button" aria-expanded={promoting} onClick={() => setPromoting((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{promoting ? "Hide the contract" : "Turn into a contract"}</button>}
+          {!compact && !!card?.needsReview?.length && <button type="button" aria-expanded={reviewing} onClick={() => setReviewing((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{card.needsReview.length} to confirm</button>}
+          {!compact && !!item.unread?.length && <button type="button" aria-expanded={showUnread} onClick={() => setShowUnread((v) => !v)} className="rounded-lg px-3 py-1.5 text-haze-300 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{item.unread.length} line{item.unread.length === 1 ? "" : "s"} not read</button>}
           {item.thunder && <button type="button" aria-expanded={hood} onClick={() => setHood((v) => !v)} className="ml-auto rounded-lg px-3 py-1.5 text-haze-400 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">Under the hood</button>}
         </div>
       )}

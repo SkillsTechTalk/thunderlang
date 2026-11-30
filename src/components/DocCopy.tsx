@@ -8,6 +8,10 @@ import { useEffect } from "react";
  */
 export function DocCopy() {
   useEffect(() => {
+    const live = document.createElement("p");
+    live.setAttribute("role", "status");
+    live.className = "sr-only";
+    document.body.appendChild(live);
     const onClick = async (e: MouseEvent) => {
       const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("button[data-copy]");
       if (!btn) return;
@@ -16,8 +20,14 @@ export function DocCopy() {
       let ok = true;
       try { await navigator.clipboard.writeText(code.textContent ?? ""); } catch { ok = false; }
       btn.textContent = ok ? "Copied" : "Couldn't copy";
+      // The button's own label hides its text from screen readers, so the result is in the label and said once, aloud.
+      const label = btn.dataset.label ?? btn.getAttribute("aria-label") ?? "Copy";
+      btn.dataset.label = label;
+      btn.setAttribute("aria-label", `${btn.textContent}: ${label}`);
+      live.textContent = "";
+      window.setTimeout(() => { live.textContent = ok ? "Copied." : "Couldn't copy. Select the code and copy it yourself."; }, 50);
       btn.dataset.state = ok ? "done" : "failed";
-      window.setTimeout(() => { btn.textContent = "Copy"; delete btn.dataset.state; }, 1600);
+      window.setTimeout(() => { btn.textContent = "Copy"; btn.setAttribute("aria-label", label); delete btn.dataset.state; }, 1600);
     };
     document.addEventListener("click", onClick);
 
@@ -32,7 +42,7 @@ export function DocCopy() {
     }, { rootMargin: "-80px 0px -60% 0px" });
     if (links.size) document.querySelectorAll(".doc-prose h2[id]").forEach((h) => io.observe(h));
 
-    return () => { document.removeEventListener("click", onClick); io.disconnect(); };
+    return () => { document.removeEventListener("click", onClick); live.remove(); io.disconnect(); };
   }, []);
   return null;
 }

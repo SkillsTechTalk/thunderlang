@@ -43,8 +43,11 @@ export function ReviewAtlas({ initialFiles }: { initialFiles: ReviewFile[] }) {
       if (isEvidence) {
         const report: unknown = JSON.parse(await list[0].text());
         buildReviewAtlas(files, { evidence: report });
+        // A report can change which contracts a status filter shows: an unsaved edit keeps its own contract open.
+        const editing = draft !== null && !!active;
+        if (editing) { setSelected(active.file); setFilter("all"); }
         setEvidence(report); setEvidenceName(list[0].name);
-        setMessage("OpenThunder snapshot imported. Source and compiler matches appear per contract.");
+        setMessage(`OpenThunder snapshot imported. Source and compiler matches appear per contract.${editing && filter !== "all" ? " Showing all contracts, so the one you are editing stays open." : ""}`);
       } else {
         if (list.some((f) => !/\.(thunder|tl|intent)$/i.test(f.name))) throw new Error("Choose .thunder, .tl, or .intent contracts.");
         const next = await Promise.all(list.map(async (f) => ({ path: f.webkitRelativePath || f.name, source: await f.text() })));

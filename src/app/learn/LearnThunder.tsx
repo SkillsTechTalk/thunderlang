@@ -397,7 +397,7 @@ export function LearnThunder({ lessons }: { lessons: BuiltLesson[] }) {
                       <p className="text-xl font-bold text-[#7FB2FF]">{member.label}</p>
                       {member.doc && <p className="mt-2 text-sm text-haze-300"><span className="text-haze-400">Author&apos;s note:</span> “{member.doc}”</p>}
                       {member.youGive.length > 0 && <p className="mt-2 text-sm"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You give it</span><span className="text-[#FCD34D]">{member.youGive.join(", ")}</span></p>}
-                      <div className="mt-4"><FlowBlocks blocks={member.flow.blocks} flow={member.flow} onOpen={() => {}} onLine={() => {}} model={model} /></div>
+                      <div className="mt-4"><FlowBlocks blocks={member.flow.blocks} flow={member.flow} model={model} /></div>
                     </div>
                   )}
                 </div>
