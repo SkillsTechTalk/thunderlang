@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { fileKind } from '../src/core/kind.mjs';
 import { compileCore } from '../src/core/index.mjs';
+import { renameAt, applyRename } from '../src/symbols.mjs';
 import { formatCore } from '../src/core/format.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -117,4 +118,114 @@ test('S2-27: color never changes the words', async () => {
     const a = ['try', 'w.py', '--with', 'minutes_when_open=40'];
     assert.equal(plain(thunder(a, dir, { NO_COLOR: '', FORCE_COLOR: '1' }).stdout), thunder(a, dir).stdout);
   });
+});
+
+const at = (source, line, word) => ({ line, col: source.split('\n')[line - 1].indexOf(word) + 1 });
+const lineOf = (source, text) => source.split('\n').findIndex((l) => l.includes(text)) + 1;
+const rename = (source, where, word, to) => {
+  const files = [{ path: 'a.thunder', source }];
+  const r = renameAt(files, 'a.thunder', at(source, lineOf(source, where), word), to);
+  return { ...r, text: r.ok ? applyRename(files, r.edits)[0].source : null };
+};
+const PROSE = `mission Refund
+
+input
+  amount: Money
+
+guarantee the amount is charged once
+  because the amount is real money
+  verify a test that checks the amount
+
+never
+  charge the amount twice
+
+constraints
+  keep amount small
+  amount >= 0
+
+requires
+  amount is known
+
+outcome
+  amount is refunded
+
+invariant
+  amount >= 0
+
+decision Example
+  inputs
+    age
+    score
+  rule adult
+    when age >= 18 and amount >= 5
+    return Allowed
+  default
+    return Blocked
+
+decision Other
+  inputs
+    age
+  rule adult
+    when age >= 21
+    return Allowed
+  default
+    return Blocked
+
+test Example
+  case adult
+    given age 20
+    expect Allowed
+`;
+
+test('S2-03: a stored list is not renamed, because its items are saved under its name', () => {
+  const src = 'A Habit has:\n  Name is text\n\nStore habits as a list of Habit\n\nsay length of habits\n';
+  for (const l of [4, 6]) assert.match(renameAt([{ path: 'a.thunder', source: src }], 'a.thunder', at(src, l, 'habits'), 'routines').problem, /stored list: its items are saved/);
+  assert.ok(rename('Keep limit at 5\n\nsay limit\n', 'Keep', 'limit', 'cap').ok);
+});
+
+test('S2-04, S2-05, S2-06: a mission rename writes the name asked for, leaves prose, and refuses names that are taken or Thunder words', () => {
+  const r = rename(PROSE, 'amount: Money', 'amount', 'total');
+  assert.ok(r.ok, r.problem);
+  assert.deepEqual(r.edits.map((e) => PROSE.split('\n')[e.line - 1].trim()), ['amount: Money', 'amount >= 0', 'amount >= 0', 'when age >= 18 and amount >= 5']);
+  assert.match(rename(PROSE, 'decision Example', 'Example', 'Other').problem, /already the name of a decision/);
+  const c = rename(PROSE, 'decision Example', 'Example', 'other');
+  assert.ok(c.ok); assert.match(c.text, /^decision other$/m); assert.match(c.text, /^test other$/m);
+  assert.match(rename(PROSE, 'amount: Money', 'amount', 'Amount').text, /^ {2}Amount: Money$/m);
+  for (const w of ['and', 'when', 'expect']) assert.match(rename(PROSE, 'amount: Money', 'amount', w).problem, /belongs to Thunder/);
+  for (const w of ['score', 'Allowed']) assert.match(rename(PROSE, 'amount: Money', 'amount', w).problem, /already used/);
+  const rule = rename(PROSE, 'rule adult', 'adult', 'grown');
+  assert.ok(rule.ok); assert.equal(rule.edits.length, 1); assert.equal(rule.text.match(/rule adult/g).length, 1);
+});
+
+test('S2-18: a value may have its data type\'s name, and a range\'s name at the top of a file is found', () => {
+  const src = 'An Order has:\n  Total is number\n\nTo cost:\n  Receive this as Order\n  Give this\'s Total\n\nFor each n from 1 to 3:\n  say n\n'.replace(/this/g, 'purchase');
+  assert.ok(compileCore(src).ok);
+  const r = rename(src, 'Receive', 'purchase', 'order');
+  assert.ok(r.ok, r.problem); assert.ok(compileCore(r.text).ok);
+  assert.equal(rename(src, 'For each', 'n from', 'count').edits.length, 2);
+});
+
+test('S2-17: the language server knows a project\'s files are programs and gives programs no mission words', async () => {
+  const { PassThrough } = await import('node:stream');
+  const { pathToFileURL } = await import('node:url');
+  const { startLspServer } = await import('../src/lsp.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-s2-lsp-'));
+  try {
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'thunder.toml'), '[project]\nname = "p"\n');
+    writeFileSync(join(dir, 'src', 'empty.thunder'), '');
+    const readable = new PassThrough(), writable = new PassThrough(), chunks = [];
+    writable.on('data', (c) => chunks.push(c));
+    startLspServer({ readable, writable });
+    const send = (m) => { const b = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...m })); readable.write(`Content-Length: ${b.length}\r\n\r\n`); readable.write(b); };
+    const uri = pathToFileURL(join(dir, 'src', 'empty.thunder')).href;
+    send({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: 'thunder', version: 1, text: '' } } });
+    send({ id: 1, method: 'textDocument/completion', params: { textDocument: { uri }, position: { line: 0, character: 0 } } });
+    send({ id: 2, method: 'textDocument/completion', params: { textDocument: { uri: pathToFileURL(join(dir, '..', 'm.thunder')).href }, position: { line: 0, character: 0 } } });
+    await new Promise((r) => setTimeout(r, 200));
+    const msgs = Buffer.concat(chunks).toString().split(/Content-Length:\s*\d+\r\n\r\n/).slice(1).map((s) => JSON.parse(s));
+    assert.deepEqual(msgs.find((m) => m.method === 'textDocument/publishDiagnostics').params.diagnostics, []);
+    assert.deepEqual(msgs.find((m) => m.id === 1).result, []);
+    assert.ok(msgs.find((m) => m.id === 2).result.length > 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
