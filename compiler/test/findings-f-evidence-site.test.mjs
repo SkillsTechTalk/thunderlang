@@ -460,3 +460,14 @@ test('F213: following the write lessons in order, thunder check and thunder test
   const t = cli('test', 'hello');
   assert.match(t.stdout, /FAIL {2}small orders pay for delivery/);
 });
+
+// ── docs ──
+import { statusMarkProblems } from '../../scripts/status-marks.mjs';
+test('F201: every row of a required status table carries its capability mark, in each file', () => {
+  const opts = { status: new Map([['a', 'available']]), label: { available: 'Available' }, required: true };
+  const table = (...rows) => `# x\n\n| Capability | Status |\n|---|---|\n${rows.join('\n')}\n\nmore\n`;
+  assert.deepEqual(statusMarkProblems(table('| A | Available <!-- capability:a --> |'), opts), []);
+  assert.deepEqual(statusMarkProblems(table('| A | Available <!-- capability:a --> |', '| B | Available |'), opts).map((p) => p[0]), [6]);
+  assert.equal(statusMarkProblems('# x\n', opts).length, 1);
+  assert.match(statusMarkProblems(table('| A | Planned <!-- capability:a --> |'), opts)[0][1], /marks a as "Available"/);
+});
