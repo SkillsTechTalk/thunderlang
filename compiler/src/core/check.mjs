@@ -831,7 +831,10 @@ class Checker {
         this.info.usesHttp = true;
         const ut = this.ex(e.url, sc, o);
         if (known(ut) && ut.k !== 'text') this.err('TC305', line, `The address to call is text ("https://…"), but this is ${typeWords(ut)}.`);
-        if (e.body) this.ex(e.body, sc, o);
+        if (e.body) {
+          this.ex(e.body, sc, o);
+          if (e.method === 'GET') this.err('TC112', line, 'A call with GET sends no value, so it can\'t have "with".', 'Put it in the address (GET "https://…?name={name}"), or send it with POST, PUT, or PATCH.');
+        }
         if (!e.as) return T('text');
         this.resolveType(e.as, line);
         const rec = e.as.k === 'record' ? this.records.get(e.as.name) : e.as.k === 'list' && e.as.of?.k === 'record' ? this.records.get(e.as.of.name) : null;

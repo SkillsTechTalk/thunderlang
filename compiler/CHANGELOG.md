@@ -17,6 +17,8 @@ nothing.** Each line says who would notice.
 - **A record or data type can't be named like a kind of value**: Date, Text, List, Map, Number, Money, Integer, Whole
   Number, Optional (TC203, where it is defined). It could never be received by its kind. Noticed by: programs that
   define one and never receive it.
+- **`the answer from GET …` can't send a value** (TC112). Noticed by: Python programs that sent a body with GET; the
+  Thunder engine and TypeScript could not.
 
 # 2.1.2
 

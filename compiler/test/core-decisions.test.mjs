@@ -222,4 +222,13 @@ test('CORE2-39: a record or data type named like a kind of value is refused wher
   for (const name of ['Dates', 'Lists', 'Record', 'Value', 'Holiday Date']) assert.equal(runBoth(`A ${name} has:\n  Y is number\nTo f:\n  Receive d as ${name}\n  Give d's y\nsay f with (a ${name} with y 1)\n`).out, '1', name);
 });
 
+// ── The smaller ones: GET with a value, a path that repeats a name ───────────────────────────────────────────────
+
+test('GET with a value is refused before it runs', () => {
+  const d = problem('Set r to the answer from GET "http://127.0.0.1:1/x" with 5\n');
+  assert.deepEqual([d?.code, d?.line, d?.message], ['TC112', 1, 'A call with GET sends no value, so it can\'t have "with".']);
+  assert.deepEqual(problems('A R has:\n  N is number\nsay the answer from GET "http://127.0.0.1:1/x" with [1] as R\n'), ['TC112 3']);
+  for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) assert.deepEqual(problems(`say the answer from ${m} "http://127.0.0.1:1/x" with 5\n`), [], m);
+});
+
 csharpAgrees(test);

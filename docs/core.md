@@ -588,7 +588,7 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
 - `as Rate` reads the answer as a record (or `as list of Rate`), each field by its kind, exactly as a stored list's
   file is read. A field of the wrong kind says where: `The answer from GET …, "rate" should be a number, but it has
   "lots".` Without `as`, the answer is its text.
-- `with <value>` sends the value as JSON, written by kind. A record written in place needs parentheses around it:
+- `with <value>` sends the value as JSON, written by kind (not with GET, TC112). A record written in place needs parentheses around it:
   `with (a Charge with amount $5) as Receipt`.
 - The program waits for the answer, up to 30 seconds. A service that can't be reached, or that answers with a status
   that isn't 2xx, is a failure in words (TC510) that `If this fails:` can handle:

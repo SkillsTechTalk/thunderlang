@@ -176,6 +176,8 @@ method       = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 The text after `date` is a date in the calendar, written YYYY-MM-DD or YYYYMMDD (TC305 otherwise).
 
+`the answer from GET …` has no `with` (TC112).
+
 `'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
 `customers at 1` a name first. `at` takes the value right before it.
 
@@ -372,6 +374,7 @@ From 2.0.0 on:
    - `Depending on` or `is alternative-name` with a value whose kind is not known (TC305).
    - A field only some alternatives have, read after the name was set again (TC216).
    - A record or data type with the name of a kind of value (TC203).
+   - `the answer from GET …` with a value (TC112), and a path that has the same `{name}` twice (TC203).
    - `date text` where the text is not a date in the calendar, written YYYY-MM-DD (TC305).
 3. **Diagnostic codes are frozen** (section 6); messages may get clearer.
 4. **A change that would break programs waits for language 3.** Before it ships, the compiler warns about the old
