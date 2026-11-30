@@ -89,6 +89,15 @@ function splitTopArgs(t) {
   if (t.slice(from).trim()) out.push(t.slice(from).trim());
   return out;
 }
+/** Run `fn` on the code with the inside of every quoted text held aside, so a rewrite of code never changes a text. */
+function outsideText(text, fn) {
+  const held = [];
+  const masked = String(text).replace(QUOTED, (q) => `${q[0]}\u0003${held.push(q.slice(1, -1)) - 1}\u0003${q[0]}`);
+  return fn(masked).replace(/\u0003(\d+)\u0003/g, (m, i) => held[Number(i)]);
+}
+const QUOTED = /(["'])(?:\\.|(?!\1)[^\\\n])*\1|`(?:\\.|[^`\\])*`/g;
+/** The code with the inside of every quoted text blanked (same length), for looking at what is written outside texts. */
+const blankText = (text) => String(text).replace(QUOTED, (q) => q[0] + '_'.repeat(q.length - 2) + q[0]);
 /**
  * The first quoted text in a statement, whole: a quote of one kind closes only at the same kind, so
  * 'The `ky.retry()` options' is never cut at its inner backtick. Long text is shortened visibly with "…".
@@ -494,9 +503,12 @@ function firstArgs(text) {
   return open >= 0 ? text.slice(open + 1, open + 120) : '';
 }
 
+/** A value without the type it is cast to at its end (`x as Foo<Bar>`); `x as u64 > 3` is a comparison and keeps it all. */
+const CAST_END = /\s+as\s+[A-Za-z_][\w.]*(?:<[\w.<>\[\]|, ]*>)?(?:\[\])*(?:\s*\|\s*[A-Za-z_][\w.]*(?:<[\w.<>\[\]|, ]*>)?(?:\[\])*)*$/;
+const withoutCast = (e) => { const t = e.replace(CAST_END, ''); return t !== e && LANG && LANG !== 'typescript' && /\|/.test(e.slice(t.length)) ? e : t; };
 function sayValue(expr) {
   if (/^[A-Z][A-Za-z0-9]*\.[A-Z][A-Z0-9_]+$/.test(stripTail(expr))) return plainEnums(stripTail(expr));
-  const e = stripTail(expr).replace(/\s+as\s+[\w.<>\[\]|, ]+$/, '');
+  const e = withoutCast(stripTail(expr));
   // Rust `Some(v)` / `Ok(v)` hand back v (there is one / it worked); they are not calls.
   let rw;
   if (LANG === 'rust' && (rw = e.match(/^(Some|Ok)\s*\(/)) && closeOf(e, rw[0].length - 1) === e.length - 1) {
@@ -602,7 +614,7 @@ function sayPython(value) {
  * key, text built from parts, a conversion. Null when the shape is not one of these.
  */
 function sayCommon(value) {
-  const e = String(value).trim().replace(/\s+as\s+[\w.<>\[\]|, ]+$/, '');
+  const e = withoutCast(String(value).trim());
   let m;
   // cond ? a : b  ->  "a if cond, otherwise b" (not TypeScript optional types or labels).
   // Each side must be said in full (a value, simple arithmetic, or a plain name or path); anything else and the
@@ -1430,13 +1442,82 @@ const stripQuotedText = (s) => String(s).replace(/(["'])(?:\\.|(?!\1)[^\\])*\1/g
 // Words that start a block or a statement: "Calls unsafe" / "Calls using" / "Calls foreach" would name a function
 // that does not exist, so such a step is shown as its code instead.
 const NOT_CALLED = /^Calls (unsafe|using|foreach|for|while|if|else|return|lock|fixed|checked|unchecked|try|do|switch|match|loop|static|const|let|var|val|mut|typeof|sizeof)$/;
+/** Where the TypeScript type that starts at `i` ends (the index after it), or -1 when it cannot be told. */
+function tsTypeEnd(s, i) {
+  const ws = () => { while (/\s/.test(s[i] || '')) i++; };
+  const one = () => {
+    ws();
+    let m = /^(?:(?:keyof|typeof|readonly|unique|infer|asserts)\s+|new\s+(?=\())/.exec(s.slice(i));
+    if (m) { i += m[0].length; return one(); }
+    const c = s[i];
+    if (c === '"' || c === "'" || c === '`') i = skipQuoted(s, i) + 1;
+    else if (c === '(' || c === '[' || c === '{') {
+      const e = closeOf(s, i);
+      if (e < 0) return false;
+      i = e + 1;
+      // A function type: `(a: X) => Y`.
+      const at = i;
+      ws();
+      if (c === '(' && s[i] === '=' && s[i + 1] === '>') { i += 2; return type(); }
+      i = at;
+    } else if ((m = /^-?\d[\w.]*/.exec(s.slice(i)))) i += m[0].length;
+    else if ((m = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/.exec(s.slice(i)))) {
+      i += m[0].length;
+      const plain = /^(?:number|string|boolean|any|unknown|never|null|undefined|void|object|symbol|bigint|this|true|false|const)$/.test(m[0]);
+      if (s[i] === '<' && !plain) {
+        let d = 0, j = i;
+        for (; j < s.length; j++) {
+          if (s[j] === '"' || s[j] === "'" || s[j] === '`') { j = skipQuoted(s, j); continue; }
+          if (s[j] === '<') d++;
+          else if (s[j] === '>' && s[j - 1] !== '=' && --d === 0) break;
+        }
+        if (j >= s.length) return false;
+        i = j + 1;
+      }
+    } else return false;
+    while (s[i] === '[') { const e = closeOf(s, i); if (e < 0) return false; i = e + 1; }
+    return true;
+  };
+  const joins = () => (s[i] === '|' && s[i + 1] !== '|' && s[i + 1] !== '=') || (s[i] === '&' && s[i + 1] !== '&' && s[i + 1] !== '=');
+  const type = () => {
+    ws();
+    if (joins()) i++;
+    if (!one()) return false;
+    for (;;) {
+      const at = i;
+      ws();
+      if (joins()) { i++; if (!one()) return false; continue; }
+      if (/^extends\b/.test(s.slice(i))) return false;
+      i = at;
+      return true;
+    }
+  };
+  return type() ? i : -1;
+}
+/** True when what stands right before `at` is one operand (a name, a member, a call, a text), not `a + b`. */
+function oneOperandBefore(s, at) {
+  let i = at - 1;
+  const open = { ')': '(', ']': '[', '}': '{' };
+  while (i >= 0) {
+    const c = s[i];
+    if (/[\w$.?!]/.test(c)) { i--; continue; }
+    if (c === '"' || c === "'" || c === '`') { i = (i > 0 ? s.lastIndexOf(c, i - 1) : 0) - 1; continue; }
+    if (open[c]) { let d = 0; for (; i >= 0; i--) { if (s[i] === c) d++; else if (s[i] === open[c] && --d === 0) break; } i--; continue; }
+    break;
+  }
+  const before = s.slice(0, i + 1).trimEnd();
+  return /=>$/.test(before) || !/(?:[-+*/%&|^<>]|\b(?:in|instanceof))$/.test(before);
+}
 /**
  * TypeScript's types say nothing about what a statement does, so they are set aside before it is read (the step
  * still shows the original code): `(request.body ?? {}) as { a?: string }` is `request.body ?? {}`, `ctx.repo!` is
  * `ctx.repo`, and `const reviews: Record<string, 'a' | 'b'> = {}` is `const reviews = {}`.
  */
 export function stripTsTypes(text) {
-  let s = String(text);
+  return outsideText(text, stripTypesOutsideText);
+}
+function stripTypesOutsideText(text) {
+  let s = text;
   // A type after "as" or a declaration's ":" runs to the first , ; ) ] } = at depth 0 (or the end).
   const typeEnd = (from, stops) => {
     let depth = 0, q = null;
@@ -1450,14 +1531,14 @@ export function stripTsTypes(text) {
     }
     return s.length;
   };
-  // `x as Type` (not inside text).
+  // `x as Type`: only the type goes; what is done with the value after it (`x as number ?? 42`, `x as number + 1`)
+  // stays. When taking the type away would change what the rest works on (`a + b as number * 2`), nothing is changed.
   for (let guard = 0; guard < 20; guard++) {
-    const re = /\s+as\s+(?=[A-Za-z_${(\['"])/g;
-    let m;
-    // (Not inside text: an even number of each quote mark before it.)
-    while ((m = re.exec(s)) && ['"', "'", '`'].some((q) => (s.slice(0, m.index).split(q).length - 1) % 2 === 1));
+    const m = /\s+as\s+(?=[A-Za-z_${(\['"`-])/.exec(s);
     if (!m || /\bimport\b|\bexport\b/.test(s.slice(0, m.index))) break;
-    const end = typeEnd(m.index + m[0].length, ',;=');
+    const end = tsTypeEnd(s, m.index + m[0].length);
+    if (end < 0) return text;
+    if (/^\s*(?:[-+*/%^]|&(?!&)|\|(?!\|)|<<|>>)/.test(s.slice(end)) && !oneOperandBefore(s, m.index)) return text;
     s = s.slice(0, m.index) + s.slice(end);
   }
   // `const name: Type = value` -> `const name = value`.
@@ -1592,12 +1673,12 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if (/^@\w+(?:\([^)]*\))?$/.test(first) && text.includes('\n')) first = text.split('\n').map((l) => l.trim()).find((l) => l && !/^@\w+(?:\([^)]*\))?$/.test(l)) ?? first;
   // TypeScript-only syntax that changes nothing for a reader: casts, non-null assertions, optional calls.
   // (PHP `foreach ($a as $k => $v)` is a loop, not a cast.)
-  let head = (/^foreach\b/.test(first) ? first : first
+  let head = outsideText(first, (code0) => (/^foreach\b/.test(code0) ? code0 : code0
     .replace(/(^|[^\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1$2').replace(/([\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1($2)')).replace(/([\w$\])])!(?=[.(\[])/g, LANG === 'rust' ? '$1!' : '$1').replace(/\?\.(?=[\w(\[])/g, '.').replace(/\.\(/g, '(').replace(/^\(\*+(self|this)\)\./, '$1.')
     // Java/C# casts: ((JsonTreeReader) reader).promote() -> reader.promote(); (int) x -> x
     .replace(/\(\(\s*[A-Z][\w.<>\[\]?, ]*\s*\)\s*([\w$.]+)\s*\)/g, '$1').replace(/^(\w[\w.]*\s*=\s*)\(\s*[A-Z][\w.<>\[\]?]*\s*\)\s*/, '$1')
     // .NET: `.ConfigureAwait(false)` only says which thread carries on; it changes nothing a reader needs.
-    .replace(/\.ConfigureAwait\(\s*(?:false|true)\s*\)/g, '');
+    .replace(/\.ConfigureAwait\(\s*(?:false|true)\s*\)/g, ''));
   // Rust `static MSG: &str = "…";` / `const N: usize = 4;` inside a body names a fixed value; it calls nothing.
   if (LANG === 'rust') head = head.replace(/^(?:static|const)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*[^=]+?=\s*/, 'let $1 = ');
   // (C, C++, and Swift show the code exactly as written: `window!.root` stays `window!.root`.)
