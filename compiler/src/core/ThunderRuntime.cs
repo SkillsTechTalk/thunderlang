@@ -1170,10 +1170,11 @@ namespace Thunder
             catch (Exception e)
             {
                 var err = asPyErr(e);
-                if (err.thunder && msg != null)
+                if (msg != null)
                 {
                     if (!(msg is string ms)) throw TypeErr("'in <string>' requires string as left operand, not " + (msg is BigInteger ? "int" : "object"));
-                    if (!err.Message.Contains(ms, StringComparison.Ordinal)) throw ExpectationFailed(text + ", but it failed with \"" + err.Message + "\".");
+                    string why = explain(err);
+                    if (!why.Contains(ms, StringComparison.Ordinal)) throw ExpectationFailed(text + ", but it failed with \"" + why + "\".");
                 }
                 return;
             }

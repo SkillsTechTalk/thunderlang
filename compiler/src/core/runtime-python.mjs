@@ -428,26 +428,15 @@ def _json_ready(v):
 
 def json_text(v):
     """A value as JSON text, written as Python's json.dumps writes it (", " and ": "); numbers exactly."""
-    ready = _json_ready(v)
-    marker = {}
-    def default(x):
-        if isinstance(x, Decimal):
-            key = "\u0000%d\u0000" % len(marker)
-            marker[key] = format(x, "f") if x == x.to_integral_value() and "E" in str(x) else str(x)
-            return key
-        raise TypeError(x)
-    def swap(o):
+    def write(o):
         if isinstance(o, Decimal):
-            return default(o)
+            return format(o, "f") if o == o.to_integral_value() and "E" in str(o) else str(o)
         if isinstance(o, list):
-            return [swap(x) for x in o]
+            return "[%s]" % ", ".join(write(x) for x in o)
         if isinstance(o, dict):
-            return {k: swap(x) for k, x in o.items()}
-        return o
-    text = json.dumps(swap(ready))
-    for key, number in marker.items():
-        text = text.replace(json.dumps(key), number)
-    return text
+            return "{%s}" % ", ".join("%s: %s" % (json.dumps(k), write(x)) for k, x in o.items())
+        return json.dumps(o)
+    return write(_json_ready(v))
 
 
 def json_data(text):
@@ -588,7 +577,7 @@ def add_to(target, value):
     if isinstance(target, list):
         target.append(value)
         return target
-    return target + value
+    return num(target) + num(value)
 
 
 def remove_from(target, value):
@@ -662,11 +651,9 @@ def expect_value(actual, check, expected, text):
 def expect_failure(text, message=None):
     try:
         yield
-    except ThunderError as e:
-        if message is not None and message not in str(e):
-            raise ExpectationFailed('%s, but it failed with "%s".' % (text, e)) from None
-        return
-    except Exception:
+    except Exception as e:
+        if message is not None and message not in explain(e):
+            raise ExpectationFailed('%s, but it failed with "%s".' % (text, explain(e))) from None
         return
     raise ExpectationFailed("%s, but it did not fail." % text)
 

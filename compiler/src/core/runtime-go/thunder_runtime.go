@@ -2629,7 +2629,7 @@ func ExpectTrue(v V, text string) {
 
 func ExpectFailure(run func(), text string, msg V) {
 	if err := Try(run); err != nil {
-		if err.Thunder && msg != nil {
+		if msg != nil {
 			m, ok := msg.(string)
 			if !ok {
 				name := "object"
@@ -2638,8 +2638,8 @@ func ExpectFailure(run func(), text string, msg V) {
 				}
 				panic(TypeErr("'in <string>' requires string as left operand, not " + name))
 			}
-			if !strings.Contains(err.Message, m) {
-				panic(ExpectationFailed(text + ", but it failed with \"" + err.Message + "\"."))
+			if why := Explain(err); !strings.Contains(why, m) {
+				panic(ExpectationFailed(text + ", but it failed with \"" + why + "\"."))
 			}
 		}
 		return

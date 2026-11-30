@@ -1547,9 +1547,10 @@ pub fn expect_failure(body: impl FnOnce(), t: &str, msg: Value) {
     match catch(body) {
         Ok(()) => expectation_failed(format!("{}, but it did not fail.", t)),
         Err(err) => {
-            if err.thunder() && !matches!(msg, Nothing) {
+            if !matches!(msg, Nothing) {
                 let m = match &msg { Text(s) => s.to_string(), _ => type_err(format!("'in <string>' requires string as left operand, not {}", if is_int(&msg) { "int" } else { "object" })) };
-                if !err.message.contains(&m) { expectation_failed(format!("{}, but it failed with \"{}\".", t, err.message)) }
+                let why = explain_err(&err);
+                if !why.contains(&m) { expectation_failed(format!("{}, but it failed with \"{}\".", t, why)) }
             }
         }
     }

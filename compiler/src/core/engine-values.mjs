@@ -920,9 +920,10 @@ export function expectFailure(run, text, msg) {
   try { run(); }
   catch (e) {
     const err = asPyErr(e);
-    if (err.thunder && msg !== null) {
+    if (msg !== null) {
       if (typeof msg !== 'string') throw TypeErr(`'in <string>' requires string as left operand, not ${typeof msg === 'bigint' ? 'int' : 'object'}`);
-      if (!err.message.includes(msg)) throw ExpectationFailed(`${text}, but it failed with "${err.message}".`);
+      const why = explain(err); // in Thunder's words, as "If this fails" gives it
+      if (!why.includes(msg)) throw ExpectationFailed(`${text}, but it failed with "${why}".`);
     }
     return;
   }

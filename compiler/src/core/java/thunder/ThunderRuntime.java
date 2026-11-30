@@ -1058,9 +1058,10 @@ public class ThunderRuntime {
     try { run.run(); }
     catch (RuntimeException | StackOverflowError e) {
       TErr err = asPyErr(e);
-      if (err.thunder && msg != null) {
+      if (msg != null) {
         if (!(msg instanceof String)) throw TypeErr("'in <string>' requires string as left operand, not " + (msg instanceof BigInteger ? "int" : "object"));
-        if (!err.getMessage().contains((String) msg)) throw ExpectationFailed(text + ", but it failed with \"" + err.getMessage() + "\".");
+        String why = explain(err);
+        if (!why.contains((String) msg)) throw ExpectationFailed(text + ", but it failed with \"" + why + "\".");
       }
       return;
     }

@@ -415,18 +415,18 @@ class Engine {
     if (s.mode === 'fail') {
       const msg = s.msg ? this.x(s.msg, env) : null;
       // A JavaScript stack overflow is not the program failing: let it reach the deeper-stack retry.
-      let outOfSteps = null; // running out of steps is not the failure the example expects
-      V.expectFailure(() => {
-        try { this.x(s.e, env); }
-        catch (e) {
-          if (e instanceof Return) return;
-          if (e instanceof NeedsDeeperStack) throw e;
-          if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
-          if (e instanceof OutOfSteps) outOfSteps = e;
-          throw e;
-        }
-      }, text, msg);
-      if (outOfSteps) throw outOfSteps;
+      let through = null; // running out of steps, or of stack, is not the failure the example expects
+      try {
+        V.expectFailure(() => {
+          try { this.x(s.e, env); }
+          catch (e) {
+            if (e instanceof Return) return;
+            if (e instanceof NeedsDeeperStack || e instanceof OutOfSteps) through = e;
+            else if (this.deeper && nativeOverflow(e)) through = new NeedsDeeperStack();
+            throw e;
+          }
+        }, text, msg);
+      } finally { if (through) throw through; }
       return;
     }
     const actual = this.x(s.e, env);

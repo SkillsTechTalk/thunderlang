@@ -107,3 +107,63 @@ test('F182, F183: the round trip calls the function that was asked for, and call
   assert.equal(none.ran, true, none.error);
   assert.equal(none.cases[0].same, true);
 });
+
+// ── Tests, projects, and the command line ──
+
+test('F169: Expect … to fail with "…" passes only when the failure says that, whatever kind of failure it is', { skip }, () => {
+  const r = runBoth('To f:\n  Receive x\n  Give 1 mod x\nTo g:\n  Receive x\n  Give x + 1\nTest "a":\n  Expect f with 0 to fail with "zebra"\nTest "b":\n  Expect g with nothing to fail with "zebra"\nTest "c":\n  Set m to an empty map\n  Expect m at "q" to fail with "zebra"\nTest "d":\n  Set m to an empty map\n  Expect m at "q" to fail with "There is no entry for q."\nTest "e":\n  Expect g with nothing to fail\n', { tests: true });
+  assert.match(r.out, /5 tests: 2 passed, 3 failed/);
+  assert.match(r.out, /to fail with "zebra", but it failed with "A value was nothing where a value was needed\."/);
+  const py = compileCore('Use json as json\nTo f:\n  Receive x\n  Give json.loads(x)\nTest "a":\n  Expect f with "[" to fail with "zebra"\nTest "b":\n  Expect f with "[" to fail with "Expecting value"\n');
+  const p = runPython([{ ...py, module: 'main' }], { tests: true });
+  assert.match(p.stdout, /2 tests: 1 passed, 1 failed/);
+});
+
+test('F171: thunder new never replaces files that are there without --force', () => {
+  const d = folder();
+  mkdirSync(join(d, 'src'));
+  writeFileSync(join(d, 'src', 'main.thunder'), 'mine\n');
+  writeFileSync(join(d, '.gitignore'), 'node_modules');
+  const r = thunder(['new', '.'], d);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /main\.thunder already exists, so nothing was written \(use --force to overwrite\)/);
+  assert.equal(readFileSync(join(d, 'src', 'main.thunder'), 'utf8'), 'mine\n');
+  assert.equal(existsSync(join(d, 'thunder.toml')), false);
+  assert.equal(thunder(['new', '.', '--force'], d).status, 0);
+  assert.equal(readFileSync(join(d, '.gitignore'), 'utf8'), 'node_modules\ngenerated/\n');
+});
+
+test('F218: check --json is plain JSON even when color is on', () => {
+  const d = folder();
+  writeFileSync(join(d, 'a.thunder'), 'Repeat thunder run foo:\nsay 1\n');
+  const r = thunder(['check', 'a.thunder', '--core', '--json'], d, { ...process.env, FORCE_COLOR: '1', NO_COLOR: '' });
+  assert.equal(JSON.parse(r.stdout).ok, false);
+});
+
+test('F251: thunder run . works from a project\'s src folder', { skip }, () => {
+  const d = folder();
+  assert.equal(thunder(['new', 'p'], d).status, 0);
+  const r = thunder(['run', '.'], join(d, 'p', 'src'));
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'Hello, world!\n');
+});
+
+// ── Compiled Python ──
+
+test('F181: a Python float added to a total is the exact number it is written as', { skip }, () => {
+  for (const start of ['0.0', '0']) assert.ok(roundTrip(`def f(xs):\n    total = ${start}\n    for x in xs:\n        total += x\n    return total\n`, 'f', ['[1.5, 2.25]']).cases[0].same);
+  const r = compileCore('To f:\n  Receive x and b\n  Increase x by b\n  Add b to x\n  Give x\n\nTo within:\n  Receive x\n  Give x is between 19.99 and 20\n');
+  const d = folder();
+  writeFileSync(join(d, 'use.py'), 'import main\nprint(main.f(0.1, 0.2), main.within(19.99))\n');
+  runPython([{ ...r, module: 'main' }], { dir: d });
+  const out = spawnSync(PY.cmd, ['use.py'], { cwd: d, encoding: 'utf8' });
+  assert.equal(out.stdout.trim(), '0.5 True', out.stderr);
+});
+
+test('F193: JSON text never mistakes text for a number', { skip }, () => {
+  assert.equal(runBoth('Set d to the JSON data in "[1.5, \\"\\\\u00000\\\\u0000\\", {{\\"k\\": 2.50}]"\nsay the JSON text of d\n').out, '[1.5, "\\u00000\\u0000", {"k": 2.50}]');
+});
+
+test('F196: a default made from a kept value works wherever the kept value is written', { skip }, () => {
+  assert.equal(runBoth('To f:\n  Receive x (-rate if not given)\n  Give x\nKeep rate at 5\nsay f\nsay f with 2\n').out, '-5\n2');
+});
