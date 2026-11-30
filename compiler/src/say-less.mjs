@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -172,6 +172,12 @@ const IDIOM_EXTRA = new Set([
   [/^(?:module|loads)$/, /^\s*(?:from\s+\S+\s+)?import\s/],
   [/^package$/, /^\s*from\s+\.\w*\s+import\s/],
   [/^(?:called|here)$/, /^\s*(?:from\s+\S+\s+)?import\s.*\bas\b/],
+  // What JavaScript's Math calls give, said for exactly these calls.
+  [/^rounded$/, /\bMath\.(?:floor|ceil|round)\(/],
+  [/^down$/, /\bMath\.floor\(/],
+  [/^up$/, /\bMath\.ceil\(/],
+  [/^absolute$/, /\bMath\.abs\(/],
+  [/^(?:without|fraction)$/, /\bMath\.trunc\(/],
 ]);
 IDIOM.push(...IDIOM_EXTRA);
 const IDIOM_OF = new Map();
@@ -264,7 +270,10 @@ function textSkeleton(t, words = false, open = false) {
     if ((c === '$' && (n === '{' || n === '(')) || (c === '#' && n === '{') || (c === '\\' && n === '(')) {
       const open = n, close = open === '{' ? '}' : ')';
       let d = 0, j = i + 1;
-      for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
+      // (JavaScript: the value closes at its own brace; one inside a text in it is text.)
+      const own = open === '{' && c === '$' && /^(?:javascript|typescript)$/.test(currentLang) ? closeOf(s, i + 1) : -1;
+      if (own > 0) j = own;
+      else for (; j < s.length; j++) { if (s[j] === open) d++; else if (s[j] === close && --d === 0) break; }
       out += '\u0001'; i = j; continue;
     }
     if (c === '{' && /[\w$.}:]/.test(n ?? '')) {
@@ -818,7 +827,7 @@ function callKept(step, tree, says, code, lang) {
     if (!callees.length) return WHY.form;
     const objects = [];
     for (const n of nodesOf(core)) if (n.kind === 'call' && n.callee.kind === 'member' && n.callee.object?.kind === 'name') objects.push(n.callee.object.name);
-    if (!callees.some((c) => sameWords(c, named) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
+    if (!callees.some((c) => sameWords(c, named) || callNamed(c, named, code) || splitWords(c).join(' ').endsWith(splitWords(named).join(' '))) && !objects.some((o) => sameWords(o, named))) return M('L360');
     // The words name the statement's main call: a call written inside a negation or condition is not "Calls X".
     if (core.kind === 'logic' || core.kind === 'not' || core.kind === 'compare' || core.kind === 'conditional') return WHY.form;
   } else if (!['shell', 'powershell', 'r', 'sql'].includes(lang) || lang === 'r') {
@@ -1072,7 +1081,7 @@ function valueKept(v, says, code, lang) {
   const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from)/.exec(says);
   if (m) {
     const callees = chainCallees(v);
-    if (!callees.some((c) => sameWords(c, m[1]))) return M('L464');
+    if (!callees.some((c) => callNamed(c, m[1], code))) return M('L464');
     return null;
   }
   const cond = coreOf(v);
@@ -1093,7 +1102,9 @@ function valueKept(v, says, code, lang) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);
-    if (name && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
+    // (`Math.floor(a)` is said by what it gives, "a rounded down": checked name by name.)
+    const math = core.callee?.kind === 'member' && core.callee.object?.name === 'Math' && namesKept(core, says);
+    if (name && !math && !wrapper && !` ${splitWords(says).join(' ')} `.includes(` ${splitWords(name).join(' ')} `) && !LIBRARY_STEP) return M('return-call');
   }
   if (core && core.kind === 'binary' && ARITH.has(core.op) && arithCount(core) > (said.match(/\b(?:plus|minus|times|divided|multiplied|remainder|shifted|joined|followed|added|bits?|mod)\b|[-+*/%&|^~]|<<|>>/g) || []).length + (/\bbuilt from its parts\b|\btext\b/.test(said) ? 9 : 0)) return M('L473');
   return null;

@@ -140,3 +140,30 @@ test('F249: a text is named only when it is the whole argument', () => {
   assert.equal(said(js('console.log("x".repeat(80));'), 'typescript')[0], 'Writes a log or message');
   assert.equal(said(js('throw new Error("No " + a);'), 'typescript')[0], 'Fails with Error: "No …"');
 });
+
+test('F222: calls whose names end in a preposition are read', () => {
+  assert.equal(said(js('changeApprovalFor(a, b);'), 'typescript')[0], 'Calls change approval for a');
+  assert.equal(said(js('return nameFor(a, 1);'), 'typescript')[0], 'Returns the result of name for a');
+  assert.equal(said(js('return nameFor({ x: 1 });'), 'typescript')[0], 'Returns the result of name');
+  assert.equal(said(py('change_approval_for(a, b)'), 'python')[0], 'Calls change approval for a');
+});
+
+test('F247: Math.floor, ceil, abs, and trunc are read', () => {
+  const one = (stmt) => said(js(stmt), 'typescript')[0];
+  assert.equal(one('const x = Math.floor(a);'), 'Sets x to a rounded down');
+  assert.equal(one('const x = Math.ceil(a);'), 'Sets x to a rounded up');
+  assert.equal(one('const x = Math.abs(a);'), 'Sets x to the absolute value of a');
+  assert.equal(one('const x = Math.trunc(a);'), 'Sets x to a without its fraction');
+  assert.equal(one('return Math.floor(a);'), 'Returns a rounded down');
+});
+
+test('F263: a brace or a template inside a template value is not its end', () => {
+  const one = (stmt) => said(js(stmt), 'javascript')[0];
+  assert.equal(one("const u = `${g('}')} and ${b}`;"), 'Sets u to "«…» and «b»"');
+  assert.equal(one("send(`a ${g('}')} z`);"), 'Calls send (with "a «…» z")');
+  assert.ok(!said(js("const t = `${b['}']}`;"), 'typescript').some((s) => /'\]\}/.test(s) && !s.startsWith('`')));
+  // Nothing after a template in a template is lost.
+  const s = said(js('const u = `a ${b ? `x}` : "}"} z`;\nsay(u);\nreturn 1;'), 'javascript');
+  assert.equal(s.length, 3);
+  assert.deepEqual(s.slice(1), ['Calls say (with u)', 'Returns 1']);
+});

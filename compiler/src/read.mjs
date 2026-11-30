@@ -10,6 +10,7 @@
 //   return cond ? X : Y   (nested ternaries)  Python: return X if cond else Y
 //   Rust/Go tail forms: if cond { X } else { Y }, if cond { return X }
 // Conditions may use comparisons, &&/||/!, and/or/not, parentheses, literals, and inputs or fields.
+import { templateEnd } from './faithful.mjs';
 import { sayLess, certainlyYesNo } from './say-less.mjs';
 import { sqlItems, sqlTemplateReason } from './sql.mjs';
 import { readDockerfile } from './infra-docker.mjs';
@@ -134,6 +135,8 @@ function matchClose(src, open) {
 
 // The language being read. Only Rust has lifetimes ('static, 'a), which look like an opening quote.
 let READING_RUST = false;
+// Only JavaScript and TypeScript put values with code of their own inside backtick text.
+let READING_JS = false;
 
 /** For C# and Java: a flag per character, 1 inside text ("…", $"…", @"…", '…', """…""") or a comment. */
 function textRanges(src) {
@@ -158,6 +161,7 @@ function textRanges(src) {
 
 function skipString(src, i) {
   const q = src[i];
+  if (q === '`' && READING_JS) { const e = templateEnd(src, i); return e < 0 ? src.length : e; }
   // A multi-line string (triple quotes in Swift, Kotlin, Java, C#) runs to its closing triple quote.
   if (q === '"' && src[i + 1] === '"' && src[i + 2] === '"') { const e = src.indexOf('"""', i + 3); return e < 0 ? src.length : e + 2; }
   if (q === '\'' && !READING_RUST) {
@@ -1957,7 +1961,7 @@ function stripCommentsKeepLayout(s) {
     if (c === '"' || c === "'" || c === '`') {
       // A quote is a string only when it closes (on the same line, except template and raw strings).
       let j = i + 1;
-      if (c === '"' && READING_RUST) { const e = skipString(s, i); if (e < s.length) i = e; continue; }
+      if ((c === '"' && READING_RUST) || (c === '`' && READING_JS)) { const e = skipString(s, i); if (e < s.length) i = e; continue; }
       for (; j < s.length; j++) { if (s[j] === '\\') { j++; continue; } if (s[j] === c || (s[j] === '\n' && c !== '`')) break; }
       if (j < s.length && s[j] === c) i = j;
       continue;
@@ -2776,6 +2780,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
     .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
+  READING_JS = lang === 'javascript' || lang === 'typescript';
   // SQL is read by its own reader: tables, rules (CHECK, UNIQUE), views, functions, procedures, triggers.
   if (lang === 'sql') return sqlReading(src);
   // Infrastructure and delivery (spec section 12): Dockerfile stages and workflow jobs as steps, plus what they make.

@@ -1,5 +1,5 @@
 import { sayLibraryCall } from './libraries.mjs';
-import { splitLogic, wrapped, accountsFor, asCodeWords, isCodeWords, closeOf, balancedText, pythonImportSays, sliceWords } from './faithful.mjs';
+import { splitLogic, wrapped, accountsFor, asCodeWords, isCodeWords, closeOf, balancedText, templateEnd, pythonImportSays, sliceWords } from './faithful.mjs';
 import { parseStatement, parseExpr } from './meaning.mjs';
 // Steps: read any function as a short list of plain steps (check, branch, loop, set, call, return, fail).
 // Decisions become rules; everything else becomes steps. Deterministic and pattern-based, like the rest of
@@ -83,22 +83,45 @@ function splitTopArgs(t) {
   let d = 0, from = 0;
   for (let i = 0; i < t.length; i++) {
     const c = t[i];
-    if (c === '"' || c === "'" || c === '`') { const q = c; for (i++; i < t.length && t[i] !== q; i++) if (t[i] === '\\') i++; continue; }
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(t, i); continue; }
     if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--;
     else if (c === ',' && d === 0) { out.push(t.slice(from, i).trim()); from = i + 1; }
   }
   if (t.slice(from).trim()) out.push(t.slice(from).trim());
   return out;
 }
+/** Each quoted text in the code rewritten by `fn` (given whole, quotes included); everything else as it is. */
+function mapTexts(code, fn) {
+  const t = String(code);
+  let out = '', last = 0;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c !== '"' && c !== "'" && c !== '`') continue;
+    const e = c === '`' ? templateEnd(t, i) : textEnd(t, i);
+    if (e < 0) continue;
+    out += t.slice(last, i) + fn(t.slice(i, e + 1));
+    last = e + 1;
+    i = e;
+  }
+  return out + t.slice(last);
+}
+/** Where the text that opens at `i` closes on its own line, or -1 (a lone quote: an apostrophe, a lifetime). */
+function textEnd(t, i) {
+  for (let j = i + 1; j < t.length; j++) {
+    if (t[j] === '\\') { j++; continue; }
+    if (t[j] === t[i]) return j;
+    if (t[j] === '\n') return -1;
+  }
+  return -1;
+}
 /** Run `fn` on the code with the inside of every quoted text held aside, so a rewrite of code never changes a text. */
 function outsideText(text, fn) {
   const held = [];
-  const masked = String(text).replace(QUOTED, (q) => `${q[0]}\u0003${held.push(q.slice(1, -1)) - 1}\u0003${q[0]}`);
+  const masked = mapTexts(text, (q) => `${q[0]}\u0003${held.push(q.slice(1, -1)) - 1}\u0003${q[0]}`);
   return fn(masked).replace(/\u0003(\d+)\u0003/g, (m, i) => held[Number(i)]);
 }
-const QUOTED = /(["'])(?:\\.|(?!\1)[^\\\n])*\1|`(?:\\.|[^`\\])*`/g;
 /** The code with the inside of every quoted text blanked (same length), for looking at what is written outside texts. */
-const blankText = (text) => String(text).replace(QUOTED, (q) => q[0] + '_'.repeat(q.length - 2) + q[0]);
+const blankText = (text) => mapTexts(text, (q) => q[0] + '_'.repeat(q.length - 2) + q[0]);
 /**
  * The first quoted text in a statement, whole: a quote of one kind closes only at the same kind, so
  * 'The `ky.retry()` options' is never cut at its inner backtick. Long text is shortened visibly with "…".
@@ -473,8 +496,9 @@ function templateWithValues(lit, n = 70) {
     if (c === '\\') { out += t[i + 1] === '`' ? '`' : t[i + 1] === '$' ? '$' : c + (t[i + 1] ?? ''); i++; continue; }
     if (c === '`') return i === t.length - 1 ? (out.length > n ? wholeWords(`${out.slice(0, n - 1).trimEnd()}…`) : out) : null;
     if (c === '$' && t[i + 1] === '{') {
-      let d = 0, j = i + 1;
-      for (; j < t.length; j++) { if (t[j] === '{') d++; else if (t[j] === '}' && --d === 0) break; }
+      // (The hole closes at its own brace: one inside a text in it, `${names["}"]}`, is text.)
+      const j = closeOf(t, i + 1);
+      if (j < 0) return null;
       // (A value worked out inside the hole, `${a ? `x` : ''}`, is shown as «…»: only a name or a field is spelled.)
       const hole = t.slice(i + 2, j).trim();
       out += /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*$/.test(hole) ? `«${hole}»` : '«…»'; i = j; continue;
@@ -1360,7 +1384,7 @@ export function templateTextWithValues(lit) {
     if (js ? c === '$' && t[i + 1] === '{' : c === '{') {
       if (!js && t[i + 1] === '{') { out += '{'; i++; continue; }
       const open = js ? i + 1 : i;
-      const close = t.indexOf('}', open);
+      const close = closeOf(t, open);
       if (close < 0) return null;
       let inner = t.slice(open + 1, close).trim(), spec = '';
       if (!js) { const m = /^([^:!]+?)\s*((?:![rsa])?(?::[^{}]*)?)$/.exec(inner); if (!m) return null; inner = m[1].trim(); spec = m[2]; }
@@ -2834,7 +2858,7 @@ const blockEnd = (text, open) => {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     const c = text[i];
-    if (c === '"' || c === "'" || c === '`') { for (i++; i < text.length && text[i] !== c; i++) if (text[i] === '\\') i++; continue; }
+    if (c === '"' || c === "'" || c === '`') { i = skipQuoted(text, i); continue; }
     if (c === '{') depth++; else if (c === '}' && --depth === 0) return i;
   }
   return -1;
@@ -2842,7 +2866,7 @@ const blockEnd = (text, open) => {
 
 /** A statement's first line, joined with the next when it ends in a dangling `=` (`valid =\n  when (x) {`). */
 const headLine = (text) => String(text).trim().replace(/^([^\n]*?=)[ \t]*\r?\n\s*/, '$1 ').split('\n')[0].trim();
-const skipQuoted = (text, i) => { const q = text[i]; for (i++; i < text.length && text[i] !== q; i++) if (text[i] === '\\') i++; return i; };
+const skipQuoted = (text, i) => { const q = text[i]; if (q === '`') { const e = templateEnd(text, i); return e < 0 ? text.length : e; } for (i++; i < text.length && text[i] !== q; i++) if (text[i] === '\\') i++; return i; };
 /** Statements whose first brace is their own block (never a function written inside them). */
 const BLOCK_HEAD = /^(?:if|else|for|foreach|while|until|switch|try|catch|finally|do|match|loop|unsafe|select|using|lock|synchronized|when|case|default|elif|with|class|struct|interface|enum|impl|fn|fun|func|def)\b/;
 
