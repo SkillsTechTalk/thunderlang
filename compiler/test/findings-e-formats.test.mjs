@@ -193,3 +193,28 @@ test('F117: an unfinished Bicep loop is refused, not read forever', () => {
     assert.equal(p.stdout.trim(), '1', src);
   }
 });
+
+test('F152: a MySQL routine without DELIMITER, DEFINER, or SIGNAL is read as MySQL', () => {
+  assert.deepEqual(stepsOf('a.sql', "CREATE PROCEDURE pay(IN p_id INT, IN p_amount DECIMAL(10,2))\nBEGIN\n  IF p_amount <= 0 THEN\n    UPDATE orders SET status = 'bad' WHERE id = 1;\n  ELSE\n    UPDATE orders SET status = 'paid' WHERE id = 1;\n  END IF;\nEND;\n"),
+    [['If amount is at most 0', ['Records the change in orders: sets status to "bad" where id is 1'], ['Records the change in orders: sets status to "paid" where id is 1']]]);
+  assert.deepEqual(stepsOf('a.sql', 'CREATE FUNCTION fee(a INT) RETURNS INT DETERMINISTIC RETURN 5;\n'), ['Returns 5']);
+  assert.deepEqual(stepsOf('a.sql', 'CREATE PROCEDURE p()\nDELETE FROM carts;\n').length, 1);
+  // A standard SQL body in PostgreSQL stays PostgreSQL, and is still said to be unread.
+  assert.equal(read('a.sql', 'CREATE PROCEDURE pay(a int)\nLANGUAGE SQL\nBEGIN ATOMIC\n  INSERT INTO t VALUES (a);\nEND;\n').items[0].unread.length, 1);
+});
+
+test('F153: a T-SQL statement after a CTE is kept whole', () => {
+  assert.deepEqual(stepsOf('a.sql', "CREATE PROCEDURE dbo.Pay @Id INT AS\nBEGIN\n  WITH c AS (SELECT Id, Status FROM dbo.Orders)\n  UPDATE c SET Status = 'paid' WHERE Id = @Id\n  SET @x = 1;\n  WITH d AS (SELECT Id FROM dbo.Orders)\n  INSERT INTO dbo.Log (A) SELECT Id FROM d;\n  WITH d AS (SELECT Id FROM dbo.Orders)\n  MERGE dbo.T AS t USING d ON d.Id = t.Id WHEN MATCHED THEN UPDATE SET A = 1 WHEN NOT MATCHED THEN INSERT (A) VALUES (1);\nEND\nGO\n"), [
+    "WITH c AS (SELECT Id, Status FROM dbo.Orders) UPDATE c SET Status = 'paid' WHERE Id = @Id",
+    'Sets x to 1',
+    'WITH d AS (SELECT Id FROM dbo.Orders) INSERT INTO dbo.Log (A) SELECT Id FROM d',
+    'WITH d AS (SELECT Id FROM dbo.Orders) MERGE dbo.T AS t USING d ON d.Id = t.Id WHEN MATCHED THEN UPDATE SET A = 1 WHEN NOT MATCHED THEN INSERT (A) VALUES (1)',
+  ]);
+});
+
+test('F080 F081 F083: comments before IF, quoted text, RETURN, and CALL', () => {
+  const s = stepsOf('a.sql', "CREATE FUNCTION f(a int, status text) RETURNS bool AS $$\nBEGIN\n  -- check it\n  IF a < 0 AND status = 'NOT PAID <> x' THEN\n    RAISE EXCEPTION 'neg';\n  END IF;\n  CALL audit();\n  RETURN true;\nEND;\n$$ LANGUAGE plpgsql;");
+  assert.deepEqual(s, [['If a is less than 0 and status is "NOT PAID <> x"', ['Fails with an error: "neg"']], 'Runs audit', 'Returns yes']);
+  // MySQL writes quoted text with double quotes too.
+  assert.deepEqual(stepsOf('a.sql', "CREATE PROCEDURE pay(IN s VARCHAR(10))\nBEGIN\n IF s = \"A OR B\" OR s = 'it\\'s NOT x' THEN\n  DELETE FROM carts;\n END IF;\nEND;")[0][0], 'If s is "A OR B" or s is "it\'s NOT x"');
+});
