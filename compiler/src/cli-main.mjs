@@ -955,12 +955,16 @@ function main() {
       const r = thunderWrite(files, edits, options);
       // --test: run the command on the changed code (written to the files for the run, then put back unless --apply).
       if (r.status === 'written' && args.test) {
+        // Ctrl-C while the tests run stops them, not this command: the files are put back first, then it ends.
+        const stop = (signal) => process.exit(signal === 'SIGINT' ? 130 : 143);
+        for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, stop);
         writeAll(r.files);
         const t0 = Date.now();
         let run;
         try { run = spawnSync(args.test, { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { putBack(); throw e; }
         r.proof.run = { command: args.test, passed: run.status === 0, exit: run.status, seconds: Math.round((Date.now() - t0) / 100) / 10, output: `${run.stdout ?? ''}${run.stderr ?? ''}`.split('\n').slice(-20).join('\n') };
         if (!args.apply) putBack();
+        setTimeout(() => {}, 50); // a Ctrl-C that came while the tests ran is answered before the command ends
       }
       // --behaviour: run each edited Python function before and after on inputs made from its code (it runs the code).
       if (r.status === 'written' && args.behaviour) {
