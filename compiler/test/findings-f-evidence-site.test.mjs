@@ -444,3 +444,19 @@ test('F130: a span inside a short function is that function, not the one above i
   assert.deepEqual(at({ 'code.lineno': 5, 'code.function': 'b' }), ['b']);
   assert.deepEqual(at({ 'code.lineno': 2 }), ['a']);
 });
+
+// ── learn ──
+import { WRITE_LESSONS } from '../src/learn-lessons.mjs';
+test('F213: following the write lessons in order, thunder check and thunder test reach the examples', () => {
+  const root = temp();
+  const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  cli('new', 'hello');
+  for (const lesson of WRITE_LESSONS) {
+    for (const f of lesson.files ?? []) if (f.language === 'thunder' && f.label?.startsWith('hello/')) put(root, { [f.label]: f.code });
+    for (const m of lesson.idea.matchAll(/Delete (hello\/[\w./]+)/g)) rmSync(join(root, m[1]));
+    if (lesson.slug === 'check-test-verify') break;
+  }
+  assert.equal(cli('check', 'hello').status, 0, cli('check', 'hello').stdout);
+  const t = cli('test', 'hello');
+  assert.match(t.stdout, /FAIL {2}small orders pay for delivery/);
+});
