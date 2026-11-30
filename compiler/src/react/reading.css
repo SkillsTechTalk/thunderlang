@@ -164,7 +164,7 @@
 .tl-edge-yes path { stroke: var(--tl-c-question); }
 .tl-edge-no path { stroke: var(--tl-c-unread); stroke-dasharray: 5 4; }
 .tl-edge-error path { stroke: var(--tl-c-failure); }
-.tl-edge text { font-size: 11px; font-weight: 600; fill: var(--tl-text-muted); paint-order: stroke; stroke: var(--tl-surface); stroke-width: 4px; }
+.tl-edge text { font-size: 12px; font-weight: 600; fill: var(--tl-text-muted); paint-order: stroke; stroke: var(--tl-surface); stroke-width: 4px; }
 .tl-edge-yes text { fill: var(--tl-c-question); }
 .tl-node { --tl-tone: var(--tl-text-quiet); position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 9px 12px; border-radius: var(--tl-radius-small); border: 1px solid var(--tl-border); border-left: 3px solid var(--tl-tone); background: var(--tl-surface-raised); font-size: 14px; color: var(--tl-text-body); }
 .tl-tone-structure { --tl-tone: var(--tl-c-structure); } .tl-tone-question { --tl-tone: var(--tl-c-question); } .tl-tone-fact { --tl-tone: var(--tl-c-fact); }
@@ -183,7 +183,7 @@
 .tl-node-use:hover { background: color-mix(in srgb, var(--tl-text) 6%, transparent); }
 .tl-mark-added { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tl-c-pass) 60%, transparent); }
 .tl-mark-removed { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tl-c-fail) 60%, transparent); opacity: 0.85; }
-.tl-badge { flex: none; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }
+.tl-badge { flex: none; border-radius: 6px; padding: 1px 6px; font-size: 12px; font-weight: 700; }
 .tl-badge-added { color: var(--tl-c-pass); background: color-mix(in srgb, var(--tl-c-pass) 14%, transparent); }
 .tl-badge-removed { color: var(--tl-c-fail); background: color-mix(in srgb, var(--tl-c-fail) 14%, transparent); }
 

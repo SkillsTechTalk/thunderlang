@@ -29,7 +29,7 @@ export function FiveLevels({ id = "levels", eyebrow = "How you read Thunder", cl
         <ReadingLevels source={sample.code} file={sample.file} initialFocus="borrow" />
       </div>
       <p className="mt-6 text-sm text-haze-300">
-        <Link href="/zoom" className="font-medium text-gold-300 hover:text-gold-200">Try the five levels on other examples, or on your own code →</Link>
+        <Link href="/zoom" className="tap font-medium text-gold-300 hover:text-gold-200">Try the five levels on other examples, or on your own code →</Link>
       </p>
     </Section>
   );

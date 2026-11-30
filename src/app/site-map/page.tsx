@@ -60,8 +60,8 @@ export default function SiteMapPage() {
           {docs.map((c) => (
             <section key={c.title} aria-labelledby={idOf("docs", c.title)}>
               <h3 id={idOf("docs", c.title)} className="font-semibold text-white">{c.title}</h3>
-              <ul className="mt-3 space-y-1.5 text-sm">
-                {c.docs.map((d) => <li key={d.slug}><Link href={`/docs/${d.slug}`} className="text-haze-200 hover:text-white">{d.label}</Link></li>)}
+              <ul className="tap-list mt-3 space-y-1.5 text-sm">
+                {c.docs.map((d) => <li key={d.slug}><Link href={`/docs/${d.slug}`} className="tap text-haze-200 hover:text-white">{d.label}</Link></li>)}
               </ul>
             </section>
           ))}
@@ -72,16 +72,16 @@ export default function SiteMapPage() {
         <div className="grid gap-x-10 gap-y-10 md:grid-cols-3">
           <section aria-labelledby="map-blog">
             <h2 id="map-blog" className="text-lg font-semibold text-white">Blog</h2>
-            <ul className="mt-3 space-y-1.5 text-sm">{posts.map((p) => <li key={p.slug}><Link href={`/blog/${p.slug}`} className="text-haze-200 hover:text-white">{p.title}</Link></li>)}</ul>
+            <ul className="tap-list mt-3 space-y-1.5 text-sm">{posts.map((p) => <li key={p.slug}><Link href={`/blog/${p.slug}`} className="tap text-haze-200 hover:text-white">{p.title}</Link></li>)}</ul>
           </section>
           <section aria-labelledby="map-examples">
             <h2 id="map-examples" className="text-lg font-semibold text-white">Examples</h2>
-            <ul className="mt-3 space-y-1.5 text-sm">{examples.map((e) => <li key={e.slug}><Link href={`/examples/${e.slug}`} className="text-haze-200 hover:text-white">{e.title ?? e.slug}</Link></li>)}</ul>
+            <ul className="tap-list mt-3 space-y-1.5 text-sm">{examples.map((e) => <li key={e.slug}><Link href={`/examples/${e.slug}`} className="tap text-haze-200 hover:text-white">{e.title ?? e.slug}</Link></li>)}</ul>
           </section>
           {rest.length > 0 && (
             <section aria-labelledby="map-rest">
               <h2 id="map-rest" className="text-lg font-semibold text-white">Everything else</h2>
-              <ul className="mt-3 space-y-1.5 text-sm">{rest.map((r) => <li key={r}><Link href={r} className="font-mono text-haze-200 hover:text-white">{r}</Link></li>)}</ul>
+              <ul className="tap-list mt-3 space-y-1.5 text-sm">{rest.map((r) => <li key={r}><Link href={r} className="tap font-mono text-haze-200 hover:text-white">{r}</Link></li>)}</ul>
             </section>
           )}
         </div>

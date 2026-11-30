@@ -104,7 +104,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
         {result && (
           <div className="mt-5 space-y-4">
             <p className="flex items-start gap-2 text-[15px]">
-              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] ${ok ? "border-[#86EFAC]/50 text-[#86EFAC]" : "border-[#FDBA74]/50 text-[#FDBA74]"}`}>{ok ? "✓" : "!"}</span>
+              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] ${ok ? "border-[#86EFAC]/50 text-[#86EFAC]" : "border-[#FDBA74]/50 text-[#FDBA74]"}`}>{ok ? "✓" : "!"}</span>
               <span className="text-white"><span className="font-semibold">{ok ? "Written and checked." : result.status === "needs-ai" ? "Needs an AI coding agent." : "Not changed."}</span> <span className="text-haze-200">{result.says}</span></span>
             </p>
             {edit && <p className="text-sm text-haze-300"><span className="font-semibold text-haze-200">The Thunder edit:</span> <code className="break-all font-mono text-xs text-haze-200">{JSON.stringify(edit)}</code></p>}

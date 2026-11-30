@@ -1,3 +1,7 @@
+# Unreleased
+
+- **The drawing kit's smallest text is 12 px** (edge labels and badges; it was 11).
+
 # 2.1.3
 
 **Long files no longer stall a reading, and Core refuses programs that could not do what they say.** The refusals are

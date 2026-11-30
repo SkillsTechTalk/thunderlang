@@ -121,7 +121,7 @@ export default function HomePage() {
                 {["Also called ThunderLang™", "Open source, Apache 2.0", "Deterministic: no AI, no key"].map(t => (
                   <li key={t} className="rounded-full border border-white/12 bg-white/[0.03] px-3 py-1">{t}</li>
                 ))}
-                <li><Link href="/manifesto" className="inline-block rounded-full px-3 py-1 font-medium text-gold-300 hover:text-gold-200">Read the manifesto →</Link></li>
+                <li><Link href="/manifesto" className="tap inline-block rounded-full px-3 py-1 font-medium text-gold-300 hover:text-gold-200">Read the manifesto →</Link></li>
               </ul>
             </div>
 
@@ -155,9 +155,9 @@ export default function HomePage() {
                   <div className="mt-5 border-t border-white/10 pt-4 text-sm">
                     <p className="text-haze-300">Works today:</p>
                     <p className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-                      {CORE_LIVE && <Link href="/docs/core" className="font-medium text-gold-300 hover:text-gold-200">Write your first program →</Link>}
-                      <Link href="/read" className="font-medium text-gold-300 hover:text-gold-200">Read your code in Thunder →</Link>
-                      <Link href="/try" className="font-medium text-gold-300 hover:text-gold-200">Change a rule →</Link>
+                      {CORE_LIVE && <Link href="/docs/core" className="tap font-medium text-gold-300 hover:text-gold-200">Write your first program →</Link>}
+                      <Link href="/read" className="tap font-medium text-gold-300 hover:text-gold-200">Read your code in Thunder →</Link>
+                      <Link href="/try" className="tap font-medium text-gold-300 hover:text-gold-200">Change a rule →</Link>
                     </p>
                   </div>
                 </div>
@@ -180,7 +180,7 @@ export default function HomePage() {
                 same rule in six languages. Nothing here is drawn by hand.
               </p>
               <p className="mt-5 text-sm">
-                <Link href="/try" className="font-medium text-gold-300 hover:text-gold-200">Try the full rule editor →</Link>
+                <Link href="/try" className="tap font-medium text-gold-300 hover:text-gold-200">Try the full rule editor →</Link>
               </p>
             </div>
           </HeroThunder>
@@ -207,14 +207,14 @@ export default function HomePage() {
                   {r.caveat && (<p className="mt-1 text-xs text-amber-200/90">{r.caveat.text} <Link href={r.caveat.href} className="font-medium text-gold-300 underline decoration-gold-300/40 underline-offset-2 hover:text-gold-200">{r.caveat.label}</Link></p>)}
                 </div>
                 <div className="flex shrink-0 items-center gap-4">
-                  {r.href && <Link href={r.href} className="text-sm font-medium text-gold-300 hover:text-gold-200">{r.cta} →</Link>}
+                  {r.href && <Link href={r.href} className="tap text-sm font-medium text-gold-300 hover:text-gold-200">{r.cta} →</Link>}
                   <StatusBadge status={r.status} />
                 </div>
               </li>
             ))}
           </ul>
           <p className="mt-4 text-sm text-haze-400">
-            <Link href="/roadmap" className="font-medium text-gold-300 hover:text-gold-200">See the full roadmap →</Link>
+            <Link href="/roadmap" className="tap font-medium text-gold-300 hover:text-gold-200">See the full roadmap →</Link>
           </p>
         </div>
       </Section>
@@ -258,8 +258,8 @@ export default function HomePage() {
               browser, your terminal, VS Code, or any AI agent that speaks MCP.
             </p>
             <p className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              <Link href="/language" className="font-medium text-gold-300 hover:text-gold-200">The language →</Link>
-              <Link href="/install" className="font-medium text-gold-300 hover:text-gold-200">Install Thunder →</Link>
+              <Link href="/language" className="tap font-medium text-gold-300 hover:text-gold-200">The language →</Link>
+              <Link href="/install" className="tap font-medium text-gold-300 hover:text-gold-200">Install Thunder →</Link>
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-ink-850/40 p-6">
@@ -270,7 +270,7 @@ export default function HomePage() {
               change it, and verify every change. The Thunder compiler is built in.
             </p>
             <p className="mt-4 text-sm">
-              <a href={OPENTHUNDER_URL} className="font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
+              <a href={OPENTHUNDER_URL} className="tap font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
             </p>
           </div>
         </div>
@@ -289,8 +289,8 @@ export default function HomePage() {
         <div className="mt-8"><ThunderedTabs samples={SAMPLES} /></div>
         <p className="mt-6 text-sm text-haze-300">
           <span className="font-medium text-white">Thunder reads today:</span> {THUNDERED_SAMPLES.map((x) => x.label).join(", ")}.{" "}
-          <Link href="/read" className="font-medium text-gold-300 hover:text-gold-200">Read your own code in Thunder →</Link>{" "}
-          <Link href="/gallery" className="font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
+          <Link href="/read" className="tap font-medium text-gold-300 hover:text-gold-200">Read your own code in Thunder →</Link>{" "}
+          <Link href="/gallery" className="tap font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
         </p>
       </Section>
 
@@ -338,7 +338,7 @@ export default function HomePage() {
               <span className="grid h-8 w-8 place-items-center rounded-full border border-gold-300/50 text-sm font-semibold text-gold-200">{s.n}</span>
               <h3 className="mt-4 text-xl font-semibold tracking-tight text-white">{s.title}</h3>
               <p className="mt-2 flex-1 leading-relaxed text-haze-300">{s.body}</p>
-              <Link href={s.href} className="mt-5 text-sm font-medium text-gold-300 hover:text-gold-200">{s.cta} →</Link>
+              <Link href={s.href} className="tap mt-5 text-sm font-medium text-gold-300 hover:text-gold-200">{s.cta} →</Link>
             </li>
           ))}
         </ol>
@@ -373,7 +373,7 @@ export default function HomePage() {
             </div>
             <p className="mt-5 text-sm text-haze-400">
               Want to learn Thunder in depth?{" "}
-              <a href={LEARN_COURSE_URL} className="font-medium text-gold-300 hover:text-gold-200">Take the full course on Skills Tech Talk ↗</a>
+              <a href={LEARN_COURSE_URL} className="tap font-medium text-gold-300 hover:text-gold-200">Take the full course on Skills Tech Talk ↗</a>
             </p>
           </div>
           <div className="relative mx-auto mt-12 max-w-3xl border-t border-white/10 pt-8">
@@ -383,15 +383,15 @@ export default function HomePage() {
                 <li key={v.name}>
                   <a href={v.href} className="flex items-baseline justify-between gap-3 rounded-xl border border-white/10 px-4 py-2.5 transition hover:border-gold-300/40 hover:bg-white/[0.03]">
                     <span><span className="font-semibold text-white">{v.name}</span> <span className="text-haze-400">· {v.what}</span></span>
-                    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] ${v.status === "Later" ? "border-dashed border-white/20 text-haze-400" : "border-white/20 text-haze-300"}`}>{v.status}</span>
+                    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[12px] sm:text-[11px] ${v.status === "Later" ? "border-dashed border-white/20 text-haze-400" : "border-white/20 text-haze-300"}`}>{v.status}</span>
                   </a>
                 </li>
               ))}
             </ul>
             <p className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm">
-              <a href="https://openthunder.dev" className="font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
-              <Link href="/roadmap" className="font-medium text-gold-300 hover:text-gold-200">See exactly what works today →</Link>
-              <Link href="/install" className="font-medium text-gold-300 hover:text-gold-200">Install Thunder →</Link>
+              <a href="https://openthunder.dev" className="tap font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
+              <Link href="/roadmap" className="tap font-medium text-gold-300 hover:text-gold-200">See exactly what works today →</Link>
+              <Link href="/install" className="tap font-medium text-gold-300 hover:text-gold-200">Install Thunder →</Link>
             </p>
           </div>
         </div>

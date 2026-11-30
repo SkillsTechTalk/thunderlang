@@ -308,8 +308,8 @@ function FileReader({ know }: { know: CodeLang }) {
         <p className="mt-3 text-sm text-haze-400">
           In Claude Code or Codex, <code className="font-mono text-haze-200">intent_read_repo</code> reads your repository and{" "}
           <code className="font-mono text-haze-200">intent_read</code> reads one file; ChatGPT can use <code className="font-mono text-haze-200">intent_read</code>.{" "}
-          <Link href="/docs/reading-code" className="font-medium text-gold-300 hover:text-gold-200">How reading works →</Link>{" "}
-          <Link href="/docs/mcp" className="font-medium text-gold-300 hover:text-gold-200">Connect your agent →</Link>
+          <Link href="/docs/reading-code" className="tap font-medium text-gold-300 hover:text-gold-200">How reading works →</Link>{" "}
+          <Link href="/docs/mcp" className="tap font-medium text-gold-300 hover:text-gold-200">Connect your agent →</Link>
         </p>
       </section>
     </div>

@@ -225,8 +225,8 @@ function TakeItFurther({ onDownload, canDownload, name }: { onDownload: () => vo
           <h3 className="font-semibold text-white">In the browser</h3>
           <p className="mt-2 text-sm text-haze-300">Write larger contracts with completions, diagrams, and proofs. Nothing to install.</p>
           <div className="mt-4 flex flex-col gap-2 text-sm">
-            <Link href="/playground" className="font-medium text-gold-300 hover:text-gold-200">Open the Playground →</Link>
-            <Link href="/try" className="font-medium text-gold-300 hover:text-gold-200">Test a rule against a real app →</Link>
+            <Link href="/playground" className="tap font-medium text-gold-300 hover:text-gold-200">Open the Playground →</Link>
+            <Link href="/try" className="tap font-medium text-gold-300 hover:text-gold-200">Test a rule against a real app →</Link>
           </div>
         </div>
         <div className="min-w-0 rounded-2xl border border-white/10 p-5">

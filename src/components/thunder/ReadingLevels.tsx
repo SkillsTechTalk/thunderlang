@@ -161,7 +161,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               {view.stops!.map((st, i) => (
                 <li key={`s${i}`}>
                   <div className="flex items-start gap-2">
-                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px]" style={{ color: stopColor, borderColor: `${stopColor}66` }}>■</span>
+                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px]" style={{ color: stopColor, borderColor: `${stopColor}66` }}>■</span>
                     <p className="text-[15px] text-white"><span className="font-semibold" style={{ color: stopColor }}>Stops: {st.error}</span>{st.message && <span className="text-haze-200">, and the person sees “{st.message}”</span>}</p>
                     {runAt("stop", st.line)}
                     <LineButton line={st.line} showLine={showLine} />
@@ -172,7 +172,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               {view.givesBack!.map((g, i) => (
                 <li key={`g${i}`}>
                   <div className="flex items-start gap-2">
-                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#67E8F9]/40 text-[11px] text-[#67E8F9]">⇥</span>
+                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#67E8F9]/40 text-[12px] sm:text-[11px] text-[#67E8F9]">⇥</span>
                     <p className="text-[15px] text-white">{g.text}</p>
                     {runAt("end", g.line, g.text)}
                     <LineButton line={g.line} showLine={showLine} />
@@ -181,7 +181,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
                 </li>
               ))}
               {!view.givesBack!.some((g) => !g.when.length) && (
-                <li className="flex items-start gap-2 text-[15px] text-haze-200"><span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#86EFAC]/40 text-[11px] text-[#86EFAC]">✓</span>Finishes after its last step{view.stops!.length ? ", when none of the stops above happen" : ""}.{runAt("end", null)}</li>
+                <li className="flex items-start gap-2 text-[15px] text-haze-200"><span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#86EFAC]/40 text-[12px] sm:text-[11px] text-[#86EFAC]">✓</span>Finishes after its last step{view.stops!.length ? ", when none of the stops above happen" : ""}.{runAt("end", null)}</li>
               )}
             </ul>
           </Card>
@@ -250,8 +250,8 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               const color = HEX[THUNDER_VISUAL.does[s.does]?.color ?? "structure"];
               return (
                 <li key={s.id} style={{ paddingLeft: `${s.depth * 1.1}rem` }} className="flex items-start gap-2 text-sm">
-                  {s.via && <span className="mt-0.5 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-haze-400">{s.via}</span>}
-                  <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] font-semibold ${s.notExplained ? "border-dashed border-white/30 text-haze-400" : ""}`} style={s.notExplained ? undefined : { color, borderColor: `${color}66` }}>{s.mark}</span>
+                  {s.via && <span className="mt-0.5 shrink-0 text-[12px] sm:text-[11px] font-semibold uppercase tracking-wider text-haze-400">{s.via}</span>}
+                  <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] font-semibold ${s.notExplained ? "border-dashed border-white/30 text-haze-400" : ""}`} style={s.notExplained ? undefined : { color, borderColor: `${color}66` }}>{s.mark}</span>
                   <span className={s.notExplained ? "font-mono text-haze-300" : "text-haze-100"}>{s.text}</span>
                   <LineButton line={s.line} showLine={showLine} />
                 </li>

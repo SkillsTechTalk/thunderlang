@@ -29,7 +29,7 @@ function ItemButton({ item, lit, dim, onOpen }: { item: MapItem; lit: boolean; d
       ${drawable ? "border-white/15" : "border-dashed border-white/25"} ${lit ? "border-gold-300/70 bg-gold-300/10" : ""} ${dim ? "opacity-35" : ""}`}>
     <Icon className={item.card ? "text-[#7FB2FF]" : item.steps ? "text-[#67E8F9]" : ""} />
     <span className={drawable ? "text-white" : "text-haze-300"}>{item.readable}</span>
-    {!drawable && <span className="ml-auto text-[11px] text-haze-400">can&apos;t fully read</span>}
+    {!drawable && <span className="ml-auto text-[12px] sm:text-[11px] text-haze-400">can&apos;t fully read</span>}
   </button>;
 }
 
@@ -77,7 +77,7 @@ export function ThunderMap({ map }: { map: TMap }) {
             const any = ids.some(id => litIds.has(id));
             return <div key={s.name} className={`flex flex-col rounded-3xl border p-4 transition ${any ? "border-gold-300/60" : "border-white/15"} ${lens && !any ? "opacity-40" : ""}`}>
               <button type="button" onClick={() => setZoom({ service: s.name })} className={`flex items-center gap-2 text-left text-base font-semibold text-white hover:underline ${focusRing}`}>
-                <ServiceGlyph className="h-5 w-5" />{s.name}<span className="ml-auto rounded-full border border-white/15 px-2 py-0.5 text-[11px] font-normal text-haze-300">{s.languages.join(", ")}</span>
+                <ServiceGlyph className="h-5 w-5" />{s.name}<span className="ml-auto rounded-full border border-white/15 px-2 py-0.5 text-[12px] sm:text-[11px] font-normal text-haze-300">{s.languages.join(", ")}</span>
               </button>
               <p className="mt-2 text-xs leading-relaxed text-haze-300">{s.summary.replace(/^./, c => c.toUpperCase())}.</p>
               <div className="mt-3 space-y-1.5">{ids.map(id => <ItemButton key={id} item={map.items[id]} lit={litIds.has(id)} dim={!!lens && !litIds.has(id)} onOpen={() => open(id)} />)}</div>
@@ -110,7 +110,7 @@ export function ThunderMap({ map }: { map: TMap }) {
       <p className="mt-1 text-xs text-haze-400">Ranked: disagreements, money, personal data, unconfirmed rules, code Thunder can&apos;t read.</p>
       <ol className="mt-3 space-y-2">{map.focus.map(f => <li key={`${f.rank}`}>
         <button type="button" onClick={() => open(f.itemId)} className={`w-full rounded-lg border border-white/10 p-2.5 text-left text-sm hover:bg-white/[0.05] ${zoom.item === f.itemId ? "border-gold-300/60" : ""} ${focusRing}`}>
-          <span className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-haze-400"><span className="grid h-5 w-5 place-items-center rounded-full bg-white/10 text-white">{f.rank}</span>{KIND_LABEL[f.kind]}</span>
+          <span className="flex items-center gap-2 text-[12px] sm:text-[11px] uppercase tracking-wide text-haze-400"><span className="grid h-5 w-5 place-items-center rounded-full bg-white/10 text-white">{f.rank}</span>{KIND_LABEL[f.kind]}</span>
           <span className="mt-1 block font-medium text-white">{f.title}</span>
           <span className="mt-0.5 block text-xs text-haze-300">{f.reason}</span>
         </button>

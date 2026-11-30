@@ -15,15 +15,15 @@ function FooterLink({ link }: { link: NavLink }) {
 export function Footer() {
   return (
     <footer className="mt-24 border-t border-white/8 bg-ink-900/50">
-      <div className="container-x grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-[1.5fr_repeat(5,1fr)]">
-        <div className="max-w-sm">
+      <div className="container-x grid grid-cols-2 gap-x-6 gap-y-10 py-14 sm:gap-10 lg:grid-cols-[1.5fr_repeat(5,1fr)]">
+        <div className="col-span-2 max-w-sm sm:col-span-1">
           <Logo />
           <p className="mt-4 text-sm leading-relaxed text-haze-300">
             {siteConfig.tagline}. The Thunder™ programming language (also called ThunderLang™) is open source; OpenThunder is the IDE for AI-written code. An early but serious project by{" "}
             {siteConfig.builtBy}.
           </p>
           <p className="mt-4 text-xs text-haze-400">
-            The language may still change before 2.0, and some pages describe plans. The compiler is real and
+            Thunder language 2 is stable, and some pages describe plans. The compiler is real and
             deterministic; <Link href="/roadmap" className="underline decoration-white/30 underline-offset-2 hover:text-haze-200">see what works today</Link>.
           </p>
           <p className="mt-4 text-xs text-haze-500">
@@ -35,7 +35,7 @@ export function Footer() {
         {[...NAV_GROUPS.map((g) => ({ title: g.title, links: groupLinks(g) })), { title: "Fine print", links: TRUST_LINKS }].map((group) => (
           <div key={group.title}>
             <h3 className="text-xs font-semibold uppercase tracking-[0.18em] text-haze-400">{group.title}</h3>
-            <ul className="mt-4 space-y-2.5">
+            <ul className="tap-list mt-4 space-y-2.5">
               {group.links.map((l) => <li key={l.href}><FooterLink link={l} /></li>)}
             </ul>
           </div>

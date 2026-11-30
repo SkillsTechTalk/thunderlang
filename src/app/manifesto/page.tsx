@@ -95,9 +95,9 @@ export default function ManifestoPage() {
             home. Think Python and PyCharm.
           </p>
           <p className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-            <Link href="/language" className="font-medium text-gold-300 hover:text-gold-200">The Thunder language →</Link>
-            <a href={OPENTHUNDER_URL} className="font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
-            <Link href="/docs/manifesto" className="font-medium text-gold-300 hover:text-gold-200">Read the longer manifesto →</Link>
+            <Link href="/language" className="tap font-medium text-gold-300 hover:text-gold-200">The Thunder language →</Link>
+            <a href={OPENTHUNDER_URL} className="tap font-medium text-gold-300 hover:text-gold-200">Open OpenThunder ↗</a>
+            <Link href="/docs/manifesto" className="tap font-medium text-gold-300 hover:text-gold-200">Read the longer manifesto →</Link>
           </p>
         </div>
       </Section>

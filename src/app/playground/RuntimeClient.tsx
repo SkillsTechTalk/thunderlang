@@ -72,7 +72,7 @@ function DecisionCard({ d }: { d: DecisionRun }) {
     <div className="overflow-hidden rounded-xl border border-white/10 bg-ink-900/60">
       <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-2.5">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-haze-500">Decision</span>
+          <span className="text-[12px] sm:text-[10px] font-medium uppercase tracking-[0.14em] text-haze-500">Decision</span>
           <span className="truncate font-mono text-[13px] text-haze-200">{d.decision}</span>
         </div>
         <span
@@ -122,7 +122,7 @@ function DecisionCard({ d }: { d: DecisionRun }) {
                   {t.note ? <span className="text-haze-600"> ({t.note})</span> : null}
                   {t.error ? <span className="text-red-300"> !! {t.error}</span> : null}
                 </span>
-                <span className={"shrink-0 text-[11px] " + (winner ? "text-emerald-300" : t.matched ? "text-haze-500" : "text-haze-600")}>
+                <span className={"shrink-0 text-[12px] sm:text-[11px] " + (winner ? "text-emerald-300" : t.matched ? "text-haze-500" : "text-haze-600")}>
                   {t.error ? "error" : t.matched ? (winner ? "first hit" : "true") : "false"}
                 </span>
               </div>
@@ -134,7 +134,7 @@ function DecisionCard({ d }: { d: DecisionRun }) {
               <span className="min-w-0 flex-1">
                 default<span className="text-haze-600">{"  no rule matched"}</span>
               </span>
-              <span className="shrink-0 text-[11px] text-emerald-300">catch-all</span>
+              <span className="shrink-0 text-[12px] sm:text-[11px] text-emerald-300">catch-all</span>
             </div>
           )}
         </div>
@@ -150,12 +150,12 @@ function LifecycleCard({ s }: { s: LifecycleSim }) {
     <div className="overflow-hidden rounded-xl border border-white/10 bg-ink-900/60">
       <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-2.5">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-haze-500">Lifecycle</span>
+          <span className="text-[12px] sm:text-[10px] font-medium uppercase tracking-[0.14em] text-haze-500">Lifecycle</span>
           <span className="truncate font-mono text-[13px] text-haze-200">{s.lifecycle}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {s.endedTerminal && (
-            <span className="rounded-md border border-white/12 px-2 py-0.5 text-[11px] text-haze-400">terminal</span>
+            <span className="rounded-md border border-white/12 px-2 py-0.5 text-[12px] sm:text-[11px] text-haze-400">terminal</span>
           )}
           <span
             className={
@@ -188,7 +188,7 @@ function LifecycleCard({ s }: { s: LifecycleSim }) {
             return (
               <span key={i} className="flex items-center">
                 <span className="mx-1.5 flex flex-col items-center leading-none">
-                  <span className="mb-1 text-[10px] text-haze-500">{st.transition ?? st.event}</span>
+                  <span className="mb-1 text-[12px] sm:text-[10px] text-haze-500">{st.transition ?? st.event}</span>
                   <span className="text-haze-600">{"->"}</span>
                 </span>
                 <span
@@ -224,7 +224,7 @@ function LifecycleCard({ s }: { s: LifecycleSim }) {
           </div>
         )}
 
-        <p className="mt-3 text-[11px] text-haze-500">
+        <p className="mt-3 text-[12px] sm:text-[11px] text-haze-500">
           Ended in <span className="font-mono text-haze-400">{s.finalState}</span>
           {s.endedTerminal ? ", a terminal state. No further events are legal." : "."}
         </p>
@@ -323,11 +323,11 @@ export function RuntimeClient() {
   return (
     <div className="rounded-2xl border border-white/10 bg-ink-900/40 p-5 sm:p-6">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.06] px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.06] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-emerald-300">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
           No AI, no generated code
         </span>
-        <span className="text-[11px] text-haze-500">Deterministic. Same intent + inputs, same result, every time.</span>
+        <span className="text-[12px] sm:text-[11px] text-haze-500">Deterministic. Same intent + inputs, same result, every time.</span>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -406,7 +406,7 @@ export function RuntimeClient() {
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-haze-300">Results</span>
             {res?.mission && (
-              <span className="font-mono text-[11px] text-haze-500">mission {res.mission}</span>
+              <span className="font-mono text-[12px] sm:text-[11px] text-haze-500">mission {res.mission}</span>
             )}
           </div>
 
@@ -433,7 +433,7 @@ export function RuntimeClient() {
                 </div>
               )}
 
-              <p className="text-[11px] text-haze-600">
+              <p className="text-[12px] sm:text-[11px] text-haze-600">
                 Evaluated by the deterministic runtime. No model in the loop, so this trace is reproducible proof, not a
                 plausible guess.
               </p>

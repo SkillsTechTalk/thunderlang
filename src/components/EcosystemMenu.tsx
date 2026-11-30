@@ -47,7 +47,7 @@ export function EcosystemMenu({ current }: { current?: string }) {
 
       {open && (
         <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-2xl border border-white/10 bg-neutral-900/95 p-2 shadow-xl backdrop-blur">
-          <p className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
+          <p className="px-2 py-1.5 text-[12px] sm:text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
             Skills Tech ecosystem
           </p>
           {PRODUCTS.map((p) => {
@@ -66,7 +66,7 @@ export function EcosystemMenu({ current }: { current?: string }) {
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-white">
                       {p.name}
-                      {isCurrent && <span className="ml-1.5 text-[10px] font-normal text-sky-300">current</span>}
+                      {isCurrent && <span className="ml-1.5 text-[12px] sm:text-[10px] font-normal text-sky-300">current</span>}
                     </span>
                     <span className="block truncate text-xs text-neutral-400">{p.sub}</span>
                   </span>

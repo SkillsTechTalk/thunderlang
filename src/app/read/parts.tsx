@@ -147,8 +147,8 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write 
           : steps
             ? <span className="min-w-0 text-base font-semibold text-white">What <span className="tok-id">{readable(item.name).toLowerCase()}</span> does</span>
             : <><span aria-hidden="true" className="text-haze-400">▭</span><span className="min-w-0 truncate text-base font-semibold text-white">{readable(item.name)}</span></>}
-        {item.route && <span className={`rounded-full border px-2 py-0.5 text-[11px] ${FACETS[0].tone}`}>{item.route.method} {item.route.path}</span>}
-        {(item.status === "partial" || card?.partial) && <span className="rounded-full border border-dashed border-white/30 px-2 py-0.5 text-[11px] text-haze-300">partly read</span>}
+        {item.route && <span className={`rounded-full border px-2 py-0.5 text-[12px] sm:text-[11px] ${FACETS[0].tone}`}>{item.route.method} {item.route.path}</span>}
+        {(item.status === "partial" || card?.partial) && <span className="rounded-full border border-dashed border-white/30 px-2 py-0.5 text-[12px] sm:text-[11px] text-haze-300">partly read</span>}
         <span className="ml-auto shrink-0 font-mono text-xs text-haze-400">{card || item.name !== readable(item.name) ? `${item.name} · ` : ""}line {item.line}</span>
       </button>
       {card ? (

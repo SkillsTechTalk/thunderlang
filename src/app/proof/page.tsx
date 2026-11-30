@@ -97,7 +97,7 @@ export default function ProofPage() {
                   <td className="px-4 py-2.5">
                     <Link
                       href={`/examples/${row.slug}`}
-                      className="font-medium text-white underline decoration-white/15 underline-offset-2 hover:decoration-white/50"
+                      className="tap font-medium text-white underline decoration-white/15 underline-offset-2 hover:decoration-white/50"
                     >
                       {row.mission}
                     </Link>

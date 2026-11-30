@@ -7,7 +7,8 @@ const C = { violet: "#C4B5FD", blue: "#7FB2FF", yellow: "#FCD34D", pink: "#F472B
 export function Figure({ children, caption }: { children: ReactNode; caption: string }) {
   return (
     <figure className="my-10">
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-ink-850/40 p-4 sm:p-6">{children}</div>
+      <div tabIndex={0} role="group" aria-label={`Picture: ${caption}`} className="overflow-x-auto rounded-2xl border border-white/10 bg-ink-850/40 p-4 sm:p-6 [&>svg]:min-w-[640px]">{children}</div>
+      <p className="mt-2 text-center text-xs text-haze-400 sm:hidden">Swipe the picture to see all of it.</p>
       <figcaption className="mt-3 text-center text-sm text-haze-400">{caption}</figcaption>
     </figure>
   );
@@ -57,7 +58,7 @@ export function TheTrace() {
           <g key={s.label}>
             <circle cx={s.x} cy="110" r="22" fill="#0B0B12" stroke={s.c} strokeWidth="3" />
             <text x={s.x} y="152" textAnchor="middle" fontSize="13" fill={C.text}>{s.label}</text>
-            <text x={s.x} y="170" textAnchor="middle" fontSize="11" fill={C.dim} fontFamily="ui-monospace, monospace">{s.sub}</text>
+            <text x={s.x} y="170" textAnchor="middle" fontSize="12" fill={C.dim} fontFamily="ui-monospace, monospace">{s.sub}</text>
           </g>
         ))}
         <text x="560" y="117" textAnchor="middle" fontSize="18" fill={C.pink}>✓</text>
@@ -80,7 +81,7 @@ export function TheGap() {
         <text x="585" y="164" textAnchor="end" fontSize="14" fill={C.yellow}>Code people understand</text>
         <path d="M460 104 V 180" stroke={C.pink} strokeWidth="2" strokeDasharray="4 5" />
         <text x="452" y="146" textAnchor="end" fontSize="14" fill={C.pink}>the gap Thunder addresses</text>
-        <text x="90" y="40" fontSize="11" fill={C.dim}>Illustration, not data</text>
+        <text x="90" y="40" fontSize="12" fill={C.dim}>Illustration, not data</text>
       </g>
     </svg>
   );

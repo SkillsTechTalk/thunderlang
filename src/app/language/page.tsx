@@ -105,7 +105,7 @@ export default function LanguagePage() {
               What software means, as pictures (Thunder) and plain words (Thunder Text). The open-source Thunder compiler
               reads code into Thunder in your browser, your terminal, and VS Code. Also called ThunderLang.
             </p>
-            <p className="mt-4 text-sm"><Link href="/read" className="font-medium text-gold-300 hover:text-gold-200">Read a file in Thunder →</Link></p>
+            <p className="mt-4 text-sm"><Link href="/read" className="tap font-medium text-gold-300 hover:text-gold-200">Read a file in Thunder →</Link></p>
           </Card>
           <Card>
             <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">The IDE</p>
@@ -114,7 +114,7 @@ export default function LanguagePage() {
               Where you use Thunder on your whole application: open a repository, read it in Thunder, find your way from
               the big picture to one rule, change it, and check every change before it ships.
             </p>
-            <p className="mt-4 text-sm"><a href={OPENTHUNDER_URL} className="font-medium text-gold-300 hover:text-gold-200">Open your app in OpenThunder ↗</a></p>
+            <p className="mt-4 text-sm"><a href={OPENTHUNDER_URL} className="tap font-medium text-gold-300 hover:text-gold-200">Open your app in OpenThunder ↗</a></p>
           </Card>
         </div>
       </Section>
@@ -134,7 +134,7 @@ export default function LanguagePage() {
             ].map(([term, value, href]) => (
               <div key={term} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[11rem_1fr]">
                 <dt className="text-haze-400">{term}</dt>
-                <dd>{href.startsWith("http") ? <a href={href} className="font-medium text-white hover:text-gold-200">{value} ↗</a> : <Link href={href} className="font-medium text-white hover:text-gold-200">{value}</Link>}</dd>
+                <dd>{href.startsWith("http") ? <a href={href} className="tap font-medium text-white hover:text-gold-200">{value} ↗</a> : <Link href={href} className="tap font-medium text-white hover:text-gold-200">{value}</Link>}</dd>
               </div>
             ))}
           </dl>

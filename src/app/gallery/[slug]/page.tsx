@@ -96,9 +96,9 @@ export default function GalleryEntryPage({ params }: Props) {
         </section>
 
         <nav aria-label="More from the gallery" className="mt-8 flex flex-wrap justify-between gap-4 text-sm">
-          {prev ? <Link href={`/gallery/${prev.slug}`} className="text-gold-300 hover:text-gold-200">← {prev.title}</Link> : <span />}
-          <Link href="/gallery" className="text-haze-300 hover:text-white">All gallery entries</Link>
-          {next ? <Link href={`/gallery/${next.slug}`} className="text-gold-300 hover:text-gold-200">{next.title} →</Link> : <span />}
+          {prev ? <Link href={`/gallery/${prev.slug}`} className="tap text-gold-300 hover:text-gold-200">← {prev.title}</Link> : <span />}
+          <Link href="/gallery" className="tap text-haze-300 hover:text-white">All gallery entries</Link>
+          {next ? <Link href={`/gallery/${next.slug}`} className="tap text-gold-300 hover:text-gold-200">{next.title} →</Link> : <span />}
         </nav>
       </Section>
     </>

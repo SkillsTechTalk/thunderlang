@@ -521,7 +521,7 @@ export function PlaygroundClient() {
                     <option value="ruby">Ruby</option>
                     <option value="perl">Perl</option>
                   </select>
-                  <span className="text-[11px] text-haze-500">no AI</span>
+                  <span className="text-[12px] sm:text-[11px] text-haze-500">no AI</span>
                 </div>
               </div>
               <div>
@@ -592,11 +592,11 @@ export function PlaygroundClient() {
                           <button
                             type="button"
                             onClick={approveDraft}
-                            className="rounded-md border border-emerald-400/30 bg-emerald-400/[0.08] px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-400/[0.16]"
+                            className="rounded-md border border-emerald-400/30 bg-emerald-400/[0.08] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-emerald-200 hover:bg-emerald-400/[0.16]"
                           >
                             Approve draft
                           </button>
-                          <span className="text-[11px] text-haze-500">
+                          <span className="text-[12px] sm:text-[11px] text-haze-500">
                             After review, approve to enable drift checks.
                           </span>
                         </div>
@@ -607,18 +607,18 @@ export function PlaygroundClient() {
                             <button
                               type="button"
                               onClick={checkDrift}
-                              className="rounded-md border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-haze-200 hover:border-gold-300/40 hover:text-gold-200"
+                              className="rounded-md border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-haze-200 hover:border-gold-300/40 hover:text-gold-200"
                             >
                               Check drift vs the code above
                             </button>
                             <button
                               type="button"
                               onClick={openThunderHandoff}
-                              className="rounded-md border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-haze-200 hover:border-gold-300/40 hover:text-gold-200"
+                              className="rounded-md border border-white/12 bg-white/[0.03] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-haze-200 hover:border-gold-300/40 hover:text-gold-200"
                             >
                               OpenThunder handoff
                             </button>
-                            <span className="text-[11px] text-haze-500">
+                            <span className="text-[12px] sm:text-[11px] text-haze-500">
                               Edit the code, then re-check.
                             </span>
                           </div>
@@ -635,7 +635,7 @@ export function PlaygroundClient() {
                                     (f: { code: string; message: string; level: string }, i: number) => (
                                       <li
                                         key={i}
-                                        className="text-[11px] leading-relaxed text-haze-300"
+                                        className="text-[12px] sm:text-[11px] leading-relaxed text-haze-300"
                                       >
                                         <span className="font-mono text-haze-500">
                                           {f.code}
@@ -695,7 +695,7 @@ export function PlaygroundClient() {
           >
             {status === "compiling" ? "Compiling…" : "Run Compiler"}
           </button>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.06] px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.06] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             Compiled without AI
           </span>
@@ -884,7 +884,7 @@ export function PlaygroundClient() {
                           setCode(c);
                           run(c);
                         }}
-                        className="mt-3 rounded-md border border-gold-300/40 bg-gold-300/[0.08] px-2.5 py-1 text-[11px] font-medium text-gold-200 hover:bg-gold-300/[0.16]"
+                        className="mt-3 rounded-md border border-gold-300/40 bg-gold-300/[0.08] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-gold-200 hover:bg-gold-300/[0.16]"
                       >
                         Apply suggested fix
                       </button>
@@ -924,7 +924,7 @@ export function PlaygroundClient() {
                                 d.level === "error" ? "bg-red-400" : "bg-gold-300"
                               }`}
                             />
-                            <span className="font-mono text-[11px] uppercase tracking-wide text-haze-400">
+                            <span className="font-mono text-[12px] sm:text-[11px] uppercase tracking-wide text-haze-400">
                               {d.level} · {d.code}
                             </span>
                           </div>
@@ -932,7 +932,7 @@ export function PlaygroundClient() {
                             <button
                               type="button"
                               onClick={() => highlightSource(needle)}
-                              className="shrink-0 text-[11px] text-gold-300 hover:text-gold-200"
+                              className="shrink-0 text-[12px] sm:text-[11px] text-gold-300 hover:text-gold-200"
                             >
                               Show source
                             </button>
@@ -972,7 +972,7 @@ export function PlaygroundClient() {
                                         setCode(c);
                                         run(c);
                                       }}
-                                      className="shrink-0 rounded-md border border-gold-300/40 bg-gold-300/[0.08] px-2 py-0.5 text-[11px] font-medium text-gold-200 hover:bg-gold-300/[0.16]"
+                                      className="shrink-0 rounded-md border border-gold-300/40 bg-gold-300/[0.08] px-2 py-0.5 text-[12px] sm:text-[11px] font-medium text-gold-200 hover:bg-gold-300/[0.16]"
                                     >
                                       Apply
                                     </button>
@@ -1039,7 +1039,7 @@ export function PlaygroundClient() {
                                 className="rounded-xl border border-white/10 bg-white/[0.02] p-3"
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="font-mono text-[11px] text-haze-400">
+                                  <span className="font-mono text-[12px] sm:text-[11px] text-haze-400">
                                     {n.targetKind}
                                     {n.targetPath.includes(".")
                                       ? ` · ${n.targetPath.split(".").slice(-1)[0]}`
@@ -1048,7 +1048,7 @@ export function PlaygroundClient() {
                                   <button
                                     type="button"
                                     onClick={() => highlightLine(n.sourceSpan.line)}
-                                    className="text-[11px] text-gold-300 hover:text-gold-200"
+                                    className="text-[12px] sm:text-[11px] text-gold-300 hover:text-gold-200"
                                   >
                                     Show source
                                   </button>
@@ -1264,7 +1264,7 @@ export function PlaygroundClient() {
               >
                 {gateBusy ? "Gating…" : "Run the gate"}
               </button>
-              <span className="text-[11px] text-haze-500">
+              <span className="text-[12px] sm:text-[11px] text-haze-500">
                 Deterministic. No AI. Same check the CI gate runs.
               </span>
             </div>
@@ -1327,7 +1327,7 @@ export function PlaygroundClient() {
                                 f.level === "error" ? "bg-rose-400" : "bg-gold-300"
                               }`}
                             />
-                            <span className="font-mono text-[11px] uppercase tracking-wide text-haze-400">
+                            <span className="font-mono text-[12px] sm:text-[11px] uppercase tracking-wide text-haze-400">
                               {f.level} · {f.code}
                               {typeof f.line === "number" ? ` · line ${f.line}` : ""}
                             </span>

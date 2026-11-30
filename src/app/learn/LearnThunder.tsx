@@ -107,7 +107,7 @@ const STEP_LEGEND: [string, string, string][] = [
 const btn = "rounded-lg border border-white/15 px-3 py-1.5 text-sm text-haze-100 hover:border-white/30 hover:text-white disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300";
 
 function Chip({ children, dashed = false }: { children: React.ReactNode; dashed?: boolean }) {
-  return <span className={`rounded-full border px-2 py-0.5 text-[11px] text-haze-300 ${dashed ? "border-dashed border-white/30" : "border-white/20"}`}>{children}</span>;
+  return <span className={`rounded-full border px-2 py-0.5 text-[12px] sm:text-[11px] text-haze-300 ${dashed ? "border-dashed border-white/30" : "border-white/20"}`}>{children}</span>;
 }
 
 function Code({ code, label }: { code: string; label: string }) {
@@ -361,7 +361,7 @@ export function LearnThunder({ lessons }: { lessons: BuiltLesson[] }) {
           <ul aria-label="Step marks" className="flex flex-wrap gap-2">
             {STEP_LEGEND.map(([mark, label, cls]) => (
               <li key={label} className="flex items-center gap-2 rounded-lg border border-white/10 px-2.5 py-1.5 text-sm text-haze-200">
-                <span aria-hidden="true" className={`grid h-5 w-5 place-items-center rounded-md border text-[11px] font-semibold ${cls}`}>{mark}</span>{label}
+                <span aria-hidden="true" className={`grid h-5 w-5 place-items-center rounded-md border text-[12px] sm:text-[11px] font-semibold ${cls}`}>{mark}</span>{label}
               </li>
             ))}
           </ul>

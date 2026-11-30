@@ -72,12 +72,12 @@ export default function CommunityPage() {
               {c.ready ? (
                 <a
                   href={c.href}
-                  className="mt-4 inline-block text-sm font-medium text-gold-300 hover:text-gold-200"
+                  className="tap mt-4 inline-block text-sm font-medium text-gold-300 hover:text-gold-200"
                 >
                   {c.cta} →
                 </a>
               ) : (
-                <span className="mt-4 inline-block text-sm text-haze-500">
+                <span className="tap mt-4 inline-block text-sm text-haze-500">
                   {c.cta}
                 </span>
               )}
