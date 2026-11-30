@@ -19,6 +19,8 @@ nothing.** Each line says who would notice.
   define one and never receive it.
 - **`the answer from GET …` can't send a value** (TC112). Noticed by: Python programs that sent a body with GET; the
   Thunder engine and TypeScript could not.
+- **A path can't have the same `{name}` twice** (TC203): `/d/{x}/{x}` answered with the last value. Noticed by: any
+  program with such a path.
 
 # 2.1.2
 

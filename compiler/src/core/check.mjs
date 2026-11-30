@@ -381,7 +381,10 @@ class Checker {
       if (!p.type) p.type = { k: 'text' };
       if (!plain(p.type)) this.err('TC306', p.line, `"${p.text}" can't come from a request: it is ${typeWords(p.type)}.`, 'An endpoint receives whole numbers, numbers, money, text, yes/no, dates, or optional ones of those. Receive a record\'s fields one by one.');
     }
+    const inPath = new Set();
     for (const g of ep.segments.filter((x) => x.param)) {
+      if (inPath.has(g.param)) { this.err('TC203', line, `The path has {${g.text}} twice, so it would have two values.`, 'Give each part of the path its own name.'); continue; }
+      inPath.add(g.param);
       const p = f.params.find((x) => x.name === g.param);
       if (!p) this.err('TC207', line, `The path has {${g.text}}, but the endpoint doesn't receive "${g.text}".`, `Add: Receive ${g.text} as text (or the kind it is).`);
       else g.py = pyName(p.name);

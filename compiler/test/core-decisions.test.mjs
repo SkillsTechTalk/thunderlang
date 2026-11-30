@@ -231,4 +231,12 @@ test('GET with a value is refused before it runs', () => {
   for (const m of ['POST', 'PUT', 'PATCH', 'DELETE']) assert.deepEqual(problems(`say the answer from ${m} "http://127.0.0.1:1/x" with 5\n`), [], m);
 });
 
+test('a path that has the same {name} twice is refused, and one with ? or # is not', () => {
+  const at = (path) => `When someone calls GET ${path}:\n  Receive x\n  Give x\n`;
+  const d = problem(at('/d/{x}/{x}'));
+  assert.deepEqual([d?.code, d?.line, d?.message], ['TC203', 1, 'The path has {x} twice, so it would have two values.']);
+  assert.deepEqual(problems(at('/d/{x}/{X}')), ['TC203 1']);
+  for (const path of ['/d/{x}/x', '/q/{x}?y=1']) assert.deepEqual(problems(at(path)), [], path);
+});
+
 csharpAgrees(test);
