@@ -123,3 +123,15 @@ test('TypeScript 7: types are checked with its tsc, and running on an older Node
     assert.deepEqual(typecheckTypeScript(dir), { ok: false, output: 'main.ts(1,7): error TS2322' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('compiled Python names every kind a data type or an optional field uses, so it loads before Python 3.14 too', async () => {
+  const { compileCore } = await import('../src/core/index.mjs');
+  const py = (src) => { const r = compileCore(src, { file: 'main.thunder' }); assert.deepEqual(r.diagnostics, []); return r.python; };
+  const shape = py('A Shape is one of:\n  Circle with radius as number\n  Dot\n');
+  assert.match(shape, /^from decimal import Decimal$/m);
+  assert.match(shape, /radius: Decimal \| None = None/);
+  const note = py('A Note has:\n  Date is optional date\n  Due is optional date\n  Price is optional money\n');
+  assert.match(note, /^from datetime import date$/m);
+  assert.match(note, /^from thunder_runtime import .*\bMoney\b/m);
+  assert.match(note, /due: date \| None = None/);
+});

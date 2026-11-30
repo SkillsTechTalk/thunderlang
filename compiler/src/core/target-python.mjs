@@ -131,9 +131,9 @@ class Gen {
     // Fields that may be left out come with a default (nothing, or an empty list or map).
     for (const f of r.fields) {
       const t = pyType(f.type);
-      if (t === 'Decimal') this.needDecimal = true;
-      if (t === 'Money') this.R('Money');
-      if (t === 'date') this.needDate = true;
+      if (/\bDecimal\b/.test(t)) this.needDecimal = true;
+      if (/\bMoney\b/.test(t)) this.R('Money');
+      if (/\bdate\b/.test(t)) this.needDate = true;
       const dflt = f.type.k === 'optional' ? ' = None' : f.type.k === 'list' ? ' = field(default_factory=list)' : f.type.k === 'map' ? ' = field(default_factory=dict)' : '';
       this.emit(`${f.py}: ${t}${dflt}`, f.line);
     }

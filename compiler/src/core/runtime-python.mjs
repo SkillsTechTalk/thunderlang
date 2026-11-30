@@ -468,12 +468,23 @@ def json_text(v):
     return write(_json_ready(v))
 
 
+def _comma_too_many(e):
+    """Python before 3.13 reports a comma before the end of a list or object as something missing after it."""
+    closer = e.doc[e.pos:e.pos + 1]
+    what = {"]": "array", "}": "object"}.get(closer)
+    before = e.doc[:e.pos].rstrip()
+    if what and before.endswith(",") and e.msg.startswith("Expecting"):
+        return json.JSONDecodeError("Illegal trailing comma before end of " + what, e.doc, len(before) - 1)
+    return e
+
+
 def json_data(text):
     """JSON text read into lists, maps, text, yes/no, nothing, and exact numbers (never binary floats)."""
     try:
         data = _read_json(_text(text, '"the JSON data in"'))
         return _whole_text(data) if "\\u" in text else data
     except json.JSONDecodeError as e:
+        e = _comma_too_many(e)
         raise ConversionFailed("This is not JSON: %s (line %d, column %d)." % (e.msg, e.lineno, e.colno))
     except ValueError as e:
         raise ConversionFailed("This is not JSON: %s." % e)
@@ -1508,6 +1519,8 @@ def run(main, file=None, routes=None):
     """Runs a generated program; an error is reported against the Thunder line, then the program exits with 1.
     Stored lists are filled first and saved only when the program finishes well. With endpoints, it then answers
     requests until stopped."""
+    if sys.version_info < (3, 11):
+        sys.setrecursionlimit(sys.getrecursionlimit() + 1)  # (it counts one call more than newer Pythons do)
     try:
         _fill_stores()
         main()
