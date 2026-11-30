@@ -37,7 +37,10 @@ export function tokenize(src) {
     if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(s[i + 1] || ''))) {
       let j = i; let num = '';
       while (j < s.length && /[0-9.]/.test(s[j])) { num += s[j]; j++; }
-      toks.push({ t: 'num', v: Number(num) }); i = j; continue;
+      const tok = { t: 'num', v: Number(num) };
+      // The digits as written, for targets that hold them exactly (Money).
+      Object.defineProperty(tok, 'raw', { value: num, enumerable: false });
+      toks.push(tok); i = j; continue;
     }
     if (isIdStart(c)) {
       let j = i; let id = '';
@@ -113,7 +116,7 @@ function parse(toks) {
   function primary() {
     const t = peek();
     if (!t) throw new ExprError('unexpected end of expression');
-    if (t.t === 'num') { eat(); return { k: 'lit', v: t.v }; }
+    if (t.t === 'num') { eat(); return { k: 'lit', v: t.v, raw: t.raw }; }
     if (t.t === 'str') { eat(); return { k: 'lit', v: t.v }; }
     if (t.t === 'bool') { eat(); return { k: 'lit', v: t.v }; }
     if (t.t === 'id') { eat(); return { k: 'ref', path: t.v }; }
@@ -126,6 +129,9 @@ function parse(toks) {
   if (pos !== toks.length) throw new ExprError('trailing tokens in expression');
   return tree;
 }
+
+/** A `when` string as its parsed tree (throws ExprError on bad syntax). */
+export const parseExpr = (src) => parse(tokenize(src));
 
 // Resolve a dotted path (a.b.c) against the inputs object. Bare identifiers that are not
 // present resolve to a Symbol so that `status == active` treats `active` as the literal
@@ -244,7 +250,7 @@ const C_LOGIC = { and: (a, b) => `(${a} && ${b})`, or: (a, b) => `(${a} || ${b})
 const DIALECTS = {
   js: { ...C_LOGIC, eq: (a, b) => `${a} === ${b}`, neq: (a, b) => `${a} !== ${b}`, inList: (list, x) => `[${list.join(', ')}].includes(${x})`, nil: 'undefined' },
   csharp: { ...C_LOGIC, eq: (a, b) => `${a} == ${b}`, neq: (a, b) => `${a} != ${b}`, inList: (list, x) => `new[]{${list.join(', ')}}.Contains(${x})`, nil: 'null' },
-  java: { ...C_LOGIC, eq: (a, b) => `java.util.Objects.equals(${a}, ${b})`, neq: (a, b) => `!java.util.Objects.equals(${a}, ${b})`, inList: (list, x) => `java.util.List.of(${list.join(', ')}).contains(${x})`, nil: 'null' },
+  java: { ...C_LOGIC, boxes: true, eq: (a, b) => `java.util.Objects.equals(${a}, ${b})`, neq: (a, b) => `!java.util.Objects.equals(${a}, ${b})`, inList: (list, x) => `java.util.List.of(${list.join(', ')}).contains(${x})`, nil: 'null' },
   python: { and: (a, b) => `(${a} and ${b})`, or: (a, b) => `(${a} or ${b})`, not: (a) => `(not ${a})`, bool: (v) => (v ? 'True' : 'False'), eq: (a, b) => `${a} == ${b}`, neq: (a, b) => `${a} != ${b}`, inList: (list, x) => `${x} in [${list.join(', ')}]`, nil: 'None' },
   // Go has no built-in membership operator, so `in` becomes a parenthesized chain of equalities
   // (an empty list is an impossible match -> false). Booleans and logic are C-family.
@@ -257,12 +263,14 @@ const DIALECTS = {
 
 // The literal decimal text of a numeric literal node (or a negated one), or null.
 function literalDecimal(n) {
-  if (n.k === 'lit' && typeof n.v === 'number') return numberToDecimalText(n.v);
-  if (n.k === 'neg' && n.a.k === 'lit' && typeof n.a.v === 'number') return `-${numberToDecimalText(n.a.v)}`;
+  // (Its own digits, not the nearest binary number: 12.3000000000000000001 is not 12.30.)
+  const text = (x) => (x.raw != null ? x.raw.replace(/^\./, '0.').replace(/\.$/, '') : numberToDecimalText(x.v));
+  if (n.k === 'lit' && typeof n.v === 'number') return text(n);
+  if (n.k === 'neg' && n.a.k === 'lit' && typeof n.a.v === 'number') return `-${text(n.a)}`;
   return null;
 }
 
-function renderExpr(src, inputs, D, money = {}, dialect = 'js') {
+function renderExpr(src, inputs, D, money = {}, dialect = 'js', currencies = {}) {
   const known = new Set(inputs);
   const isMoney = (n) => n.k === 'ref' && Object.prototype.hasOwnProperty.call(money, n.path);
   const moneyRefs = (n, out = []) => {
@@ -280,6 +288,8 @@ function renderExpr(src, inputs, D, money = {}, dialect = 'js') {
     const units = money[refs[0]];
     const other = refs.find((p) => money[p] !== units);
     if (other) throw new ExprError(`"${refs[0]}" and "${other}" are Money with different minor units (different currencies)`);
+    const foreign = refs.find((p) => currencies[p] && refs.some((q) => currencies[q] && currencies[q] !== currencies[p]));
+    if (foreign) throw new ExprError(`${refs.map((p) => `"${p}"`).join(' and ')} are Money in different currencies (${[...new Set(refs.map((p) => currencies[p]).filter(Boolean))].join(', ')}); Thunder does not convert between them`);
     const side = (x) => {
       if (isMoney(x)) return x.path;
       const dec = literalDecimal(x);
@@ -293,6 +303,11 @@ function renderExpr(src, inputs, D, money = {}, dialect = 'js') {
     };
     return moneyCompare(dialect, n.op, side(n.a), side(n.b));
   };
+  // Java: 100 in an equality or a list is an Integer, which never equals a double's 100.0.
+  // There, a whole number is written 100.0.
+  let asDouble = 0;
+  const exactSide = (f) => { asDouble++; try { return f(); } finally { asDouble--; } };
+  const eqSide = (f) => (D.boxes ? exactSide(f) : f());
   const r = (n) => {
     if (n.k === 'cmp' && moneyRefs(n).length) return moneyCmp(n);
     if (isMoney(n)) throw new ExprError(`Money input "${n.path}" is used outside a comparison (arithmetic, lists, or yes/no use are not translated exactly)`);
@@ -303,12 +318,12 @@ function renderExpr(src, inputs, D, money = {}, dialect = 'js') {
       case 'neg': return `-${r(n.a)}`;
       case 'arith': return `(${r(n.a)} ${n.op} ${r(n.b)})`;
       case 'cmp':
-        if (n.op === '==') return `(${D.eq(r(n.a), r(n.b))})`;
-        if (n.op === '!=') return `(${D.neq(r(n.a), r(n.b))})`;
+        if (n.op === '==') return `(${eqSide(() => D.eq(r(n.a), r(n.b)))})`;
+        if (n.op === '!=') return `(${eqSide(() => D.neq(r(n.a), r(n.b)))})`;
         return `(${r(n.a)} ${n.op} ${r(n.b)})`;
-      case 'in': return D.inList(n.list.map(r), r(n.a));
+      case 'in': return D.boxes ? exactSide(() => D.inList(n.list.map(r), r(n.a))) : D.inList(n.list.map(r), r(n.a));
       case 'list': return `[${n.items.map(r).join(', ')}]`;
-      case 'lit': return typeof n.v === 'string' ? JSON.stringify(n.v) : typeof n.v === 'boolean' ? D.bool(n.v) : (D.num ? D.num(n.v) : String(n.v));
+      case 'lit': return typeof n.v === 'string' ? JSON.stringify(n.v) : typeof n.v === 'boolean' ? D.bool(n.v) : (D.num ? D.num(n.v) : asDouble && Number.isInteger(n.v) && !/e/.test(String(n.v)) ? `${n.v}.0` : String(n.v));
       case 'ref': return (known.has(n.path) || known.has(n.path.split('.')[0])) ? n.path : JSON.stringify(n.path);
       default: return D.nil;
     }
@@ -350,11 +365,12 @@ export function simplifyExpr(src) {
  * Input names render as identifiers; any other bare token is an enum literal (a string). Reuses
  * the parser, so precedence is exact. `dialect` is js (default) | csharp | java | python | go | rust |
  * kotlin | scala | elixir. `money` maps Money input names to their minor units; comparisons on them
- * render with the target's exact Money type (money.mjs), and any other use throws ExprError.
+ * render with the target's exact Money type (money.mjs), and any other use throws ExprError. `currencies` maps the
+ * Money inputs that name one to it; two different ones are never added or compared.
  */
-export function exprToCode(src, { inputs = [], dialect = 'js', money = {} } = {}) {
+export function exprToCode(src, { inputs = [], dialect = 'js', money = {}, currencies = {} } = {}) {
   const d = DIALECTS[dialect] ? dialect : 'js';
-  return renderExpr(src, inputs, DIALECTS[d], money || {}, d);
+  return renderExpr(src, inputs, DIALECTS[d], money || {}, d, currencies || {});
 }
 export const exprToJs = (src, opts = {}) => exprToCode(src, { ...opts, dialect: 'js' });
 export const exprToCSharp = (src, opts = {}) => exprToCode(src, { ...opts, dialect: 'csharp' });

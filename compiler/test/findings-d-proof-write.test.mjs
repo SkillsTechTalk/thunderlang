@@ -291,3 +291,52 @@ test('meaning: two long statements with the same ends are not one (F127)', () =>
   assert.notDeepEqual(parseStatement(long('111'), 'javascript'), parseStatement(long('222'), 'javascript'));
 });
 
+// ── Plain contracts and generated code ───────────────────────────────────────────────────────────────────────
+
+test('plain: an input whose name starts with a number is refused where it is written (F004)', () => {
+  const src = (n) => `Refund approval\n\nWe need\n  ${n}, in dollars\n\nWhen do we approve?\n  Approve when ${n} is at most $100.\n  Otherwise, Review.\n\nExamples\n  $10 gives Approve\n`;
+  for (const n of ['the 30 day amount', 'the $5 amount']) assert.throws(() => parsePlainContract(src(n)), /Line 4: Start the name with a letter/);
+  assert.equal(previewPlainContract(src('the amount after 30 days')).tests.passed, 1);
+});
+
+const mission = (inputs, when) => parseIntent(`mission M\n\ngoal\n  g\n\ndecision D\n  inputs\n${inputs.map((i) => `    ${i}`).join('\n')}\n  rule r\n    when ${when}\n    return A\n  default\n    return B\n`);
+
+test('codegen: a whole number in a Java equality is a double, as the input is (F031)', () => {
+  const opts = { inputs: ['x'] };
+  assert.equal(exprToJava('x == 100', opts), '(java.util.Objects.equals(x, 100.0))');
+  assert.equal(exprToJava('x != 100', opts), '(!java.util.Objects.equals(x, 100.0))');
+  assert.equal(exprToJava('x in [1, 2.5]', opts), 'java.util.List.of(1.0, 2.5).contains(x)');
+  assert.equal(exprToJava('x * 2 == 10', opts), '(java.util.Objects.equals((x * 2.0), 10.0))');
+  assert.equal(exprToJava('x >= 100', opts), '(x >= 100)');
+});
+
+test('codegen: an untyped input gets its type from how the rules use it (F032)', () => {
+  const types = (inputs, when) => { const ast = mission(inputs, when); return inferInputTypes(ast, ast.decisions[0]); };
+  assert.deepEqual(types(['flag'], 'flag == true'), { flag: 'bool' });
+  assert.deepEqual(types(['flag'], 'true != flag'), { flag: 'bool' });
+  assert.deepEqual(types(['a', 'b'], 'a + b > 10'), { a: 'number', b: 'number' });
+  assert.deepEqual(types(['a', 'b'], 'a * 2 == b'), { a: 'number', b: 'number' });
+  assert.deepEqual(types(['p'], 'p = 5'), { p: 'number' });
+  assert.deepEqual(types(['p'], 'p in ["x", "y"]'), { p: 'string' });
+  assert.deepEqual(types(['p'], 'p in [1, 2]'), { p: 'number' });
+  assert.deepEqual(types(['p'], 'p in [GOLD, SILVER]'), { p: 'string' });
+  assert.deepEqual(types(['a'], '(a) > 5'), { a: 'number' });
+  assert.deepEqual(types(['p'], 'not p'), { p: 'bool' });
+});
+
+test('codegen: money in two currencies is never added or compared (F177)', () => {
+  for (const t of ['typescript', 'java', 'csharp', 'python']) {
+    const r = generateWithDiagnostics(mission(['price: Money(USD)', 'fee: Money(EUR)'], 'price + fee >= 10'), t);
+    assert.equal(r.diagnostics.length, 1, t);
+    assert.match(r.diagnostics[0].message, /different currencies \(USD, EUR\)/);
+  }
+  assert.equal(generateWithDiagnostics(mission(['price: Money(USD)', 'fee: Money(USD)'], 'price + fee >= 10'), 'java').diagnostics.length, 0);
+});
+
+test('codegen: an amount is read from its own digits (F178)', () => {
+  const opts = { inputs: ['m'], money: { m: 2 }, dialect: 'js' };
+  assert.equal(exprToCode('m >= 90071992547409.93', opts), '(m >= 9007199254740993n)');
+  assert.throws(() => exprToCode('m >= 12.30000000000000000001', opts), /decimal places/);
+  assert.equal(exprToCode('m >= 12.5', opts), '(m >= 1250n)');
+  assert.equal(exprToCode('m >= -.5', opts), '(m >= -50n)');
+});

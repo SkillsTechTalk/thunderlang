@@ -1,6 +1,7 @@
 // Browser-safe helpers shared by the target adapters and the in-browser translator.
 // No Node imports here, so the website can bundle this file.
 import { moneyTypeMinorUnits } from './money.mjs';
+import { parseExpr } from './expr.mjs';
 import { translateRule } from './target-result.mjs';
 
 export const inputNames = (dec) => (dec.inputs || []).map((i) => String(i).split(':')[0].trim()).filter(Boolean);
@@ -44,21 +45,40 @@ export function declaredInputType(raw) {
   return 'string';
 }
 
-// How each input is used in the decision's rules: compared with a number, compared with text, or on its own (a yes/no).
+// How each input is used in the decision's rules: in arithmetic or against a number, against text (or a bare name,
+// which is an enum value), or as a yes/no. Two inputs compared with each other have one type.
 function usageTypes(dec, names) {
-  const out = {};
-  const NUM = /^-?\d+(\.\d+)?$/, STR = /^"[^"]*"$|^'[^']*'$/, CMP = /^(<|<=|>|>=|==|!=)$/;
-  for (const r of dec.rules || []) {
-    const toks = String(r.when || '').match(/"[^"]*"|'[^']*'|[A-Za-z_][\w.]*|-?\d+(?:\.\d+)?|<=|>=|==|!=|[<>()]/g) || [];
-    toks.forEach((t, i) => {
-      if (!names.includes(t)) return;
-      const op = CMP.test(toks[i + 1] || '') ? toks[i + 1] : CMP.test(toks[i - 1] || '') ? toks[i - 1] : null;
-      const other = op === toks[i + 1] ? toks[i + 2] : op ? toks[i - 2] : null;
-      if (op && NUM.test(other || '')) out[t] = 'number';
-      else if (op && /^[<>]=?$/.test(op) && names.includes(other || '')) out[t] = out[t] ?? 'number';
-      else if (op && STR.test(other || '') && out[t] !== 'number') out[t] = 'string';
-      else if (!op && out[t] == null) out[t] = 'bool';
-    });
+  const out = {}, pairs = [];
+  const RANK = { number: 3, string: 2, bool: 1 };
+  const use = (n, type) => { if (n?.k === 'ref' && names.includes(n.path) && !(RANK[out[n.path]] >= RANK[type])) out[n.path] = type; };
+  // The type a part has by itself; null for an input, which is what is being worked out.
+  const own = (n) => {
+    if (n.k === 'lit') return typeof n.v === 'number' ? 'number' : typeof n.v === 'boolean' ? 'bool' : 'string';
+    if (n.k === 'ref') return names.includes(n.path) || names.includes(n.path.split('.')[0]) ? null : 'string';
+    if (n.k === 'arith' || n.k === 'neg') return 'number';
+    return n.k === 'list' ? null : 'bool';
+  };
+  const walk = (n, yesNo) => {
+    if (!n) return;
+    if (n.k === 'or' || n.k === 'and') { walk(n.a, true); walk(n.b, true); }
+    else if (n.k === 'not') walk(n.a, true);
+    else if (n.k === 'arith') { use(n.a, 'number'); use(n.b, 'number'); walk(n.a); walk(n.b); }
+    else if (n.k === 'neg') { use(n.a, 'number'); walk(n.a); }
+    else if (n.k === 'cmp') {
+      for (const [x, y] of [[n.a, n.b], [n.b, n.a]]) { const t = own(y); if (t) use(x, t); }
+      if (own(n.a) == null && own(n.b) == null) pairs.push([n.a, n.b, /[<>]/.test(n.op)]);
+      walk(n.a); walk(n.b);
+    } else if (n.k === 'in') {
+      for (const x of n.list) { const t = own(x); if (t) { use(n.a, t); } else pairs.push([n.a, x, false]); walk(x); }
+      walk(n.a);
+    } else if (n.k === 'ref' && yesNo) use(n, 'bool');
+  };
+  for (const r of dec.rules || []) { try { walk(parseExpr(r.when), true); } catch { /* reported as not translated */ } }
+  for (let again = pairs.length; again >= 0; again--) for (const [x, y, ordered] of pairs) {
+    const a = x.k === 'ref' && out[x.path], b = y.k === 'ref' && out[y.path];
+    if (a) use(y, a);
+    if (b) use(x, b);
+    if (!again && !a && !b && ordered) { use(x, 'number'); use(y, 'number'); }
   }
   return out;
 }
@@ -113,6 +133,16 @@ export function moneyInputs(dec) {
   return out;
 }
 
+/** The currency each Money input names: { name: 'EUR' } (none for plain Money). */
+export function moneyCurrencies(dec) {
+  const out = {};
+  for (const raw of dec.inputs || []) {
+    const m = String(raw).match(/^\s*([^:]+?)\s*:\s*Money\s*\(\s*([A-Za-z]{3})\s*\)\s*$/);
+    if (m) out[m[1]] = m[2].toUpperCase();
+  }
+  return out;
+}
+
 /**
  * Everything a generator needs for one decision: input names and types, Money minor units, each
  * rule's translated condition (or the IL-GEN-001 message when it cannot be translated), and
@@ -122,7 +152,7 @@ export function planDecision(ast, d, { translate, target }) {
   const names = inputNames(d);
   const types = inferInputTypes(ast, d);
   const money = moneyInputs(d);
-  const opts = { inputs: names, money };
+  const opts = { inputs: names, money, currencies: moneyCurrencies(d) };
   const rules = []; const diagnostics = []; let refused = null;
   for (const r of d.rules || []) {
     const t = translateRule(translate, r, opts, { target, decision: d.name });
