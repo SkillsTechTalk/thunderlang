@@ -280,3 +280,39 @@ test('S2-20: template --write keeps the file\'s line endings', () => {
     assert.equal(text.match(/\n/g).length, text.match(/\r\n/g).length);
   });
 });
+
+test('S2-14: every declared export exists, every export is declared, and the declarations compile', async (t) => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  let ts;
+  try { ts = require('typescript'); } catch { t.skip('typescript is not installed here'); return; }
+  const root = join(HERE, '..');
+  for (const [key, v] of Object.entries(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports)) {
+    if (!v.types || key === './react') continue; // ./react needs the app's own React
+    const types = join(root, v.types);
+    const program = ts.createProgram([types], { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, strict: true, noEmit: true, skipLibCheck: false, types: [] });
+    assert.deepEqual(ts.getPreEmitDiagnostics(program).map((d) => `${d.file?.fileName.split('/').pop()}: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`), [], key);
+    const checker = program.getTypeChecker();
+    const declared = checker.getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(types)))
+      .filter((s) => (s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s).flags & ts.SymbolFlags.Value).map((s) => s.name).sort();
+    assert.deepEqual(declared, Object.keys(await import(join(root, v.import))).sort(), key);
+  }
+});
+
+test('S2-21: two callbacks on one line are two members', async () => {
+  const { thunderModel } = await import('../src/model.mjs');
+  const m = thunderModel([{ path: 'a.ts', source: 'export function A(xs) {\n  return run(() => { a(); return 1; }, () => { b(); return 2; });\n}\n' }]);
+  const ids = m.members.map((x) => x.id);
+  assert.equal(new Set(ids).size, ids.length, ids.join(' '));
+  assert.equal(ids[1], 'a.ts##A›callbackatline2#2', 'the first keeps its id');
+});
+
+test('S2-22: Flow renders on a server without a warning', async (t) => {
+  let h, renderToString, kit;
+  try { ({ createElement: h } = await import('react')); ({ renderToString } = await import('react-dom/server')); kit = await import('../src/react/reading.mjs'); } catch { t.skip('react is not installed here'); return; }
+  const errors = [];
+  const before = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try { renderToString(h(kit.Flow, { flow: { nodes: [{ id: 'a', kind: 'start', text: 'Start', lane: 0, row: 0 }], edges: [] } })); } finally { console.error = before; }
+  assert.deepEqual(errors, []);
+});
