@@ -20,7 +20,7 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr } from './steps.mjs';
+import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr, phpNestedChoice } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
@@ -138,6 +138,7 @@ function matchClose(src, open) {
 let READING_RUST = false;
 // Only JavaScript and TypeScript put values with code of their own inside backtick text.
 let READING_JS = false;
+let READING_PHP = false;
 
 /** For C# and Java: a flag per character, 1 inside text ("…", $"…", @"…", '…', """…""") or a comment. */
 function textRanges(src) {
@@ -625,6 +626,7 @@ function findFunctions(src, language) {
   if (language === 'csharp') csharpMembers(src, fns);
   if (language === 'java') javaMembers(src, fns);
   if (language === 'kotlin') kotlinMembers(src, fns);
+  if (language === 'php') phpHooks(src, fns);
   annotateRoutes(fns, src);
   return fns.sort((a, b) => a.line - b.line);
 }
@@ -1832,8 +1834,65 @@ function mapCode(src, fn) {
   return out + fn(src.slice(start));
 }
 
+/**
+ * PHP's other way to write blocks (`if (…): … elseif (…): … else: … endif;`, `foreach (…): … endforeach;`) as braces, so it
+ * reads like the rest. Lines stay where they were; a file with no `endif;` (or the like) is left as it is.
+ */
+function phpBraces(src) {
+  if (!/\bend(?:if|foreach|for|while|switch)\b/i.test(src)) return src;
+  const masked = blankTexts(phpHashComments(src));
+  if (masked.length !== src.length) return src;
+  const edits = [];
+  for (const m of masked.matchAll(/(?<![\w$>:\\])(if|elseif|else\s+if|foreach|for|while|switch)\s*\(|(?<![\w$>:\\])(else)\s*:(?!:)|(?<![\w$>:\\])(end(?:if|foreach|for|while|switch))\b\s*(;|\?>)?/gi)) {
+    if (m[1]) {
+      const close = closeIn(masked, m.index + m[0].length - 1);
+      const colon = close < 0 ? null : /^\s*:(?!:)/.exec(masked.slice(close + 1, close + 40));
+      if (!colon) continue;
+      if (/^else/i.test(m[1])) edits.push([m.index, 0, '} ']);
+      edits.push([close + colon[0].length, 1, '{']);
+    } else if (m[2]) edits.push([m.index, m[0].length, '} else {']);
+    else edits.push([m.index, m[0].length - (m[4] === '?>' ? 2 : 0), '}']);
+  }
+  edits.sort((a, b) => a[0] - b[0]);
+  let out = '', last = 0;
+  for (const [at, len, text] of edits) { out += src.slice(last, at) + text; last = at + len; }
+  return out + src.slice(last);
+}
+
+/** PHP 8.4 property hooks: `public string $n { get => …; set { … } }` (read after `$` is dropped). */
+function phpHooks(src, fns) {
+  const masked = blankTexts(src);
+  for (const m of masked.matchAll(/(?:^|[;{}(,])\s*(?:#\[[^\]]*\]\s*)*(?:(?:public|protected|private|final|readonly|static|var|abstract)(?:\(set\))?\s+)+(?:(?!class\b|interface\b|trait\b|enum\b|function\b)[?\w\\|&]+\s+)?(\w+)\s*(?:=[^;{}()]*)?\{/g)) {
+    const open = m.index + m[0].length - 1, close = closeIn(masked, open);
+    if (close < 0) continue;
+    let i = open + 1;
+    while (i < close) {
+      const h = /^\s*(?:#\[[^\]]*\]\s*)*(?:final\s+)?&?(get|set)\s*(?:\(([^()]*)\)\s*)?(=>|\{|;)/.exec(masked.slice(i, i + 300));
+      if (!h) break;
+      const at = i + h[0].search(/(?:get|set)\b/);
+      i += h[0].length;
+      const params = h[1] === 'set' ? parseParams(h[2] ?? 'value', 'php') : [];
+      if (h[3] === '{') {
+        const e = closeIn(masked, i - 1);
+        if (e < 0) break;
+        fns.push({ key: `${m[1]}@${at}`, name: m[1], line: lineAt(src, at), params, returns: null, bodyStart: i, body: src.slice(i, e) });
+        i = e + 1;
+      } else if (h[3] === '=>') {
+        const e = topLevelIndex(src.slice(i, close), ';');
+        const expr = (e < 0 ? src.slice(i, close) : src.slice(i, i + e));
+        const lead = expr.length - expr.trimStart().length;
+        // (`set => x` gives the value that is kept; `get => x` gives x back.)
+        if (h[1] === 'get') fns.push({ key: `${m[1]}@${at}`, name: m[1], line: lineAt(src, at), params, returns: null, bodyStart: i + lead, body: `return ${expr.trim()};`, exprBody: expr.trim().length });
+        else fns.push({ key: `${m[1]}@${at}`, name: m[1], line: lineAt(src, at), params, returns: null, bodyStart: i + lead, body: `this.${m[1]} = ${expr.trim()};`, exprBody: expr.trim().length });
+        i += e < 0 ? close : e + 1;
+      }
+    }
+  }
+}
+
 /** PHP reads like the other brace languages once `$name` is `name` and `->` is `.` (line numbers unchanged). */
-function normalizePhp(src) {
+function normalizePhp(src0) {
+  const src = phpBraces(src0);
   return mapCode(phpHashComments(src), (code) => code
     // `.` is PHP's text join (`$a.$b`, `'x'.$y`); spaced, it can never be read as `a.b` (a property) below.
     .replace(/(?<![.\d])\.(?![.=\d])/g, ' . ')
@@ -2688,6 +2747,8 @@ function findTopBrace(s) {
 function readTernary(text, inputs, rules, unread, line, setOtherwise) {
   let s = text.trim().replace(/;$/, '');
   if (!/\?/.test(s)) return false;
+  // (PHP `a ? b : c ? d : e` groups from the left before PHP 8 and is an error in it: never read from the right.)
+  if (READING_PHP && phpNestedChoice(s)) { unread.push({ line, text: s.slice(0, 120), reason: 'A choice inside a choice with no brackets means different things in different versions of PHP.' }); return true; }
   const local = [];
   while (true) {
     while (s.startsWith('(') && matchClose(s, 0) === s.length - 1) s = s.slice(1, -1).trim();
@@ -2856,14 +2917,46 @@ export function rbNoComment(l) {
 
 /** How much a Ruby line opens (+) or closes (-) blocks. */
 function rbDelta(raw) {
-  const l = rbCodeOnly(raw).trim();
+  const l = rbCodeOnly(raw).trim().replace(/^(?:private|protected|public|module_function|private_class_method|memoize)\s+(?=def\b)/, '');
   if (!l) return 0;
   let d = 0;
-  if (RB_OPENER.test(l) && !/^def\s+[\w.?!]+(\([^)]*\))?\s*=/.test(l)) d++;
-  if (/\bdo\s*(\|[^|]*\|)?\s*$/.test(l)) d++;
+  if (RB_OPENER.test(l) && !/^def\s+[\w.]+[?!]?(?:\(.*\))?\s*=(?![=~>(])/.test(l)) d++;
+  if (/\bdo\s*(\|[^|]*\|)?\s*$/.test(l) && !/^(?:for|while|until)\b/.test(l)) d++; // (`for x in xs do` opens one block)
   if (/[=(,]\s*(if|unless|case|begin)\b/.test(l) && !RB_OPENER.test(l)) d++;
   d -= (l.match(/(^|[^.\w])end\b(?![?!:])/g) || []).length;
   return d;
+}
+
+const RB_DEF = /^\s*(?:(?:private|protected|public|module_function|private_class_method|memoize|helper_method)\s+)?def\s+(?:(?:self|[A-Za-z_]\w*)\.(?=\S))?([A-Za-z_]\w*[?!]?(?:=(?=\s*\())?|\[\]=?|[-+!~]@?|\*\*?|<=>|===?|=~|!=|!~|<<|>>|<=|>=|[<>%/&|^`])/;
+/**
+ * A Ruby `def` that starts at lines[i]: { name, params, value (an endless body), inside (a body on the same line), line (where
+ * its header ends) }. Operators (`def ==(o)`, `def []=(k, v)`), `private def`, and parameters over several lines are read.
+ */
+function rubyDef(lines, i) {
+  const m = lines[i].match(RB_DEF);
+  if (!m) return null;
+  let name = m[1], rest = rbNoComment(lines[i].slice(m[0].length)), line = i, params = '';
+  if (/^\s*\(/.test(rest)) {
+    let open = rest.indexOf('('), close = -1;
+    for (let tries = 0; tries < 40; tries++) {
+      close = matchClose(rest, open);
+      if (close >= 0 || line + 1 >= lines.length) break;
+      rest += ` ${rbNoComment(lines[++line]).trim()}`;
+    }
+    if (close < 0) return null;
+    params = rest.slice(open + 1, close);
+    rest = rest.slice(close + 1);
+    const eq = rest.match(/^\s*=(?![=~>])\s*([^]+)$/);
+    if (eq) return { name, params, value: eq[1].trim(), line };
+  } else {
+    const eq = rest.match(/^\s*=(?![=~>])\s*([^]+)$/);
+    if (eq) return { name, params, value: eq[1].trim(), line };
+    // Parameters without brackets: `def h a, b = 2`.
+    const bare = rest.match(/^[ \t]+([a-z_*&][^;]*)$/);
+    if (bare && !/\bend\s*$/.test(rest)) return { name, params: bare[1].trim(), value: null, inside: null, line };
+  }
+  const one = rest.match(/^\s*;?\s*(.*?)\s*;?\s*\bend\s*$/);
+  return { name, params, value: null, inside: one ? one[1] : null, line };
 }
 
 function findRubyFunctions(src) {
@@ -2885,10 +2978,11 @@ function findRubyFunctions(src) {
   };
   lines.forEach((l, i) => {
     let m;
-    if ((m = l.match(/^(\s*)def\s+(?:self\.)?([\w]+[?!=]?)\s*(?:\((.*?)\)|\s+([^=#][^#]*?))?\s*(=\s*(.+))?\s*$/))) {
-      const params = parseParams(m[3] ?? m[4] ?? '', 'ruby');
-      const body = m[5] ? [{ text: m[6].trim(), line: i + 1, depth: 0 }] : collect(i + 1, m[1].length);
-      fns.push({ name: m[2], line: i + 1, params, returns: null, rbBody: body });
+    const d = rubyDef(lines, i);
+    if (d) {
+      const params = parseParams(d.params, 'ruby');
+      const body = d.value != null ? [{ text: d.value, line: d.line + 1, depth: 0 }] : d.inside != null ? d.inside.split(';').map((t) => t.trim()).filter(Boolean).map((text) => ({ text, line: d.line + 1, depth: 0 })) : collect(d.line + 1);
+      fns.push({ name: d.name, line: i + 1, params, returns: null, rbBody: body });
       return;
     }
     if ((m = l.match(/^\s*(get|post|put|patch|delete)\s+['"]([^'"]+)['"]\s+do\b/))) { // Sinatra
@@ -3246,12 +3340,24 @@ function keptParams(src, open, close) {
   return out;
 }
 
+/** Ruby `begin … end while x`: the test at the end is said where the loop starts. */
+function rubyDoWhile(body) {
+  if (!body.some((l) => /^end\s+(?:while|until)\s/.test(l.text))) return body;
+  const out = body.map((l) => ({ ...l }));
+  out.forEach((l, i) => {
+    const m = rbNoComment(l.text).match(/^end\s+(?:while|until)\s.+$/);
+    if (!m) return;
+    for (let k = i - 1; k >= 0; k--) if (out[k].depth === l.depth - 1) { if (/^begin$/.test(out[k].text.trim())) out[k].text = `begin ${m[0].trim()}`; break; }
+  });
+  return out;
+}
+
 function bodySteps(fn, lang, code, names, srcLines = []) {
   let stmts = [];
   try {
     if (lang === 'python') stmts = indentStatements(fn.pyBody, { depthKey: 'indent' });
     // For steps, elsif / else / rescue / ensure sit beside their if or begin (the rule reader keeps the raw depth).
-    else if (lang === 'ruby') stmts = indentStatements(fn.rbBody.map((l) => (/^(elsif|else|rescue|ensure)\b/.test(l.text) ? { ...l, depth: Math.max(0, l.depth - 1) } : l)), { depthKey: 'depth' });
+    else if (lang === 'ruby') stmts = indentStatements(rubyDoWhile(fn.rbBody).map((l) => (/^(elsif|else|rescue|ensure)\b/.test(l.text) ? { ...l, depth: Math.max(0, l.depth - 1) } : l)), { depthKey: 'depth' });
     else if (typeof fn.body === 'string' && fn.bodyStart != null) stmts = withLanguage(lang, () => braceStatements(splitStatements(lang === 'kotlin' ? kotlinTerminate(fn.body) : fn.body, lineAt(code, fn.bodyStart)), splitStatements));
   } catch { return null; }
   if (!stmts.length) return null;
@@ -3400,6 +3506,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
   const lang = readingLang(src, { language, file });
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
+  READING_PHP = lang === 'php';
   READING_JS = lang === 'javascript' || lang === 'typescript';
   // SQL is read by its own reader: tables, rules (CHECK, UNIQUE), views, functions, procedures, triggers.
   if (lang === 'sql') return sqlReading(src);

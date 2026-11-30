@@ -664,9 +664,24 @@ function sayPython(value) {
  * Everyday value shapes said as what they are, the same in every language: a new object, a value looked up by
  * key, text built from parts, a conversion. Null when the shape is not one of these.
  */
+/** True for a PHP choice whose last part is another choice with no brackets around it: `a ? b : c ? d : e`. */
+export function phpNestedChoice(text) {
+  const t = blankText(String(text));
+  let depth = 0, choices = 0, short = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && c === '?' && t[i + 1] === '?') i++;
+    else if (depth === 0 && c === '?' && t[i + 1] !== '.' && t[i + 1] !== '-') { choices++; if (t[i + 1] === ':') short = true; }
+  }
+  return choices > 1 && !short;
+}
+
 function sayCommon(value) {
   const e = withoutCast(String(value).trim());
   let m;
+  if (LANG === 'php' && phpNestedChoice(e)) return null;
   // cond ? a : b  ->  "a if cond, otherwise b" (not TypeScript optional types or labels).
   // Each side must be said in full (a value, simple arithmetic, or a plain name or path); anything else and the
   // whole choice is left unsaid rather than half-said.
@@ -1922,6 +1937,23 @@ function classifyWords(raw, { inner = 0 } = {}) {
     const says = pattern === '_' && !guard ? 'Otherwise' : simple && !guard ? armSays(pattern) : asCodeWords(`case ${pattern}${guard ? ` if ${guard}` : ''}`);
     return { kind: 'check', says, code, caseLabel: true, ...(pattern === '_' && !guard ? { expr: { kind: 'case', default: true } } : {}), ...(rest ? { inline: rest } : {}) };
   }
+  // Ruby `in PATTERN`, with what it does (`case … in`): a pattern is shown as code, never put into words.
+  if (LANG === 'ruby' && (m = head.match(/^in\s+(.+?)(?:\s+then\s+(.+))?$/))) return { kind: 'check', says: asCodeWords(`in ${m[1]}`), code, caseLabel: true, ...(m[2] ? { inline: m[2] } : {}) };
+  if (LANG === 'ruby') {
+    if (/^(?:return\s+)?(?:redo|retry)$/.test(head)) return { kind: 'other', says: head.replace(/^return\s+/, ''), code };
+    // `begin … end while x` runs its steps once, then again while x holds.
+    if ((m = head.match(/^begin\s+end\s+(while|until)\s+(.+)$/))) return { kind: 'loop', says: `Repeats: ${asCodeWords(`begin … end ${m[1]} ${m[2]}`)}`, code };
+    // `for i in 1..3` counts; a body on the same line is part of the statement.
+    if ((m = head.match(/^for\s+.+?\s+in\s+(.+?)$/)) && (/\.\./.test(m[1]) || /\bdo\s+\S/.test(m[1]))) return /\bend$/.test(head) ? { kind: 'other', says: clip(head, 70), code } : { kind: 'loop', says: `Repeats: ${asCodeWords(head.replace(/\s+do$/, ''))}`, code };
+  }
+  // Ruby 1.8 `when 1: "one"` is `when 1 then "one"`.
+  if (LANG === 'ruby' && (m = head.match(/^when\s+((?:[^:"']|"[^"]*"|'[^']*'|::?\w)+?)\s*:\s+(.+)$/))) return { kind: 'check', says: armSays(m[1]), code, caseLabel: true, inline: m[2] };
+  // PHP: `die("x")` and `exit;` end the program; `echo a, b` writes both; `new B()->go()` (8.4) calls go, not B.
+  if (LANG === 'php') {
+    if (/^(?:die|exit)\s*(?:\(|;|$)/.test(head)) return { kind: 'fail', says: 'Stops the program', error: 'exit', code };
+    if ((m = head.match(/^echo\s+([^]+?);?$/)) && splitTopArgs(m[1]).length > 1) return { kind: 'other', says: clip(head, 70), code };
+    if (/^new\s+[\w\\]+\s*\(/.test(head) && /^\s*(?:\?)?\./.test(head.slice(closeOf(head, head.indexOf('(')) + 1))) return { kind: 'other', says: clip(head, 70), code };
+  }
   // A loop's own exits, written after a check: `if (done) break;`.
   if (/^break\s*;?$/.test(head)) return { kind: 'call', says: 'Leaves the loop', code };
   if (/^continue\s*;?$/.test(head)) return { kind: 'call', says: 'Skips to the next round of the loop', code };
@@ -2624,6 +2656,7 @@ function valueChoice(s) {
 /** The subject of a match / when / switch: "match cmd {" -> "cmd"; "when {" -> null. */
 function armsSubject(rest) {
   const r = rest.replace(/\{\s*$/, '').trim();
+  if (LANG === 'php' && /^match\s*\(\s*true\s*\)$/.test(r)) return null;
   const m = (r.match(/^match\s*\((.+)\)$/) || r.match(/^match\s+(.+)$/)) || r.match(/^when\s*\((.+)\)$/) || r.match(/^([\w.]+)\s+switch$/) || (LANG === 'java' ? r.match(/^switch\s*\((.+)\)$/) : null);
   return m ? m[1].trim().replace(/^val\s+\w+\s*(?::[^=]+)?=\s*/, '') : null;
 }
@@ -2655,6 +2688,8 @@ function armSays(pattern) {
   // Kotlin `else if x ->`: only when x holds. Java `case null, default ->`: everything left, null too.
   if (/^(?:else|default)\s+(?:if|when)\b/.test(p)) return asCodeWords(p);
   if (LANG === 'java' && /^null\s*,\s*default$/.test(p)) return 'Otherwise (null too)';
+  // (Ruby `when ->(n) { n > 3 }`, `when /re/`: a test of its own, shown as code.)
+  if (LANG === 'ruby' && /->|\/[^/]*\/|\blambda\b|\bproc\b/.test(p)) return asCodeWords(`when ${p}`);
   // (C# `string { Length: > 3 } s`, `[1, .., var y]`: a pattern that looks inside the value is shown as code.)
   if (LANG === 'csharp' && /[{}[\]]/.test(p.replace(/"(?:\\.|[^"\\])*"/g, '""'))) return asCodeWords(p);
   let guard = null;
@@ -2834,6 +2869,13 @@ export function stepsFrom(statements) {
     // A clause belongs to the step before it (indent languages write it as a sibling line).
     if (CLAUSE.test(t0)) {
       const prev = steps[steps.length - 1];
+      // Ruby `z = begin … rescue … end`: the handlers are part of working out z, not of the method. Shown whole.
+      if (LANG === 'ruby' && prev && /=\s*begin$/.test(String(prev.code ?? '').trim())) {
+        for (const k of ['children', 'otherwise', 'handlers', 'always']) delete prev[k];
+        prev.kind = 'other';
+        prev.span = { ...prev.span, endLine: Math.max(prev.span.endLine, s.endLine ?? s.line) };
+        continue;
+      }
       if (/^(?:rescue|ensure|except|finally)\b/.test(t0) && steps.length && !(prev && prev.kind === 'try')) {
         // Ruby: `def x ... rescue ... end` with no `begin`: everything before the rescue is what is tried.
         const tried = steps.splice(0, steps.length);
@@ -2898,7 +2940,7 @@ export function stepsFrom(statements) {
       if (!subject) {
         const pats = (s.children || []).filter((c) => c.arm != null).map((c) => String(c.arm).trim());
         const arms = kids.filter((k) => k.caseLabel);
-        if (pats.length === arms.length) arms.forEach((k, i) => { if (!/^(?:_|else|default)$/.test(pats[i])) k.says = `When ${sayCodeCondition(pats[i])}`; });
+        if (pats.length === arms.length) arms.forEach((k, i) => { if (!/^(?:_|else|default)$/.test(pats[i])) k.says = `When ${splitTopArgs(pats[i]).map(sayCodeCondition).join(' or ')}`; });
       }
       const chooser = { kind: 'branch', says: subject ? `Chooses by ${words(clip(subject, 40))}` : 'Checks these cases in order', code: clip(head0, 90), expr: { kind: 'switch', ...(subject ? { subject: parseExpr(subject, readingLanguage()) ?? codeExpr(subject) } : {}) }, line: s.line, span: spanOf(s), ...(kids.length ? { children: kids } : {}), ...(choice ? { valueOf: choice.target } : {}) };
       steps.push(chooser);
@@ -2992,7 +3034,8 @@ export function stepsFrom(statements) {
     else if (!hs.some((h) => /^If anything goes wrong/.test(h.says || ''))) st.says = st.says.replace(/^Tries (the next|these) steps and handles any error/, 'Tries $1 steps and handles the errors named below');
   }
   // A bare word is only a returned value when it is the last statement; before that it is a call (Ruby: `rollback`).
-  for (let i = 0; i < steps.length - 1; i++) asCall(steps, i);
+  // (The last thing before the next case is that case's value.)
+  for (let i = 0; i < steps.length - 1; i++) if (!steps[i + 1].caseLabel) asCall(steps, i);
   // A value chosen by if / match / when: each side's last value is what the name is set to (or what is returned).
   for (const st of steps) if (Object.hasOwn(st, 'valueOf')) { const t = st.valueOf; delete st.valueOf; giveValue(st.children, t); giveValue(st.otherwise, t); }
   // A web route registered in place (`fastify.post('/orders', handle(async (request) => { … }))`) is its own action,
