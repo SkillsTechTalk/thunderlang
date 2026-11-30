@@ -2591,6 +2591,7 @@ function groupCases(kids) {
         const ea = cur.expr, eb = k.expr;
         if (ea?.kind === 'case' && eb?.kind === 'case') cur.expr = { kind: 'case', patterns: [...(ea.patterns || []), ...(eb.patterns || [])], ...(ea.default || eb.default ? { default: true } : {}) };
         else if (ea || eb) cur.expr = { kind: 'code', text: [cur.code, k.code].filter(Boolean).join(' ') };
+        cur.code = [cur.code, k.code].filter(Boolean).join(' ');
         continue;
       }
       cur = { ...k, children: [] };

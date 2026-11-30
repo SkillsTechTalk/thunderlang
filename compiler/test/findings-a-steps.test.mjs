@@ -287,3 +287,10 @@ test('F155: the lines of a Ruby text are not steps', () => {
   assert.equal(s.length, 3);
   assert.equal(s[2].says, 'Returns sql');
 });
+
+test('F108: labels that share their steps are all named', () => {
+  for (const labels of ["case 'rm': case 'clear': case 'wipe':", "case 'rm':\n  case 'clear':\n  case 'wipe':"]) {
+    const s = said(js(`switch (a) {\n  ${labels}\n    return go(a);\n  default:\n    return back(a);\n}`), 'javascript');
+    assert.equal(s[1], "When it is 'rm' or 'clear' or 'wipe'");
+  }
+});
