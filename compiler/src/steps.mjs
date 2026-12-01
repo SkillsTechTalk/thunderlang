@@ -572,14 +572,14 @@ function builtFrom(value, { named: only = false } = {}) {
     if (!spread.test(x)) return named(x) ?? (joinedTexts(x) || /^["'`]/.test(x) ? 'a text' : 'a value');
     const inner = x.replace(spread, '').trim();
     const n = named(inner);
-    return n ? `everything in ${n}` : sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another collection';
+    return n ? `everything in ${n}` : sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another list';
   });
-  const unnamed = (x) => /^(?:a value|a text|everything in another collection)$/.test(x);
+  const unnamed = (x) => /^(?:a value|a text|everything in another list)$/.test(x);
   if (only && said.some(unnamed)) return null;
   if (said.length === 1 && unnamed(said[0])) return null;
-  if (said.length > 4) return `everything in other collections${spreads < parts.length ? ', and more' : ''}`;
-  // (The same kind twice in a row is said once: "everything in other collections".)
-  const PLURAL = { __proto__: null, 'a value': 'values', 'a text': 'texts', 'everything in another collection': 'everything in other collections' };
+  if (said.length > 4) return `everything in other lists${spreads < parts.length ? ', and more' : ''}`;
+  // (The same kind twice in a row is said once: "everything in other lists".)
+  const PLURAL = { __proto__: null, 'a value': 'values', 'a text': 'texts', 'everything in another list': 'everything in other lists' };
   const out = [];
   for (const x of said) { if (unnamed(x) && (out[out.length - 1] === x || out[out.length - 1] === PLURAL[x])) out[out.length - 1] = PLURAL[x]; else out.push(x); }
   return out.join(', then ');

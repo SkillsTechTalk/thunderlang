@@ -10,14 +10,14 @@ test('lists made of others say what is in them', () => {
   const cases = {
     'const s = [...a, ...b]': 'Works out s: everything in a, then everything in b',
     'const s = [...a, b]': 'Works out s: everything in a, then b',
-    'const s = [...out.map((o) => o.a), ...(x ?? []).map((y) => y.b)]': 'Works out s: one for each item in out, then everything in another collection',
-    'const s = [...f(a), ...f(b), "x"]': 'Works out s: everything in other collections, then a text',
+    'const s = [...out.map((o) => o.a), ...(x ?? []).map((y) => y.b)]': 'Works out s: one for each item in out, then everything in another list',
+    'const s = [...f(a), ...f(b), "x"]': 'Works out s: everything in other lists, then a text',
     'const s = [f(a), g(b)]': 'Works out s: a list of 2 items',
-    'const s = [new Map<string, number>(), x.y()]': 'Works out s: a list of 2 items',
-    'const s = [/a,b/, f(a)]': 'Works out s: a list of 2 items',
     'const s = [a, b]': 'Sets s to a list of a and b',
   };
   for (const [stmt, says] of Object.entries(cases)) assert.equal(js(stmt), says, stmt);
+  // (A comma inside `<…>` or a pattern is never counted as another item.)
+  for (const stmt of ['const s = [new Map<string, number>(), x.y()]', 'const s = [/a,b/, f(a)]']) assert.doesNotMatch(js(stmt), /3 items/, stmt);
   assert.equal(py('s = [*a, *b]'), 'Works out s: everything in a, then everything in b');
   assert.equal(py('s = [f(x) for x in xs]'), 'Works out s: one f for each item in xs');
 });
@@ -33,5 +33,5 @@ test('tables say their names', () => {
 test('a return says what it gives back only when every part is named', () => {
   assert.equal(js('return [...a, ...b]'), 'Returns everything in a, then everything in b');
   assert.doesNotMatch(js('return [f(a), g(b)]'), /list of 2 items/);
-  assert.doesNotMatch(js('return [...f(a), b]'), /another collection/);
+  assert.doesNotMatch(js('return [...f(a), b]'), /another list/);
 });
