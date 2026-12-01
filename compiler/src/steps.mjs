@@ -541,6 +541,10 @@ function partWords(inner, named) {
   const or = /^\(?\s*([\w$.?]+)\s*(?:\?\?|\|\|)\s*(?:\[\s*\]|\{\s*\})\s*\)?$/.exec(inner);
   if (or) { const n = named(or[1].replace(/\?\./g, '.')); return n ? `everything in ${n} if it is set` : null; }
   if (/^\([\s\S]*\?[\s\S]*:\s*(?:\[\s*\]|\{\s*\})\s*\)$/.test(inner) || /^\([\s\S]*&&[\s\S]*\)$/.test(inner) || /^\([\s\S]*\bif\b[\s\S]*\belse\s*(?:\[\s*\]|\{\s*\})\s*\)$/.test(inner)) return 'values in some cases';
+  // `new Set(a)` (Python `set(a)`) holds each value once. Another thing made new is not said by its name alone.
+  const set = (LANG === 'python' ? /^set\(([\s\S]*)\)$/ : /^new\s+Set(?:<[^()]*>)?\(([\s\S]*)\)$/).exec(inner);
+  if (set && closeOf(inner, inner.indexOf('(')) === inner.length - 1) { const n = named(set[1].trim()); return n ? `each value in ${n} once` : 'values, each once'; }
+  if (/^new\b/.test(inner)) return null;
   const c = callee(inner);
   if (c && /^[A-Za-z_$][\w$]*$/.test(c) && closeOf(inner, inner.indexOf('(')) === inner.length - 1) return `everything in the result of ${callWords(c, inner)}`;
   return null;
@@ -584,6 +588,7 @@ function builtFrom(value, { named: only = false } = {}) {
     return n ? `everything in ${n}` : partWords(inner, named) ?? sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another list';
   });
   const unnamed = (x) => /^(?:a value|a text|everything in another list)$/.test(x);
+  if (only && said.includes('values, each once')) return null;
   if (only && said.some(unnamed)) return null;
   if (said.every((x) => unnamed(x) || x === 'values in some cases') && said.some((x) => /another list|in some cases/.test(x))) return 'unsaid';
   // (The same kind twice in a row is said once: "everything in other lists".)
