@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { countReading } from "@/lib/count";
 import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
@@ -103,6 +104,14 @@ function FileReader({ know }: { know: CodeLang }) {
     }
   }, [source, language, file]);
 
+  // (The example shown first is not something a person chose to read.)
+  const [chose, setChose] = useState(false);
+  useEffect(() => {
+    if (!reading || !(sample === "" || chose)) return;
+    const t = setTimeout(() => countReading(sample === "" ? "own" : "example", reading.language), 1500);
+    return () => clearTimeout(t);
+  }, [reading, sample, chose]);
+
   const items = useMemo(
     () => (reading ? searchReading(reading, { query, kinds, status: partialOnly ? ["partial", "signature-only"] : [] }) : []),
     [reading, query, kinds, partialOnly],
@@ -132,6 +141,7 @@ function FileReader({ know }: { know: CodeLang }) {
   function pickSample(key: string) {
     const s = READ_SAMPLES.find((x) => x.key === key)!;
     setSample(key);
+    setChose(true);
     setSource(s.source);
     setFile(s.file);
     setLanguage("auto");

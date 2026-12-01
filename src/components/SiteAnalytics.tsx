@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { Analytics } from "@vercel/analytics/react";
+import { countedUrl } from "@/lib/count";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 
 const GA_ID = "G-PMN2LMFM8X"; // (public by design: it is sent in the page)
@@ -55,15 +56,22 @@ export function SiteAnalytics() {
     <>
       {choice === "yes" && (
         <>
-          <Analytics beforeSend={(e) => ({ ...e, url: e.url.split("#")[0] })} />
-          <SpeedInsights beforeSend={(e) => ({ ...e, url: e.url.split("#")[0] })} />
-          <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
+          <Analytics beforeSend={(e) => ({ ...e, url: countedUrl(e.url) })} />
+          <SpeedInsights beforeSend={(e) => ({ ...e, url: countedUrl(e.url), route: e.route?.startsWith("/r/") ? "/r" : e.route })} />
+          {/* Off where the address holds what someone shared: /r/… names a repository and a file, #code=… is the code. */}
           <Script id="ga4" strategy="afterInteractive">
-            {`window.dataLayer = window.dataLayer || [];
+            {`(function () {
+  var off = function (url) { var u = new URL(url || location.href, location.href); window['ga-disable-${GA_ID}'] = /^\\/r(\\/|$)/.test(u.pathname) || /[#&]code=/.test(u.hash); };
+  ['pushState', 'replaceState'].forEach(function (k) { var was = history[k]; history[k] = function (s, t, url) { if (url) off(String(url)); return was.apply(this, arguments); }; });
+  addEventListener('popstate', function () { off(); }, true);
+  off();
+})();
+window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
-gtag('config', '${GA_ID}', { page_location: location.origin + location.pathname + location.search });`}
+gtag('config', '${GA_ID}');`}
           </Script>
+          <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
         </>
       )}
       {asking && (

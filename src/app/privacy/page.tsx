@@ -27,7 +27,7 @@ const points: { title: string; body: string }[] = [
   },
   {
     title: "Website analytics",
-    body: "This website, not the CLI, counts visits only if you allow it: Vercel Analytics and Speed Insights, plus Google Analytics. Nothing is loaded before you choose, a browser that sends Global Privacy Control is treated as no, and you can change your choice from the bottom of any page. The CLI and compiler send nothing. We do not sell this data.",
+    body: "This website, not the CLI, counts visits only if you allow it: Vercel Analytics and Speed Insights, plus Google Analytics. Nothing is loaded before you choose, a browser that sends Global Privacy Control is treated as no, and you can change your choice from the bottom of any page. If you allow it, we also count that a reading happened and in which language, never the code, its name, or where it came from. The CLI and compiler send nothing. We do not sell this data.",
   },
   {
     title: "What we do not collect",

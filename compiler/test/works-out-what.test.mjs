@@ -11,11 +11,16 @@ test('lists made of others say what is in them', () => {
     'const s = [...a, ...b]': 'Works out s: everything in a, then everything in b',
     'const s = [...a, b]': 'Works out s: everything in a, then b',
     'const s = [...out.map((o) => o.a), ...(x ?? []).map((y) => y.b)]': 'Works out s: one for each item in out, then everything in another list',
-    'const s = [...f(a), ...f(b), "x"]': 'Works out s: everything in other lists, then a text',
+    'const s = [...f(a), "x"]': 'Works out s: everything in the result of f, then a text',
+    "const s = ['one', '--two', b, ...(x ? ['y'] : []), ...a]": 'Works out s: texts, then b, then values in some cases, then everything in a',
+    'const s = [...(a ?? []), ...(b ?? []).map((r) => r.c)]': 'Works out s: everything in a if it is set, then everything in another list',
+    'const s = [...a.b(), ...x.c()]': 'const s = [...a.b(), ...x.c()];',
+    'const s = [...(x ? [1] : [])]': 'const s = [...(x ? [1] : [])];',
+    'const s = [...a, ...b, ...x, ...out, 1]': 'Works out s: everything in a, then everything in b, then everything in x, and more',
     'const s = [f(a), g(b)]': 'Works out s: a list of 2 items',
     'const s = [a, b]': 'Sets s to a list of a and b',
   };
-  for (const [stmt, says] of Object.entries(cases)) assert.equal(js(stmt), says, stmt);
+  for (const [stmt, says] of Object.entries(cases)) assert.equal(js(stmt).replace(/^`|`$/g, ''), says, stmt);
   // (A comma inside `<…>` or a pattern is never counted as another item.)
   for (const stmt of ['const s = [new Map<string, number>(), x.y()]', 'const s = [/a,b/, f(a)]']) assert.doesNotMatch(js(stmt), /3 items/, stmt);
   assert.equal(py('s = [*a, *b]'), 'Works out s: everything in a, then everything in b');

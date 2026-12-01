@@ -536,6 +536,15 @@ function templateWithValues(lit, n = 70) {
  * What a list or a table written out in the code is made of, when it has no words of its own: `[...a, ...b.map(f)]` is
  * "everything in a, then one for each item in b". Each part is said in order; one without words is said by its kind.
  */
+/** A list put into another: `(a ?? [])` when a is there, `(cond ? x : [])` only in some cases, or what a call gives back. */
+function partWords(inner, named) {
+  const or = /^\(?\s*([\w$.?]+)\s*(?:\?\?|\|\|)\s*(?:\[\s*\]|\{\s*\})\s*\)?$/.exec(inner);
+  if (or) { const n = named(or[1].replace(/\?\./g, '.')); return n ? `everything in ${n} if it is set` : null; }
+  if (/^\([\s\S]*\?[\s\S]*:\s*(?:\[\s*\]|\{\s*\})\s*\)$/.test(inner) || /^\([\s\S]*&&[\s\S]*\)$/.test(inner) || /^\([\s\S]*\bif\b[\s\S]*\belse\s*(?:\[\s*\]|\{\s*\})\s*\)$/.test(inner)) return 'values in some cases';
+  const c = callee(inner);
+  if (c && /^[A-Za-z_$][\w$]*$/.test(c) && closeOf(inner, inner.indexOf('(')) === inner.length - 1) return `everything in the result of ${callWords(c, inner)}`;
+  return null;
+}
 function builtFrom(value, { named: only = false } = {}) {
   if (!/^(?:javascript|typescript|python|ruby|php)$/.test(LANG)) return null;
   const e = String(value).trim().replace(/;$/, '').trim();
@@ -554,7 +563,7 @@ function builtFrom(value, { named: only = false } = {}) {
   const named = (x) => (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(x) && !/^(?:None|null|undefined|True|False|true|false|self|this)$/.test(x) ? possessiveWords(x) : null);
   if (open === '{') {
     const said = parts.map((x) => {
-      if (spread.test(x)) { const n = named(x.replace(spread, '').trim()); return n ? `everything in ${n}` : 'everything in another'; }
+      if (spread.test(x)) { const inner = x.replace(spread, '').trim(), n = named(inner); return n ? `everything in ${n}` : partWords(inner, named) ?? 'everything in another'; }
       const k = /^["']?([A-Za-z_$][\w$-]*)["']?\s*(?::|$)/.exec(x);
       return k ? words(k[1]) : null;
     });
@@ -572,17 +581,17 @@ function builtFrom(value, { named: only = false } = {}) {
     if (!spread.test(x)) return named(x) ?? (joinedTexts(x) || /^["'`]/.test(x) ? 'a text' : 'a value');
     const inner = x.replace(spread, '').trim();
     const n = named(inner);
-    return n ? `everything in ${n}` : sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another list';
+    return n ? `everything in ${n}` : partWords(inner, named) ?? sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another list';
   });
   const unnamed = (x) => /^(?:a value|a text|everything in another list)$/.test(x);
   if (only && said.some(unnamed)) return null;
-  if (said.length === 1 && unnamed(said[0])) return null;
-  if (said.length > 4) return `everything in other lists${spreads < parts.length ? ', and more' : ''}`;
+  if (said.every((x) => unnamed(x) || x === 'values in some cases') && said.some((x) => /another list|in some cases/.test(x))) return 'unsaid';
   // (The same kind twice in a row is said once: "everything in other lists".)
   const PLURAL = { __proto__: null, 'a value': 'values', 'a text': 'texts', 'everything in another list': 'everything in other lists' };
   const out = [];
   for (const x of said) { if (unnamed(x) && (out[out.length - 1] === x || out[out.length - 1] === PLURAL[x])) out[out.length - 1] = PLURAL[x]; else out.push(x); }
-  return out.join(', then ');
+  // (A long list is said by how it starts.)
+  return out.length > 4 ? `${out.slice(0, 3).join(', then ')}, and more` : out.join(', then ');
 }
 
 /** What `x += …` adds when the words for it are not known: its kind, so nothing is left out. */
@@ -2256,7 +2265,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (/^\(?\s*</.test(expr)) return { kind: 'return', says: 'Returns what to show on screen', code };
     const v = sayValue(expr) || sayWhether(expr) || (C_FAMILY.has(LANG) || LANG === 'swift' ? sayArithmetic(expr) : null);
     // (Only when its parts are named: a count says less than the code.)
-    const built = v ? null : builtFrom(expr, { named: true });
+    const all = v ? null : builtFrom(expr, { named: true });
+    const built = all === 'unsaid' ? null : all;
     return { kind: 'return', says: v ? `Returns ${v}` : built ? `Returns ${built}` : 'Returns a computed value', code, ...(v ? {} : { value: clip(expr, 60) }) };
   }
   // Loops
@@ -2517,6 +2527,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (m[2] === '+=' || m[2] === '-=') { const what = /^[\w.]+$/.test(value) ? `${value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ')} ` : /^-?\d+(\.\d+)?$/.test(value) ? `${value} ` : ''; return { kind: 'set', says: what ? `${m[2] === '+=' ? 'Adds' : 'Subtracts'} ${what}${m[2] === '+=' ? 'to' : 'from'} ${target}` : `${m[2] === '+=' ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
     const v = sayValue(value) ?? sayArithmetic(value);
     const built = v || m[2] !== '=' ? null : builtFrom(value);
+    // (Parts that can't be named: the code says more than "Works out x".)
+    if (built === 'unsaid') return { kind: 'other', says: clip(head, 70), code };
     return { kind: 'set', says: v ? `Sets ${target} to ${v}` : built ? `Works out ${target}: ${built}` : `Works out ${target}`, code };
   }
   // Calls
