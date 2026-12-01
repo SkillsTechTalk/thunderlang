@@ -3480,7 +3480,7 @@ export function braceStatements(stmts, split = null) {
     // The block is the first brace outside brackets: in Swift and C++ a condition can hold a closure or lambda
     // (`if let i = list.firstIndex(where: { $0 > 1 }) {`). (Other headers: see blockOpen.)
     let open = lit?.open ?? (LANG === 'swift' || (C_FAMILY.has(LANG) && !/^(?:if|else\s+if|for|while|switch|catch)\s*\(/.test(head0)) ? blockBrace(text) : C_FAMILY.has(LANG) ? cBlockOpen(text, head0) : blockOpen(text, head0));
-    const lineAtPos = (pos) => s.line + (text.slice(0, pos).match(/\n/g) || []).length;
+    const lineAtPos = (pos) => { let n = s.line; for (let k = text.indexOf('\n'); k >= 0 && k < pos; k = text.indexOf('\n', k + 1)) n++; return n; };
     const read = (o, e) => {
       let from = o + 1;
       // Kotlin lambda parameters (`{ item ->`) name the item; they are not a step.
