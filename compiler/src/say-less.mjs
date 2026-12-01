@@ -74,7 +74,7 @@ const M = (tag) => { lastTag = tag; return WHY.meaning; };
 // ── Words ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const WORDS_CACHE = new Map();
-function splitWordsRaw(s) { return String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+function splitWordsRaw(s) { return (/[A-Z]/.test(s) ? String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase() : String(s).toLowerCase()).split(/[^a-z0-9]+/).filter(Boolean); }
 /** The words of a name or text (camelCase, snake_case, and acronyms split), remembered for short texts. */
 const splitWords = (s) => {
   const t = String(s);
@@ -164,12 +164,15 @@ function idWords(id) {
 }
 
 /** Every word of the code's names, values, and text. */
+let lastCode = null, lastWords = null;
 function codeWordSet(code) {
+  if (code === lastCode) return lastWords;
   const out = new Set();
   for (const id of String(code).match(/[A-Za-z0-9]+/g) || []) for (const w of idWords(id)) out.add(w);
   // Numbers written in words by the readers ("one", "zero").
   if (/\b1\b/.test(code)) out.add('one');
   if (/\b0\b/.test(code)) out.add('zero');
+  lastCode = code; lastWords = out;
   return out;
 }
 
@@ -438,7 +441,7 @@ const SAID_AS = { __proto__: null,
 
 /** Every name and value of a tree is in the words (as words). */
 function namesKept(tree, said) {
-  const norm = (t) => t.replace(/ have /g, ' has ').replace(/ are /g, ' is ').replace(/ does /g, ' ');
+  const norm = (t) => (/ (?:have|are|does) /.test(t) ? t.replace(/ have /g, ' has ').replace(/ are /g, ' is ').replace(/ does /g, ' ') : t);
   const base = ` ${splitWords(claimText(said)).join(' ')} ${splitWords(said).join(' ')} `;
   // "is not X" for `!isX()`: the name is matched with the negation words taken out (negations are counted apart).
   const sw = norm(`${base} ${base.replace(/ (?:not|no|does not|doesn t) /g, ' ')} `);

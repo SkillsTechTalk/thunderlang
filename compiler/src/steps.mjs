@@ -24,9 +24,18 @@ export function withLanguage(language, fn) {
 
 // Names become words (deliveryFee, delivery_fee -> "delivery fee"); text inside quotes is never changed.
 const wordsPlain = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();
+const WORDS = new Map();
+/** A name in words (remembered: the same few names come again and again). */
+function nameWords(t) {
+  let w = WORDS.get(t);
+  if (w !== undefined) return w;
+  w = wordsPlain(t).trim();
+  if (t.length <= 64) { if (WORDS.size > 20000) WORDS.clear(); WORDS.set(t, w); }
+  return w;
+}
 const words = (s) => {
   const t = String(s);
-  if (!/["'`]/.test(t)) return wordsPlain(t).trim();
+  if (!/["'`]/.test(t)) return nameWords(t);
   let out = '', last = 0;
   for (const m of t.matchAll(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g)) { out += wordsPlain(t.slice(last, m.index)) + m[0]; last = m.index + m[0].length; }
   return (out + wordsPlain(t.slice(last))).trim();
@@ -122,6 +131,7 @@ function textEnd(t, i) {
 function outsideText(text, fn) {
   const held = [];
   const masked = mapTexts(text, (q) => `${q[0]}\u0003${held.push(q.slice(1, -1)) - 1}\u0003${q[0]}`);
+  if (!held.length && !masked.includes('\u0003')) return fn(masked);
   return fn(masked).replace(/\u0003(\d+)\u0003/g, (m, i) => held[Number(i)]);
 }
 /** The code with the inside of every quoted text blanked (same length), for looking at what is written outside texts. */
@@ -854,7 +864,7 @@ function ifAsValue(e) {
 }
 
 /** The text with every bracketed group (and quoted text) replaced by one placeholder: what is left is top level. */
-const topLevel = (e) => { let t = String(e).replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, 'Q'); for (let k = 0; k < 20 && /\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/.test(t); k++) t = t.replace(/\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/g, 'P'); return t; };
+const topLevel = (e) => { if (!/["'`([{]/.test(e)) return String(e); let t = String(e).replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, 'Q'); for (let k = 0; k < 20 && /\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/.test(t); k++) t = t.replace(/\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/g, 'P'); return t; };
 /** One part of an and / or that is plainly a yes/no: a comparison, a negation, true/false, or a yes/no name or call. */
 function boolish(term) {
   let t = String(term).trim();
@@ -3060,7 +3070,7 @@ export function stepsFrom(statements) {
       continue;
     }
     // Kotlin `val m = call() ?: return null`: the value, then the early way out when there is none.
-    const elvis = !s.children?.length && String(s.text).replace(/\s+/g, ' ').trim().match(/^((?:val|var|let)\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=\s*.+?)\s*\?:\s*((?:return|throw)\b.*)$/);
+    const elvis = !s.children?.length && String(s.text).includes('?:') && String(s.text).replace(/\s+/g, ' ').trim().match(/^((?:val|var|let)\s+([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=\s*.+?)\s*\?:\s*((?:return|throw)\b.*)$/);
     if (elvis && balancedText(elvis[1]) && balancedText(elvis[3])) {
       steps.push({ ...classifyStatement(elvis[1]), line: s.line, span: spanOf(s) });
       const out = classifyStatement(elvis[3]);
@@ -3071,7 +3081,7 @@ export function stepsFrom(statements) {
     if (s.implicitReturn) step.code = clip(LANG === 'rust' && !s.children?.length ? String(s.text).replace(/\s+/g, ' ').trim() : headLine(s.text), 90);
     // A Swift body that is one call with a trailing closure gives back what the last call makes, with the closure's
     // steps under it: `parseDirectives(…).compactMap { … }` -> "Returns the result of compact map".
-    const closureHead = headLine(s.text).replace(/\{[^{}]*?(?<![\w$])in\s*$/, '{');
+    const closureHead = !s.implicitReturn ? '' : headLine(s.text).replace(/\{[^{}]*?(?<![\w$])in\s*$/, '{');
     if (s.implicitReturn && s.children?.length && /\{\s*$/.test(closureHead)) {
       const last = closureHead.replace(/\{\s*$/, '').trim().replace(/\([^()]*\)\s*$/, '').match(/([A-Za-z_]\w*)\s*$/);
       if (last) {
@@ -3265,7 +3275,14 @@ const blockEnd = (text, open) => {
 };
 
 /** A statement's first line, joined with the next when it ends in a dangling `=` (`valid =\n  when (x) {`). */
-const headLine = (text) => String(text).trim().replace(/^([^\n]*?=)[ \t]*\r?\n\s*/, '$1 ').replace(/^([^\n]*\bswitch)[ \t]*\r?\n\s*\{/, '$1 {').split('\n')[0].trim();
+const headLine = (text) => {
+  const t = String(text).trim(), nl = t.indexOf('\n');
+  if (nl < 0) return t;
+  const line = t.slice(0, nl).trim();
+  return line.endsWith('=') || line.endsWith('switch') ? joinedHead(t) : line;
+};
+/** The first line, with what goes on after `=` or `switch` on the next line. */
+const joinedHead = (text) => String(text).trim().replace(/^([^\n]*?=)[ \t]*\r?\n\s*/, '$1 ').replace(/^([^\n]*\bswitch)[ \t]*\r?\n\s*\{/, '$1 {').split('\n')[0].trim();
 const skipQuoted = (text, i) => { const q = text[i]; if (q === '`') { const e = templateEnd(text, i); return e < 0 ? text.length : e; } for (i++; i < text.length && text[i] !== q; i++) if (text[i] === '\\') i++; return i; };
 /** Statements whose first brace is their own block (never a function written inside them). */
 const BLOCK_HEAD = /^(?:if|else|for|foreach|while|until|switch|try|catch|finally|do|match|loop|unsafe|select|using|lock|synchronized|when|case|default|elif|with|class|struct|interface|enum|impl|fn|fun|func|def)\b/;

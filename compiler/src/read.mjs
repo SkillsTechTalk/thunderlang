@@ -1203,16 +1203,19 @@ export function blankPreprocessor(src) {
  * The source with comments and the inside of strings and chars blanked (same length, same lines), so brackets can be
  * counted without being fooled by a `{` in a string. Handles C++ raw strings R"x(…)x" and triple-quoted strings.
  */
-function maskCode(src) {
-  const a = String(src).split('');
-  const n = a.length;
-  const blank = (from, to) => { for (let k = from; k < to && k < n; k++) if (a[k] !== '\n') a[k] = ' '; };
+function maskCode(text) {
+  const src = String(text);
+  const n = src.length;
+  let out = '', last = 0;
+  const blank = (from, to) => { const end = Math.min(to, n); if (end <= from) return; const t = src.slice(from, end); out += src.slice(last, from) + (t.includes('\n') ? t.replace(/[^\n]/g, ' ') : ' '.repeat(t.length)); last = end; };
   for (let i = 0; i < n; i++) {
-    const c = a[i];
-    if (c === '/' && a[i + 1] === '/') { let j = i; while (j < n && a[j] !== '\n') j++; blank(i, j); i = j; continue; }
-    if (c === '/' && a[i + 1] === '*') { let j = i + 2; while (j < n && !(a[j] === '*' && a[j + 1] === '/')) j++; blank(i, j + 2); i = j + 1; continue; }
-    if (c === '"' && a[i + 1] === '"' && a[i + 2] === '"') { const e = src.indexOf('"""', i + 3); const end = e < 0 ? n : e; blank(i + 3, end); i = end + 2; continue; }
-    if (c === '"' && a[i - 1] === 'R' && /(?:^|[^\w])(?:u8|u|U|L)?R$/.test(src.slice(Math.max(0, i - 4), i))) {
+    const code = src.charCodeAt(i);
+    if (code !== 34 && code !== 39 && code !== 47) continue; // only a quote or a slash starts something
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') { let j = src.indexOf('\n', i); if (j < 0) j = n; blank(i, j); i = j; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2), j = e < 0 ? n : e; blank(i, j + 2); i = j + 1; continue; }
+    if (c === '"' && src[i + 1] === '"' && src[i + 2] === '"') { const e = src.indexOf('"""', i + 3); const end = e < 0 ? n : e; blank(i + 3, end); i = end + 2; continue; }
+    if (c === '"' && src[i - 1] === 'R' && /(?:^|[^\w])(?:u8|u|U|L)?R$/.test(src.slice(Math.max(0, i - 4), i))) {
       const paren = src.indexOf('(', i);
       const delim = paren > i && paren - i < 18 ? src.slice(i + 1, paren) : null;
       if (delim != null && /^[^\s()\\]*$/.test(delim)) {
@@ -1226,14 +1229,14 @@ function maskCode(src) {
     if (c === '"' || c === "'") {
       let j = i + 1;
       for (; j < n; j++) {
-        if (a[j] === '\\') { if (a[j + 1] !== '\n') a[j + 1] = ' '; a[j] = ' '; j++; continue; }
-        if (a[j] === c || a[j] === '\n') break;
-        a[j] = ' ';
+        if (src[j] === '\\') { j++; continue; }
+        if (src[j] === c || src[j] === '\n') break;
       }
+      blank(i + 1, j);
       i = j;
     }
   }
-  return a.join('');
+  return out + src.slice(last);
 }
 
 /** Index of the bracket closing the one at `open` in masked text (no strings or comments left to skip). */
@@ -1617,7 +1620,10 @@ function isPlumbing(p, params, fn) {
 const FRAMEWORK_TYPE = /^(?:[\w]+(?:\.|::|\\))*(?:I?Http(?:Servlet)?(?:Request|Response)(?:Base|Message|Data)?|HttpContext|Server(?:Http)?(?:Request|Response)(?:Interface)?|(?:Fastify|Next(?:Api)?|Express|WSGI|ASGI|Koa|Hono|APIGateway\w*|Auth\w*)(?:Request|Reply|Response)|RequestWith\w+|IncomingMessage|ResponseWriter|NextFunction)(?![\w])/;
 const PLUMBING_TYPE = /\b(Session|AsyncSession|DbContext|Connection|HttpRequest|HttpResponse|Request|Response|Context|ResponseWriter|CancellationToken|ILogger|Logger|NextFunction)\b/;
 
-const allSteps = (steps) => (steps || []).flatMap((s) => [s, ...allSteps(s.children), ...allSteps(s.otherwise), ...(s.handlers || []).flatMap((h) => allSteps(h.steps)), ...allSteps(s.always?.steps)]);
+const allSteps = (steps, out = []) => {
+  for (const s of steps || []) { out.push(s); allSteps(s.children, out); allSteps(s.otherwise, out); for (const h of s.handlers || []) allSteps(h.steps, out); allSteps(s.always?.steps, out); }
+  return out;
+};
 
 /**
  * How completely Thunder explains an item, with the reasons. "explained": every step says what it does and every
@@ -2517,11 +2523,14 @@ function armsToRules(arms, subject, inputs, language) {
 /** Split a brace-language body into top-level statements with their source line numbers. */
 function splitStatements(body, baseLine) {
   const src = stripCommentsKeepLayout(body);
+  // (Statements are met in order, so their lines are counted on the way.)
+  let seenLine = 1, seenTo = 0;
+  const lineHere = (at) => { for (let k = src.indexOf('\n', seenTo); k >= 0 && k < at; k = src.indexOf('\n', seenTo)) { seenLine++; seenTo = k + 1; } return seenLine; };
   const held = /[\ue100-\ue17f]/.test(src);
   const out = [];
   let i = 0;
   while (i < src.length) {
-    while (i < src.length && /[\s;]/.test(src[i])) i++;
+    while (i < src.length && (src[i] === ' ' || src[i] === '\n' || src[i] === ';' || /\s/.test(src[i]))) i++;
     if (i >= src.length) break;
     const start = i;
     let depth = 0;
@@ -2600,7 +2609,7 @@ function splitStatements(body, baseLine) {
     let e = raw.length;
     while (e > 0 && /[\s;]/.test(raw[e - 1])) e--;
     const end = start + e;
-    if (text) out.push({ text, line: baseLine + lineAt(src, start) - 1, endLine: baseLine + lineAt(src, Math.max(start, end - 1)) - 1, start, end });
+    if (text) out.push({ text, line: baseLine + lineHere(start) - 1, endLine: baseLine + lineHere(Math.max(start, end - 1)) - 1, start, end });
   }
   return out;
 }
