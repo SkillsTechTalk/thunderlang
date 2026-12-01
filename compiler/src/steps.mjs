@@ -7,6 +7,10 @@ import { parseStatement, parseExpr } from './meaning.mjs';
 export const STEPS_SCHEMA = 'thunder-steps-v1';
 const MAX_STEPS = 14;
 
+// What is worked out once per file (see classifyStatement, sayCommon). Emptied before each reading.
+const CLASSIFIED = new Map(), COMMON = new Map();
+export function forgetSteps() { CLASSIFIED.clear(); COMMON.clear(); }
+
 // The language being read, for the few shapes that mean different things in different languages (C's `p->x` is a
 // field; Java's `x->y` is a lambda). Set only for the length of one reading (see withLanguage); null otherwise.
 let LANG = null;
@@ -388,23 +392,31 @@ function sayCodeConditionInner(cond) {
   else c = mapTexts(c, (q) => (q.length < 3 || q[0] === '`' ? q : `\u0001${quotes.push(q) - 1}\u0001`));
   return conditionOperatorWords(c).replace(/\u0001(\d+)\u0001/g, (m0, i) => quotes[Number(i)]);
 }
-function conditionOperatorWords(c) {
-  return c
+function conditionOperatorWords(text) {
+  let c = text;
+  // (Each kind of operator is looked for only when its sign is there: most conditions hold one or two.)
+  if (c.includes('=')) {
     // Strict equality keeps null and undefined apart (a reader must be able to tell `=== null` from `=== undefined`).
-    .replace(/\s*===\s*(null|undefined)(?=\s|\)|$)/g, ' is $1').replace(/\s*!==\s*(null|undefined)(?=\s|\)|$)/g, ' is not $1')
-    // (A null check says null, never "is empty": a list or text that is there but empty is not null.)
-    .replace(/\s*(?<!!)(===|==)\s*(nil|null|None|undefined|NULL|nullptr)(?=\s|\)|$)/g, (m0, op, v) => ` is ${/^(?:NULL|nullptr)$/.test(v) ? 'null' : v}`)
-    .replace(/\s*(?<!!)(===|==)\s*(""|'')(?=\s|\)|$)/g, ' is empty')
-    .replace(/\s*(!==|!=)\s*(""|'')(?=\s|\)|$)/g, ' is not empty')
-    .replace(/\s*(!==|!=)\s*(nil|null|None|undefined|NULL|nullptr)\b/g, ' is set')
-    .replace(/\bis not None\b/g, 'is set').replace(/\bis None\b/g, 'is None')
-    .replace(/\s*(!==|!=)\s*/g, ' is not ').replace(/\s*(===|==)\s*/g, ' is ')
-    .replace(/\s*&&\s*/g, ' and ').replace(/\s*\|\|\s*/g, ' or ')
-    // Membership: `book not in student.books` -> "book is not in student.books".
-    .replace(/\s+not\s+in\s+/g, ' is not in ').replace(/(?<!\bis(?: not)?)\s+in\s+(?=[\w$])/g, ' is in ')
-    // Comparisons as words; `->` and `=>` are never comparisons.
-    .replace(/\s+<=\s+/g, ' is at most ').replace(/\s+>=\s+/g, ' is at least ').replace(/\s+<\s+/g, ' is less than ').replace(/(?<![-=])\s+>\s+/g, ' is more than ')
-    .replace(/(^|[\s(])!(?=[\w(])/g, '$1not ').replace(/\s+/g, ' ').trim();
+    c = c.replace(/\s*===\s*(null|undefined)(?=\s|\)|$)/g, ' is $1').replace(/\s*!==\s*(null|undefined)(?=\s|\)|$)/g, ' is not $1')
+      // (A null check says null, never "is empty": a list or text that is there but empty is not null.)
+      .replace(/\s*(?<!!)(===|==)\s*(nil|null|None|undefined|NULL|nullptr)(?=\s|\)|$)/g, (m0, op, v) => ` is ${/^(?:NULL|nullptr)$/.test(v) ? 'null' : v}`)
+      .replace(/\s*(?<!!)(===|==)\s*(""|'')(?=\s|\)|$)/g, ' is empty')
+      .replace(/\s*(!==|!=)\s*(""|'')(?=\s|\)|$)/g, ' is not empty')
+      .replace(/\s*(!==|!=)\s*(nil|null|None|undefined|NULL|nullptr)\b/g, ' is set');
+  }
+  if (c.includes('is not None')) c = c.replace(/\bis not None\b/g, 'is set');
+  if (c.includes('=')) c = c.replace(/\s*(!==|!=)\s*/g, ' is not ').replace(/\s*(===|==)\s*/g, ' is ');
+  if (c.includes('&&')) c = c.replace(/\s*&&\s*/g, ' and ');
+  if (c.includes('||')) c = c.replace(/\s*\|\|\s*/g, ' or ');
+  // Membership: `book not in student.books` -> "book is not in student.books".
+  if (c.includes('in')) c = c.replace(/\s+not\s+in\s+/g, ' is not in ').replace(/(?<!\bis(?: not)?)\s+in\s+(?=[\w$])/g, ' is in ');
+  // Comparisons as words; `->` and `=>` are never comparisons.
+  if (c.includes('<')) c = c.replace(/\s+<=\s+/g, ' is at most ');
+  if (c.includes('>')) c = c.replace(/\s+>=\s+/g, ' is at least ');
+  if (c.includes('<')) c = c.replace(/\s+<\s+/g, ' is less than ');
+  if (c.includes('>')) c = c.replace(/(?<![-=])\s+>\s+/g, ' is more than ');
+  if (c.includes('!')) c = c.replace(/(^|[\s(])!(?=[\w(])/g, '$1not ');
+  return c.replace(/\s+/g, ' ').trim();
 }
 function matchingClose(str, open) {
   let depth = 0;
@@ -716,6 +728,16 @@ export function phpNestedChoice(text) {
 }
 
 function sayCommon(value) {
+  const key = `${placeKey()}|${value}`;
+  if (COMMON.has(key)) return COMMON.get(key);
+  const outer = USED_CONTEXT;
+  USED_CONTEXT = false;
+  const r = sayCommonNew(value);
+  if (!USED_CONTEXT) COMMON.set(key, r);
+  USED_CONTEXT ||= outer;
+  return r;
+}
+function sayCommonNew(value) {
   const e = withoutCast(String(value).trim());
   let m;
   if (LANG === 'php' && phpNestedChoice(e)) return null;
@@ -879,6 +901,17 @@ function sayWhether(expr) {
 
 // ── What the function around a statement is: its inputs, so `next(…)` can be told apart from a local helper ──
 let FN_CONTEXT = null;
+// Set when words depended on the function's inputs or on where it is called from, so they are not reused elsewhere.
+let USED_CONTEXT = false;
+const contextPart = (k) => { USED_CONTEXT = true; return FN_CONTEXT?.[k]; };
+// What most words depend on in the function around them: its language, and what `request` and `next` are in it.
+const PLACES = new WeakMap();
+const placeKey = () => {
+  if (!FN_CONTEXT) return `${LANG}|-`;
+  let k = PLACES.get(FN_CONTEXT);
+  if (k == null) PLACES.set(FN_CONTEXT, k = `${FN_CONTEXT.language || ''}|${webRequest()}|${nextKind()}`);
+  return `${LANG}|${k}`;
+};
 /** Read steps with the function's inputs known ({ params: [{ name, type }], language }). */
 export function withFunctionContext(ctx, fn) {
   const before = FN_CONTEXT;
@@ -906,16 +939,16 @@ function nextKind() {
 
 /** Classify one statement (its first line or header). Returns { kind, says, code } where code is the original text. */
 const CHAIN = [
-  { re: /\.(?:map|Select|flatMap|SelectMany|map_values|collect\{)\s*[({]/, say: (src) => `one for each item in ${src}` },
-  { re: /\.(?:reject|filterNot|exclude|delete_if|reject!)\s*[({]/, say: (src) => `the items in ${src} that do not match` },
-  { re: /\.(?:filter|Where|filter_map|select|grep)\s*[({]/, say: (src) => `the items in ${src} that match` },
+  { re: /\.(?:map|Select|flatMap|SelectMany|map_values|collect\{)\s*[({]/g, say: (src) => `one for each item in ${src}` },
+  { re: /\.(?:reject|filterNot|exclude|delete_if|reject!)\s*[({]/g, say: (src) => `the items in ${src} that do not match` },
+  { re: /\.(?:filter|Where|filter_map|select|grep)\s*[({]/g, say: (src) => `the items in ${src} that match` },
   // (Only with a test to match: `svc.find(id)` and `rows.First()` find something else.)
-  { re: /\.(?:find|First|FirstOrDefault|find_first|detect)\s*[({]/, say: (src) => `the first item in ${src} that matches`, test: true },
-  { re: /\.(?:some|Any|any)\s*[({]/, say: (src) => `whether any item in ${src} matches` },
-  { re: /\.(?:every|All|all)\s*[({]/, say: (src) => `whether every item in ${src} matches` },
-  { re: /\.(?:reduce|Aggregate|fold|inject|sum|Sum)\s*[({]/, say: (src) => `a total over ${src}` },
-  { re: /\.(?:sort|sorted|OrderBy|sortBy|sort_by)\s*[({]/, say: (src) => `${src}, sorted` },
-  { re: /\.(?:join|Join|joinToString)\s*[({]/, say: (src) => `${src} joined into text` },
+  { re: /\.(?:find|First|FirstOrDefault|find_first|detect)\s*[({]/g, say: (src) => `the first item in ${src} that matches`, test: true },
+  { re: /\.(?:some|Any|any)\s*[({]/g, say: (src) => `whether any item in ${src} matches` },
+  { re: /\.(?:every|All|all)\s*[({]/g, say: (src) => `whether every item in ${src} matches` },
+  { re: /\.(?:reduce|Aggregate|fold|inject|sum|Sum)\s*[({]/g, say: (src) => `a total over ${src}` },
+  { re: /\.(?:sort|sorted|OrderBy|sortBy|sort_by)\s*[({]/g, say: (src) => `${src}, sorted` },
+  { re: /\.(?:join|Join|joinToString)\s*[({]/g, say: (src) => `${src} joined into text` },
 ];
 /** What may follow the last collection step without changing what the value is: `.toList()`, `.collect(…)`, `?`. */
 const CHAIN_END = /^(?:\s*\.\s*(?:toList|ToList|toArray|ToArray|to_a|to_list|collect|toSet|ToSet|asIterable|ToListAsync|ToArrayAsync)\s*(?:::<[^()]*>)?\s*(?:\([^()]*(?:\([^()]*\))?[^()]*\))?)*\s*\??\s*;?$/;
@@ -931,7 +964,8 @@ function sayChain(value, whole = null) {
   // The brackets' insides (callbacks and arguments) and texts are blanked: what is left is the chain itself.
   const top = chainOnly(value);
   const hits = [];
-  for (const c of CHAIN) for (const m of top.matchAll(new RegExp(c.re.source, 'g'))) {
+  if (!top.includes('.')) return null;
+  for (const c of CHAIN) for (const m of top.matchAll(c.re)) {
     const open = m.index + m[0].length - 1;
     if (c.test && value[open] === '(' && !/^\(\s*(?:async\s*)?(?:\(|\||&|function\b|fn\b|func\b|[\w$]+\s*=>|\w+\s*->|\w*::|\\)/.test(value.slice(open))) return null;
     hits.push({ index: m.index, open, c });
@@ -1762,7 +1796,37 @@ function optionalReceiver(text) {
   return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(path) ? path : false;
 }
 
+/**
+ * A statement in words. The same statement often comes again in one file (a function inside another is read on its own
+ * and inside it; `return null;`): it is worked out once per file, unless its words depended on the function around it.
+ */
 export function classifyStatement(raw, opts) {
+  const key = `${placeKey()}|${opts?.inner || 0}|${raw}`;
+  const known = CLASSIFIED.get(key);
+  if (known) return { ...known };
+  const outer = USED_CONTEXT;
+  USED_CONTEXT = false;
+  const r = classifyNew(raw, opts);
+  if (!USED_CONTEXT) CLASSIFIED.set(key, { ...r });
+  USED_CONTEXT ||= outer;
+  return r;
+}
+/** Code without what changes nothing for a reader: casts, non-null assertions, optional calls, `.ConfigureAwait(false)`. */
+function plainHead(code0) {
+  let c = code0;
+  // (PHP `foreach ($a as $k => $v)` is a loop, not a cast.)
+  if (/\sas\s/.test(c) && !/^foreach\b/.test(c)) c = c.replace(/(^|[^\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1$2').replace(/([\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1($2)');
+  if (c.includes('!')) c = c.replace(/([\w$\])])!(?=[.(\[])/g, LANG === 'rust' ? '$1!' : '$1');
+  if (c.includes('?.')) c = c.replace(/\?\.(?=[\w(\[])/g, '.');
+  if (c.includes('.(')) c = c.replace(/(?<!\.)\.\(/g, '(');
+  if (c.startsWith('(*')) c = c.replace(/^\(\*+(self|this)\)\./, '$1.');
+  if (!c.includes('(')) return c;
+  // Java/C# casts: ((JsonTreeReader) reader).promote() -> reader.promote(); (int) x -> x
+  c = c.replace(/\(\(\s*[A-Z][\w.<>\[\]?, ]*\s*\)\s*([\w$.]+)\s*\)/g, '$1').replace(/^(\w[\w.]*\s*=\s*)\(\s*[A-Z][\w.<>\[\]?]*\s*\)\s*/, '$1');
+  // .NET: `.ConfigureAwait(false)` only says which thread carries on.
+  return c.includes('.ConfigureAwait') ? c.replace(/\.ConfigureAwait\(\s*(?:false|true)\s*\)/g, '') : c;
+}
+function classifyNew(raw, opts) {
   // An event handler whose body is one expression: `child.on('close', (c) => resolve(c))` -> Whenever "close" happens,
   // it calls resolve. (A handler with a block body is read with its steps, elsewhere.)
   if (LANG === 'typescript' || LANG === 'javascript') {
@@ -1894,12 +1958,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if (/^@\w+(?:\([^)]*\))?$/.test(first) && text.includes('\n')) first = text.split('\n').map((l) => l.trim()).find((l) => l && !/^@\w+(?:\([^)]*\))?$/.test(l)) ?? first;
   // TypeScript-only syntax that changes nothing for a reader: casts, non-null assertions, optional calls.
   // (PHP `foreach ($a as $k => $v)` is a loop, not a cast.)
-  let head = outsideText(first, (code0) => (/^foreach\b/.test(code0) ? code0 : code0
-    .replace(/(^|[^\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1$2').replace(/([\w$\])])\(\s*([\w$#.]+)\s+as\s+[^()]+\)/g, '$1($2)')).replace(/([\w$\])])!(?=[.(\[])/g, LANG === 'rust' ? '$1!' : '$1').replace(/\?\.(?=[\w(\[])/g, '.').replace(/(?<!\.)\.\(/g, '(').replace(/^\(\*+(self|this)\)\./, '$1.')
-    // Java/C# casts: ((JsonTreeReader) reader).promote() -> reader.promote(); (int) x -> x
-    .replace(/\(\(\s*[A-Z][\w.<>\[\]?, ]*\s*\)\s*([\w$.]+)\s*\)/g, '$1').replace(/^(\w[\w.]*\s*=\s*)\(\s*[A-Z][\w.<>\[\]?]*\s*\)\s*/, '$1')
-    // .NET: `.ConfigureAwait(false)` only says which thread carries on; it changes nothing a reader needs.
-    .replace(/\.ConfigureAwait\(\s*(?:false|true)\s*\)/g, ''));
+  let head = /[!?.(]/.test(first) ? outsideText(first, plainHead) : first;
   // Rust `static MSG: &str = "…";` / `const N: usize = 4;` inside a body names a fixed value; it calls nothing.
   if (LANG === 'rust') head = head.replace(/^(?:static|const)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*[^=]+?=\s*/, 'let $1 = ');
   // (C, C++, and Swift show the code exactly as written: `window!.root` stays `window!.root`.)
@@ -2181,11 +2240,11 @@ function classifyWords(raw, { inner = 0 } = {}) {
   }
   // Go 1.22 `for i := range 10` counts; it goes through no items. 1.23 `range s` with a function takes what s gives.
   if (LANG === 'go' && (m = head.match(/^for\s+(?:[\w, _]+\s*:?=\s*)?range\s+(.+?)\s*\{?$/))) {
-    const over = stripTail(m[1]), given = FN_CONTEXT?.params?.find((p) => p.name === over)?.type ?? '';
+    const over = stripTail(m[1]), given = contextPart('params')?.find((p) => p.name === over)?.type ?? '';
     const bare = !/^for\s+[\w, _]+\s*:?=/.test(head);
     if (bare && /^\d+$/.test(over)) return { kind: 'loop', says: `Repeats ${over} times${innerNote}`, code };
-    if (bare && FN_CONTEXT?.numbers?.has(over)) return { kind: 'loop', says: `Repeats ${words(over)} times${innerNote}`, code };
-    if (bare || /^\d|[-+*/%()<>]/.test(over.replace(/^\[\][\w.*]+\{.*\}$/, '')) || FN_CONTEXT?.numbers?.has(over) || /^func\b|^iter\.Seq/.test(given)) return { kind: 'loop', says: `Repeats: ${asCodeWords(head.replace(/\s*\{$/, ''))}`, code };
+    if (bare && contextPart('numbers')?.has(over)) return { kind: 'loop', says: `Repeats ${words(over)} times${innerNote}`, code };
+    if (bare || /^\d|[-+*/%()<>]/.test(over.replace(/^\[\][\w.*]+\{.*\}$/, '')) || contextPart('numbers')?.has(over) || /^func\b|^iter\.Seq/.test(given)) return { kind: 'loop', says: `Repeats: ${asCodeWords(head.replace(/\s*\{$/, ''))}`, code };
   }
   if ((m = head.match(/^for\s+[\w, _]+\s*:=\s*range\s+(.+?)\s*\{?$/))) return { kind: 'loop', says: `For each item in ${/^[A-Za-z_][\w.]*$/.test(stripTail(m[1])) ? targetWords(stripTail(m[1])) : words(stripTail(m[1]).split('.').pop())}${innerNote}`, code };
   if ((m = head.match(/^(?:await\s+)?foreach\s*\(\s*(?:var\s+|\w+\s+)?(\$?\w+)\s+in\s+(.+?)\)\s*\{?$/))) return { kind: 'loop', says: `For each ${words(m[1])} in ${words(m[2].split('.').pop())}${innerNote}`, code };
@@ -2361,7 +2420,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     // self.max_books = max_books: the Thing keeps what it was given.
     if (m[2] === '=' && /^[A-Za-z_]\w*$/.test(value) && m[1].split('.').pop() === value && /^(self|this)\./.test(m[1])) {
       // Only an input is "given": a value made in this function is kept, not given (C, C++, Swift check the inputs).
-      const given = !(C_FAMILY.has(LANG) || LANG === 'swift') || !FN_CONTEXT?.params || FN_CONTEXT.params.some((p) => p.name === value);
+      const given = !(C_FAMILY.has(LANG) || LANG === 'swift') || !contextPart('params') || FN_CONTEXT.params.some((p) => p.name === value);
       return { kind: 'set', says: given ? `Keeps the ${words(value)} it is given` : `Keeps ${words(value)} as its own ${words(value)}`, code };
     }
     // `bytesSent += chunk.length` adds to a running total: never "Sets bytes sent to …".

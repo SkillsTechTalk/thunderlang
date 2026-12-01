@@ -21,7 +21,7 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr, phpNestedChoice } from './steps.mjs';
+import { forgetSteps, stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr, phpNestedChoice } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
@@ -2613,8 +2613,19 @@ function headerClosed(before) {
  * `"https://…"` keep their text, so a string can never swallow the rest of a line. One pass, linear.
  */
 const INTERESTING = /["'`/]/g;
+const STRIPPED = new Map();
 function stripCommentsKeepLayout(s) {
   if (!s.includes('/')) return s; // no comment can start without a slash
+  if (s.length < 400) return blankComments(s);
+  // (The same file or body is asked for again by each kind of reading: the last few are kept.)
+  const key = `${READING_RUST ? 'r' : ''}${READING_JS ? 'j' : ''}`, known = STRIPPED.get(s);
+  if (known?.key === key) return known.out;
+  const out = blankComments(s);
+  if (STRIPPED.size > 7) STRIPPED.delete(STRIPPED.keys().next().value);
+  STRIPPED.set(s, { key, out });
+  return out;
+}
+function blankComments(s) {
   let out = '', last = 0;
   for (let i = 0; i < s.length; i++) {
     // Jump to the next quote or slash: nothing else matters here.
@@ -3555,6 +3566,7 @@ export function readCode(source, opts = {}) {
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';
   READING_JS = lang === 'javascript' || lang === 'typescript';
+  forgetSteps();
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
   const held = lang ? maskLiterals(src, lang) : src;
   let reading;
