@@ -1870,9 +1870,13 @@ function kotlinTerminate(body) {
   let out = '', depth = 0, last = 0;
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
+    if (c !== '\n') {
+      const code = src.charCodeAt(i);
+      if (code > 125 || !MATTERS[code]) continue;
+    }
     if (c === '"' || c === '\'') { i = skipString(src, i); continue; }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth--;
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
     else if (c === '\n' && depth === 0) {
       const line = src.slice(src.lastIndexOf('\n', i - 1) + 1, i);
       const next = src.slice(i + 1, i + 400); // only the start of the next line matters
@@ -2521,7 +2525,18 @@ function armsToRules(arms, subject, inputs, language) {
 // ── Statement readers ───────────────────────────────────────────────────────────────────────
 
 /** Split a brace-language body into top-level statements with their source line numbers. */
+// (A body is split for its rules and again for its steps: the last few are kept. Each caller gets its own copies.)
+const SPLIT = new Map();
 function splitStatements(body, baseLine) {
+  if (body.length < 120) return splitNew(body, baseLine);
+  const key = `${baseLine}|${READING_RUST}|${READING_JS}|${READING_PHP}`, known = SPLIT.get(body);
+  if (known?.key === key) return known.out.map((s) => ({ ...s }));
+  const out = splitNew(body, baseLine);
+  if (SPLIT.size > 40) SPLIT.delete(SPLIT.keys().next().value);
+  SPLIT.set(body, { key, out: out.map((s) => ({ ...s })) });
+  return out;
+}
+function splitNew(body, baseLine) {
   const src = stripCommentsKeepLayout(body);
   // (Statements are met in order, so their lines are counted on the way.)
   let seenLine = 1, seenTo = 0;
@@ -3583,7 +3598,7 @@ export function readCode(source, opts = {}) {
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';
   READING_JS = lang === 'javascript' || lang === 'typescript';
-  forgetSteps();
+  forgetSteps(); SPLIT.clear(); STRIPPED.clear();
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
   const held = lang ? maskLiterals(src, lang) : src;
   let reading;
@@ -3597,6 +3612,7 @@ export function readCode(source, opts = {}) {
     // How completely each function is explained is settled by what the pass kept in words.
     for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
   }
+  forgetSteps(); SPLIT.clear(); STRIPPED.clear(); // (nothing of this file is kept after its reading)
   // What the code means in the version it is written in is settled last, on the code itself.
   const read = applyVersion(held === src ? reading : unmask(reading), source, opts);
   if (windows) placeInWindowsText(read, windows);
