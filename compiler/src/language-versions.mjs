@@ -63,10 +63,12 @@ const HASH = new Set(['python', 'ruby', 'php', 'shell', 'r']);
 /** The code with comments and the insides of texts blanked; every line keeps its number and its length. */
 export function blankTexts(source, language) {
   const s = String(source ?? ''), py = language === 'python', go = language === 'go';
-  let out = '', i = 0;
-  const blank = (to) => { out += s.slice(i, to).replace(/[^\n]/g, ' '); i = to; };
+  let out = '', i = 0, from = 0; // (from: where the code not yet copied starts)
+  const blank = (to) => { const t = s.slice(i, to); out += s.slice(from, i) + (t.includes('\n') ? t.replace(/[^\n]/g, ' ') : ' '.repeat(t.length)); i = from = to; };
   const endOf = (n) => (n < 0 ? s.length : n);
   while (i < s.length) {
+    const code = s.charCodeAt(i);
+    if (code !== 35 && code !== 47 && code !== 34 && code !== 39 && code !== 96) { i++; continue; } // # / " ' `
     const c = s[i];
     if (c === '#' && HASH.has(language) && !(language === 'php' && s[i + 1] === '[')) { blank(endOf(s.indexOf('\n', i))); continue; }
     if (!py && s.startsWith('//', i)) { blank(endOf(s.indexOf('\n', i))); continue; }
@@ -76,12 +78,12 @@ export function blankTexts(source, language) {
       let j = i + q.length;
       while (j < s.length && !s.startsWith(q, j)) { if (q.length === 1 && s[j] === '\n' && language !== 'php' && c !== '`') break; j += s[j] === '\\' && c !== '`' ? 2 : 1; }
       const closed = s.startsWith(q, j);
-      out += q; i += q.length; blank(Math.min(j, s.length)); if (closed) { out += q; i += q.length; }
+      i += q.length; blank(Math.min(j, s.length)); if (closed) i += q.length;
       continue;
     }
-    out += c; i++;
+    i++;
   }
-  return out;
+  return out + s.slice(from);
 }
 
 // (Most lines hold no mark of a version: one look at all of them together says so.)
