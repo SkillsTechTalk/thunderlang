@@ -15,7 +15,10 @@ test('lists made of others say what is in them', () => {
     "const s = ['one', '--two', b, ...(x ? ['y'] : []), ...a]": 'Works out s: texts, then b, then values in some cases, then everything in a',
     'const s = [...(a ?? []), ...(b ?? []).map((r) => r.c)]': 'Works out s: everything in a if it is set, then everything in another list',
     'const s = [...new Set(a)]': 'Works out s: each value in a once',
-    'const s = [...new Set([...a, ...b])]': 'Works out s: values, each once',
+    'const s = [...new Set([...a, ...b])]': 'Works out s: everything in a, then everything in b, each once',
+    'const s = [...new Set(a.map((e) => e.f))]': 'Works out s: one for each item in a, each once',
+    'const s = [...new Set(f(a))]': 'const s = [...new Set(f(a))];',
+    'const s = [...f(a.l), ...f(a.r)]': 'const s = [...f(a.l), ...f(a.r)];',
     'const s = [...new Set<string>(a), b]': 'Works out s: each value in a once, then b',
     'const s = [...a.b(), ...x.c()]': 'const s = [...a.b(), ...x.c()];',
     'const s = [...(x ? [1] : [])]': 'const s = [...(x ? [1] : [])];',
@@ -40,6 +43,7 @@ test('tables say their names', () => {
 
 test('a return says what it gives back only when every part is named', () => {
   assert.equal(js('return [...a, ...b]'), 'Returns everything in a, then everything in b');
+  assert.doesNotMatch(js('return [...f(a.l), ...f(a.r)]'), /result of/);
   assert.doesNotMatch(js('return [f(a), g(b)]'), /list of 2 items/);
   assert.doesNotMatch(js('return [...f(a), b]'), /another list/);
 });
