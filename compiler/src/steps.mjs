@@ -738,12 +738,15 @@ export function phpNestedChoice(text) {
 }
 
 function sayCommon(value) {
-  const key = `${placeKey()}|${value}`;
-  if (COMMON.has(key)) return COMMON.get(key);
+  const place = placeKey(), key = String(value);
+  let here = COMMON.get(place);
+  if (!here) COMMON.set(place, here = new Map());
+  const known = here.get(key);
+  if (known !== undefined) return known;
   const outer = USED_CONTEXT;
   USED_CONTEXT = false;
   const r = sayCommonNew(value);
-  if (!USED_CONTEXT) COMMON.set(key, r);
+  if (!USED_CONTEXT && r !== undefined) here.set(key, r);
   USED_CONTEXT ||= outer;
   return r;
 }
@@ -1811,16 +1814,20 @@ function optionalReceiver(text) {
  * and inside it; `return null;`): it is worked out once per file, unless its words depended on the function around it.
  */
 export function classifyStatement(raw, opts) {
-  const key = `${placeKey()}|${opts?.inner || 0}|${raw}`;
-  const known = CLASSIFIED.get(key);
+  const place = `${placeKey()}|${opts?.inner || 0}`, key = String(raw);
+  let here = CLASSIFIED.get(place);
+  if (!here) CLASSIFIED.set(place, here = new Map());
+  const known = here.get(key);
   if (known) return { ...known };
   const outer = USED_CONTEXT;
   USED_CONTEXT = false;
   const r = classifyNew(raw, opts);
-  if (!USED_CONTEXT) CLASSIFIED.set(key, { ...r });
+  if (!USED_CONTEXT) here.set(key, { ...r });
   USED_CONTEXT ||= outer;
   return r;
 }
+// (A first look: whether any of it can be there.)
+const CHANGES_NOTHING = /\sas\s|[\w$\])]!|\?\.|\.\(|^\(\*|\(\(|=\s*\(\s*[A-Z]|\.ConfigureAwait/;
 /** Code without what changes nothing for a reader: casts, non-null assertions, optional calls, `.ConfigureAwait(false)`. */
 function plainHead(code0) {
   let c = code0;
@@ -1968,7 +1975,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
   if (/^@\w+(?:\([^)]*\))?$/.test(first) && text.includes('\n')) first = text.split('\n').map((l) => l.trim()).find((l) => l && !/^@\w+(?:\([^)]*\))?$/.test(l)) ?? first;
   // TypeScript-only syntax that changes nothing for a reader: casts, non-null assertions, optional calls.
   // (PHP `foreach ($a as $k => $v)` is a loop, not a cast.)
-  let head = /[!?.(]/.test(first) ? outsideText(first, plainHead) : first;
+  let head = CHANGES_NOTHING.test(first) ? outsideText(first, plainHead) : first;
   // Rust `static MSG: &str = "…";` / `const N: usize = 4;` inside a body names a fixed value; it calls nothing.
   if (LANG === 'rust') head = head.replace(/^(?:static|const)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*[^=]+?=\s*/, 'let $1 = ');
   // (C, C++, and Swift show the code exactly as written: `window!.root` stays `window!.root`.)

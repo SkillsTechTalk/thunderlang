@@ -73,6 +73,16 @@ const NUM_RE = /(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.(
 const OPERAND_END = new Set(['id', 'num', 'str', 'tpl', 'regex']);
 const REGEX_AFTER_KW = /^(?:return|typeof|case|in|of|delete|void|throw|new|instanceof|yield|await|else|do)$/;
 
+// Characters a name can hold (with those above \u00C0), for reading plain names without a pattern.
+const NAME_CHAR = new Uint8Array(128);
+for (let c = 0; c < 128; c++) if (/[\w$]/.test(String.fromCharCode(c))) NAME_CHAR[c] = 1;
+/** What can follow a letter that is not a name at all: Python's and Rust's marked texts (`f"…"`, `r#"…"`, `b'…'`). */
+const marksText = (fam, src, from, to) => {
+  if (to - from > 2) return false;
+  const next = src.charCodeAt(to);
+  return fam === 'py' ? next === 34 || next === 39 : fam === 'rs' ? next === 34 || next === 39 || next === 35 : false;
+};
+
 function makeLexer(src, lang) {
   const fam = famOf(lang);
   const ops = OPS_BY_CHAR[opFamily(lang)];
@@ -123,6 +133,17 @@ function makeLexer(src, lang) {
     const { nl, sp } = skipSpace();
     if (pos >= n) return { t: 'eof', v: '', s: n, e: n, nl, sp };
     const s = pos;
+    const first = src.charCodeAt(pos);
+    // A plain name, the commonest word of all. (PHP's and Ruby's names can hold more; a `$` can open a C# text.)
+    if (first < 128 && first !== 36 && NAME_CHAR[first] && (first < 48 || first > 57) && lang !== 'php' && fam !== 'rb') {
+      let e = pos + 1;
+      for (let c1 = src.charCodeAt(e); c1 >= 192 || (c1 < 128 && NAME_CHAR[c1]); c1 = src.charCodeAt(e)) e++;
+      if (!marksText(fam, src, pos, e)) {
+        if (fam === 'rs' && src.charCodeAt(e) === 33 && /[(\[{]/.test(src[e + 1] || '')) e++;
+        pos = e;
+        return { t: 'id', v: src.slice(s, e), s, e, nl, sp };
+      }
+    }
     const c = src[pos];
     const prev = toks[toks.length - 1];
     // Strings (with Python / C# / Rust prefixes).
@@ -1408,13 +1429,17 @@ const GROUPED = new WeakSet();
 const optionalChain = (n) => { for (let x = n; x && /^(?:member|index|call)$/.test(x.kind) && !(x.grouped && x !== n); x = x.object ?? x.callee) if (x.optional) return true; return false; };
 // ── Public: expressions and statements ───────────────────────────────────────────────────────────────────────
 
+// What was read, by kind and language, then by its text.
 const CACHE = new Map();
-const cached = (key, fn) => {
-  const hit = CACHE.get(key);
+const cached = (kind, language, src, fn) => {
+  const name = kind + language;
+  let known = CACHE.get(name);
+  if (!known) CACHE.set(name, known = new Map());
+  const hit = known.get(src);
   if (hit !== undefined) return hit;
   const v = fn();
-  if (CACHE.size > 4000) CACHE.clear();
-  CACHE.set(key, v);
+  if (known.size > 4000) known.clear();
+  known.set(src, v);
   return v;
 };
 
@@ -1422,7 +1447,7 @@ const cached = (key, fn) => {
 export function parseExpr(text, language = '') {
   const src = String(text ?? '').trim();
   if (!src || src.length > 4000) return null;
-  return cached(`e\u0001${language}\u0001${src}`, () => {
+  return cached('e', language, src, () => {
     try {
       const p = new Parser(src, language);
       const e = p.expr(0);
@@ -1443,7 +1468,7 @@ const code = (text) => ({ kind: 'code', text: String(text).replace(/\s+/g, ' ').
 export function parseStatement(text, language = '') {
   const src = String(text ?? '').trim();
   if (!src) return code('');
-  return cached(`s\u0001${language}\u0001${src}`, () => {
+  return cached('s', language, src, () => {
     try { return statement(new Parser(src, language)); } catch (e) { if (e instanceof Fail) return code(headOf(src)); throw e; }
   });
 }

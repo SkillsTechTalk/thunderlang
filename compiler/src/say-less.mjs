@@ -220,7 +220,9 @@ let LIBRARY_STEP = false;
 function ambiguousName(says, code) {
   // Cheap first look: no word said twice, nothing can read the same twice.
   const sw = claimWords(says);
-  if (new Set(sw).size === sw.length) return null;
+  let twice = false;
+  for (let i = 1; i < sw.length && !twice; i++) twice = sw.indexOf(sw[i]) < i;
+  if (!twice) return null;
   const byWords = new Map();
   const inserted = [...String(code).matchAll(/\$\{([^}]*)\}|#\{([^}]*)\}|\$\(([^)]*)\)|\$([A-Za-z_]\w*)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]).join(' ');
   for (const id of `${stripQuoted(code)} ${inserted}`.match(/[A-Za-z_$@][\w$]*/g) || []) {
@@ -653,9 +655,9 @@ function checkStep(step, ctx) {
     }
   }
   // "x, or y when that has no value" is a default; `||` gives back yes or no in PHP, Java, C#, Go, Rust, C and C++.
-  if (tree && /when (?:that|it) has no value/.test(says) && [...nodesOf(tree)].some((n) => n.kind === 'logic' && n.op === 'or') && !/^(?:javascript|typescript|python|ruby|r|shell|powershell|perl|lua)$/.test(lang)) return WHY.meaning;
+  if (tree && /when (?:that|it) has no value/.test(says) && nodesOf(tree).some((n) => n.kind === 'logic' && n.op === 'or') && !/^(?:javascript|typescript|python|ruby|r|shell|powershell|perl|lua)$/.test(lang)) return WHY.meaning;
   // `this.options` read as "the options" while the function also has its own `options`.
-  if (tree && ctx.ownNames && /\b(?:this|self)\b/.test(code) && [...nodesOf(tree)].some((n) => n.kind === 'member' && n.object?.kind === 'name' && /^(?:this|self)$/.test(n.object.name) && ctx.ownNames.has(n.property)) && !/\b(?:this|self|its own|it is given)\b/.test(says)) return WHY.ambiguous;
+  if (tree && ctx.ownNames && /\b(?:this|self)\b/.test(code) && nodesOf(tree).some((n) => n.kind === 'member' && n.object?.kind === 'name' && /^(?:this|self)$/.test(n.object.name) && ctx.ownNames.has(n.property)) && !/\b(?:this|self|its own|it is given)\b/.test(says)) return WHY.ambiguous;
   // "whether …" says yes or no: the value must be a comparison, a negation, and/or, or a yes/no call (`x as T` and
   // `a << 17` are not).
   if (tree && /\bwhether\b/.test(says)) {
@@ -664,11 +666,11 @@ function checkStep(step, ctx) {
     if (v && !yn(v)) return M('whether-not-yes-no');
   }
   // Java compares text with `==` by reference: `s == "true"` is not "s is true".
-  if (lang === 'java' && tree && [...nodesOf(tree)].some((n) => n.kind === 'compare' && /^[!=]=$/.test(n.op) && [n.left, n.right].some((x) => x?.kind === 'literal' && x.type === 'text'))) return WHY.meaning;
+  if (lang === 'java' && tree && nodesOf(tree).some((n) => n.kind === 'compare' && /^[!=]=$/.test(n.op) && [n.left, n.right].some((x) => x?.kind === 'literal' && x.type === 'text'))) return WHY.meaning;
   // "or y when that has no value" is a default (`??`, `?:`); `||` / `or` also skip false, 0, and "", so it is not that.
-  if (tree && /when (?:that|it) has no value/.test(says) && [...nodesOf(tree)].some((n) => n.kind === 'logic' && n.op === 'or') && ![...nodesOf(tree)].some((n) => n.kind === 'binary' && (n.op === '??' || n.op === '?:'))) return WHY.meaning;
+  if (tree && /when (?:that|it) has no value/.test(says) && nodesOf(tree).some((n) => n.kind === 'logic' && n.op === 'or') && !nodesOf(tree).some((n) => n.kind === 'binary' && (n.op === '??' || n.op === '?:'))) return WHY.meaning;
   // `kwargs.setdefault(k, v)` / `putIfAbsent` set only when nothing is there yet.
-  if (tree && [...nodesOf(tree)].some((n) => n.kind === 'call' && /^(?:setdefault|putIfAbsent|computeIfAbsent|getOrPut|get_or_insert|get_or_insert_with|or_insert|or_insert_with|TryAdd|GetOrAdd)$/.test(n.callee?.property ?? n.callee?.name ?? '')) && !/\b(?:if|unless|yet|missing|not there|nothing)\b/.test(said0)) return WHY.meaning;
+  if (tree && nodesOf(tree).some((n) => n.kind === 'call' && /^(?:setdefault|putIfAbsent|computeIfAbsent|getOrPut|get_or_insert|get_or_insert_with|or_insert|or_insert_with|TryAdd|GetOrAdd)$/.test(n.callee?.property ?? n.callee?.name ?? '')) && !/\b(?:if|unless|yet|missing|not there|nothing)\b/.test(said0)) return WHY.meaning;
   // A name split into one-letter pieces (`NaN` as "na n") is not a name a reader can use.
   if (claimWords(says).some((w) => w.length === 1)) for (const id of String(full).match(/\b[A-Za-z][a-z]*[A-Z][A-Za-z]*\b/g) || []) {
     if (id.length > 4) continue;
@@ -679,7 +681,7 @@ function checkStep(step, ctx) {
   if ((lang === 'c' || lang === 'cpp') && /^\s*(?:const\s+)?static\b/.test(code) && /^Sets |^Works out /.test(says)) return WHY.form;
   // "the items in x that match" is a filter: the call must be given a test (a function), not columns or names.
   if (tree && /\bthe items in\b.*\b(?:that|where)\b|\bonly those where\b/.test(says)) {
-    const calls = [...nodesOf(tree)].filter((n) => n.kind === 'call');
+    const calls = nodesOf(tree).filter((n) => n.kind === 'call');
     if (calls.length && !calls.some((c) => (c.args || []).some((a) => a.kind === 'lambda' || a.kind === 'name' || a.kind === 'member'))) return WHY.meaning;
   }
   // Ruby's "hands control to the given block" is Ruby's yield; Python's and JavaScript's yield give back values.
@@ -714,7 +716,7 @@ function checkStep(step, ctx) {
       if (/^(?:Otherwise|Default|If none)/.test(says)) return null;
       if (/^\s*case\b.*<-/.test(code) && /^When /.test(says)) return null;
       if (tree && tree.kind === 'case' && tree.patterns && !tree.patterns.every((p) => namesKept(p, says))) return M('L294');
-      if (tree && tree.kind === 'case' && /\bis (?:set|not|empty)\b|\b(?:more|less) than\b|\bat (?:least|most)\b/.test(said) && !tree.patterns?.some((p) => [...nodesOf(p)].some((n) => n.kind === 'compare' || n.kind === 'not' || isNullish(n)))) return M('case-claim');
+      if (tree && tree.kind === 'case' && /\bis (?:set|not|empty)\b|\b(?:more|less) than\b|\bat (?:least|most)\b/.test(said) && !tree.patterns?.some((p) => nodesOf(p).some((n) => n.kind === 'compare' || n.kind === 'not' || isNullish(n)))) return M('case-claim');
       if (tree && tree.kind === 'call' && /^Checks that /.test(says)) return conditionCore(tree.args?.[0] ?? tree, says, code, lang);
       return null;
     }
@@ -818,7 +820,7 @@ function checkStep(step, ctx) {
       const callees = chainCallees(tree.value);
       if (m && callees.length && !callees.some((c) => callNamed(c, m[2], code))) return M('L335');
     }
-    if (/\bif\b.*\botherwise\b/.test(said) && ![...nodesOf(tree)].some((n) => n.kind === 'conditional' || n.kind === 'if')) return WHY.form;
+    if (/\bif\b.*\botherwise\b/.test(said) && !nodesOf(tree).some((n) => n.kind === 'conditional' || n.kind === 'if')) return WHY.form;
   }
   return null;
 }
@@ -891,7 +893,7 @@ function conditionKept(step, tree, says, code, lang) {
       const t = tree.test;
       const errTest = t?.kind === 'compare' && t.op === '!=' && t.left?.kind === 'name' && /^err\w*$/i.test(t.left.name) && isNullish(t.right);
       const target = tree.init.target;
-      const assignsErr = target && [...nodesOf(target)].some((n) => n.kind === 'name' && n.name === t?.left?.name);
+      const assignsErr = target && nodesOf(target).some((n) => n.kind === 'name' && n.name === t?.left?.name);
       if (fails && errTest && assignsErr && v?.kind === 'call' && chainCallees(v).some((c) => sameWords(c, fails[1]))) return null;
       return WHY.form;
     }
@@ -1451,7 +1453,7 @@ function wholeBlock(s) {
   s.says = asCodeWords(whole, Infinity);
 }
 
-const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, ''));
+const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || (String(s.says ?? '').includes('`') && isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, '')));
 
 // ── The pass ────────────────────────────────────────────────────────────────────────────────────────────────
 
