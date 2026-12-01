@@ -84,6 +84,10 @@ export function blankTexts(source, language) {
   return out;
 }
 
+// (Most lines hold no mark of a version: one look at all of them together says so.)
+const ANY_MARK = { __proto__: null };
+for (const [language, marks] of Object.entries(MARKS)) ANY_MARK[language] = new RegExp(marks.map(([, , re]) => `(?:${re.source})`).join('|'), marks.some(([, , re]) => re.flags.includes('i')) ? 'i' : '');
+
 /**
  * The versions a file can be, with the reasons. `said` is a version a person gave; `project` is what the project's
  * files say for this language ({ atLeast, before, from }, see projectVersions).
@@ -101,6 +105,7 @@ export function versionOf(source, language, { said = null, project = null } = {}
   const lines = MARKS[language] ? blankTexts(source, language).split('\n') : [];
   const seen = new Set();
   lines.forEach((text, i) => {
+    if (!ANY_MARK[language].test(text)) return;
     for (const [from, until, re, what] of MARKS[language]) if (!seen.has(what) && re.test(text)) { seen.add(what); narrow(from, until, { says: what, line: i + 1 }); }
   });
   // Syntax says what the file is; a project's setting fills in what syntax leaves open, when the two agree.
