@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Logo } from "./Logo";
 import { AnalyticsChoices } from "./SiteAnalytics";
 import { siteConfig } from "@/lib/site";
+import compiler from "../../compiler/package.json";
 import { NAV_GROUPS, TRUST_LINKS, groupLinks, isExternal, type NavLink } from "@/lib/navigation";
 
 // The footer repeats the header's four groups (same names, same order) and adds the fine print, so a page is found
@@ -49,8 +50,9 @@ export function Footer() {
             © {new Date().getFullYear()} {siteConfig.builtBy}. ThunderLang™ is a
             Skills Tech Talk project. Thunder™ and ThunderLang™ are trademarks of Skills Tech Talk, LLC.
           </p>
-          <p className="flex items-center gap-4">
+          <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
             <AnalyticsChoices />
+            <a href="https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md" target="_blank" rel="noreferrer noopener" className="tap inline-flex min-h-[44px] items-center gap-1 underline decoration-white/30 underline-offset-2 hover:text-haze-200 sm:min-h-0">Version {compiler.version}<span aria-label="(opens another site)"> ↗</span></a>
             <span>AI writes the code. Humans understand the logic.</span>
           </p>
         </div>
