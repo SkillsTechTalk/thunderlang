@@ -9,7 +9,7 @@ type State =
   | { kind: "unconfigured" }
   | { kind: "error"; message: string };
 
-const CONTACT_EMAIL = "support@skillstechtalk.com";
+const CONTACT_EMAIL = "support@johav.com";
 
 const TEAM_SIZES = ["Just me", "2-10", "11-50", "50+"] as const;
 

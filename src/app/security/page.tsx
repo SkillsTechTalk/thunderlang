@@ -4,7 +4,7 @@ import { pageMeta } from "@/lib/seo";
 export const metadata = pageMeta({
   title: "Security",
   description:
-    "ThunderLang's security posture and responsible disclosure policy. The deterministic core runs offline with no AI; report vulnerabilities to support@skillstechtalk.com.",
+    "ThunderLang's security posture and responsible disclosure policy. The deterministic core runs offline with no AI; report vulnerabilities to support@johav.com.",
   path: "/security",
 });
 
@@ -32,8 +32,8 @@ export default function SecurityPage() {
             <p className="mt-2 text-sm leading-relaxed text-haze-300">
               If you find a security issue, please report it privately , do not open a public issue.
               Email{" "}
-              <a href="mailto:support@skillstechtalk.com" className="text-gold-300 hover:text-gold-200">
-                support@skillstechtalk.com
+              <a href="mailto:support@johav.com" className="text-gold-300 hover:text-gold-200">
+                support@johav.com
               </a>{" "}
               with steps to reproduce. We will acknowledge, work a fix, and credit you unless you
               prefer otherwise.

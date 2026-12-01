@@ -37,7 +37,7 @@ about the source or the modifications.
 
 ## Questions and permission requests
 
-Email **support@skillstechtalk.com**. We are glad to grant reasonable requests
+Email **support@johav.com**. We are glad to grant reasonable requests
 in writing.
 
 This policy may be updated as ThunderLang evolves. Skills Tech Talk, LLC reserves

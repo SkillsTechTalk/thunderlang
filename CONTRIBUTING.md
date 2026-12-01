@@ -87,7 +87,7 @@ npm run build          # production build + type check
 
 ## Reporting issues
 
-Open an issue on the repository, or email **support@skillstechtalk.com**. For
+Open an issue on the repository, or email **support@johav.com**. For
 security issues, follow SECURITY.md instead of filing a public issue.
 
 <!-- BEGIN shared-usability-standard -->
