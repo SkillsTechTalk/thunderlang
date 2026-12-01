@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
+import { AnalyticsChoices } from "./SiteAnalytics";
 import { siteConfig } from "@/lib/site";
 import { NAV_GROUPS, TRUST_LINKS, groupLinks, isExternal, type NavLink } from "@/lib/navigation";
 
@@ -49,6 +50,7 @@ export function Footer() {
             Skills Tech Talk project. Thunder™ and ThunderLang™ are trademarks of Skills Tech Talk, LLC.
           </p>
           <p className="flex items-center gap-4">
+            <AnalyticsChoices />
             <span>AI writes the code. Humans understand the logic.</span>
           </p>
         </div>
