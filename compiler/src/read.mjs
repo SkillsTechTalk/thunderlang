@@ -120,11 +120,17 @@ const lineAt = (src, idx) => {
   return lo + 1;
 };
 
+const CLOSERS = { __proto__: null, '{': '}', '(': ')', '[': ']' };
+const MATTERS = new Uint8Array(128);
+for (const c of '"\'`/{}()[]') MATTERS[c.charCodeAt(0)] = 1;
 /** Index of the bracket that closes the one at `open`, skipping strings and comments. */
 function matchClose(src, open) {
-  const pairs = { __proto__: null, '{': '}', '(': ')', '[': ']' };
+  const pairs = CLOSERS;
   const stack = [pairs[src[open]]];
   for (let i = open + 1; i < src.length; i++) {
+    // (Only a quote, a slash, or a bracket matters here.)
+    const code = src.charCodeAt(i);
+    if (code > 125 || !MATTERS[code]) continue;
     const c = src[i];
     if (c === '"' || c === '\'' || c === '`') { i = skipString(src, i); continue; }
     if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) return -1; continue; }
@@ -2520,6 +2526,8 @@ function splitStatements(body, baseLine) {
     const start = i;
     let depth = 0;
     for (; i < src.length; i++) {
+      const code = src.charCodeAt(i);
+      if (code !== 10 && code !== 59 && (code > 125 || !MATTERS[code])) continue;
       const c = src[i];
       if (c === '"' || c === '\'' || c === '`') { i = skipString(src, i); continue; }
       if (c === '(' || c === '[') depth++;

@@ -151,14 +151,22 @@ const IDIOM = [
 // Words whose presence in the words adds a negation that is part of a form, not a claim about the code.
 const FORM_NEGATIONS = /^Sends back \d{3} (?:Not Found|Not Acceptable|Method Not Allowed|Not Implemented|Not Extended|HTTP Version Not Supported)\b|\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
 
+const ID_WORDS = new Map();
+/** The words of one name (remembered). The readers split `HTTPMediaType` as "httpmedia type": both spellings are sources. */
+function idWords(id) {
+  let w = ID_WORDS.get(id);
+  if (w) return w;
+  w = splitWords(id);
+  if (/[A-Z]{2}/.test(id)) w = [...w, ...id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ').filter(Boolean)];
+  if (ID_WORDS.size > 20000) ID_WORDS.clear();
+  if (id.length <= 64) ID_WORDS.set(id, w);
+  return w;
+}
+
 /** Every word of the code's names, values, and text. */
 function codeWordSet(code) {
   const out = new Set();
-  for (const id of String(code).match(/[A-Za-z0-9]+/g) || []) {
-    for (const w of splitWords(id)) out.add(w);
-    // The readers split `HTTPMediaType` as "httpmedia type": both spellings are sources.
-    if (/[A-Z]{2}/.test(id)) for (const w of id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ')) if (w) out.add(w);
-  }
+  for (const id of String(code).match(/[A-Za-z0-9]+/g) || []) for (const w of idWords(id)) out.add(w);
   // Numbers written in words by the readers ("one", "zero").
   if (/\b1\b/.test(code)) out.add('one');
   if (/\b0\b/.test(code)) out.add('zero');
@@ -246,12 +254,15 @@ function bracketsClosed(text) {
 
 /** Numbers and quoted text in the words that are not in the code. */
 function inventedValue(says, code) {
-  const said = String(says).replace(/`[^`]*`/g, ' ').replace(/\(\d+ steps? inside\)/g, '').replace(/\(\d+ lines?\)/g, '').replace(/\bor \d+ other values?\b/g, '').replace(/\b(?:a list of|a table of|and) \d+ (?:items?|more|entries|values|names|keys)\b/g, ' ').replace(/\b\d+ more\b/g, ' ');
   const text = String(code);
+  if (/\d/.test(says)) {
+  const said = String(says).replace(/`[^`]*`/g, ' ').replace(/\(\d+ steps? inside\)/g, '').replace(/\(\d+ lines?\)/g, '').replace(/\bor \d+ other values?\b/g, '').replace(/\b(?:a list of|a table of|and) \d+ (?:items?|more|entries|values|names|keys)\b/g, ' ').replace(/\b\d+ more\b/g, ' ');
   for (const num of said.replace(/"(?:\\.|[^"\\])*"/g, ' ').match(/(?<![\w.«])-?\d+(?:\.\d+)?(?![\w.»])/g) || []) {
     const n = num.replace(/^-/, '');
     if (!text.includes(n) && !/^[01]$/.test(n) && !statusNamed(n, text) && !text.includes(`..<${Number(n) + 1}`) && !new RegExp(`\\.\\.<?\\s*${Number(n) + 1}\\b`).test(text) && !new RegExp(`\\brange\\((?:\\s*\\d+\\s*,)?\\s*${Number(n) + 1}\\s*\\)`).test(text)) return num;
   }
+  }
+  if (!String(says).includes('"')) return null;
   for (const q of String(says).replace(/^(?:If (?:not: )?|Repeats: |Fails with )?`[^]*`$/, '').match(/"(?:\\.|[^"\\])*"/g) || []) {
     if (!exactText(q.slice(1, -1), text)) return q;
   }
@@ -1263,9 +1274,12 @@ function sourceOf(step, ctx) {
   }
   const a = sp.startLine, b = sp.endLine;
   if (!(a >= 1 && b >= a && b - a < 8)) return short;
-  const text = ctx.lines.slice(a - 1, b).join('\n');
+  // (The same lines are asked for by every step on them: a file on one line has thousands.)
+  const known = (ctx.sources ??= new Map()), key = `${a}-${b}`;
+  let lines = known.get(key);
+  if (!lines) { const text = ctx.lines.slice(a - 1, b).join('\n'); known.set(key, lines = { text, flat: text.replace(/\s+/g, ' ') }); }
   const head = short.replace(/…$/, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  return text.replace(/\s+/g, ' ').includes(head) ? text : short;
+  return lines.flat.includes(head) ? lines.text : short;
 }
 
 const lineOf = (s) => s?.line ?? s?.span?.startLine ?? null;
@@ -1571,10 +1585,16 @@ export function certainlyYesNo(text, lang) {
 }
 
 /** Inputs: only names written as parameters in the function's own signature, never a macro, type, or lifetime. */
-function checkInputs(item, lang, srcLines) {
+function checkInputs(item, lang, srcLines, known) {
   if (!item.inputs?.length || ['shell', 'sql'].includes(lang)) return;
-  const ids = new Set();
-  const take = (a, b) => { for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { ids.add(id); if (id.includes('.')) for (const part of id.split('.')) ids.add(part); } };
+  let ids = new Set();
+  // (Functions on the same lines, as in a file on one line, share their names.)
+  const take = (a, b) => {
+    const key = `${a}-${b}`;
+    let found = known.get(key);
+    if (!found) { found = new Set(); for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { found.add(id); if (id.includes('.')) for (const part of id.split('.')) found.add(part); } known.set(key, found); }
+    if (!ids.size) ids = found; else ids = new Set([...ids, ...found]);
+  };
   const at = Math.max(0, (item.signatureLine ?? item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
@@ -1600,6 +1620,7 @@ export function sayLess(reading, source) {
   const lang = reading?.language;
   if (!reading?.items || !lang) return reading;
   const lines = String(source ?? '').split('\n');
+  const namesOn = new Map(), sources = new Map();
   // The functions this file defines (a call of one of them is that function, not a library's of the same name).
   const ownFunctions = new Set(reading.items.filter((it) => it.kind === 'function' || it.kind === 'decision').map((it) => it.name));
   // Shell helpers that end with `exit N` (one-line definitions), by name.
@@ -1607,7 +1628,7 @@ export function sayLess(reading, source) {
   if (lang === 'shell') for (const m of String(source ?? '').matchAll(/^[^\S\n]*(?:function\s+)?([\w-]+)\s*\(\)\s*\{[^}\n]*\bexit\s+(\d+)\s*;?\s*\}/gm)) helperExits.set(m[1], m[2]);
   for (const it of reading.items) {
     if (it.kind !== 'function' && it.kind !== 'decision') continue;
-    if (!INFRA.has(lang)) checkInputs(it, lang, lines);
+    if (!INFRA.has(lang)) checkInputs(it, lang, lines, namesOn);
     if (!it.steps?.length) continue;
     // SQL is read by its own reader, which already shows what its gate cannot account for as code (sql-proc.mjs):
     // its steps are only marked here.
@@ -1617,7 +1638,7 @@ export function sayLess(reading, source) {
       const ownNames = new Set((it.inputs || []).map((p) => String(p.name).replace(/^[$@&*]+/, '')));
       const collect = (l) => { for (const s of l || []) { const e = s.expr; if (e?.kind === 'assign' && e.declare && e.target?.kind === 'name') ownNames.add(e.target.name); if (s.children) collect(s.children); if (s.otherwise) collect(s.otherwise); } };
       collect(it.steps);
-      sayLessList(it.steps, { lang, lines, helperExits, ownNames, ownFunctions, singleTop: it.steps.length === 1 }, 0, true);
+      sayLessList(it.steps, { lang, lines, sources, helperExits, ownNames, ownFunctions, singleTop: it.steps.length === 1 }, 0, true);
     }
     let total = 0, explained = 0;
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }
