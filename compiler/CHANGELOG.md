@@ -9,6 +9,8 @@
   values of a list to lines", "Adds a value to lines". `+=` too: "Adds a worked-out value to total".
 - **`...(x)` keeps its three dots.** One was lost while reading, so some lines were shown as code or with `..(`; they now
   read like any other spread ("Works out parts").
+- **A list or table written out in the code says what it is made of**: "Works out s: everything in a, then one for each
+  item in b", "Works out s: a table with a and b". It said only "Works out s".
 - **The drawing kit's smallest text is 12 px** (edge labels and badges; it was 11).
 
 # 2.1.3

@@ -532,6 +532,59 @@ function templateWithValues(lit, n = 70) {
   return null;
 }
 
+/**
+ * What a list or a table written out in the code is made of, when it has no words of its own: `[...a, ...b.map(f)]` is
+ * "everything in a, then one for each item in b". Each part is said in order; one without words is said by its kind.
+ */
+function builtFrom(value, { named: only = false } = {}) {
+  if (!/^(?:javascript|typescript|python|ruby|php)$/.test(LANG)) return null;
+  const e = String(value).trim().replace(/;$/, '').trim();
+  const open = e[0];
+  if ((open !== '[' && open !== '{') || closeOf(e, 0) !== e.length - 1) return null;
+  if (open === '{' && !/^(?:javascript|typescript|python)$/.test(LANG)) return null;
+  const inside = e.slice(1, -1).trim();
+  // (A comprehension is read elsewhere; what is in quotes is never code.)
+  if (!inside || /\bfor\b/.test(outsideText(inside, (c) => c).replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, 'Q'))) return null;
+  const parts = splitTopArgs(inside).filter((x) => x.trim());
+  // (The parts are counted as the code's own reader counts them: `Map<string, number>` and a pattern hold commas too.)
+  const tree = parseExpr(e, readingLanguage() || LANG);
+  if ((tree?.items ?? tree?.entries)?.length !== parts.length) return null;
+  const spread = LANG === 'javascript' || LANG === 'typescript' || LANG === 'php' ? /^\.\.\./ : open === '{' ? /^\*\*/ : /^\*(?!\*)/;
+  const spreads = parts.filter((x) => spread.test(x)).length;
+  const named = (x) => (/^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(x) && !/^(?:None|null|undefined|True|False|true|false|self|this)$/.test(x) ? possessiveWords(x) : null);
+  if (open === '{') {
+    const said = parts.map((x) => {
+      if (spread.test(x)) { const n = named(x.replace(spread, '').trim()); return n ? `everything in ${n}` : 'everything in another'; }
+      const k = /^["']?([A-Za-z_$][\w$-]*)["']?\s*(?::|$)/.exec(x);
+      return k ? words(k[1]) : null;
+    });
+    if (!said.every(Boolean)) return null;
+    if (spreads) return said.length > 4 ? null : `a table with ${said.join(', then ')}`;
+    return `a table with ${said.length > 4 ? `${said.slice(0, 4).join(', ')}, and more` : listWords(said)}`;
+  }
+  // PHP `['a' => 1]` is a table with a name for each value.
+  if (LANG === 'php' && parts.some((x) => /=>/.test(x))) {
+    const keys = parts.map((x) => /^["']([A-Za-z_][\w-]*)["']\s*=>/.exec(x)?.[1]);
+    return keys.every(Boolean) && !spreads ? `a table with ${keys.length > 4 ? `${keys.slice(0, 4).map(words).join(', ')}, and more` : listWords(keys.map(words))}` : null;
+  }
+  if (!spreads) return parts.length > 1 && !only ? `a list of ${parts.length} items` : null;
+  const said = parts.map((x) => {
+    if (!spread.test(x)) return named(x) ?? (joinedTexts(x) || /^["'`]/.test(x) ? 'a text' : 'a value');
+    const inner = x.replace(spread, '').trim();
+    const n = named(inner);
+    return n ? `everything in ${n}` : sayPython(inner) ?? sayChain(inner, inner) ?? 'everything in another collection';
+  });
+  const unnamed = (x) => /^(?:a value|a text|everything in another collection)$/.test(x);
+  if (only && said.some(unnamed)) return null;
+  if (said.length === 1 && unnamed(said[0])) return null;
+  if (said.length > 4) return `everything in other collections${spreads < parts.length ? ', and more' : ''}`;
+  // (The same kind twice in a row is said once: "everything in other collections".)
+  const PLURAL = { __proto__: null, 'a value': 'values', 'a text': 'texts', 'everything in another collection': 'everything in other collections' };
+  const out = [];
+  for (const x of said) { if (unnamed(x) && (out[out.length - 1] === x || out[out.length - 1] === PLURAL[x])) out[out.length - 1] = PLURAL[x]; else out.push(x); }
+  return out.join(', then ');
+}
+
 /** What `x += …` adds when the words for it are not known: its kind, so nothing is left out. */
 function addedKind(value) {
   const t = String(value).trim();
@@ -2202,7 +2255,9 @@ function classifyWords(raw, { inner = 0 } = {}) {
     }
     if (/^\(?\s*</.test(expr)) return { kind: 'return', says: 'Returns what to show on screen', code };
     const v = sayValue(expr) || sayWhether(expr) || (C_FAMILY.has(LANG) || LANG === 'swift' ? sayArithmetic(expr) : null);
-    return { kind: 'return', says: v ? `Returns ${v}` : 'Returns a computed value', code, ...(v ? {} : { value: clip(expr, 60) }) };
+    // (Only when its parts are named: a count says less than the code.)
+    const built = v ? null : builtFrom(expr, { named: true });
+    return { kind: 'return', says: v ? `Returns ${v}` : built ? `Returns ${built}` : 'Returns a computed value', code, ...(v ? {} : { value: clip(expr, 60) }) };
   }
   // Loops
   // Counted loops: for i := 0; i < n; i++ (Go) and for (int i = 0; i < n; i++) (C-style): "Counts i from 0 while i is less than n".
@@ -2461,7 +2516,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (!value) return { kind: 'set', says: `Works out ${target}`, code };
     if (m[2] === '+=' || m[2] === '-=') { const what = /^[\w.]+$/.test(value) ? `${value.split('.').filter((p) => !/^(self|this)$/.test(p)).slice(-2).map(words).join(' ')} ` : /^-?\d+(\.\d+)?$/.test(value) ? `${value} ` : ''; return { kind: 'set', says: what ? `${m[2] === '+=' ? 'Adds' : 'Subtracts'} ${what}${m[2] === '+=' ? 'to' : 'from'} ${target}` : `${m[2] === '+=' ? 'Adds to' : 'Subtracts from'} ${target}`, code }; }
     const v = sayValue(value) ?? sayArithmetic(value);
-    return { kind: 'set', says: v ? `Sets ${target} to ${v}` : `Works out ${target}`, code };
+    const built = v || m[2] !== '=' ? null : builtFrom(value);
+    return { kind: 'set', says: v ? `Sets ${target} to ${v}` : built ? `Works out ${target}: ${built}` : `Works out ${target}`, code };
   }
   // Calls
   if ((m = head.match(/^([\w$.]+)\.(?:set|Set|put|setdefault|Add)\(\s*["'`]([\w.\-: ]{1,40})["'`]\s*,/))) return { kind: 'call', says: `Sets "${m[2]}" on ${lastSeg(m[1])}`, code, callee: `${m[1]}.set` };

@@ -1,0 +1,37 @@
+// A list or table written out in the code says what it is made of; a return says it only when every part is named.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readCode } from '../src/read.mjs';
+
+const js = (stmt) => readCode(`function q(a: any, b: any, x: any, out: any, s: any) {\n  ${stmt};\n  go2(a);\n}`, { language: 'typescript' }).items[0].steps[0].says;
+const py = (stmt) => readCode(`def q(a, b, c, xs):\n    ${stmt}\n    go(a)\n`, { language: 'python' }).items[0].steps[0].says;
+
+test('lists made of others say what is in them', () => {
+  const cases = {
+    'const s = [...a, ...b]': 'Works out s: everything in a, then everything in b',
+    'const s = [...a, b]': 'Works out s: everything in a, then b',
+    'const s = [...out.map((o) => o.a), ...(x ?? []).map((y) => y.b)]': 'Works out s: one for each item in out, then everything in another collection',
+    'const s = [...f(a), ...f(b), "x"]': 'Works out s: everything in other collections, then a text',
+    'const s = [f(a), g(b)]': 'Works out s: a list of 2 items',
+    'const s = [new Map<string, number>(), x.y()]': 'Works out s: a list of 2 items',
+    'const s = [/a,b/, f(a)]': 'Works out s: a list of 2 items',
+    'const s = [a, b]': 'Sets s to a list of a and b',
+  };
+  for (const [stmt, says] of Object.entries(cases)) assert.equal(js(stmt), says, stmt);
+  assert.equal(py('s = [*a, *b]'), 'Works out s: everything in a, then everything in b');
+  assert.equal(py('s = [f(x) for x in xs]'), 'Works out s: one f for each item in xs');
+});
+
+test('tables say their names', () => {
+  assert.equal(js('const s = { a: 1, b: 2 }'), 'Works out s: a table with a and b');
+  assert.equal(js('const s = { ...a, b: 1 }'), 'Works out s: a table with everything in a, then b');
+  assert.equal(py('s = {**a, "b": 1}'), 'Works out s: a table with everything in a, then b');
+  const php = readCode("<?php\nfunction q($x) {\n  $s = ['one' => f($x), 'two' => g($x)];\n  go($s);\n}", { language: 'php' }).items[0].steps[0].says;
+  assert.doesNotMatch(php, /list of/);
+});
+
+test('a return says what it gives back only when every part is named', () => {
+  assert.equal(js('return [...a, ...b]'), 'Returns everything in a, then everything in b');
+  assert.doesNotMatch(js('return [f(a), g(b)]'), /list of 2 items/);
+  assert.doesNotMatch(js('return [...f(a), b]'), /another collection/);
+});
