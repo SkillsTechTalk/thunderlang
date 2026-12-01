@@ -1590,13 +1590,13 @@ export function certainlyYesNo(text, lang) {
 /** Inputs: only names written as parameters in the function's own signature, never a macro, type, or lifetime. */
 function checkInputs(item, lang, srcLines, known) {
   if (!item.inputs?.length || ['shell', 'sql'].includes(lang)) return;
-  let ids = new Set();
+  const sets = [], ids = { has: (x) => sets.some((s) => s.has(x)) };
   // (Functions on the same lines, as in a file on one line, share their names.)
   const take = (a, b) => {
     const key = `${a}-${b}`;
     let found = known.get(key);
     if (!found) { found = new Set(); for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { found.add(id); if (id.includes('.')) for (const part of id.split('.')) found.add(part); } known.set(key, found); }
-    if (!ids.size) ids = found; else ids = new Set([...ids, ...found]);
+    sets.push(found);
   };
   const at = Math.max(0, (item.signatureLine ?? item.line ?? 1) - 1);
   take(at, at + 3);

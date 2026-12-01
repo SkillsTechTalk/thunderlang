@@ -1,3 +1,9 @@
+# Unreleased
+
+- **Reading takes about a quarter less processor time**, and less than in 2.0.0 for most languages: JavaScript 40% less
+  than 2.1.4, SQL 30%, Swift 25%, the others 10 to 25% (PowerShell, shell, and R: about the same). The readings are the
+  same, byte for byte, on 19,642 checked.
+
 # 2.1.4
 
 **Adding to a list says what is added.** Nothing else changes for programs.
