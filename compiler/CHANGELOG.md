@@ -2,8 +2,8 @@
 
 **Reading is faster, and adding to a list says what is added.** Nothing else changes for programs.
 
-- **Reading takes about a quarter less processor time** than in 2.1.3, and a little less than in 2.0.0 in all: JavaScript
-  40% less, SQL 30%, Swift 25%, most others 10 to 25% (PowerShell, shell, and R: about the same). The readings are the
+- **Reading takes about a quarter less processor time** than in 2.1.3, and about a tenth less than in 2.0.0 in all:
+  JavaScript 40% less, SQL 30%, Swift 25%, most others 10 to 25% (PowerShell, shell, and R: about the same). The readings are the
   same, byte for byte, with the faster reader as without it, on 19,642 checked.
 - **"Adds to lines" names what is added**, by its kind when it can't be said in words: "Adds a text to lines", "Adds the
   values of a list to lines", "Adds a value to lines". `+=` too: "Adds a worked-out value to total".
