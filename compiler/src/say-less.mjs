@@ -506,6 +506,8 @@ function namesKept(tree, said) {
         if (onType === 'Math' && /^(?:max|min)$/.test(name) && / (?:largest|smallest) /.test(sw)) return ok(n.args);
         if (onType === 'Math' && /^(?:round|floor|ceil|abs|trunc)$/.test(name) && / (?:rounded|absolute|fraction) /.test(sw)) return ok(n.args);
         if (onType === 'Date' && name === 'parse' && / time written /.test(sw)) return ok(n.args);
+        // `Date.now()` / `datetime.now()` / `DateTime.Now`: "the current time" (libraries.mjs says it so).
+        if (/^(?:Date|datetime|time|Instant|LocalDateTime|Time)$/.test(onType ?? '') && /^(?:now|utcnow|Now)$/.test(name) && !n.args?.length && / current time /.test(sw)) return true;
         if (name === 'exec' && / first match of /.test(sw)) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         if (name === 'parse' && onType && /^[A-Z]/.test(onType) && / checked and read by /.test(sw) && has(onType)) return ok(n.args);
         if (name === 'from' && onType && / made from /.test(sw)) return ok(n.args);

@@ -76,6 +76,11 @@ at. It is read the same way every time, with no AI.
   ■ Answers 201 Created with invite  (line 22)
 ```
 
+A folder reads as a table of contents in the same words: the requests it answers (each with its author's comment),
+the errors it can answer with and how many requests can, and what each file can do. Test files are counted, not
+listed. `thunder read <folder> --list`, or any filter (`--search`, `--answer`, `--kind`, `--path`), gives the
+searchable list.
+
 - `--list` gives the item list instead (each item, its rules in Thunder, and the lines Thunder did not read).
 - `--json` gives the same reading as data, for OpenThunder and other tools.
 - `--search` keeps items whose name, inputs, conditions, answers, or plain-English reading contain every word you give.

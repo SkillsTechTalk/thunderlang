@@ -89,3 +89,53 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   L.push(`More: thunder read ${arg(file)} --level details --focus "<name>"   ·   data for OpenThunder and other tools: --json`);
   return { text: L.join('\n').replace(/\n{3,}/g, '\n\n'), counts: { members: members.length, steps, inWords } };
 }
+
+/** A test file, by its path: tests check the code; they are not what it does. */
+const isTestFile = (p) => /(?:^|\/)(?:__tests__|tests?|spec|__mocks__)\/|\.(?:test|spec)\.[^/]+$|(?:^|\/)test_[^/]+\.py$|_test\.(?:go|py|rb|exs?)$|Tests?\.(?:cs|java|kt|swift)$/i.test(p);
+
+/**
+ * thunder read <folder>: a table of contents in plain words. The requests it answers (each with its author's comment),
+ * the answers it can give, and what each file can do. Tests are counted, not listed. `index` is readRepo's index.
+ */
+export function renderFolderReading(index, { dir, statusWords = {} }) {
+  const code = index.files.filter((f) => !isTestFile(f.path));
+  const tests = index.files.length - code.length;
+  // (A function passed to another one, "x › callback at line 53", is part of that one, not something the file does.)
+  const items = index.items.filter((it) => !isTestFile(it.file) && it.kind !== 'test' && !it.callback && !/ › /.test(String(it.label ?? it.name)));
+  const routes = items.filter((it) => it.route);
+  const L = [`${dir} · What it does`, `Read from ${plural(code.length, 'file')} by Thunder, the same way every time (no AI).${tests ? ` ${plural(tests, 'test file')} left out (they check the code).` : ''} Check anything important against the code.`, ''];
+  if (!items.length) { L.push('Thunder found nothing here that runs: no functions, rules or requests.'); return L.join('\n'); }
+  if (routes.length) {
+    // Counted from each request's own steps, whichever way the code sets the status (`reply.status(401); return …`,
+    // `return reply.status(400).send(…)`, `res.sendStatus(404)`, `throw new HttpError(403, …)`).
+    const count = new Map();
+    for (const r of routes) {
+      const seen = new Set();
+      const walk = (xs) => { for (const st of xs || []) { for (const m of String(st.code ?? '').matchAll(/\b(?:status|sendStatus|code|HttpError|HTTPException|abort)\s*\(\s*(?:status_code\s*=\s*)?([45]\d\d)\b/g)) seen.add(m[1]); walk(st.children); walk(st.otherwise); for (const h of st.handlers || []) walk(h.steps); walk(st.always?.steps); } };
+      walk(r.steps);
+      for (const c of seen) count.set(c, (count.get(c) ?? 0) + 1);
+    }
+    const answers = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([c, n]) => `${c}${statusWords[c] ? ` ${statusWords[c]}` : ''} (${n})`);
+    L.push(`It answers ${plural(routes.length, 'request')} from the web.${answers.length ? ` Errors it can answer with (and how many requests can): ${answers.join(', ')}.` : ''}`);
+  }
+  const byFile = new Map();
+  for (const it of items) { if (!byFile.has(it.file)) byFile.set(it.file, []); byFile.get(it.file).push(it); }
+  for (const [file, its] of byFile) {
+    const rs = its.filter((it) => it.route);
+    const others = its.filter((it) => !it.route);
+    const parts = [rs.length ? plural(rs.length, 'request') : '', others.length ? plural(others.length, rs.length ? 'helper' : 'thing') : ''].filter(Boolean);
+    L.push('', `${file}  (${parts.join(', ')})`);
+    if (rs.length) {
+      const w = Math.min(48, Math.max(...rs.map((r) => `${r.route.method} ${r.route.path}`.length)));
+      for (const r of rs) L.push(`  ${`${r.route.method} ${r.route.path}`.padEnd(w)}  ${r.doc ?? ''}`.trimEnd());
+    }
+    if (others.length) {
+      const names = others.map((o) => o.label ?? o.name);
+      L.push(`  ${rs.length ? 'Also: ' : ''}${names.slice(0, 8).join(', ')}${names.length > 8 ? `, and ${names.length - 8} more` : ''}`);
+    }
+  }
+  const first = [...byFile.keys()].find((f) => byFile.get(f).some((it) => it.route)) ?? [...byFile.keys()][0];
+  L.push('', `Read one file in plain words, with a yes/no diagram for each action: thunder read ${arg(`${String(dir).replace(/\/+$/, '')}/${first}`)}`);
+  L.push('Everything as a searchable list: --list (or --search, --answer, --kind)   ·   data for OpenThunder and other tools: --json');
+  return L.join('\n');
+}

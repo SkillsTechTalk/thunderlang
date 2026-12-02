@@ -167,3 +167,24 @@ test('a time worked out from now is said only when it is a whole number of days,
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
   assert.doesNotMatch(out, /from now/);
 });
+
+test('an empty Set or Map written with its types is still "an empty set" (generics are not comparisons)', async () => {
+  const { readCode } = await import('../src/read.mjs');
+  const steps = readCode('export function f() {\n  const seen = new Set<string>();\n  const cache = new Map<string, { at: number }>();\n  return seen;\n}\n', { file: 'a.ts' }).items[0].steps;
+  assert.equal(steps[0].says, 'Sets seen to an empty set');
+  assert.equal(steps[1].says, 'Sets cache to an empty lookup table');
+});
+
+test('a folder reads as a table of contents: its requests with their comments, the errors it can answer, tests left out', () => {
+  const d = join(dir, 'server');
+  spawnSync('mkdir', ['-p', join(d, '__tests__')]);
+  writeFileSync(join(d, 'routes.ts'), "export function r(app: any) {\n  // List the caller's workspaces\n  app.get('/api/workspaces', async (req, reply) => {\n    if (!req.user) { reply.status(401); return { error: 'Unauthorized' }; }\n    return { ok: true };\n  });\n  [1, 2].forEach((x) => x);\n}\nexport function helperOne(a: number) { return a + 1; }\n");
+  writeFileSync(join(d, '__tests__', 'routes.test.ts'), "test('lists', () => { expect(1).toBe(1); });\n");
+  const out = spawnSync(process.execPath, [CLI, 'read', d], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /· What it does\nRead from 1 file by Thunder, the same way every time \(no AI\)\. 1 test file left out \(they check the code\)\./);
+  assert.match(out, /It answers 1 request from the web\. Errors it can answer with \(and how many requests can\): 401 Unauthorized \(1\)\./);
+  assert.match(out, /routes\.ts {2}\(1 request, \d+ helpers?\)\n {2}GET \/api\/workspaces {2}List the caller's workspaces\n {2}Also: .*Helper one/);
+  assert.doesNotMatch(out, /›|\[test\]|routes\.test\.ts/);
+  // Any filter, or --list, keeps the searchable list.
+  assert.match(spawnSync(process.execPath, [CLI, 'read', d, '--list'], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout, /files read \(typescript 2\)/);
+});

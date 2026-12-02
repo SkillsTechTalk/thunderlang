@@ -706,6 +706,9 @@ function sayValue(expr) {
   if (/^(?:new\.target|import\.meta)\b/.test(String(expr).trim())) return null;
   if (/^[A-Z][A-Za-z0-9]*\.[A-Z][A-Z0-9_]+$/.test(stripTail(expr))) return plainEnums(stripTail(expr));
   const e = withoutCast(stripTail(expr));
+  // A setting read from the environment: `process.env.HOST` -> "the HOST setting" (as in conditions, requestIdioms).
+  let envName;
+  if ((envName = /^process\s*\.\s*env\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*['"`]([^'"`]+)['"`]\s*\])$/.exec(e))) return `the ${envName[1] || envName[2]} setting`;
   // Rust `Some(v)` / `Ok(v)` hand back v (there is one / it worked); they are not calls.
   let rw;
   if (LANG === 'rust' && (rw = e.match(/^(Some|Ok)\s*\(/)) && closeOf(e, rw[0].length - 1) === e.length - 1) {
@@ -2526,7 +2529,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (m[2] === '.=') { const v = valueWords(value); return { kind: 'set', says: v ? `Adds ${v} to the end of ${target}` : `Adds to the end of ${target}`, code }; }
     if (m[2] === '%=' || m[2] === '&&=') return { kind: 'other', says: clip(head, 70), code };
     // A yes/no value: `ok = proxy and scheme != "https"` -> "Works out ok: whether proxy and scheme is not https".
-    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[\w$\])]\s*\(|\?/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
+    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[\w$\])>]\s*\(|\?|\bnew\s/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
     // self.max_books = max_books: the Thing keeps what it was given.
     if (m[2] === '=' && /^[A-Za-z_]\w*$/.test(value) && m[1].split('.').pop() === value && /^(self|this)\./.test(m[1])) {
       // Only an input is "given": a value made in this function is kept, not given (C, C++, Swift check the inputs).
