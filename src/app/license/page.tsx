@@ -4,7 +4,7 @@ import { pageMeta } from "@/lib/seo";
 export const metadata = pageMeta({
   title: "License and governance",
   description:
-    "How ThunderLang is licensed and governed: the compiler, CLI, specification, and examples are Apache-2.0, and the project is founder-led. The ThunderLang name and marks are protected separately.",
+    "How ThunderLang is licensed and governed: the compiler, CLI, specification, and examples are Apache-2.0, and the project is led by SkillsTech. The ThunderLang name and marks are protected separately.",
   path: "/license",
 });
 
@@ -13,7 +13,7 @@ const rows: [string, string][] = [
   ["Language specification", "Public, Apache-2.0. The grammar and the diagnostics catalog are documented and versioned."],
   ["Examples", "Public. Every .thunder example in the docs is Apache-2.0 alongside the compiler."],
   ["Intent Graph schema (intent-graph-v1)", "Public and versioned, so any tool can bind to it."],
-  ["Governance", "Founder-led. A valid 2.0 program stays valid in every 2.x release; a change that would break programs waits for language 3."],
+  ["Governance", "Led by SkillsTech. A valid 2.0 program stays valid in every 2.x release; a change that would break programs waits for language 3."],
 ];
 
 export default function LicensePage() {

@@ -1,7 +1,7 @@
 # Contributing to ThunderLang
 
 Thanks for your interest in ThunderLang, an intent-oriented programming language
-for the age of AI. This project is founder-led while it is pre-1.0.
+for the age of AI. This project is led by SkillsTech.
 
 ## License of contributions
 
