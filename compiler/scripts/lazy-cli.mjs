@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Load only what a command needs. Part of the 2.0 speed gate (ROADMAP-2.0.md, "Speed").
+// Load only what a command needs. Part of the 2.0 speed gate.
 //
 //   node compiler/scripts/lazy-cli.mjs           rewrite src/cli-main.mjs in place
 //   node compiler/scripts/lazy-cli.mjs --check   exit 1 if src/cli-main.mjs is not up to date (the tests run this)

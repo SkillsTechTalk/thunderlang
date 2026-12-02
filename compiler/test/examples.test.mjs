@@ -1,4 +1,4 @@
-// examplesOf(source) (src/examples.mjs): every example in a Thunder file, as data (ROADMAP-2.0.md D.1). OpenThunder's
+// examplesOf(source) (src/examples.mjs): every example in a Thunder file, as data. OpenThunder's
 // Check reads examples to make sure success is never silently redefined, so the shape and the syntax read are stable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

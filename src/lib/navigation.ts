@@ -7,7 +7,7 @@
 //   Why Thunder  the thinking behind it, and the evidence
 //   Community    news, people, and getting involved
 // Labels name what you will do there; an established feature name (Thunder Atlas, Semantic Zoom) goes in the line
-// under the label, not in place of it (DESIGN.md §9.1). No server-only imports: the header is a client component.
+// under the label, not in place of it. No server-only imports: the header is a client component.
 
 export const OPENTHUNDER_URL = "https://openthunder.dev";
 export const GITHUB_URL = "https://github.com/SkillsTechTalk/thunderlang";

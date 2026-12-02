@@ -45,7 +45,7 @@ is not verified. The report lists the exact steps to reach `internal_only`.
 
 MVP Readiness reports what the repo can prove, not that the running code is correct.
 It never labels something `production_ready` on authored intent alone. Verifying the
-code against the missions is [OpenThunder](/docs/ecosystem-brief)'s job.
+code against the missions is [OpenThunder](/docs/using-with-openthunder)'s job.
 
 ## Where it comes from (planned)
 

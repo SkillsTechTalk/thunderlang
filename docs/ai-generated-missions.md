@@ -30,7 +30,7 @@ reviewed it. That metadata flows into the tools that make volume tractable:
   risk factors, so AI-authored, unreviewed missions rise to the top.
 - The [Proof Matrix](/docs/proof-matrix) shows which AI-generated missions are
   actually verified.
-- [OpenThunder](/docs/ecosystem-brief) checks the generated code against the declared
+- [OpenThunder](/docs/using-with-openthunder) checks the generated code against the declared
   intent (drift).
 
 ## The discipline

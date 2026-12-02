@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// How fast is Thunder? Times everyday commands and prints a table. Part of the 2.0 gate (ROADMAP-2.0.md).
+// How fast is Thunder? Times everyday commands and prints a table. Part of the 2.0 gate.
 //
 //   node compiler/scripts/speed.mjs              every command, 7 runs each
 //   node compiler/scripts/speed.mjs --runs 15    more runs

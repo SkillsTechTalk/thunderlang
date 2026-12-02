@@ -94,7 +94,6 @@ security issues, follow SECURITY.md instead of filing a public issue.
 
 ## User-facing changes
 
-Read [the design standard](./DESIGN.md) before designing or implementing a user-facing change.
-Include its checklist and review record in the pull request, with the affected surfaces and actual validation evidence.
+Describe in the pull request what a person sees and does differently, which surfaces you checked, and how you validated it.
 
 <!-- END shared-usability-standard -->

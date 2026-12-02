@@ -38,7 +38,7 @@ A holder of the credential can, without AI doing the thinking for them:
 - **Govern AI.** Treat AI output as a candidate: gate it, verify it, and approve it on the
   record, never trust it because it looks plausible.
 - **Defend the mission.** Explain, to a colleague or a reviewer, *why* the software is
-  built this way, which is the skill [Repo Mastery](/docs/ecosystem-brief) drills.
+  built this way, which is the skill this track drills.
 
 ## How ThunderLang backs the assessment
 
@@ -66,5 +66,4 @@ rests on.
 ---
 
 See also: [Intent-oriented programming](/docs/intent-oriented-programming) for the method,
-the [Manifesto](/docs/manifesto) for the proof chain, and the
-[Ecosystem brief](/docs/ecosystem-brief) for how each sibling contributes.
+and the [Manifesto](/docs/manifesto) for the proof chain.
