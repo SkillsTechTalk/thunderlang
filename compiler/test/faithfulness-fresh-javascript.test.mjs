@@ -13,8 +13,9 @@ test('axios#6: `bytesSent += chunk.length` adds to a running total; it is never 
 test('jquery#15: `return queue || []` gives back the queue (or a new list), not yes or no', () => {
   const t = thunderText('a.js', 'function q(elem, type) {\n  type = ( type || "fx" ) + "queue";\n  var queue = get(elem, type);\n  return queue || [];\n}\n');
   assert.doesNotMatch(t, /whether/);
-  // Say less: `||` also skips false, 0, and "" (it is not "when that has no value"), so the ending is its code.
-  assert.match(t, /`return queue \|\| \[\];` \(code, not explained\)/);
+  // `||` also skips false, 0, and "", so it is never "when that has no value": the words say all of it.
+  assert.match(t, /Gives back queue, falling back to an empty list when that is empty, zero, false, or missing/);
+  assert.doesNotMatch(t, /when that has no value/);
 });
 
 test('a `switch` case `break` leaves the switch, not a loop around it', () => {

@@ -120,6 +120,8 @@ longest shortest instead
 const IDIOM = [
   [/^(?:log|logs|message|messages|prints|warns|warning)$/, /print|log|echo|write|puts|warn|info|debug|error|trace|fmt\.|console|cat\b|say|message|Write-|out|stdout|stderr|emit|notice|fatal|panic|<<|Host|cli_|inform|signal|message|alert/i],
   [/^json$/, /json/i],
+  // "a, falling back to b when that is empty, zero, false, or missing": a fallback written with || / or.
+  [/^(?:falling)$/, /\|\||\bor\b|\?\?|IsNullOr|blank|empty|isset/],
   // `!name?.trim()`: "name is not filled in"; case-folded comparisons: "(ignoring capitals, extra spaces)".
   [/^(?:filled)$/, /trim|strip|blank|IsNullOrWhiteSpace|isBlank/i],
   [/^(?:ignoring|capitals)$/, /toLowerCase|toUpperCase|toLocaleLowerCase|lower\(|upper\(|casefold|equalsIgnoreCase|EqualsIgnoreCase|OrdinalIgnoreCase/],
@@ -430,7 +432,10 @@ function newThing(v, says) {
 const ARITH = new Set(['+', '-', '*', '/', '%', '**', '//', '<<', '>>', '>>>', '&', '|', '^', '&^']);
 const arithCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'binary' && ARITH.has(x.op)) n++; return n; };
 // (A C pointer cast `(T *)p` changes how a value is read, not the value; it is not counted.)
-const castCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'cast' && x.form !== 'nonnull' && !(x.form === 'c' && /\*\s*$/.test(String(x.type)))) n++; return n; };
+// (TypeScript's `x as T` and `x satisfies T` only tell the type checker: nothing is converted when the code runs, so
+// the words need not say it. In C#, Kotlin, Rust and Swift `as` converts, and is counted.)
+let STEP_LANG = '';
+const castCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'cast' && x.form !== 'nonnull' && !(x.form === 'c' && /\*\s*$/.test(String(x.type))) && !(/^(?:typescript|javascript)$/.test(STEP_LANG) && (x.form === 'as' || x.form === 'satisfies'))) n++; return n; };
 
 // Names a reader says by what they stand for.
 const SAID_AS = { __proto__: null,
@@ -612,6 +617,7 @@ function checkStep(step, ctx) {
   }
   const e = step.expr;
   const lang = ctx.lang;
+  STEP_LANG = lang;
   const tree = e && e.kind !== 'code' ? e : null;
   const hasTreeLang = !['shell', 'powershell', 'r', 'sql'].includes(lang);
 
@@ -1105,7 +1111,7 @@ function valueKept(v, says, code, lang) {
   const tn = treeNegations(v, / the result of /.test(says)), wn = saidNegations(says);
   if (wn > tn) return M('L459');
   if (wn < tn && !/the result of|the items|a new|computed/.test(said)) return M('L460');
-  const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from)/.exec(says);
+  const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from| if )/.exec(says);
   if (m) {
     const callees = chainCallees(v);
     if (!callees.some((c) => callNamed(c, m[1], code))) return M('L464');

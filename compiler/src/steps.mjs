@@ -66,6 +66,9 @@ function fallbackWords(value) {
   if (!parts) return null;
   const said = parts.terms.map((t) => sayValue(t) ?? sayArithmetic(t) ?? (/^\$?[\w$]+(?:\.[\w$]+)*$/.test(t) ? possessiveWords(t) : null));
   if (said.some((x) => x == null)) return false;
+  // `a || 'free'` in JavaScript, Python, Ruby: the fallback is used when a is empty, zero, or false too, not only
+  // when it has no value, so it says so (one "or", as in the code).
+  if (said.length === 2 && !/\?\?/.test(v) && /^(?:javascript|typescript|python|ruby)$/.test(LANG)) return `${said[0]}, falling back to ${said[1]} when that is empty, zero, false, or missing`;
   return said.reduce((acc, x, i) => (i ? `${acc}, or ${x} when that has no value` : x), '');
 }
 function splitFallback(v) {
@@ -2523,7 +2526,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (m[2] === '.=') { const v = valueWords(value); return { kind: 'set', says: v ? `Adds ${v} to the end of ${target}` : `Adds to the end of ${target}`, code }; }
     if (m[2] === '%=' || m[2] === '&&=') return { kind: 'other', says: clip(head, 70), code };
     // A yes/no value: `ok = proxy and scheme != "https"` -> "Works out ok: whether proxy and scheme is not https".
-    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[(?]/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
+    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[\w$\])]\s*\(|\?/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
     // self.max_books = max_books: the Thing keeps what it was given.
     if (m[2] === '=' && /^[A-Za-z_]\w*$/.test(value) && m[1].split('.').pop() === value && /^(self|this)\./.test(m[1])) {
       // Only an input is "given": a value made in this function is kept, not given (C, C++, Swift check the inputs).

@@ -58,6 +58,57 @@ const answered = (code, end) => {
   return `■ Answers ${statusWords(code)}${what && what !== end.text ? ` with ${what}` : ''}`;
 };
 
+// "Works out caller from get caller" says the call twice. When the call's name starts with a doing word, the step
+// says that word: "Gets caller", "Finds active invite by token, as invite". Words only from the step's own text.
+const DOING = { __proto__: null, get: 'Gets', find: 'Finds', load: 'Loads', fetch: 'Fetches', list: 'Lists', read: 'Reads', create: 'Creates', count: 'Counts', build: 'Builds', make: 'Makes', look: 'Looks', search: 'Searches', verify: 'Checks', check: 'Checks', calculate: 'Works out', compute: 'Works out', parse: 'Reads' };
+function plainStep(text) {
+  const m = /^Works out (.+?) from ((\w+) (.+))$/.exec(text);
+  if (!m || !DOING[m[3].toLowerCase()]) return text;
+  const [, target, , verb, rest] = m;
+  return rest === target ? `${DOING[verb.toLowerCase()]} ${rest}` : `${DOING[verb.toLowerCase()]} ${rest}, as ${target}`;
+}
+const plainName = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().trim();
+/** A number of milliseconds as days, hours or minutes when it is a whole number of them. */
+const spanWords = (ms) => {
+  for (const [unit, size] of [['day', 86400000], ['hour', 3600000], ['minute', 60000]]) if (ms >= size && ms % size === 0) return `${ms / size} ${unit}${ms / size === 1 ? '' : 's'}`;
+  return null;
+};
+/** The value of a product of plain numbers (`7 * 24 * 60 * 60 * 1000`), or null. */
+const product = (e) => (e?.kind === 'literal' && typeof e.value === 'number' ? e.value : e?.kind === 'binary' && e.op === '*' ? ((a, b) => (a == null || b == null ? null : a * b))(product(e.left), product(e.right)) : null);
+const isNow = (e) => e?.kind === 'call' && !e.args?.length && e.callee?.kind === 'member' && e.callee.object?.name === 'Date' && e.callee.property === 'now';
+/**
+ * A step said from its code tree where the reader's sentence names the code instead of the meaning:
+ * `X.safeParse(request.body)` checks what was sent against X; `new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)` is
+ * "7 days from now". Null when the step is not one of these exactly.
+ */
+function plainFromTree(n) {
+  const e = n.expr;
+  if (e?.kind !== 'assign' || e.target?.kind !== 'name') return null;
+  const target = plainName(e.target.name);
+  let v = e.value;
+  if (v?.kind === 'unary' && v.op === 'await') v = v.value;
+  // InviteBody.safeParse(request.body ?? {}): checks what was sent against the InviteBody rules.
+  if (v?.kind === 'call' && v.callee?.kind === 'member' && /^(?:safeParse|parse|validate)$/.test(v.callee.property) && v.callee.object?.kind === 'name' && /^[A-Z]/.test(v.callee.object.name)) {
+    const a = v.args?.[0]?.kind === 'binary' && v.args[0].op === '??' ? v.args[0].left : v.args?.[0];
+    if (a?.kind === 'member' && /^(?:req|request|ctx\.request)$/.test(a.object?.name ?? '') && a.property === 'body') return `Checks what was sent against the ${plainName(v.callee.object.name)} rules, as ${target}`;
+  }
+  // new Date(Date.now() + N) (and .toISOString() on it): a time that far from now.
+  const d = v?.kind === 'call' && v.callee?.kind === 'member' && /^(?:toISOString|toJSON|getTime|valueOf)$/.test(v.callee.property) ? v.callee.object : v;
+  if (d?.kind === 'call' && d.new && d.callee?.name === 'Date' && d.args?.length === 1) {
+    const sum = d.args[0];
+    if (sum?.kind === 'binary' && sum.op === '+' && isNow(sum.left)) { const span = spanWords(product(sum.right)); if (span) return `Sets ${target} to ${span} from now`; }
+  }
+  return null;
+}
+/** "Takes id from create invite" says the call as a noun: "Creates invite, keeps id". */
+const plainTakes = (text) => {
+  const m = /^Takes (.+) from ((\w+) (.+))$/.exec(text);
+  return m && DOING[m[3].toLowerCase()] && !/^the /.test(m[2]) ? `${DOING[m[3].toLowerCase()]} ${m[4]}, keeps ${m[1]}` : text;
+};
+
+/** What the code gives back, said for a person: null is nothing. */
+const plainAnswer = (text) => String(text).replace(/^(Gives back|Returns) (?:null|None|nil|undefined)$/, '$1 nothing').replace(/, otherwise (?:null|None|nil|undefined)$/, ', otherwise nothing');
+
 const MARK = { __proto__: null, start: '▶', decision: '◆', stop: '✗', end: '■', loop: '↻', step: '•' };
 
 /** A flow as an indented tree: questions with their yes and no branches, repeats, error handlers, and "always". */
@@ -65,10 +116,13 @@ export function flowLines(flow) {
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const L = [];
   const drawn = new Set(); // ends said together with the status before them
+  const checked = new Map(); // a name holding the result of checking what was sent -> the rules it was checked against
+  // "the invite body's success is not set" right after that check: "what was sent does not pass the invite body rules".
+  const passes = (said) => String(said).replace(/^the ([\w ]+)'s success is (not )?set$/, (all, name, not) => (checked.has(name) ? `what was sent does ${not ? 'not ' : ''}pass the ${checked.get(name)} rules` : all));
   const text = (n) => {
     const unexplained = n.explained === false || n.does === 'code';
     // A step Thunder could not put into words is shown as written, with its own mark (the legend says what it means).
-    return unexplained ? `? ${n.text}` : `${MARK[n.kind] ?? '•'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : n.text}`;
+    return unexplained ? `? ${n.text}` : `${MARK[n.kind] ?? '•'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : (n.kind === 'step' && plainFromTree(n)) || plainAnswer(plainTakes(plainStep(n.text)))}`;
   };
   const start = flow.nodes.find((n) => n.kind === 'start');
   if (start) L.push(`  ${text(start)}`);
@@ -94,11 +148,14 @@ export function flowLines(flow) {
         const q = String(n.text).replace(/\?$/, '');
         // (A question already written as a statement, "the user's email is not …", reads as "If the user's email is not …:".)
         const statement = side === 'yes' && !/^(?:is|are|was|were|does|do|did|has|have|had|can|could|should|will|would|may|must)\b/i.test(q);
-        L.push(`${pad}◆ ${n.holds?.[side] ? `If ${n.holds[side]}:` : statement ? `If ${q.charAt(0).toLowerCase()}${q.slice(1)}:` : `${q.charAt(0).toUpperCase()}${q.slice(1)}? If ${side === 'yes' ? 'so' : 'not'}:`}${lineNote(n)}`);
+        L.push(`${pad}◆ ${n.holds?.[side] ? `If ${passes(n.holds[side])}:` : statement ? `If ${q.charAt(0).toLowerCase()}${q.slice(1)}:` : `${q.charAt(0).toUpperCase()}${q.slice(1)}? If ${side === 'yes' ? 'so' : 'not'}:`}${lineNote(n)}`);
         walk(b[side], `${pad}    `);
         continue;
       }
-      L.push(`${pad}${text(n)}${lineNote(n)}`);
+      const t = text(n);
+      const ck = /^• Checks what was sent against the ([\w ]+) rules, as ([\w ]+)$/.exec(t);
+      if (ck) checked.set(ck[2], ck[1]);
+      L.push(`${pad}${t}${lineNote(n)}`);
       const branch = (label, xs) => {
         if (!xs) return;
         if (!xs.length) { L.push(`${pad}    ${label} → carry on`); return; }

@@ -93,7 +93,8 @@ test('F225: an expression body on the next line keeps its own line and offsets',
 // ── Say less ─────────────────────────────────────────────────────────────────────────────────────────────
 
 test('F163: completeness counts the steps that say less shows as code', () => {
-  const f = fnOf('function f(a, b) {\n  save(a);\n  return a || b;\n}\n', 'a.js', 'f');
+  // (`with` is a step Thunder shows as code.)
+  const f = fnOf('function f(a, b) {\n  save(a);\n  with (a) { b(); }\n}\n', 'a.js', 'f');
   assert.equal(f.explainedSteps, 1);
   assert.equal(f.completeness.level, 'partly explained');
   assert.equal(fnOf('function f(a) {\n  save(a);\n  return a;\n}\n', 'a.js', 'f').completeness.level, 'explained');

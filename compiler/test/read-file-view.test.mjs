@@ -131,3 +131,39 @@ test('a file with nothing Thunder can draw keeps the item list instead of saying
   assert.match(out, /\[function\] subscribe/);
   assert.doesNotMatch(out, /nothing in this file that runs/);
 });
+
+test('steps say what they do, not the call twice: gets, checks what was sent, keeps, days from now, falls back', () => {
+  const f = join(dir, 'invites.ts');
+  writeFileSync(f, `export function routes(fastify: any, store: any) {
+  fastify.post('/api/invite', async (request, reply) => {
+    const caller = getCaller(request);
+    const body = InviteBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.status(400).send({ error: 'Invalid request body' });
+    const b = (request.body as { name?: string }) ?? {};
+    const tier = b.tier || 'free';
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { id } = await store.createInvite({ tier, expiresAt });
+    const pending = await store.listActiveInvites(id);
+    return { id, pending };
+  });
+}
+`);
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /• Gets caller {2}\(line 3\)/);
+  assert.match(out, /• Checks what was sent against the invite body rules, as body {2}\(line 4\)/);
+  assert.match(out, /◆ If what was sent does not pass the invite body rules: {2}\(line 5\)\n {6}✗ Stops: 400 Bad Request: "Invalid request body"/);
+  // A TypeScript `as` only tells the type checker; the value is read.
+  assert.match(out, /• Sets b to the request's body, or an empty lookup table when that has no value {2}\(line 6\)/);
+  // `||` also falls back on "", 0 and false: said in full, never "when that has no value".
+  assert.match(out, /• Sets tier to the b's tier, falling back to "free" when that is empty, zero, false, or missing {2}\(line 7\)/);
+  assert.match(out, /• Sets expires at to 7 days from now {2}\(line 8\)/);
+  assert.match(out, /• Creates invite, keeps id {2}\(line 9\)/);
+  assert.match(out, /• Lists active invites, as pending {2}\(line 10\)/);
+});
+
+test('a time worked out from now is said only when it is a whole number of days, hours, or minutes', () => {
+  const f = join(dir, 'odd.ts');
+  writeFileSync(f, "export function r(app: any) {\n  app.get('/t', async (req, reply) => {\n    const at = new Date(Date.now() + 1234);\n    return { at };\n  });\n}\n");
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.doesNotMatch(out, /from now/);
+});
