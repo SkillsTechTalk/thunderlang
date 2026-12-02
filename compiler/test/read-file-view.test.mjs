@@ -1,0 +1,133 @@
+// thunder read <file>: the whole file in plain words for a person who does not read code (src/read-file-view.mjs).
+// The bar is "easier than the code": every answer the code can give (each status and message) is named, no line of
+// the reading is the reader's own jargon, and code shows only where Thunder says it could not put a step into words.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
+const dir = mkdtempSync(join(tmpdir(), 'thunder-file-view-'));
+test.after(() => rmSync(dir, { recursive: true }));
+
+// A web routes file of the everyday kind: sign-in check, body check, role check, a look-up, a conflict, success.
+const ROUTES = `import type { FastifyInstance } from 'fastify';
+
+function getCaller(request: { headers: { authorization?: string } }) {
+  const token = extractBearerToken(request.headers.authorization);
+  if (!token) return null;
+  return verifyToken(token);
+}
+
+export function registerRoutes(fastify: FastifyInstance, store: any): void {
+  // Invite someone to a workspace
+  fastify.post('/api/workspaces/:id/invite', async (request, reply) => {
+    const caller = getCaller(request);
+    if (!caller) { reply.status(401); return { error: 'Unauthorized' }; }
+    const { id } = (request.params as { id: string });
+    const body = InviteBody.safeParse(request.body ?? {});
+    if (!body.success) return reply.status(400).send({ error: 'Invalid request body' });
+    const { email } = body.data;
+    if (!email?.trim()) { reply.status(400); return { error: 'email is required' }; }
+    const callerRole = await store.memberRole(id, caller.userId);
+    if (!callerRole || !['owner', 'admin'].includes(callerRole)) { reply.status(403); return { error: 'Only owners and admins can invite' }; }
+    if (await store.isEmailMember(id, email)) { reply.status(409); return { error: 'User is already a member' }; }
+    reply.status(201);
+    return { invite: { email } };
+  });
+
+  // Change the workspace's Slack address
+  fastify.patch('/api/workspaces/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!(await store.getWorkspace(id))) { reply.status(404); return { error: 'Workspace not found' }; }
+    const url = request.body.url;
+    if (url && !url.startsWith('https://hooks.slack.com/')) { reply.status(400); return { error: 'Must be a Slack address' }; }
+    if (user.email.toLowerCase().trim() !== invite.email.toLowerCase().trim()) { reply.status(403); return { error: 'Different email' }; }
+    return { updated: true };
+  });
+}
+`;
+const file = join(dir, 'workspace-routes.ts');
+writeFileSync(file, ROUTES);
+const read = (...args) => spawnSync(process.execPath, [CLI, 'read', file, ...args], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+
+test('the default reading starts with what the file lets people do, in the author\'s own words', () => {
+  const r = read();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^workspace-routes\.ts · What it does\nRead from the code by Thunder, the same way every time \(no AI\)\./);
+  assert.match(r.stdout, /It answers 2 requests from the web:\n {2}POST \/api\/workspaces\/:id\/invite +Invite someone to a workspace\n {2}PATCH \/api\/workspaces\/:id +Change the workspace's Slack address\n/);
+  assert.match(r.stdout, /It also has 2 helpers:\n {2}Get caller/);
+  assert.match(r.stdout, /How to read the diagrams: /);
+});
+
+test('every answer the code can give is named: each status with its message, never "Gives back error"', () => {
+  const out = read().stdout;
+  for (const status of ROUTES.matchAll(/status\((\d{3})\)/g)) assert.ok(out.includes(status[1]), `status ${status[1]} is named`);
+  for (const msg of ROUTES.matchAll(/error: '([^']+)'/g)) assert.ok(out.includes(`"${msg[1]}"`) || out.includes(`Stops: 401 ${msg[1]}`), `"${msg[1]}" is named`);
+  assert.match(out, /◆ If caller is not set: {2}\(line 13\)\n {6}✗ Stops: 401 Unauthorized {2}\(line 13\)\n/);
+  assert.match(out, /✗ Stops: 409 Conflict: "User is already a member"/);
+  assert.match(out, /■ Answers 201 Created with invite {2}\(line 22\)/);
+  assert.doesNotMatch(out, /Gives back error\b|Sets the response status/);
+});
+
+test('everyday checks read as a person would say them, with quoted text kept exactly', () => {
+  const out = read().stdout;
+  assert.match(out, /If email is not filled in:/);
+  assert.match(out, /If caller role is not set or caller role is not one of "owner", "admin":/);
+  assert.match(out, /Is email member\? If so:/);
+  assert.match(out, /Get workspace gives back a result\? If not:/);
+  assert.match(out, /If url is set and url does not start with "https:\/\/hooks\.slack\.com\/":/);
+  assert.match(out, /◆ If the user's email is not the invite's email \(ignoring capitals, extra spaces\): {2}\(line 32\)/);
+  // A name taken from the address with a type written around it is still read.
+  assert.match(out, /Takes id from the request's params {2}\(line 14\)/);
+});
+
+test('no reader jargon, and code only where it is marked as code', () => {
+  const out = read().stdout;
+  assert.doesNotMatch(out, /not read|computed, not a fixed value|statement does work|decision\(s\)|other function\(s\)/);
+  for (const l of out.split('\n')) if (/;\s*$|=>|===|!==|\?\./.test(l)) assert.match(l, /^\s*\? /, `code shown without its mark: ${l}`);
+  assert.match(out, /\n(?:All \d+ steps put into words\.|\d+ of \d+ steps put into words; the rest \(marked \?\) are shown as code\.)\n/);
+});
+
+test('--list keeps the item list, and --json keeps the data other tools read', () => {
+  assert.match(read('--list').stdout, /\[function\] POST \/api\/workspaces\/:id\/invite {2}\(line 11\)/);
+  const j = JSON.parse(read('--json').stdout);
+  assert.ok(Array.isArray(j.items) && j.items.some((it) => it.route?.path === '/api/workspaces/:id/invite' && it.doc === 'Invite someone to a workspace'));
+});
+
+test('a plain comment counts for a route only when it touches the route', () => {
+  const f = join(dir, 'gap.ts');
+  writeFileSync(f, "export function r(app: any) {\n  // Section: workspaces\n\n  app.get('/a', async (req, reply) => {\n    return { ok: true };\n  });\n}\n");
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /\n {2}GET \/a\n/);
+  assert.doesNotMatch(out, /Section: workspaces/);
+});
+
+test('the faithfulness gate still counts a "not" that sits between two possessives', async () => {
+  const { accountsFor } = await import('../src/faithful.mjs');
+  const code = 'user.email !== invite.email';
+  assert.equal(accountsFor(code, "the user's email is not the invite's email"), true);
+  // Dropping the "not" must still be refused (the apostrophes are not a quote around it).
+  assert.equal(accountsFor(code, "the user's email is the invite's email"), false);
+});
+
+test('a dose check reads with its limits as numbers and its arithmetic in words (Java)', () => {
+  const f = join(dir, 'DoseCheck.java');
+  writeFileSync(f, 'public class DoseCheck {\n    static final double MAX_MG_PER_KG = 15.0;\n    static final double MAX_DAILY_DOSE_MG = 4000.0;\n\n    public static String checkDose(double weightKg, double doseMg, double givenTodayMg) {\n        if (weightKg <= 0) {\n            return "INVALID_WEIGHT";\n        }\n        if (doseMg > weightKg * MAX_MG_PER_KG) {\n            return "TOO_HIGH_FOR_WEIGHT";\n        }\n        if (givenTodayMg + doseMg > MAX_DAILY_DOSE_MG) {\n            return "DAILY_LIMIT_REACHED";\n        }\n        return "SAFE";\n    }\n}\n');
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /Fixed values it uses:\n {2}max mg per kg = 15\n {2}max daily dose mg = 4000\n/);
+  assert.match(out, /◆ If dose mg is more than weight kg times max mg per kg \(15\): {2}\(line 9\)\n {6}■ Gives back "TOO_HIGH_FOR_WEIGHT"/);
+  assert.match(out, /◆ If given today mg plus dose mg is more than max daily dose mg \(4000\):/);
+  assert.match(out, /All \d+ steps put into words\./);
+});
+
+test('a file with nothing Thunder can draw keeps the item list instead of saying nothing runs', () => {
+  const f = join(dir, 'queue.ts');
+  writeFileSync(f, 'export const consumer = { subscribe(name: string, fn: (x: any) => Promise<void>) { /* broker */ } };\n');
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /\[function\] subscribe/);
+  assert.doesNotMatch(out, /nothing in this file that runs/);
+});

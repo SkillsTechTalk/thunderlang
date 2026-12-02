@@ -4,6 +4,7 @@
 // not explain is marked, never smoothed over.
 import { LEVELS } from './visual.mjs';
 import { readLevel } from './model.mjs';
+import { HTTP_STATUS } from './steps.mjs';
 
 /** A path or name as one shell word: quoted only when it holds something a shell would read. */
 const arg = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
@@ -34,22 +35,69 @@ export function findFocus(model, name) {
   return { error: `Nothing here is called "${name}".${near.length ? ` Did you mean: ${near.map((x) => `"${x.label}"`).join(', ')}?` : ''}` };
 }
 
+/** The HTTP status a step only sets (`reply.status(401)`), or null. */
+const statusOf = (n) => {
+  const e = n.expr;
+  if (e?.kind === 'call' && e.callee?.kind === 'member' && /^(status|code)$/.test(e.callee.property) && /^(reply|res|response|resp)$/.test(e.callee.object?.name ?? '') && e.args?.[0]?.kind === 'literal' && typeof e.args[0].value === 'number') return e.args[0].value;
+  const m = String(n.text).match(/^(?:reply|res|response|resp)\.(?:status|code)\((\d{3})\);?$/);
+  return m ? Number(m[1]) : null;
+};
+/** The words a returned object says to the person (`{ error: 'Unauthorized' }` -> Unauthorized), or null. */
+const messageOf = (n) => {
+  const v = n.expr?.kind === 'return' ? n.expr.value : null;
+  if (v?.kind !== 'object') return null;
+  const e = v.entries?.find((x) => /^(error|message|detail|reason)$/.test(x.key?.value ?? x.key?.name ?? '') && x.value?.kind === 'literal' && typeof x.value.value === 'string');
+  return e ? e.value.value : null;
+};
+const statusWords = (code) => `${code}${HTTP_STATUS[code] ? ` ${HTTP_STATUS[code]}` : ''}`;
+/** A status and what is sent with it, as one line: a stop for an error status, the answer otherwise. */
+const answered = (code, end) => {
+  const msg = messageOf(end);
+  if (code >= 400) return `✗ Stops: ${statusWords(code)}${msg && msg !== HTTP_STATUS[code] ? `: "${msg}"` : ''}`;
+  const what = String(end.text).replace(/^(Gives back|Returns|Sends back) /, '');
+  return `■ Answers ${statusWords(code)}${what && what !== end.text ? ` with ${what}` : ''}`;
+};
+
 const MARK = { __proto__: null, start: '▶', decision: '◆', stop: '✗', end: '■', loop: '↻', step: '•' };
 
 /** A flow as an indented tree: questions with their yes and no branches, repeats, error handlers, and "always". */
-function flowLines(flow) {
+export function flowLines(flow) {
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const L = [];
+  const drawn = new Set(); // ends said together with the status before them
   const text = (n) => {
     const unexplained = n.explained === false || n.does === 'code';
-    return `${MARK[n.kind] ?? '•'} ${n.text}${unexplained ? '  [not read: shown as code]' : ''}`;
+    // A step Thunder could not put into words is shown as written, with its own mark (the legend says what it means).
+    return unexplained ? `? ${n.text}` : `${MARK[n.kind] ?? '•'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : n.text}`;
   };
   const start = flow.nodes.find((n) => n.kind === 'start');
   if (start) L.push(`  ${text(start)}`);
   const walk = (blocks, pad) => {
-    for (const b of blocks || []) {
+    for (let i = 0; i < (blocks || []).length; i++) {
+      const b = blocks[i];
       const n = byId.get(b.id);
       if (!n) continue;
+      // "Sets the response status to 401" then "Gives back error" is one thing to a reader: the request is answered
+      // with that status and that message. Said as one line, with the message the code sends.
+      const answer = statusOf(n) && byId.get(blocks[i + 1]?.id);
+      if (answer && (answer.kind === 'end' || answer.kind === 'stop') && !blocks[i + 1].yes && !blocks[i + 1].no) {
+        L.push(`${pad}${answered(statusOf(n), answer)}${lineNote(n)}`);
+        drawn.add(answer.id);
+        i++;
+        continue;
+      }
+      // A question with only one side that does anything reads as "If …:" with that side under it.
+      // (Without the condition in words for each side, the question is asked and "If so:" / "If not:" follows it.)
+      const oneSide = n.kind === 'decision' && n.explained !== false && !b.cases && (b.yes || b.no) && (!b.yes?.length) !== (!b.no?.length);
+      if (oneSide) {
+        const side = b.yes?.length ? 'yes' : 'no';
+        const q = String(n.text).replace(/\?$/, '');
+        // (A question already written as a statement, "the user's email is not …", reads as "If the user's email is not …:".)
+        const statement = side === 'yes' && !/^(?:is|are|was|were|does|do|did|has|have|had|can|could|should|will|would|may|must)\b/i.test(q);
+        L.push(`${pad}◆ ${n.holds?.[side] ? `If ${n.holds[side]}:` : statement ? `If ${q.charAt(0).toLowerCase()}${q.slice(1)}:` : `${q.charAt(0).toUpperCase()}${q.slice(1)}? If ${side === 'yes' ? 'so' : 'not'}:`}${lineNote(n)}`);
+        walk(b[side], `${pad}    `);
+        continue;
+      }
       L.push(`${pad}${text(n)}${lineNote(n)}`);
       const branch = (label, xs) => {
         if (!xs) return;
@@ -68,7 +116,7 @@ function flowLines(flow) {
   walk(flow.blocks, '  ');
   // The end, when the tree does not already show it.
   const shown = new Set(L.join('\n').match(/■ [^\n]*/g) ?? []);
-  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`))) L.push(`  ${text(n)}`);
+  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !drawn.has(x.id) && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`))) L.push(`  ${text(n)}`);
   return L;
 }
 
@@ -164,7 +212,9 @@ export function renderLevel(r, { sources = {}, file = 'file', model = null } = {
   }
 
   if (r.level === 'flow') {
-    L.push(...flowLines(r.flow));
+    const drawn = flowLines(r.flow);
+    L.push(...drawn);
+    if (drawn.some((l) => /^\s*\? /.test(l))) L.push('', '? = shown as code: Thunder could not put this step into words.');
     L.push('', `Next: ${next('details', { id: r.id, label: r.title })}`);
     return L.join('\n');
   }

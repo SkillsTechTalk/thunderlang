@@ -130,7 +130,9 @@ export function codeCounts(code) {
 
 /** The same counts in the words Thunder wrote. */
 export function wordCounts(said) {
-  const s = stripQuoted(String(said).replace(/`[^`]*`/g, 'Q'));
+  // (A possessive is not a quote: in "the user's email is not the invite's email" the "is not" between the two
+  // apostrophes still counts.)
+  const s = stripQuoted(String(said).replace(/`[^`]*`/g, 'Q').replace(/(\w)'s\b/g, '$1s'));
   // (`None` written as a value is Python's empty value, not a negation.)
   const neg = (s.match(/\b(?:[Nn]ot|[Nn]o|[Nn]on|[Nn]ever|[Cc]annot|none)\b|n't\b/g) || []).length;
   const logic = (s.match(/\band\b|\bor\b/g) || []).length;
@@ -145,7 +147,7 @@ export function wordCounts(said) {
  */
 export function accountsFor(code, said, tree = null) {
   // Operators left as symbols mean the code was not put into words.
-  const bare = stripQuoted(String(said).replace(/`[^`]*`/g, 'Q'));
+  const bare = stripQuoted(String(said).replace(/`[^`]*`/g, 'Q').replace(/(\w)'s\b/g, '$1s'));
   if (/&&|\|\||[!=]==?|<=|>=|\s[<>]\s|^\s*[<>]|\bis is\b/.test(bare)) return false;
   const c = tree && tree.kind !== 'code' ? exprCounts(tree) : codeCounts(code), w = wordCounts(said);
   // C#'s String.IsNullOrEmpty / IsNullOrWhiteSpace asks two things in one call (null, or empty): its "or" is in the

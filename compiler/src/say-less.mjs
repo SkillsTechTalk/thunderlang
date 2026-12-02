@@ -120,6 +120,10 @@ longest shortest instead
 const IDIOM = [
   [/^(?:log|logs|message|messages|prints|warns|warning)$/, /print|log|echo|write|puts|warn|info|debug|error|trace|fmt\.|console|cat\b|say|message|Write-|out|stdout|stderr|emit|notice|fatal|panic|<<|Host|cli_|inform|signal|message|alert/i],
   [/^json$/, /json/i],
+  // `!name?.trim()`: "name is not filled in"; case-folded comparisons: "(ignoring capitals, extra spaces)".
+  [/^(?:filled)$/, /trim|strip|blank|IsNullOrWhiteSpace|isBlank/i],
+  [/^(?:ignoring|capitals)$/, /toLowerCase|toUpperCase|toLocaleLowerCase|lower\(|upper\(|casefold|equalsIgnoreCase|EqualsIgnoreCase|OrdinalIgnoreCase/],
+  [/^(?:extra|spaces)$/, /trim|strip/i],
   [/^(?:matches|match|matching)$/, /%%|##|\$\{[^}]*[#%/]|\)\s*$|\[\[|!=|find|filter|first|where|select|any\b|all\b|some|every|grep|match|reject|detect|includes|contains|index|search|test|=~|-like|Where-Object|keep|take|drop|skip|case|when|switch|guard|is\b|in\b|\bfor\b|Regex|regex|re\.|\?|startswith|endswith|startsWith|endsWith|glob|fnmatch|==|-eq/i],
   [/^(?:entry|entries)$/, /get|\[|fetch|lookup|at\b|entry|Get|find|::|\$|\./i],
   [/^(?:table|lookup)$/, /map|dict|hash|table|\{|object|Object|list|@\{/i],
@@ -507,9 +511,13 @@ function namesKept(tree, said) {
         if (c?.kind === 'name' && name === 'reversed' && / reverse order /.test(sw)) return ok(n.args);
         if (name === 'index' && c?.kind === 'member' && / position of /.test(sw)) return ok(c.object) && ok(n.args);
         // Questions about a collection said in words: "any item in xs matches", "every …", "the first … that matches".
-        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts|ends|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
+        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts?|ends?|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         if (name && /^(?:len|length|size|count|nrow|NROW|Count|sizeof|strlen|wcslen|mb_strlen|nchar|str_length|lengths|Length)$/.test(name) && howMany) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         if (name && /^(?:isinstance|is_a\??|kind_of\??|instance_of\??|inherits|is)$/.test(name) && isA) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
+        // `x.trim()` as "x is (not) filled in"; `x.toLowerCase()` (and `.trim()` after it) as "(ignoring capitals, …)".
+        if (name && /^(?:trim|strip)$/.test(name) && own && / (?:filled in|extra spaces) /.test(sw)) return ok(own);
+        if (name && /^(?:toLowerCase|toUpperCase|toLocaleLowerCase|lower|upper|casefold)$/.test(name) && own && / ignoring capitals /.test(sw)) return ok(own);
+        // A call the code waits for is the same question (`await store.isMember(x)`).
         // (C#'s String.IsNullOrEmpty(x) is a question about x: the type it is asked on is not a value.)
         if (name && /^IsNullOr(?:Empty|WhiteSpace)$/.test(name) && c?.kind === 'member' && /^[Ss]tring$/.test(c.object?.name ?? '') && setWords) return ok(n.args);
         if (name && /^(?:is\.null|is_null|isNull|is\.na|isset|empty|is_none|isNone|isNil|is_nil|nil\?|null\?|blank\?|present\?|empty\?|isEmpty|IsNullOrEmpty|IsNullOrWhiteSpace|isBlank|isNotEmpty|isNotBlank|any\?|none\?)$/.test(name) && setWords) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
@@ -872,7 +880,8 @@ function conditionCore(test, says, code, lang) {
   if (arithCount(test) > (said.match(/\b(?:plus|minus|times|divided|multiplied|remainder|shifted|bits?|mod|modulo)\b|[-+*/%&|^~]|<<|>>/g) || []).length + (/\bhow many\b/.test(said) ? 1 : 0)) return M('L383');
   // A question that is one call (`if not self.can_borrow(…)`, "If cannot borrow") names the call; what it is given is
   // one level down, as for "Calls X".
-  const one = test.kind === 'not' ? test.value : test;
+  const unwait = (x) => (x?.kind === 'await' || (x?.kind === 'unary' && x.op === 'await') ? x.value : x);
+  const one = unwait(test.kind === 'not' ? unwait(test.value) : test);
   if (one?.kind === 'call') {
     const name = one.callee?.kind === 'member' ? one.callee.property : one.callee?.name;
     const w = ` ${splitWords(said).join(' ')} `;

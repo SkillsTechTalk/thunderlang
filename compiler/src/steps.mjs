@@ -346,6 +346,19 @@ function sayCodeConditionInner(cond) {
   // Ruby `x.is_a?(String)` / `kind_of?` / `instance_of?`: "x is a String".
   if ((ty = c.match(/^(!|not\s+)?\(?\s*([\w$.@]+)\.(?:is_a|kind_of|instance_of)\?\s*\(?\s*([A-Z][\w:]*)\s*\)?\s*\)?$/))) return `${possessiveWords(ty[2].replace(/^@/, ''))} is ${ty[1] ? 'not ' : ''}${aWord(ty[3].split('::').pop())}`;
   if ((ty = c.match(/^(not\s+)?isinstance\(\s*([\w.]+)\s*,\s*\(?\s*([\w.]+(?:\s*,\s*[\w.]+)*)\s*\)?\s*\)$/))) { const kinds = ty[3].split(/\s*,\s*/).map((x) => x.split('.').pop()); return `${possessiveWords(ty[2])} is ${ty[1] ? 'not ' : ''}${kinds.length > 1 ? `one of ${kinds.join(', ')}` : aWord(kinds[0])}`; }
+  // Everyday checks on text and lists, said the way a person would (quoted text kept exactly):
+  // `!name?.trim()` -> "name is not filled in" (missing, or only spaces); `!['owner', 'admin'].includes(role)` -> "role is not one of "owner", "admin"";
+  // `url.startsWith('https://x/')` -> "url starts with "https://x/""; `a.toLowerCase().trim() !== b.toLowerCase().trim()`
+  // -> "a is not b (ignoring capitals, extra spaces)". (No "and"/"or" in the extra words: the gate counts them.) A call the code waits for (`await`) asks the same question.
+  c = c.replace(/^(!|not\s+)?await\s+/, '$1');
+  let ev;
+  if ((ev = c.match(/^(!|not\s+)?([\w$]+(?:\??\.[\w$]+)*)\??\.(?:trim|strip)\(\)$/))) return `${possessiveWords(ev[2].replace(/\?\./g, '.'))} is ${ev[1] ? 'not filled in' : 'filled in'}`;
+  if ((ev = c.match(/^(!|not\s+)?\[((?:\s*(?:'[^']*'|"[^"]*")\s*,?)+)\]\.includes\(\s*([\w$.]+)\s*\)$/))) return `${possessiveWords(ev[3])} is ${ev[1] ? 'not ' : ''}one of ${ev[2].split(',').map((x) => x.trim()).filter(Boolean).map((x) => `"${x.slice(1, -1)}"`).join(', ')}`;
+  if ((ev = c.match(/^(!|not\s+)?([\w$]+(?:\??\.[\w$]+)*)\??\.(startsWith|endsWith|startswith|endswith)\(\s*('[^']*'|"[^"]*")\s*\)$/))) return `${possessiveWords(ev[2].replace(/\?\./g, '.'))} ${ev[1] ? 'does not ' : ''}${/^starts/i.test(ev[3]) ? (ev[1] ? 'start' : 'starts') : (ev[1] ? 'end' : 'ends')} with "${ev[4].slice(1, -1)}"`;
+  // `!(await store.getWorkspace(id))`: a look-up used as a yes/no asks whether it found anything.
+  if ((ev = c.match(/^(!|not\s+)?\(?\s*(?:await\s+)?((?:[a-z_$][\w$]*\.)?(?:get|find|load|fetch|lookup|read)[A-Z_]\w*)\(([^()]*)\)\s*\)?$/)) && (!/^\(/.test(c.replace(/^(!|not\s+)/, '')) || /\)\s*\)$/.test(c))) return `${words(ev[2].split('.').pop())} gives back ${ev[1] ? 'no' : 'a'} result`;
+  const folded = (x) => x.match(/^([\w$]+(?:\??\.[\w$]+)*)\??\.(?:toLowerCase|toUpperCase|lower|upper)\(\)(?:\.trim\(\)|\.strip\(\))?$/);
+  if ((ev = c.match(/^(.+?)\s*(===?|!==?)\s*(.+)$/)) && folded(ev[1].trim()) && folded(ev[3].trim())) return `${possessiveWords(folded(ev[1].trim())[1].replace(/\?\./g, '.'))} is ${/^!/.test(ev[2]) ? 'not ' : ''}${possessiveWords(folded(ev[3].trim())[1].replace(/\?\./g, '.'))} (ignoring capitals, extra spaces)`;
   // A bare yes/no property reads as a sentence: `order.refunded` -> "order is refunded", `!user.isAdmin` -> "user is not admin".
   const prop = c.match(/^(not\s+|!)?(?:self\.|this\.)?([A-Za-z_]\w*)\.([A-Za-z_]\w*)(\(\))?$/);
   const plural = (w, call) => !call && !/ /.test(w) && /[^sui]s$/.test(w) && w.length > 3;
@@ -382,7 +395,7 @@ function sayCodeConditionInner(cond) {
   if ((call = c.match(/^(!|not\s+)?(?:(?:self|this)\.)?is_?([A-Z]\w*)\s*\(\s*([\w$.]+)\s*\)$/)) && !/^(?:Empty|Set|Null)$/.test(call[2])) {
     return `${possessiveWords(call[3])} is ${call[1] ? 'not ' : ''}${words(call[2])}`;
   }
-  if ((call = c.match(/^(!|not\s+)?(?:(?:self|this)\.)?((?:is|has|can|should|was|are|does)[A-Z_]\w*)\s*\([^()]*\)$/))) {
+  if ((call = c.match(/^(!|not\s+)?(?:(?:self|this|[a-z_$][\w$]*)\.)?((?:is|has|can|should|was|are|does)[A-Z_]\w*)\s*\([^()]*\)$/))) {
     const w = words(call[2]);
     // "not: " is kept for `unless` (it flips the whole question); a negated call says its own "not".
     if (!call[1]) return w;
@@ -1091,7 +1104,7 @@ function chainOnly(value) {
   return out;
 }
 
-const HTTP_STATUS = { __proto__: null, 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
+export const HTTP_STATUS = { __proto__: null, 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
 
 /**
  * An HTTP error response, returned or sent: Fastify `reply.code(400).send(...)`, Express `res.status(404).json(...)`,
@@ -1853,7 +1866,8 @@ function stripTypesOutsideText(text) {
   // A non-null assertion `x!` (never `!=` or `!x`), and parentheses left around a plain name or member.
   s = s.replace(/([\w$\])])!(?![=\w(])/g, '$1').replace(/\(([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\)(?=\.)/g, '$1');
   // Parentheses that only held the value for its type (`= (request.body ?? {});`) are not needed once it is gone.
-  const wrapped = /^(\s*(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*|\s*return\s+)\(([\s\S]*)\)(\s*;?\s*)$/.exec(s);
+  // (A destructured name too: `const { id } = (request.params as { id: string });`.)
+  const wrapped = /^(\s*(?:export\s+)?(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*|\{[^{}]*\}|\[[^[\]]*\])\s*=\s*|\s*return\s+)\(([\s\S]*)\)(\s*;?\s*)$/.exec(s);
   if (wrapped) {
     let depth = 0, whole = true;
     for (let i = 0; i < wrapped[2].length; i++) { const c = wrapped[2][i]; if (c === '(') depth++; else if (c === ')') { if (depth === 0) { whole = false; break; } depth--; } }

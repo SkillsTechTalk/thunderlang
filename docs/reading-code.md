@@ -57,6 +57,27 @@ thunder read fraud.rs --kind decision --in python
 thunder read grading.py --json
 ```
 
+With a file and no other option, Thunder reads the whole file in plain words, for someone who does not read code:
+first what the file lets people do (each web request, function, or rule on one line, with the author's own comment
+when there is one), then the fixed values it uses (`max daily dose mg = 4000`), then a small yes/no diagram for each
+action. Every answer the code can give is named, with its status and message (`✗ Stops: 403 Forbidden: "Only owners
+and admins can invite"`). A step Thunder cannot put into words is shown as the code it is, marked `?`, never guessed
+at. It is read the same way every time, with no AI.
+
+```text
+── POST /api/workspaces/:id/invite · Invite someone to a workspace  (line 11)
+  ▶ You give it: id (in the address)
+  ◆ If caller is not set:  (line 13)
+      ✗ Stops: 401 Unauthorized  (line 13)
+  ◆ If email is not filled in:  (line 18)
+      ✗ Stops: 400 Bad Request: "email is required"  (line 18)
+  ◆ If caller role is not set or caller role is not one of "owner", "admin":  (line 20)
+      ✗ Stops: 403 Forbidden: "Only owners and admins can invite"  (line 20)
+  ■ Answers 201 Created with invite  (line 22)
+```
+
+- `--list` gives the item list instead (each item, its rules in Thunder, and the lines Thunder did not read).
+- `--json` gives the same reading as data, for OpenThunder and other tools.
 - `--search` keeps items whose name, inputs, conditions, answers, or plain-English reading contain every word you give.
 - `--kind` keeps only `decision`, `function`, `error`, or `test` (comma-separated).
 - `--in` rewrites each decision in `typescript`, `python`, `go`, `rust`, `csharp`, or `java`.

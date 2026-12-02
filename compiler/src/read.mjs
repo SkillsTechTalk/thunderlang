@@ -1785,6 +1785,17 @@ function leadingDoc(lines, fnLine, language) {
   return got.length ? cleanDoc(got.join('\n')) : null;
 }
 
+// A route registered in code (`app.get('/x', …)`) is not a function definition, so authors describe it with a plain
+// comment on the lines just above (`// List workspaces for caller`). Only comment lines that touch the route count:
+// a blank line between them means the comment is about something else.
+function routeComment(lines, fnLine) {
+  let k = fnLine - 2;
+  const got = [];
+  while (k >= 0 && /^\s*(\/\/|#)(?![!{\[])/.test(lines[k])) got.unshift(lines[k--]);
+  const text = got.map((l) => l.replace(/^\s*(\/\/+|#+)\s?/, '').trim()).filter((t) => t && !/^(eslint|@ts-|prettier|noinspection|TODO\b|FIXME\b|-{3,}|={3,})/i.test(t));
+  return text.length ? cleanDoc(text.join('\n')) : null;
+}
+
 /**
  * A controller's route prefix joined to a method's path: ASP.NET `[Route("api/[controller]")]` on the class (with
  * [controller] the class name less "Controller") or Spring `@RequestMapping("/api")` on the class. A method path
@@ -3701,7 +3712,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
     const guardNote = guards.length ? ` It checks ${guards.length} condition${guards.length === 1 ? '' : 's'} first: ${guards.map((g) => g.says.replace(/\.$/, '')).join('; ')}.` : '';
     // The author's own words for what the function means (docstring or doc comment), kept apart from the
     // reading inferred from the code so a view can show both and say which is which.
-    const doc = fn.doc ?? (lang === 'python' ? null : leadingDoc(codeLines, fn.line, lang));
+    const doc = fn.doc ?? (lang === 'python' ? null : leadingDoc(codeLines, fn.line, lang)) ?? (fn.route ? routeComment(codeLines, fn.line) : null);
     const base = {
       id: `${fn.name}:${fn.line}`, name: fn.name, label: displayLabel(fn.name), line: fn.line,
       // Framework plumbing (a database session, the request, a context) is marked so views can leave it out of "You give it".
