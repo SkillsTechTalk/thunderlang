@@ -997,7 +997,7 @@ function main() {
         try { run = spawnSync(args.test, { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }); } catch (e) { putBack(); throw e; }
         r.proof.run = { command: args.test, passed: run.status === 0, exit: run.status, seconds: Math.round((Date.now() - t0) / 100) / 10, output: `${run.stdout ?? ''}${run.stderr ?? ''}`.split('\n').slice(-20).join('\n') };
         if (!args.apply) putBack();
-        setTimeout(() => {}, 50); // a Ctrl-C that came while the tests ran is answered before the command ends
+        setTimeout(() => {}, 250); // a Ctrl-C that came while the tests ran is answered before the command ends (a busy machine needs the time)
       }
       // --behaviour: run each edited Python function before and after on inputs made from its code (it runs the code).
       if (r.status === 'written' && args.behaviour) {
