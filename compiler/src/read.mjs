@@ -21,7 +21,7 @@ import { readBicep } from './infra-bicep.mjs';
 import { readKubernetes } from './infra-k8s.mjs';
 import { readCompose } from './infra-compose.mjs';
 import { readableFormat } from './file-formats.mjs';
-import { stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr, phpNestedChoice } from './steps.mjs';
+import { forgetSteps, stepsFrom, settleResponses, braceStatements, indentStatements, plainEnums, withLanguage, SWIFT_CLOSURE_PARAMS, VAPOR_STATUS, withFunctionContext, classifyStatement, statementExpr, phpNestedChoice } from './steps.mjs';
 import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
@@ -120,11 +120,17 @@ const lineAt = (src, idx) => {
   return lo + 1;
 };
 
+const CLOSERS = { __proto__: null, '{': '}', '(': ')', '[': ']' };
+const MATTERS = new Uint8Array(128);
+for (const c of '"\'`/{}()[]') MATTERS[c.charCodeAt(0)] = 1;
 /** Index of the bracket that closes the one at `open`, skipping strings and comments. */
 function matchClose(src, open) {
-  const pairs = { __proto__: null, '{': '}', '(': ')', '[': ']' };
+  const pairs = CLOSERS;
   const stack = [pairs[src[open]]];
   for (let i = open + 1; i < src.length; i++) {
+    // (Only a quote, a slash, or a bracket matters here.)
+    const code = src.charCodeAt(i);
+    if (code > 125 || !MATTERS[code]) continue;
     const c = src[i];
     if (c === '"' || c === '\'' || c === '`') { i = skipString(src, i); continue; }
     if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i < 0) return -1; continue; }
@@ -1197,16 +1203,19 @@ export function blankPreprocessor(src) {
  * The source with comments and the inside of strings and chars blanked (same length, same lines), so brackets can be
  * counted without being fooled by a `{` in a string. Handles C++ raw strings R"x(…)x" and triple-quoted strings.
  */
-function maskCode(src) {
-  const a = String(src).split('');
-  const n = a.length;
-  const blank = (from, to) => { for (let k = from; k < to && k < n; k++) if (a[k] !== '\n') a[k] = ' '; };
+function maskCode(text) {
+  const src = String(text);
+  const n = src.length;
+  let out = '', last = 0;
+  const blank = (from, to) => { const end = Math.min(to, n); if (end <= from) return; const t = src.slice(from, end); out += src.slice(last, from) + (t.includes('\n') ? t.replace(/[^\n]/g, ' ') : ' '.repeat(t.length)); last = end; };
   for (let i = 0; i < n; i++) {
-    const c = a[i];
-    if (c === '/' && a[i + 1] === '/') { let j = i; while (j < n && a[j] !== '\n') j++; blank(i, j); i = j; continue; }
-    if (c === '/' && a[i + 1] === '*') { let j = i + 2; while (j < n && !(a[j] === '*' && a[j + 1] === '/')) j++; blank(i, j + 2); i = j + 1; continue; }
-    if (c === '"' && a[i + 1] === '"' && a[i + 2] === '"') { const e = src.indexOf('"""', i + 3); const end = e < 0 ? n : e; blank(i + 3, end); i = end + 2; continue; }
-    if (c === '"' && a[i - 1] === 'R' && /(?:^|[^\w])(?:u8|u|U|L)?R$/.test(src.slice(Math.max(0, i - 4), i))) {
+    const code = src.charCodeAt(i);
+    if (code !== 34 && code !== 39 && code !== 47) continue; // only a quote or a slash starts something
+    const c = src[i];
+    if (c === '/' && src[i + 1] === '/') { let j = src.indexOf('\n', i); if (j < 0) j = n; blank(i, j); i = j; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2), j = e < 0 ? n : e; blank(i, j + 2); i = j + 1; continue; }
+    if (c === '"' && src[i + 1] === '"' && src[i + 2] === '"') { const e = src.indexOf('"""', i + 3); const end = e < 0 ? n : e; blank(i + 3, end); i = end + 2; continue; }
+    if (c === '"' && src[i - 1] === 'R' && /(?:^|[^\w])(?:u8|u|U|L)?R$/.test(src.slice(Math.max(0, i - 4), i))) {
       const paren = src.indexOf('(', i);
       const delim = paren > i && paren - i < 18 ? src.slice(i + 1, paren) : null;
       if (delim != null && /^[^\s()\\]*$/.test(delim)) {
@@ -1220,14 +1229,14 @@ function maskCode(src) {
     if (c === '"' || c === "'") {
       let j = i + 1;
       for (; j < n; j++) {
-        if (a[j] === '\\') { if (a[j + 1] !== '\n') a[j + 1] = ' '; a[j] = ' '; j++; continue; }
-        if (a[j] === c || a[j] === '\n') break;
-        a[j] = ' ';
+        if (src[j] === '\\') { j++; continue; }
+        if (src[j] === c || src[j] === '\n') break;
       }
+      blank(i + 1, j);
       i = j;
     }
   }
-  return a.join('');
+  return out + src.slice(last);
 }
 
 /** Index of the bracket closing the one at `open` in masked text (no strings or comments left to skip). */
@@ -1611,7 +1620,10 @@ function isPlumbing(p, params, fn) {
 const FRAMEWORK_TYPE = /^(?:[\w]+(?:\.|::|\\))*(?:I?Http(?:Servlet)?(?:Request|Response)(?:Base|Message|Data)?|HttpContext|Server(?:Http)?(?:Request|Response)(?:Interface)?|(?:Fastify|Next(?:Api)?|Express|WSGI|ASGI|Koa|Hono|APIGateway\w*|Auth\w*)(?:Request|Reply|Response)|RequestWith\w+|IncomingMessage|ResponseWriter|NextFunction)(?![\w])/;
 const PLUMBING_TYPE = /\b(Session|AsyncSession|DbContext|Connection|HttpRequest|HttpResponse|Request|Response|Context|ResponseWriter|CancellationToken|ILogger|Logger|NextFunction)\b/;
 
-const allSteps = (steps) => (steps || []).flatMap((s) => [s, ...allSteps(s.children), ...allSteps(s.otherwise), ...(s.handlers || []).flatMap((h) => allSteps(h.steps)), ...allSteps(s.always?.steps)]);
+const allSteps = (steps, out = []) => {
+  for (const s of steps || []) { out.push(s); allSteps(s.children, out); allSteps(s.otherwise, out); for (const h of s.handlers || []) allSteps(h.steps, out); allSteps(s.always?.steps, out); }
+  return out;
+};
 
 /**
  * How completely Thunder explains an item, with the reasons. "explained": every step says what it does and every
@@ -1858,9 +1870,13 @@ function kotlinTerminate(body) {
   let out = '', depth = 0, last = 0;
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
+    if (c !== '\n') {
+      const code = src.charCodeAt(i);
+      if (code > 125 || !MATTERS[code]) continue;
+    }
     if (c === '"' || c === '\'') { i = skipString(src, i); continue; }
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) depth--;
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
     else if (c === '\n' && depth === 0) {
       const line = src.slice(src.lastIndexOf('\n', i - 1) + 1, i);
       const next = src.slice(i + 1, i + 400); // only the start of the next line matters
@@ -2509,17 +2525,33 @@ function armsToRules(arms, subject, inputs, language) {
 // ── Statement readers ───────────────────────────────────────────────────────────────────────
 
 /** Split a brace-language body into top-level statements with their source line numbers. */
+// (A body is split for its rules and again for its steps: the last few are kept. Each caller gets its own copies.)
+const SPLIT = new Map();
 function splitStatements(body, baseLine) {
+  if (body.length < 120) return splitNew(body, baseLine);
+  const key = `${baseLine}|${READING_RUST}|${READING_JS}|${READING_PHP}`, known = SPLIT.get(body);
+  if (known?.key === key) return known.out.map((s) => ({ ...s }));
+  const out = splitNew(body, baseLine);
+  if (SPLIT.size > 40) SPLIT.delete(SPLIT.keys().next().value);
+  SPLIT.set(body, { key, out: out.map((s) => ({ ...s })) });
+  return out;
+}
+function splitNew(body, baseLine) {
   const src = stripCommentsKeepLayout(body);
+  // (Statements are met in order, so their lines are counted on the way.)
+  let seenLine = 1, seenTo = 0;
+  const lineHere = (at) => { for (let k = src.indexOf('\n', seenTo); k >= 0 && k < at; k = src.indexOf('\n', seenTo)) { seenLine++; seenTo = k + 1; } return seenLine; };
   const held = /[\ue100-\ue17f]/.test(src);
   const out = [];
   let i = 0;
   while (i < src.length) {
-    while (i < src.length && /[\s;]/.test(src[i])) i++;
+    while (i < src.length && (src[i] === ' ' || src[i] === '\n' || src[i] === ';' || /\s/.test(src[i]))) i++;
     if (i >= src.length) break;
     const start = i;
     let depth = 0;
     for (; i < src.length; i++) {
+      const code = src.charCodeAt(i);
+      if (code !== 10 && code !== 59 && (code > 125 || !MATTERS[code])) continue;
       const c = src[i];
       if (c === '"' || c === '\'' || c === '`') { i = skipString(src, i); continue; }
       if (c === '(' || c === '[') depth++;
@@ -2592,7 +2624,7 @@ function splitStatements(body, baseLine) {
     let e = raw.length;
     while (e > 0 && /[\s;]/.test(raw[e - 1])) e--;
     const end = start + e;
-    if (text) out.push({ text, line: baseLine + lineAt(src, start) - 1, endLine: baseLine + lineAt(src, Math.max(start, end - 1)) - 1, start, end });
+    if (text) out.push({ text, line: baseLine + lineHere(start) - 1, endLine: baseLine + lineHere(Math.max(start, end - 1)) - 1, start, end });
   }
   return out;
 }
@@ -2613,8 +2645,19 @@ function headerClosed(before) {
  * `"https://…"` keep their text, so a string can never swallow the rest of a line. One pass, linear.
  */
 const INTERESTING = /["'`/]/g;
+const STRIPPED = new Map();
 function stripCommentsKeepLayout(s) {
   if (!s.includes('/')) return s; // no comment can start without a slash
+  if (s.length < 400) return blankComments(s);
+  // (The same file or body is asked for again by each kind of reading: the last few are kept.)
+  const key = `${READING_RUST ? 'r' : ''}${READING_JS ? 'j' : ''}`, known = STRIPPED.get(s);
+  if (known?.key === key) return known.out;
+  const out = blankComments(s);
+  if (STRIPPED.size > 7) STRIPPED.delete(STRIPPED.keys().next().value);
+  STRIPPED.set(s, { key, out });
+  return out;
+}
+function blankComments(s) {
   let out = '', last = 0;
   for (let i = 0; i < s.length; i++) {
     // Jump to the next quote or slash: nothing else matters here.
@@ -3555,6 +3598,7 @@ export function readCode(source, opts = {}) {
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';
   READING_JS = lang === 'javascript' || lang === 'typescript';
+  forgetSteps(); SPLIT.clear(); STRIPPED.clear();
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
   const held = lang ? maskLiterals(src, lang) : src;
   let reading;
@@ -3568,6 +3612,7 @@ export function readCode(source, opts = {}) {
     // How completely each function is explained is settled by what the pass kept in words.
     for (const it of reading?.items ?? []) if (it.completeness && it.steps?.length) it.completeness = completenessOf(it);
   }
+  forgetSteps(); SPLIT.clear(); STRIPPED.clear(); // (nothing of this file is kept after its reading)
   // What the code means in the version it is written in is settled last, on the code itself.
   const read = applyVersion(held === src ? reading : unmask(reading), source, opts);
   if (windows) placeInWindowsText(read, windows);

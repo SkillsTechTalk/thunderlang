@@ -1,16 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import Script from "next/script";
-import { Analytics } from "@vercel/analytics/react";
-import { SpeedInsights } from "@vercel/speed-insights/next";
-
-// Google Analytics 4 measurement ID for thunderlang.dev (public by design; sent in client HTML).
-const GA_ID = "G-PMN2LMFM8X";
 import "../../compiler/src/react/reading.css";
 import "./globals.css";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { siteConfig } from "@/lib/site";
+import { SiteAnalytics } from "@/components/SiteAnalytics";
 import { EcosystemHandoff } from "@/components/EcosystemHandoff";
 import { JsonLd, SITE_GRAPH } from "@/components/JsonLd";
 
@@ -87,18 +82,7 @@ export default function RootLayout({
         <Header />
         <main id="main">{children}</main>
         <Footer />
-        <Analytics />
-        <SpeedInsights />
-        <Script
-          src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
-          strategy="afterInteractive"
-        />
-        <Script id="ga4" strategy="afterInteractive">
-          {`window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-gtag('config', '${GA_ID}');`}
-        </Script>
+        <SiteAnalytics />
         <EcosystemHandoff />
       </body>
     </html>

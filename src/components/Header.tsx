@@ -117,7 +117,7 @@ export function Header() {
                     <div id={id} className="pb-3">
                       {g.sections.map((s, i) => (
                         <div key={s.title ?? i}>
-                          {s.title && <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-haze-500">{s.title}</p>}
+                          {s.title && <p className="px-3 pb-1 pt-2 text-[12px] sm:text-[11px] font-semibold uppercase tracking-[0.16em] text-haze-500">{s.title}</p>}
                           <ul>{s.links.map((l) => <li key={l.href}><MenuLink link={l} /></li>)}</ul>
                         </div>
                       ))}

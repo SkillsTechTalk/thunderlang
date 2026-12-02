@@ -8,6 +8,7 @@ const BASE = 0xe100;
 const standIn = (c) => (c.charCodeAt(0) < 128 && c !== '\n' && c !== '\r' ? String.fromCharCode(BASE + c.charCodeAt(0)) : c);
 const STAND_IN = /[\ue100-\ue17f]/g;
 export const isStandIn = (c) => c >= '\ue100' && c <= '\ue17f';
+const STANDS_IN = /[\ue100-\ue17f]/;
 /** A text with every stand-in put back as it was written. */
 export const unmaskText = (t) => (/[\ue100-\ue17f]/.test(t) ? t.replace(STAND_IN, (c) => String.fromCharCode(c.charCodeAt(0) - BASE)) : t);
 
@@ -18,18 +19,19 @@ export const unmaskText = (t) => (/[\ue100-\ue17f]/.test(t) ? t.replace(STAND_IN
 export function unmask(value, done = new Map()) {
   if (typeof value === 'string') return unmaskText(value);
   if (!value || typeof value !== 'object') return value;
-  if (done.has(value)) return done.get(value);
+  const known = done.get(value);
+  if (known) return known;
   done.set(value, value);
   let out = value;
   for (const k of Object.keys(value)) {
     const v = value[k];
-    if (typeof v !== 'string' && (!v || typeof v !== 'object')) continue;
+    if (typeof v === 'string') { if (!STANDS_IN.test(v)) continue; } else if (!v || typeof v !== 'object') continue;
     const u = unmask(v, done);
     if (u === v) continue;
     if (out === value) out = Array.isArray(value) ? [...value] : Object.defineProperties(Object.create(Object.getPrototypeOf(value)), Object.getOwnPropertyDescriptors(value));
     out[k] = u;
   }
-  done.set(value, out);
+  if (out !== value) done.set(value, out);
   return out;
 }
 

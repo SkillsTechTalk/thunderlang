@@ -1,5 +1,6 @@
 "use client";
 
+import { countReading } from "@/lib/count";
 import { useMemo, useRef, useState } from "react";
 import { readRepo, searchRepo, groupByFile, readableLanguage, type RepoReading, type RepoItem } from "../../../compiler/src/read-repo.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
@@ -43,6 +44,7 @@ export function FolderReader({ know }: { know: CodeLang }) {
   function load(files: { path: string; source: string; size?: number }[], label: string) {
     const next = readRepo(files, { maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES });
     setIndex(next);
+    countReading("folder", null);
     setSources(new Map(files.filter((f) => f.source).map((f) => [f.path.replace(/\\/g, "/"), f.source])));
     setName(label);
     setQuery(""); setFacets([]); setLanguages([]); setAnswer(""); setInput(""); setFolder(""); setSelected(null); setShown(PAGE);

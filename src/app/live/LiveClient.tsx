@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ThunderEditor } from "@/components/ThunderEditor";
+import { countReading } from "@/lib/count";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
 import { HighlightedReading } from "@/lib/reading";
 import { thunderModel, readLevel } from "../../../compiler/src/model.mjs";
@@ -183,6 +184,11 @@ export function LiveClient() {
   const deferredCode = useDeferredValue(code);
   const deferredThunder = useDeferredValue(thunder);
   const reading = useMemo(() => readAsThunder(deferredCode, lang), [deferredCode, lang]);
+  useEffect(() => {
+    if (mode !== "to-thunder" || deferredCode === CODE[lang] || !deferredCode.trim()) return;
+    const t = setTimeout(() => countReading("typed", lang), 1500);
+    return () => clearTimeout(t);
+  }, [deferredCode, lang, mode]);
   const compiled = useMemo(() => compileAll(deferredThunder), [deferredThunder]);
   const lastGood = useRef<{ code: Partial<Record<TargetKey, string>>; refused: Partial<Record<TargetKey, string[]>> }>({ code: {}, refused: {} });
   if (compiled.ok) lastGood.current = compiled;

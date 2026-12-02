@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Proof-painted Intent Atlas: a defined ThunderLang product rendered as a tree,
@@ -127,20 +127,20 @@ const RTRACE: Record<string, string[]> = {};
 Object.entries(TRACE).forEach(([c, v]) => { (RTRACE[v] = RTRACE[v] || []).push(c); });
 function labelOf(id: string) { return findById(MODEL, id)?.label ?? id; }
 
-const NODE_H = 32, XGAP = 234, YGAP = 44, PAD_L = 12, STRIPE = 4, MAXW = 200, MINW = 100;
+const NODE_H = 48, XGAP = 272, YGAP = 60, PAD_L = 12, STRIPE = 4, MAXW = 200, MINW = 100;
 const LABEL_FONT = '520 12.5px ui-sans-serif, system-ui, sans-serif';
 let measurer: CanvasRenderingContext2D | null = null;
-function textW(str: string) {
-  if (typeof document === "undefined") return str.length * 7;
+function textW(str: string, measured: boolean) {
+  if (!measured || typeof document === "undefined") return str.length * 7;
   if (!measurer) measurer = document.createElement("canvas").getContext("2d");
   if (!measurer) return str.length * 7;
   measurer.font = LABEL_FONT;
   return measurer.measureText(str).width;
 }
-function truncate(str: string, max: number) {
-  if (textW(str) <= max) return str;
+function truncate(str: string, max: number, measured: boolean) {
+  if (textW(str, measured) <= max) return str;
   let s = str;
-  while (s.length > 1 && textW(s + "…") > max) s = s.slice(0, -1);
+  while (s.length > 1 && textW(s + "…", measured) > max) s = s.slice(0, -1);
   return s + "…";
 }
 function rollup(n: PNode) {
@@ -159,6 +159,12 @@ function findById(n: PNode, id: string): PNode | null {
 
 export function ProofAtlas() {
   const widthCache = useRef(new Map<string, number>()).current;
+  // As in AtlasMap: hydrate with the server's estimates, then measure the real glyphs.
+  const [measured, setMeasured] = useState(false);
+  useEffect(() => { widthCache.clear(); setMeasured(true); }, [widthCache]);
+  // Open on the first node: on a phone it is below the top of the drawing, and the view started on empty space.
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = stage.current; if (el) el.scrollTop = Math.max(0, (MODEL._y ?? 0) + 56 - el.clientHeight / 2); }, []);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(["resetpassword", "placeorder"]));
   const [selected, setSelected] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -166,13 +172,13 @@ export function ProofAtlas() {
   const cover = rollup(MODEL);
 
   function nodeWidth(n: PNode) {
-    const inner = truncate(n.label, MAXW - PAD_L - STRIPE - 16);
+    const inner = truncate(n.label, MAXW - PAD_L - STRIPE - 16, measured);
     n._display = inner;
     const cached = widthCache.get(n.id + inner);
     if (cached) return cached;
-    let w = STRIPE + PAD_L + textW(inner) + 16;
-    if (n.children && n.children.length) w += 22;
-    w = Math.max(MINW, Math.min(MAXW, w));
+    let w = STRIPE + PAD_L + textW(inner, measured) + 16;
+    const more = n.children && n.children.length ? 40 : 0; // room for the open/close button
+    w = Math.max(MINW, Math.min(MAXW, w)) + more;
     widthCache.set(n.id + inner, w);
     return w;
   }
@@ -216,10 +222,10 @@ export function ProofAtlas() {
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-white/8 bg-ink-900/50 px-4 py-3">
         <div className="mr-auto flex items-baseline gap-3">
           <span className="font-mono text-[13px] font-semibold text-white">skyline-billing.thunder</span>
-          <span className="font-mono text-[11px] text-haze-400">3 systems · {cover.total} claims · deterministic</span>
+          <span className="font-mono text-[12px] sm:text-[11px] text-haze-400">3 systems · {cover.total} claims · deterministic</span>
         </div>
         <div className="min-w-[200px]">
-          <div className="mb-1.5 flex items-baseline justify-between font-mono text-[11px] text-haze-300">
+          <div className="mb-1.5 flex items-baseline justify-between font-mono text-[12px] sm:text-[11px] text-haze-300">
             <span>Proof coverage</span>
             <span className="tabular-nums text-haze-200">{cover.p}/{cover.total} tested</span>
           </div>
@@ -230,23 +236,24 @@ export function ProofAtlas() {
             <i style={{ width: seg(cover.planned), background: C.planned }} />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[10.5px] text-haze-300">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[12px] sm:text-[10.5px] text-haze-300">
           <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.proven }} />Tested</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.partial }} />Partially checked</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.drift }} />Unverified</span>
           <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-2.5 rounded-full" style={{ background: C.planned }} />Planned</span>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => setCollapsed(new Set())} className="rounded-lg border border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[11px] text-haze-200 transition hover:border-white/25 hover:text-white">Expand all</button>
-          <button onClick={() => setCollapsed(new Set(["resetpassword", "placeorder"]))} className="rounded-lg border border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[11px] text-haze-200 transition hover:border-white/25 hover:text-white">Reset</button>
+          <button onClick={() => setCollapsed(new Set())} className="rounded-lg border border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[12px] sm:text-[11px] text-haze-200 transition hover:border-white/25 hover:text-white">Expand all</button>
+          <button onClick={() => setCollapsed(new Set(["resetpassword", "placeorder"]))} className="rounded-lg border border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[12px] sm:text-[11px] text-haze-200 transition hover:border-white/25 hover:text-white">Reset</button>
           <span className="inline-flex overflow-hidden rounded-lg border border-white/10">
-            <button onClick={() => setZoom((z) => Math.max(0.55, z - 0.12))} aria-label="Zoom out" className="bg-ink-800 px-2.5 py-1.5 font-mono text-[11px] text-haze-200 hover:text-white">–</button>
-            <button onClick={() => setZoom((z) => Math.min(1.6, z + 0.12))} aria-label="Zoom in" className="border-l border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[11px] text-haze-200 hover:text-white">+</button>
+            <button onClick={() => setZoom((z) => Math.max(0.55, z - 0.12))} aria-label="Zoom out" className="bg-ink-800 px-2.5 py-1.5 font-mono text-[12px] sm:text-[11px] text-haze-200 hover:text-white">–</button>
+            <button onClick={() => setZoom((z) => Math.min(1.6, z + 0.12))} aria-label="Zoom in" className="border-l border-white/10 bg-ink-800 px-2.5 py-1.5 font-mono text-[12px] sm:text-[11px] text-haze-200 hover:text-white">+</button>
           </span>
         </div>
       </div>
 
-      <div className="relative h-[62vh] min-h-[440px] overflow-auto bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] [background-size:30px_30px]">
+      <div className="relative overflow-hidden">
+      <div ref={stage} className="relative h-[62vh] min-h-[440px] overflow-auto bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] [background-size:30px_30px]">
         <div style={{ transform: `scale(${zoom})`, transformOrigin: "0 0", padding: "24px 40px 60px" }}>
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ overflow: "visible", display: "block" }}>
             {links.map(({ a, b }, i) => {
@@ -270,10 +277,10 @@ export function ProofAtlas() {
                     fill={isRoot ? "rgba(139,108,242,0.16)" : isPartner ? "rgba(139,108,242,0.10)" : C.fill}
                     stroke={isSel || isPartner ? C.accent : isRoot ? "rgba(139,108,242,0.55)" : C.stroke} strokeWidth={isSel || isPartner ? 1.9 : 1.2} />
                   <rect x={x + 4} y={y + 7} width={STRIPE} height={NODE_H - 14} rx={2} fill={stColor(n.status)} />
-                  {kindTxt ? <text x={tx} y={y + 12} fontFamily="ui-monospace, monospace" fontSize={8.5} letterSpacing="0.11em" fill={C.ink3}>{kindTxt.toUpperCase()}</text> : null}
-                  <text x={tx} y={kindTxt ? y + 24 : y + NODE_H / 2 + 4} fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize={isRoot ? 13.5 : 12.5} fontWeight={isRoot ? 680 : 520} fill={C.ink}>{n._display}</text>
+                  {kindTxt ? <text x={tx} y={y + 18} fontFamily="ui-monospace, monospace" fontSize={12} letterSpacing="0.03em" fill={C.ink3}>{kindTxt.toUpperCase()}</text> : null}
+                  <text x={tx} y={kindTxt ? y + 36 : y + NODE_H / 2 + 4} fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize={isRoot ? 13.5 : 12.5} fontWeight={isRoot ? 680 : 520} fill={C.ink}>{n._display}</text>
                   {roll && roll.total ? (() => {
-                    const barW = 46, bx = x + w - barW - (hasKids ? 24 : 10), by = y + NODE_H - 9, s = barW / roll.total;
+                    const barW = 46, bx = x + w - barW - (hasKids ? 46 : 10), by = y + NODE_H - 6, s = barW / roll.total;
                     let cx = bx;
                     const parts: JSX.Element[] = [];
                     ([["p", C.proven], ["q", C.partial], ["d", C.drift]] as const).forEach(([k, col], idx) => {
@@ -283,12 +290,12 @@ export function ProofAtlas() {
                     return <g><rect x={bx} y={by} width={barW} height={4} rx={2} fill={C.panel2} />{parts}</g>;
                   })() : null}
                   {hasKids ? (() => {
-                    const cxp = x + w - 12, cyp = y + NODE_H / 2, open = !collapsed.has(n.id);
+                    const cxp = x + w - 22, cyp = y + NODE_H / 2, open = !collapsed.has(n.id);
                     return (
                       <g onClick={(e) => { e.stopPropagation(); toggle(n.id); }} role="button" aria-label={`${open ? "Collapse" : "Expand"} ${n.label}`}>
-                        <circle cx={cxp} cy={cyp} r={9} fill={C.panel2} stroke={C.strokeStrong} strokeWidth={1.2} />
-                        <text x={cxp} y={cyp + 3.4} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={10} fontWeight={700} fill={C.ink2}>{open ? "−" : "+"}</text>
-                        {!open ? <text x={cxp} y={cyp + 15} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={8} fill={C.ink3}>{n.children!.length}</text> : null}
+                        <rect x={cxp - 22} y={y} width={44} height={NODE_H} fill="transparent" />
+                        <rect x={cxp - 16} y={cyp - 12} width={32} height={24} rx={12} fill={C.panel2} stroke={C.strokeStrong} strokeWidth={1.2} />
+                        <text x={cxp} y={cyp + 4.2} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={12} fontWeight={700} fill={C.ink2}>{open ? "−" : `+${n.children!.length}`}</text>
                       </g>
                     );
                   })() : null}
@@ -313,15 +320,16 @@ export function ProofAtlas() {
           </svg>
         </div>
 
+        </div>
         <aside className={`absolute right-0 top-0 flex h-full w-[min(90vw,380px)] flex-col border-l border-white/10 bg-ink-900/95 backdrop-blur transition-transform duration-200 ${sel ? "translate-x-0" : "translate-x-full"}`} aria-hidden={!sel}>
           {sel && (
             <>
               <div className="relative border-b border-white/8 px-5 py-4">
                 <button onClick={() => setSelected(null)} aria-label="Close details" className="absolute right-3.5 top-3.5 grid h-7 w-7 place-items-center rounded-lg border border-white/10 bg-ink-800 text-haze-300 hover:text-white">✕</button>
                 <div className="mb-2 flex flex-wrap gap-2">
-                  <span className="rounded-full border border-white/15 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-haze-300">{KIND_LABEL[sel.kind] || sel.kind}</span>
+                  <span className="rounded-full border border-white/15 px-2.5 py-1 font-mono text-[12px] sm:text-[10px] uppercase tracking-wide text-haze-300">{KIND_LABEL[sel.kind] || sel.kind}</span>
                   {(CLAIM.has(sel.kind) || sel.kind === "system" || sel.kind === "event") && (
-                    <span className="rounded-full px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wide"
+                    <span className="rounded-full px-2.5 py-1 font-mono text-[12px] sm:text-[10px] font-bold uppercase tracking-wide"
                       style={{ background: stColor(sel.status), color: sel.status === "drift" || sel.status === "planned" ? "#fff" : "#06121a" }}>{ST_NAME[sel.status]}</span>
                   )}
                 </div>
@@ -330,7 +338,7 @@ export function ProofAtlas() {
               <div className="flex-1 overflow-auto px-5 py-4">
                 {sel.intent && (
                   <div className="mb-5">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Intent</div>
+                    <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Intent</div>
                     <p className="text-sm leading-relaxed text-haze-100">{sel.intent}</p>
                   </div>
                 )}
@@ -338,7 +346,7 @@ export function ProofAtlas() {
                   const r = rollup(sel);
                   return (
                     <div className="mb-5">
-                      <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Proof rollup</div>
+                      <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Proof rollup</div>
                       <p className="text-sm text-haze-200">
                         <b className="text-white">{r.p}/{r.total}</b> claims proven
                         {r.d ? <>, <b style={{ color: C.drift }}>{r.d} drifting</b></> : null}
@@ -349,7 +357,7 @@ export function ProofAtlas() {
                 })()}
                 {Array.isArray(sel.provenBy) && sel.provenBy.length > 0 && (
                   <div className="mb-5">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">{sel.status === "proven" ? "Tested by" : "Evidence"}</div>
+                    <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">{sel.status === "proven" ? "Tested by" : "Evidence"}</div>
                     {sel.provenBy.map((p, i) => {
                       const gap = /pending|missing/i.test(p);
                       return <div key={i} className="flex items-start gap-2 py-1 text-[13px] text-haze-200"><span className="font-mono font-bold" style={{ color: gap ? C.drift : C.proven }}>{gap ? "○" : "✓"}</span><span>{p}</span></div>;
@@ -358,21 +366,21 @@ export function ProofAtlas() {
                 )}
                 {Array.isArray(sel.provenBy) && sel.provenBy.length === 0 && sel.status === "drift" && (
                   <div className="mb-5">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Gap</div>
+                    <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Gap</div>
                     <div className="flex items-start gap-2 text-[13px]" style={{ color: C.drift }}><span className="font-mono font-bold">!</span><span>Nothing checks this claim yet. This is where intent and reality can silently disagree, and where drift lives.</span></div>
                   </div>
                 )}
                 {(sel.provesRef || (RTRACE[sel.id] || []).length > 0) && (
                   <div className="mb-5">
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Traceability</div>
+                    <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Traceability</div>
                     {sel.provesRef && (
                       <button onClick={() => jumpTo(sel.provesRef!)} className="flex w-full items-center gap-2 rounded-md border border-white/10 bg-ink-800 px-3 py-2 text-left text-[13px] text-haze-200 transition hover:border-gold-300/60 hover:text-white">
-                        <span className="font-mono text-[11px] text-gold-300">check →</span>{labelOf(sel.provesRef)}
+                        <span className="font-mono text-[12px] sm:text-[11px] text-gold-300">check →</span>{labelOf(sel.provesRef)}
                       </button>
                     )}
                     {(RTRACE[sel.id] || []).map((cid) => (
                       <button key={cid} onClick={() => jumpTo(cid)} className="mt-2 flex w-full items-center gap-2 rounded-md border border-white/10 bg-ink-800 px-3 py-2 text-left text-[13px] text-haze-200 transition hover:border-gold-300/60 hover:text-white">
-                        <span className="font-mono text-[11px] text-gold-300">checks →</span>{labelOf(cid)}
+                        <span className="font-mono text-[12px] sm:text-[11px] text-gold-300">checks →</span>{labelOf(cid)}
                       </button>
                     ))}
                   </div>
@@ -381,15 +389,15 @@ export function ProofAtlas() {
                   const tg = (sel.children?.find((c) => c.id.endsWith("targets"))?.children) || [];
                   return tg.length ? (
                     <div className="mb-2">
-                      <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Compiles to</div>
-                      <div className="flex flex-wrap gap-2">{tg.map((t) => <span key={t.id} className="rounded-md border border-white/10 bg-ink-800 px-2.5 py-1 font-mono text-[11px] text-haze-200">{t.label}</span>)}</div>
+                      <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Compiles to</div>
+                      <div className="flex flex-wrap gap-2">{tg.map((t) => <span key={t.id} className="rounded-md border border-white/10 bg-ink-800 px-2.5 py-1 font-mono text-[12px] sm:text-[11px] text-haze-200">{t.label}</span>)}</div>
                     </div>
                   ) : null;
                 })()}
                 {sel.kind === "product" && (
                   <div>
-                    <div className="mb-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-haze-500">Systems</div>
-                    <div className="flex flex-wrap gap-2">{sel.children!.map((c) => <span key={c.id} className="rounded-md border border-white/10 bg-ink-800 px-2.5 py-1 font-mono text-[11px] text-haze-200">{c.label}</span>)}</div>
+                    <div className="mb-1.5 font-mono text-[12px] sm:text-[10px] uppercase tracking-[0.16em] text-haze-500">Systems</div>
+                    <div className="flex flex-wrap gap-2">{sel.children!.map((c) => <span key={c.id} className="rounded-md border border-white/10 bg-ink-800 px-2.5 py-1 font-mono text-[12px] sm:text-[11px] text-haze-200">{c.label}</span>)}</div>
                   </div>
                 )}
               </div>

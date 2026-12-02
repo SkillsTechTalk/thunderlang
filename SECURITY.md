@@ -4,7 +4,7 @@
 
 Please report security vulnerabilities privately. Do **not** open a public issue.
 
-Email **support@skillstechtalk.com** with:
+Email **support@johav.com** with:
 
 - a description of the issue and its impact,
 - steps to reproduce (a minimal `.thunder` file or command if relevant),

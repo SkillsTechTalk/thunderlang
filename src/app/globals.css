@@ -204,9 +204,10 @@
   @apply my-1;
 }
 .doc-prose code {
-  @apply rounded-md border border-white/[0.07] bg-white/[0.045] px-1.5 py-[0.1em] font-mono text-[0.84em] text-gold-200;
+  @apply rounded-md border border-white/[0.07] bg-white/[0.045] px-1.5 py-[0.1em] font-mono text-gold-200;
+  font-size: max(0.84em, 12px);
 }
-.doc-prose pre code { border: 0; }
+.doc-prose pre code { border: 0; font-size: 1em; }
 .doc-prose pre {
   @apply my-5 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 text-[13px] leading-relaxed;
 }
@@ -293,4 +294,74 @@ pre.terminal-code code {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* Phones. A grid or flex item is as wide as its longest line unless told otherwise, so one long line of code pushed
+   the whole page sideways: items may be narrower than their content, and the code scrolls inside its own box. */
+@layer base {
+  .grid > * {
+    min-width: 0;
+  }
+  :not(pre) > code,
+  .font-mono:not(pre) {
+    overflow-wrap: break-word;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  li,
+  dd {
+    overflow-wrap: break-word;
+  }
+}
+
+/* iOS zooms the page when a field with text under 16px is focused, and does not zoom back. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea:not(.inputarea),
+  pre.editor-text {
+    font-size: 16px !important;
+  }
+}
+
+/* Fingers. Controls and links that stand alone are 44px tall; a link inside a sentence stays part of the line. */
+@media (pointer: coarse) {
+  :where(button, select, [role="tab"], [role="button"]:not(g)):where(:not(.monaco-editor *)) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], .sr-only)) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* Safari draws its own short select unless told not to; the arrow is ours instead. */
+  select {
+    appearance: none;
+    padding-right: 2rem !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23c7cedb' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+  }
+  :where(summary) {
+    padding-block: 12px;
+  }
+  .tap,
+  .link-muted {
+    padding-block: 12px;
+  }
+  :where(.tap, .link-muted) {
+    display: inline-block;
+  }
+  .doc-prose .code-bar {
+    height: 44px;
+  }
+  .tap-list > * + * {
+    margin-top: 0 !important;
+  }
+  .doc-prose :is(td, li) a {
+    display: inline-block;
+    padding-block: 4px;
+  }
 }

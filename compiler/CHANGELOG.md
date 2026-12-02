@@ -1,3 +1,18 @@
+# 2.1.4
+
+**Reading is faster, and adding to a list says what is added.** Nothing else changes for programs.
+
+- **Reading takes about a quarter less processor time** than in 2.1.3, and about a tenth less than in 2.0.0 in all:
+  JavaScript 40% less, SQL 30%, Swift 25%, most others 10 to 25% (PowerShell, shell, and R: about the same). The readings are the
+  same, byte for byte, with the faster reader as without it, on 19,642 checked.
+- **"Adds to lines" names what is added**, by its kind when it can't be said in words: "Adds a text to lines", "Adds the
+  values of a list to lines", "Adds a value to lines". `+=` too: "Adds a worked-out value to total".
+- **`...(x)` keeps its three dots.** One was lost while reading, so some lines were shown as code or with `..(`; they now
+  read like any other spread ("Works out parts").
+- **A list or table written out in the code says what it is made of**: "Works out s: everything in a, then one for each
+  item in b", "Works out s: a table with a and b". It said only "Works out s".
+- **The drawing kit's smallest text is 12 px** (edge labels and badges; it was 11).
+
 # 2.1.3
 
 **Long files no longer stall a reading, and Core refuses programs that could not do what they say.** The refusals are

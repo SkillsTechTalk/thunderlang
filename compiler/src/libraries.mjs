@@ -306,8 +306,12 @@ const CATALOG = [
  * Read a call with the library catalog. `expr` is the call as written (an `await` in front is fine). Gives
  * { says, does } (does: find, save, ask, send, check, calculate), or null for calls the catalog does not know.
  */
+// (Most calls are in no entry: one look at all of them together, at the start, says so. Every entry starts with ^.)
+const ANY_ENTRY = new RegExp(CATALOG.map((e) => `(?:${e.re.source})`).join('|'), 'iy');
 export function sayLibraryCall(expr) {
   const c = String(expr).trim().replace(/^await\s+/, '').replace(/^(?:return\s+)/, '').replace(/[;]\s*$/, '').replace(/\.(?:exec|lean|then\(.*\)|unwrap\(\)|expect\(.*\)|get\(\))\s*\(\s*\)\s*$/, '').replace(/\s*\?$/, '');
+  ANY_ENTRY.lastIndex = 0;
+  if (!ANY_ENTRY.test(c)) return null;
   for (const entry of CATALOG) {
     const m = c.match(entry.re);
     if (!m) continue;

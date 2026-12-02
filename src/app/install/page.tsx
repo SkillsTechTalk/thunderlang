@@ -83,7 +83,7 @@ export default function InstallPage() {
                   <li key={c.cmd} className={`flex flex-col gap-1 p-4 sm:flex-row sm:items-center sm:gap-4 ${coming ? "opacity-80" : ""}`}>
                     <code className="min-w-0 flex-1 font-mono text-sm text-haze-100">{c.cmd}</code>
                     <span className="text-sm text-haze-300 sm:w-72">{c.what}</span>
-                    <span className={`w-fit shrink-0 rounded-full border px-2 py-0.5 text-center text-[11px] sm:w-32 ${coming ? "border-dashed border-white/25 text-haze-300" : "border-white/20 text-haze-100"}`}>{coming ? `Coming in ${c.since}` : "Available"}</span>
+                    <span className={`w-fit shrink-0 rounded-full border px-2 py-0.5 text-center text-[12px] sm:text-[11px] sm:w-32 ${coming ? "border-dashed border-white/25 text-haze-300" : "border-white/20 text-haze-100"}`}>{coming ? `Coming in ${c.since}` : "Available"}</span>
                   </li>
                 );
               })}
@@ -102,7 +102,7 @@ export default function InstallPage() {
           <p className="mt-2 text-sm text-haze-400">
             It runs in your own GitHub Actions job: no code leaves GitHub, no AI is called, and nothing from the pull request is run.
             On pull requests from forks, GitHub allows no comment, so the review goes to the job summary instead.{" "}
-            <Link href="/docs/github-action" className="text-gold-300 hover:text-gold-200">Options and what it posts →</Link>
+            <Link href="/docs/github-action" className="tap text-gold-300 hover:text-gold-200">Options and what it posts →</Link>
           </p>
         </div>
       </Section>
@@ -118,8 +118,8 @@ export default function InstallPage() {
             <li key={o.title} className="flex flex-col rounded-2xl border border-white/10 p-5">
               <p className="font-semibold text-white">{o.title}</p>
               <p className="mt-1 flex-1 text-sm text-haze-300">{o.body}</p>
-              {o.href.startsWith("http") ? <a href={o.href} className="mt-3 text-sm font-medium text-gold-300 hover:text-gold-200">{o.cta}</a>
-                : <Link href={o.href} className="mt-3 text-sm font-medium text-gold-300 hover:text-gold-200">{o.cta} →</Link>}
+              {o.href.startsWith("http") ? <a href={o.href} className="tap mt-3 text-sm font-medium text-gold-300 hover:text-gold-200">{o.cta}</a>
+                : <Link href={o.href} className="tap mt-3 text-sm font-medium text-gold-300 hover:text-gold-200">{o.cta} →</Link>}
             </li>
           ))}
         </ul>

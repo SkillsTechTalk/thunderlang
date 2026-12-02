@@ -108,9 +108,9 @@ export function ReviewAtlas({ initialFiles }: { initialFiles: ReviewFile[] }) {
             {visible.length === 0 && <p className="p-3 text-sm text-haze-400">No contracts match these filters.</p>}
             {visible.map((f) => <button key={f.file} aria-pressed={active?.file === f.file} onClick={() => { setSelected(f.file); setDraft(null); }} className={`mb-2 w-full rounded-xl border p-4 text-left transition ${active?.file === f.file ? "border-violet-300/40 bg-violet-300/10" : "border-transparent hover:bg-white/5"}`}>
               <span className="block break-words text-sm font-medium text-white">{f.mission}</span>
-              <span className="mt-1 block truncate font-mono text-[10px] text-haze-400" title={f.file}>{f.file}</span>
-              <span className={`mt-3 inline-block rounded-md border px-2 py-1 text-[10px] ${COLOR[f.status]}`}>{LABEL[f.status]}</span>
-              <span className="ml-2 text-[10px] text-haze-400">{f.tests.passed}/{f.tests.total} cases</span>
+              <span className="mt-1 block truncate font-mono text-[12px] sm:text-[10px] text-haze-400" title={f.file}>{f.file}</span>
+              <span className={`mt-3 inline-block rounded-md border px-2 py-1 text-[12px] sm:text-[10px] ${COLOR[f.status]}`}>{LABEL[f.status]}</span>
+              <span className="ml-2 text-[12px] sm:text-[10px] text-haze-400">{f.tests.passed}/{f.tests.total} cases</span>
             </button>)}
           </div>
           <div className="border-t border-white/10 p-5 text-xs leading-relaxed text-haze-400">Queue order: compiler errors, failing cases, then evidence gaps. Risk is a heuristic used to break ties.</div>
@@ -132,8 +132,8 @@ export function ReviewAtlas({ initialFiles }: { initialFiles: ReviewFile[] }) {
               <div className="flex items-start gap-3"><span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${c.status === "verified" ? "bg-emerald-400" : c.status === "failed" ? "bg-rose-400" : "bg-amber-300"}`} /><p className="text-sm text-haze-100">{c.text}</p></div>
               <p className="mt-2 pl-5 text-xs text-haze-400">{c.status === "verified" ? "Verified by named cases" : c.status === "unverified" ? "No verification named" : c.status === "failed" ? "Referenced cases failed" : "Verification unresolved"}</p>
               <div className="mt-2 flex flex-wrap gap-2 pl-5">{c.evidence.map((e) => e.pass === null
-                ? <span key={e.name} className="rounded border border-white/10 px-2 py-1 font-mono text-[10px] text-amber-200">{e.name} · unresolved</span>
-                : <button key={e.name} onClick={() => { const cases = document.getElementById("atlas-cases") as HTMLDetailsElement | null; if (cases) { cases.open = true; cases.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }} className="rounded border border-white/10 px-2 py-1 font-mono text-[10px] text-haze-300">{e.name} · {e.cases} cases · {e.pass ? "all passed" : "contains failures"}</button>)}</div>
+                ? <span key={e.name} className="rounded border border-white/10 px-2 py-1 font-mono text-[12px] sm:text-[10px] text-amber-200">{e.name} · unresolved</span>
+                : <button key={e.name} onClick={() => { const cases = document.getElementById("atlas-cases") as HTMLDetailsElement | null; if (cases) { cases.open = true; cases.scrollIntoView({ behavior: "smooth", block: "nearest" }); } }} className="rounded border border-white/10 px-2 py-1 font-mono text-[12px] sm:text-[10px] text-haze-300">{e.name} · {e.cases} cases · {e.pass ? "all passed" : "contains failures"}</button>)}</div>
             </div>)}
           </div>
 
@@ -156,7 +156,7 @@ export function ReviewAtlas({ initialFiles }: { initialFiles: ReviewFile[] }) {
           <div className="mt-6 rounded-xl border border-violet-300/20 bg-violet-300/5 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-medium text-violet-200">OpenThunder snapshot</h4><span className="font-mono text-xs text-haze-300">{active.snapshot.status}</span></div>
             <p className="mt-2 text-xs leading-relaxed text-haze-300">{active.snapshot.reason}</p>
-            <p className="mt-3 break-all font-mono text-[10px] text-haze-400">Source {active.sourceHash}</p>
+            <p className="mt-3 break-all font-mono text-[12px] sm:text-[10px] text-haze-400">Source {active.sourceHash}</p>
             {evidenceName && <div className="mt-2 flex items-center gap-3 text-xs text-haze-400"><span className="break-all">{evidenceName}</span><button className="shrink-0 underline" onClick={() => { setEvidence(undefined); setEvidenceName(""); }}>Remove report</button></div>}
           </div>
         </div>}

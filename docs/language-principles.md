@@ -81,7 +81,7 @@ never inherited by accident. Governance is on the record: a blocker can be
 
 ## 9. Additive and versioned
 
-The language and its schemas are pre-1.0 and evolve, but they evolve without
+Thunder language 2 is stable ([the promise](./spec-2.md)), and it evolves without
 breaking what already parses. New fields are additive; persisted graphs migrate
 across schema versions deterministically. A `.thunder` file written today should
 still mean the same thing tomorrow, and old proofs should still verify.

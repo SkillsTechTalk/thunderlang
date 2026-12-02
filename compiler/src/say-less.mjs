@@ -74,7 +74,7 @@ const M = (tag) => { lastTag = tag; return WHY.meaning; };
 // ── Words ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const WORDS_CACHE = new Map();
-function splitWordsRaw(s) { return String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean); }
+function splitWordsRaw(s) { return (/[A-Z]/.test(s) ? String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase() : String(s).toLowerCase()).split(/[^a-z0-9]+/).filter(Boolean); }
 /** The words of a name or text (camelCase, snake_case, and acronyms split), remembered for short texts. */
 const splitWords = (s) => {
   const t = String(s);
@@ -151,17 +151,28 @@ const IDIOM = [
 // Words whose presence in the words adds a negation that is part of a form, not a claim about the code.
 const FORM_NEGATIONS = /^Sends back \d{3} (?:Not Found|Not Acceptable|Method Not Allowed|Not Implemented|Not Extended|HTTP Version Not Supported)\b|\bno [\w ]{1,40}? yet\b|\bwhen that has no value\b|\bwhen it has no value\b|\bif nothing is there yet\b|\bif it has no value yet\b|\ban error is not caught here\b|\bdid not leave\b|\bnot explained\b|\bnothing\b|\bwhen it is not set\b/g;
 
+const ID_WORDS = new Map();
+/** The words of one name (remembered). The readers split `HTTPMediaType` as "httpmedia type": both spellings are sources. */
+function idWords(id) {
+  let w = ID_WORDS.get(id);
+  if (w) return w;
+  w = splitWords(id);
+  if (/[A-Z]{2}/.test(id)) w = [...w, ...id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ').filter(Boolean)];
+  if (ID_WORDS.size > 20000) ID_WORDS.clear();
+  if (id.length <= 64) ID_WORDS.set(id, w);
+  return w;
+}
+
 /** Every word of the code's names, values, and text. */
+let lastCode = null, lastWords = null;
 function codeWordSet(code) {
+  if (code === lastCode) return lastWords;
   const out = new Set();
-  for (const id of String(code).match(/[A-Za-z0-9]+/g) || []) {
-    for (const w of splitWords(id)) out.add(w);
-    // The readers split `HTTPMediaType` as "httpmedia type": both spellings are sources.
-    if (/[A-Z]{2}/.test(id)) for (const w of id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ')) if (w) out.add(w);
-  }
+  for (const id of String(code).match(/[A-Za-z0-9]+/g) || []) for (const w of idWords(id)) out.add(w);
   // Numbers written in words by the readers ("one", "zero").
   if (/\b1\b/.test(code)) out.add('one');
   if (/\b0\b/.test(code)) out.add('zero');
+  lastCode = code; lastWords = out;
   return out;
 }
 
@@ -209,7 +220,9 @@ let LIBRARY_STEP = false;
 function ambiguousName(says, code) {
   // Cheap first look: no word said twice, nothing can read the same twice.
   const sw = claimWords(says);
-  if (new Set(sw).size === sw.length) return null;
+  let twice = false;
+  for (let i = 1; i < sw.length && !twice; i++) twice = sw.indexOf(sw[i]) < i;
+  if (!twice) return null;
   const byWords = new Map();
   const inserted = [...String(code).matchAll(/\$\{([^}]*)\}|#\{([^}]*)\}|\$\(([^)]*)\)|\$([A-Za-z_]\w*)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]).join(' ');
   for (const id of `${stripQuoted(code)} ${inserted}`.match(/[A-Za-z_$@][\w$]*/g) || []) {
@@ -246,12 +259,15 @@ function bracketsClosed(text) {
 
 /** Numbers and quoted text in the words that are not in the code. */
 function inventedValue(says, code) {
-  const said = String(says).replace(/`[^`]*`/g, ' ').replace(/\(\d+ steps? inside\)/g, '').replace(/\(\d+ lines?\)/g, '').replace(/\bor \d+ other values?\b/g, '').replace(/\b(?:a list of|a table of|and) \d+ (?:items?|more|entries|values|names|keys)\b/g, ' ').replace(/\b\d+ more\b/g, ' ');
   const text = String(code);
+  if (/\d/.test(says)) {
+  const said = String(says).replace(/`[^`]*`/g, ' ').replace(/\(\d+ steps? inside\)/g, '').replace(/\(\d+ lines?\)/g, '').replace(/\bor \d+ other values?\b/g, '').replace(/\b(?:a list of|a table of|and) \d+ (?:items?|more|entries|values|names|keys)\b/g, ' ').replace(/\b\d+ more\b/g, ' ');
   for (const num of said.replace(/"(?:\\.|[^"\\])*"/g, ' ').match(/(?<![\w.«])-?\d+(?:\.\d+)?(?![\w.»])/g) || []) {
     const n = num.replace(/^-/, '');
     if (!text.includes(n) && !/^[01]$/.test(n) && !statusNamed(n, text) && !text.includes(`..<${Number(n) + 1}`) && !new RegExp(`\\.\\.<?\\s*${Number(n) + 1}\\b`).test(text) && !new RegExp(`\\brange\\((?:\\s*\\d+\\s*,)?\\s*${Number(n) + 1}\\s*\\)`).test(text)) return num;
   }
+  }
+  if (!String(says).includes('"')) return null;
   for (const q of String(says).replace(/^(?:If (?:not: )?|Repeats: |Fails with )?`[^]*`$/, '').match(/"(?:\\.|[^"\\])*"/g) || []) {
     if (!exactText(q.slice(1, -1), text)) return q;
   }
@@ -427,7 +443,7 @@ const SAID_AS = { __proto__: null,
 
 /** Every name and value of a tree is in the words (as words). */
 function namesKept(tree, said) {
-  const norm = (t) => t.replace(/ have /g, ' has ').replace(/ are /g, ' is ').replace(/ does /g, ' ');
+  const norm = (t) => (/ (?:have|are|does) /.test(t) ? t.replace(/ have /g, ' has ').replace(/ are /g, ' is ').replace(/ does /g, ' ') : t);
   const base = ` ${splitWords(claimText(said)).join(' ')} ${splitWords(said).join(' ')} `;
   // "is not X" for `!isX()`: the name is matched with the negation words taken out (negations are counted apart).
   const sw = norm(`${base} ${base.replace(/ (?:not|no|does not|doesn t) /g, ' ')} `);
@@ -639,9 +655,9 @@ function checkStep(step, ctx) {
     }
   }
   // "x, or y when that has no value" is a default; `||` gives back yes or no in PHP, Java, C#, Go, Rust, C and C++.
-  if (tree && /when (?:that|it) has no value/.test(says) && [...nodesOf(tree)].some((n) => n.kind === 'logic' && n.op === 'or') && !/^(?:javascript|typescript|python|ruby|r|shell|powershell|perl|lua)$/.test(lang)) return WHY.meaning;
+  if (tree && /when (?:that|it) has no value/.test(says) && nodesOf(tree).some((n) => n.kind === 'logic' && n.op === 'or') && !/^(?:javascript|typescript|python|ruby|r|shell|powershell|perl|lua)$/.test(lang)) return WHY.meaning;
   // `this.options` read as "the options" while the function also has its own `options`.
-  if (tree && ctx.ownNames && /\b(?:this|self)\b/.test(code) && [...nodesOf(tree)].some((n) => n.kind === 'member' && n.object?.kind === 'name' && /^(?:this|self)$/.test(n.object.name) && ctx.ownNames.has(n.property)) && !/\b(?:this|self|its own|it is given)\b/.test(says)) return WHY.ambiguous;
+  if (tree && ctx.ownNames && /\b(?:this|self)\b/.test(code) && nodesOf(tree).some((n) => n.kind === 'member' && n.object?.kind === 'name' && /^(?:this|self)$/.test(n.object.name) && ctx.ownNames.has(n.property)) && !/\b(?:this|self|its own|it is given)\b/.test(says)) return WHY.ambiguous;
   // "whether …" says yes or no: the value must be a comparison, a negation, and/or, or a yes/no call (`x as T` and
   // `a << 17` are not).
   if (tree && /\bwhether\b/.test(says)) {
@@ -650,11 +666,11 @@ function checkStep(step, ctx) {
     if (v && !yn(v)) return M('whether-not-yes-no');
   }
   // Java compares text with `==` by reference: `s == "true"` is not "s is true".
-  if (lang === 'java' && tree && [...nodesOf(tree)].some((n) => n.kind === 'compare' && /^[!=]=$/.test(n.op) && [n.left, n.right].some((x) => x?.kind === 'literal' && x.type === 'text'))) return WHY.meaning;
+  if (lang === 'java' && tree && nodesOf(tree).some((n) => n.kind === 'compare' && /^[!=]=$/.test(n.op) && [n.left, n.right].some((x) => x?.kind === 'literal' && x.type === 'text'))) return WHY.meaning;
   // "or y when that has no value" is a default (`??`, `?:`); `||` / `or` also skip false, 0, and "", so it is not that.
-  if (tree && /when (?:that|it) has no value/.test(says) && [...nodesOf(tree)].some((n) => n.kind === 'logic' && n.op === 'or') && ![...nodesOf(tree)].some((n) => n.kind === 'binary' && (n.op === '??' || n.op === '?:'))) return WHY.meaning;
+  if (tree && /when (?:that|it) has no value/.test(says) && nodesOf(tree).some((n) => n.kind === 'logic' && n.op === 'or') && !nodesOf(tree).some((n) => n.kind === 'binary' && (n.op === '??' || n.op === '?:'))) return WHY.meaning;
   // `kwargs.setdefault(k, v)` / `putIfAbsent` set only when nothing is there yet.
-  if (tree && [...nodesOf(tree)].some((n) => n.kind === 'call' && /^(?:setdefault|putIfAbsent|computeIfAbsent|getOrPut|get_or_insert|get_or_insert_with|or_insert|or_insert_with|TryAdd|GetOrAdd)$/.test(n.callee?.property ?? n.callee?.name ?? '')) && !/\b(?:if|unless|yet|missing|not there|nothing)\b/.test(said0)) return WHY.meaning;
+  if (tree && nodesOf(tree).some((n) => n.kind === 'call' && /^(?:setdefault|putIfAbsent|computeIfAbsent|getOrPut|get_or_insert|get_or_insert_with|or_insert|or_insert_with|TryAdd|GetOrAdd)$/.test(n.callee?.property ?? n.callee?.name ?? '')) && !/\b(?:if|unless|yet|missing|not there|nothing)\b/.test(said0)) return WHY.meaning;
   // A name split into one-letter pieces (`NaN` as "na n") is not a name a reader can use.
   if (claimWords(says).some((w) => w.length === 1)) for (const id of String(full).match(/\b[A-Za-z][a-z]*[A-Z][A-Za-z]*\b/g) || []) {
     if (id.length > 4) continue;
@@ -665,7 +681,7 @@ function checkStep(step, ctx) {
   if ((lang === 'c' || lang === 'cpp') && /^\s*(?:const\s+)?static\b/.test(code) && /^Sets |^Works out /.test(says)) return WHY.form;
   // "the items in x that match" is a filter: the call must be given a test (a function), not columns or names.
   if (tree && /\bthe items in\b.*\b(?:that|where)\b|\bonly those where\b/.test(says)) {
-    const calls = [...nodesOf(tree)].filter((n) => n.kind === 'call');
+    const calls = nodesOf(tree).filter((n) => n.kind === 'call');
     if (calls.length && !calls.some((c) => (c.args || []).some((a) => a.kind === 'lambda' || a.kind === 'name' || a.kind === 'member'))) return WHY.meaning;
   }
   // Ruby's "hands control to the given block" is Ruby's yield; Python's and JavaScript's yield give back values.
@@ -700,7 +716,7 @@ function checkStep(step, ctx) {
       if (/^(?:Otherwise|Default|If none)/.test(says)) return null;
       if (/^\s*case\b.*<-/.test(code) && /^When /.test(says)) return null;
       if (tree && tree.kind === 'case' && tree.patterns && !tree.patterns.every((p) => namesKept(p, says))) return M('L294');
-      if (tree && tree.kind === 'case' && /\bis (?:set|not|empty)\b|\b(?:more|less) than\b|\bat (?:least|most)\b/.test(said) && !tree.patterns?.some((p) => [...nodesOf(p)].some((n) => n.kind === 'compare' || n.kind === 'not' || isNullish(n)))) return M('case-claim');
+      if (tree && tree.kind === 'case' && /\bis (?:set|not|empty)\b|\b(?:more|less) than\b|\bat (?:least|most)\b/.test(said) && !tree.patterns?.some((p) => nodesOf(p).some((n) => n.kind === 'compare' || n.kind === 'not' || isNullish(n)))) return M('case-claim');
       if (tree && tree.kind === 'call' && /^Checks that /.test(says)) return conditionCore(tree.args?.[0] ?? tree, says, code, lang);
       return null;
     }
@@ -762,19 +778,21 @@ function checkStep(step, ctx) {
     };
     // (A quoted text may itself hold " to ", so the phrase may stop inside it: it starts with the quote.)
     const textNamed = (a) => ((a?.kind === 'literal' && a.type === 'text') || a?.kind === 'template') && /^"/.test(adds[1]);
-    const kept = (a) => namesKept(a, adds[1]) || entryNamed(a) || textNamed(a) || /^several values$/.test(adds[1]);
-    if (tree.kind === 'assign' && tree.op !== '=' && tree.op !== ':=') { if (!namesKept(tree.value, adds[1])) return M('adds-value'); }
+    // (Its kind only: "several values", "the values of a list", "a value", "a worked-out value", "a text".)
+    const generic = /^(?:several values|the values of a list|a value|a worked-out value|a text)$/.test(adds[1]);
+    const kept = (a) => namesKept(a, adds[1]) || entryNamed(a) || textNamed(a) || generic;
+    if (tree.kind === 'assign' && tree.op !== '=' && tree.op !== ':=') { if (!generic && !namesKept(tree.value, adds[1])) return M('adds-value'); }
     else if (core?.kind === 'call' && core.args?.length && !core.args.some(kept)) return M('adds-value');
-    else if (core?.kind === 'call' && core.args?.some((a) => a.kind === 'index') && !core.args.every((a) => namesKept(a, adds[1]) || a.kind === 'name')) return M('adds-value');
+    else if (!generic && core?.kind === 'call' && core.args?.some((a) => a.kind === 'index') && !core.args.every((a) => namesKept(a, adds[1]) || a.kind === 'name')) return M('adds-value');
   }
   // Calls, settings, and everything else: the words must not drop a negation, a comparison, or and/or in the tree.
   if (/^Calls /.test(says)) return callKept(step, tree, says, code, lang);
   if (tree) {
     // ("Adds an entry (…)" and "Adds several values" name what is added, not the values inside it: summaries too.)
     // (A quoted text whose «…» holds a worked-out value names that value as a placeholder only.)
-    const summary = /^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Takes|Declares|Starts with|Makes|Stores the result of)\b| the result of |«…»/.test(says);
+    const summary = /^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Adds a value to\b|Adds a worked-out value to\b|Subtracts a worked-out value from\b|Adds the values of a list to\b|Adds a text to\b|Takes|Declares|Starts with|Makes|Stores the result of)\b| the result of |«…»/.test(says);
     const neg = treeNegations(tree, summary), w = saidNegations(says);
-    if (w !== neg && !(w < neg && (/^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Takes|Declares|Starts with|Makes)\b/.test(says) || /«…»/.test(says)) && !/\b(?:whether|if|when)\b/.test(said))) return M('L320');
+    if (w !== neg && !(w < neg && (/^(?:Works out|Calls|Runs|Defines|Creates|Writes|Adds to|Adds an entry\b|Adds an empty entry\b|Adds several values\b|Adds a value to\b|Adds a worked-out value to\b|Subtracts a worked-out value from\b|Adds the values of a list to\b|Adds a text to\b|Takes|Declares|Starts with|Makes)\b/.test(says) || /«…»/.test(says)) && !/\b(?:whether|if|when)\b/.test(said))) return M('L320');
     if (w > neg) return M('L321');
     // A value stated in full ("Sets x to a plus b") must keep every operator; a summary ("Works out x from f") says
     // only what it names, and the rest is one level down in Details.
@@ -802,7 +820,7 @@ function checkStep(step, ctx) {
       const callees = chainCallees(tree.value);
       if (m && callees.length && !callees.some((c) => callNamed(c, m[2], code))) return M('L335');
     }
-    if (/\bif\b.*\botherwise\b/.test(said) && ![...nodesOf(tree)].some((n) => n.kind === 'conditional' || n.kind === 'if')) return WHY.form;
+    if (/\bif\b.*\botherwise\b/.test(said) && !nodesOf(tree).some((n) => n.kind === 'conditional' || n.kind === 'if')) return WHY.form;
   }
   return null;
 }
@@ -875,7 +893,7 @@ function conditionKept(step, tree, says, code, lang) {
       const t = tree.test;
       const errTest = t?.kind === 'compare' && t.op === '!=' && t.left?.kind === 'name' && /^err\w*$/i.test(t.left.name) && isNullish(t.right);
       const target = tree.init.target;
-      const assignsErr = target && [...nodesOf(target)].some((n) => n.kind === 'name' && n.name === t?.left?.name);
+      const assignsErr = target && nodesOf(target).some((n) => n.kind === 'name' && n.name === t?.left?.name);
       if (fails && errTest && assignsErr && v?.kind === 'call' && chainCallees(v).some((c) => sameWords(c, fails[1]))) return null;
       return WHY.form;
     }
@@ -1261,9 +1279,12 @@ function sourceOf(step, ctx) {
   }
   const a = sp.startLine, b = sp.endLine;
   if (!(a >= 1 && b >= a && b - a < 8)) return short;
-  const text = ctx.lines.slice(a - 1, b).join('\n');
+  // (The same lines are asked for by every step on them: a file on one line has thousands.)
+  const known = (ctx.sources ??= new Map()), key = `${a}-${b}`;
+  let lines = known.get(key);
+  if (!lines) { const text = ctx.lines.slice(a - 1, b).join('\n'); known.set(key, lines = { text, flat: text.replace(/\s+/g, ' ') }); }
   const head = short.replace(/…$/, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-  return text.replace(/\s+/g, ' ').includes(head) ? text : short;
+  return lines.flat.includes(head) ? lines.text : short;
 }
 
 const lineOf = (s) => s?.line ?? s?.span?.startLine ?? null;
@@ -1432,7 +1453,7 @@ function wholeBlock(s) {
   s.says = asCodeWords(whole, Infinity);
 }
 
-const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, ''));
+const alreadyCode = (s) => s.kind === 'other' || s.restates || s.codeWords || (String(s.says ?? '').includes('`') && isCodeWords(String(s.says ?? '').replace(/^(?:If (?:not: )?|Repeats: |Fails with )/, '').replace(/ \(\d+ steps? inside\)$/, '')));
 
 // ── The pass ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1569,10 +1590,16 @@ export function certainlyYesNo(text, lang) {
 }
 
 /** Inputs: only names written as parameters in the function's own signature, never a macro, type, or lifetime. */
-function checkInputs(item, lang, srcLines) {
+function checkInputs(item, lang, srcLines, known) {
   if (!item.inputs?.length || ['shell', 'sql'].includes(lang)) return;
-  const ids = new Set();
-  const take = (a, b) => { for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { ids.add(id); if (id.includes('.')) for (const part of id.split('.')) ids.add(part); } };
+  const sets = [], ids = { has: (x) => sets.some((s) => s.has(x)) };
+  // (Functions on the same lines, as in a file on one line, share their names.)
+  const take = (a, b) => {
+    const key = `${a}-${b}`;
+    let found = known.get(key);
+    if (!found) { found = new Set(); for (const id of stripQuoted(srcLines.slice(a, b).join('\n')).match(/[A-Za-z_][\w.]*/g) || []) { found.add(id); if (id.includes('.')) for (const part of id.split('.')) found.add(part); } known.set(key, found); }
+    sets.push(found);
+  };
   const at = Math.max(0, (item.signatureLine ?? item.line ?? 1) - 1);
   take(at, at + 3);
   // (A signature over many lines: read further only when a name was not found in the first lines.)
@@ -1598,6 +1625,7 @@ export function sayLess(reading, source) {
   const lang = reading?.language;
   if (!reading?.items || !lang) return reading;
   const lines = String(source ?? '').split('\n');
+  const namesOn = new Map(), sources = new Map();
   // The functions this file defines (a call of one of them is that function, not a library's of the same name).
   const ownFunctions = new Set(reading.items.filter((it) => it.kind === 'function' || it.kind === 'decision').map((it) => it.name));
   // Shell helpers that end with `exit N` (one-line definitions), by name.
@@ -1605,7 +1633,7 @@ export function sayLess(reading, source) {
   if (lang === 'shell') for (const m of String(source ?? '').matchAll(/^[^\S\n]*(?:function\s+)?([\w-]+)\s*\(\)\s*\{[^}\n]*\bexit\s+(\d+)\s*;?\s*\}/gm)) helperExits.set(m[1], m[2]);
   for (const it of reading.items) {
     if (it.kind !== 'function' && it.kind !== 'decision') continue;
-    if (!INFRA.has(lang)) checkInputs(it, lang, lines);
+    if (!INFRA.has(lang)) checkInputs(it, lang, lines, namesOn);
     if (!it.steps?.length) continue;
     // SQL is read by its own reader, which already shows what its gate cannot account for as code (sql-proc.mjs):
     // its steps are only marked here.
@@ -1615,7 +1643,7 @@ export function sayLess(reading, source) {
       const ownNames = new Set((it.inputs || []).map((p) => String(p.name).replace(/^[$@&*]+/, '')));
       const collect = (l) => { for (const s of l || []) { const e = s.expr; if (e?.kind === 'assign' && e.declare && e.target?.kind === 'name') ownNames.add(e.target.name); if (s.children) collect(s.children); if (s.otherwise) collect(s.otherwise); } };
       collect(it.steps);
-      sayLessList(it.steps, { lang, lines, helperExits, ownNames, ownFunctions, singleTop: it.steps.length === 1 }, 0, true);
+      sayLessList(it.steps, { lang, lines, sources, helperExits, ownNames, ownFunctions, singleTop: it.steps.length === 1 }, 0, true);
     }
     let total = 0, explained = 0;
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }

@@ -8,7 +8,7 @@ export function OpenThunderLink({ title, body, cta, soon = false }: { title: str
     <div className="flex gap-3">
       <ServiceGlyph className="mt-0.5 h-5 w-5 text-gold-300" />
       <div>
-        <p className="font-semibold text-white">{title}{soon && <span className="ml-2 rounded-full border border-dashed border-white/30 px-2 py-0.5 align-middle text-[11px] font-normal text-haze-300">Coming to OpenThunder</span>}</p>
+        <p className="font-semibold text-white">{title}{soon && <span className="ml-2 rounded-full border border-dashed border-white/30 px-2 py-0.5 align-middle text-[12px] sm:text-[11px] font-normal text-haze-300">Coming to OpenThunder</span>}</p>
         <p className="mt-1 text-sm text-haze-300">{body}</p>
       </div>
     </div>

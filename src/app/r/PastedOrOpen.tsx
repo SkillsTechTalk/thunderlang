@@ -82,7 +82,7 @@ function OpenFromGitHub({ examples }: { examples: { href: string; label: string 
       {examples.length > 0 && (
         <div className="text-sm text-haze-300">
           <p>Or try one:</p>
-          <ul className="mt-1 space-y-1">{examples.map((x) => <li key={x.href}><Link href={x.href} className="text-gold-300 hover:text-gold-200">{x.label}</Link></li>)}</ul>
+          <ul className="tap-list mt-1 space-y-1">{examples.map((x) => <li key={x.href}><Link href={x.href} className="tap text-gold-300 hover:text-gold-200">{x.label}</Link></li>)}</ul>
         </div>
       )}
       <p className="text-sm text-haze-400">Pasted code instead? Use <Link href="/read" className="text-gold-300 hover:text-gold-200">Thunder Code</Link> or <Link href="/zoom" className="text-gold-300 hover:text-gold-200">Semantic Zoom</Link> and choose &ldquo;Copy link to this reading&rdquo;: short code travels inside the link itself.</p>

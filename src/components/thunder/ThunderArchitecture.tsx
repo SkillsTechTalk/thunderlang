@@ -27,7 +27,7 @@ function Works({ label, yes, otherwise = "Not yet" }: { label: string; yes: bool
   return (
     <li className="flex items-center justify-between gap-2">
       <span className="text-haze-300">{label}</span>
-      {yes ? <StatusBadge status="available" /> : <span className="text-[11px] text-haze-400">{otherwise}</span>}
+      {yes ? <StatusBadge status="available" /> : <span className="text-[12px] sm:text-[11px] text-haze-400">{otherwise}</span>}
     </li>
   );
 }

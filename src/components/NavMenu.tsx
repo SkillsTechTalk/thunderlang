@@ -87,7 +87,7 @@ export function NavMenu({
             {group.sections.map((section, i) => (
               <div key={section.title ?? i}>
                 {section.title && (
-                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-haze-500">{section.title}</p>
+                  <p className="px-3 pb-1 pt-2 text-[12px] sm:text-[11px] font-semibold uppercase tracking-[0.16em] text-haze-500">{section.title}</p>
                 )}
                 <ul>
                   {section.links.map((l) => (
@@ -115,9 +115,9 @@ export function MenuLink({ link, onPick, compact = false }: { link: NavLink; onP
       <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-haze-100 group-hover:text-white">
         {link.label}
         {external && <span aria-label="(opens another site)">↗</span>}
-        {here && <span className="text-[10px] font-semibold uppercase tracking-wider text-gold-300">You are here</span>}
+        {here && <span className="text-[12px] sm:text-[10px] font-semibold uppercase tracking-wider text-gold-300">You are here</span>}
         {link.status && (
-          <span className="rounded-full border border-white/15 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wider text-haze-400">
+          <span className="rounded-full border border-white/15 px-1.5 py-px text-[12px] sm:text-[10px] font-semibold uppercase tracking-wider text-haze-400">
             {link.status}
           </span>
         )}

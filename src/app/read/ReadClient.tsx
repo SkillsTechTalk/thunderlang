@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { countReading } from "@/lib/count";
 import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
@@ -103,6 +104,14 @@ function FileReader({ know }: { know: CodeLang }) {
     }
   }, [source, language, file]);
 
+  // (The example shown first is not something a person chose to read.)
+  const [chose, setChose] = useState(false);
+  useEffect(() => {
+    if (!reading || !(sample === "" || chose)) return;
+    const t = setTimeout(() => countReading(sample === "" ? "own" : "example", reading.language), 1500);
+    return () => clearTimeout(t);
+  }, [reading, sample, chose]);
+
   const items = useMemo(
     () => (reading ? searchReading(reading, { query, kinds, status: partialOnly ? ["partial", "signature-only"] : [] }) : []),
     [reading, query, kinds, partialOnly],
@@ -132,6 +141,7 @@ function FileReader({ know }: { know: CodeLang }) {
   function pickSample(key: string) {
     const s = READ_SAMPLES.find((x) => x.key === key)!;
     setSample(key);
+    setChose(true);
     setSource(s.source);
     setFile(s.file);
     setLanguage("auto");
@@ -263,7 +273,7 @@ function FileReader({ know }: { know: CodeLang }) {
                 <p className="mt-1 text-xs text-haze-400">{selectedItem ? "The link opens this function in Thunder's reading levels." : "Select a card’s title to link to that one function."} Reading a public GitHub file? <Link href="/r" className="text-gold-300 hover:text-gold-200">Open it by its GitHub address</Link> for a shorter link.</p>
               </div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <div role="radiogroup" aria-label="Show" className="inline-flex rounded-lg border border-white/12 p-0.5">
+                <div role="radiogroup" aria-label="Show" className="flex flex-wrap rounded-lg sm:inline-flex border border-white/12 p-0.5">
                   {([["all", "Everything", main.length], ["rules", "Rules", rulesDrawn.length], ["steps", "Steps", asSteps.length], ["person", "Needs a person", forPerson.length]] as const).map(([k, label, n]) => (
                     <button key={k} type="button" role="radio" aria-checked={view === k} onClick={() => setView(k)}
                       className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300 ${view === k ? "bg-white/12 font-medium text-white" : "text-haze-300 hover:text-white"}`}>{label} <span className="text-haze-400">{n}</span></button>
@@ -308,8 +318,8 @@ function FileReader({ know }: { know: CodeLang }) {
         <p className="mt-3 text-sm text-haze-400">
           In Claude Code or Codex, <code className="font-mono text-haze-200">intent_read_repo</code> reads your repository and{" "}
           <code className="font-mono text-haze-200">intent_read</code> reads one file; ChatGPT can use <code className="font-mono text-haze-200">intent_read</code>.{" "}
-          <Link href="/docs/reading-code" className="font-medium text-gold-300 hover:text-gold-200">How reading works →</Link>{" "}
-          <Link href="/docs/mcp" className="font-medium text-gold-300 hover:text-gold-200">Connect your agent →</Link>
+          <Link href="/docs/reading-code" className="tap font-medium text-gold-300 hover:text-gold-200">How reading works →</Link>{" "}
+          <Link href="/docs/mcp" className="tap font-medium text-gold-300 hover:text-gold-200">Connect your agent →</Link>
         </p>
       </section>
     </div>

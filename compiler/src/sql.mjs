@@ -21,15 +21,15 @@ function lineFinder(src) {
 
 /** Blank out comments and string contents (same length), so searches never match inside them. */
 function mask(src) {
-  let out = '';
+  let out = '', last = 0;
+  const keep = (from, to, by) => { const t = src.slice(from, to); out += src.slice(last, from) + (t.includes('\n') ? t.replace(/[^\n]/g, by) : by.repeat(t.length)); last = to; };
   for (let i = 0; i < src.length; i++) {
-    const c = src[i];
-    if (c === '-' && src[i + 1] === '-') { const n = src.indexOf('\n', i); const end = n < 0 ? src.length : n; out += ' '.repeat(end - i); i = end - 1; continue; }
-    if (c === '/' && src[i + 1] === '*') { const n = src.indexOf('*/', i + 2); const end = n < 0 ? src.length : n + 2; out += src.slice(i, end).replace(/[^\n]/g, ' '); i = end - 1; continue; }
-    if (c === "'") { let j = i + 1; for (; j < src.length; j++) { if (src[j] === "'" && src[j + 1] === "'") { j++; continue; } if (src[j] === "'") break; } out += "'" + src.slice(i + 1, j).replace(/[^\n]/g, 'x') + (j < src.length ? "'" : ''); i = j; continue; }
-    out += c;
+    const c = src.charCodeAt(i);
+    if (c === 45 && src[i + 1] === '-') { const n = src.indexOf('\n', i); const end = n < 0 ? src.length : n; keep(i, end, ' '); i = end - 1; }
+    else if (c === 47 && src[i + 1] === '*') { const n = src.indexOf('*/', i + 2); const end = n < 0 ? src.length : n + 2; keep(i, end, ' '); i = end - 1; }
+    else if (c === 39) { let j = i + 1; for (; j < src.length; j++) { if (src[j] === "'" && src[j + 1] === "'") { j++; continue; } if (src[j] === "'") break; } keep(i + 1, Math.min(j, src.length), 'x'); i = j; }
   }
-  return out;
+  return out + src.slice(last);
 }
 
 /** Index of the `)` closing the `(` at `open` in masked text. */
@@ -128,16 +128,18 @@ export function sqlCondition(cond, { aliases = {}, vars = false, keepAt = true, 
   // An IN list's items, exactly as they are written (a quoted text stays quoted).
   const items = (l) => l.split(',').map((x) => hold(x.trim())).join(', ');
   const pattern = (n) => held[Number(n)].slice(1, -1);
-  const out = c
-    .replace(/\b(NEW|OLD)\.(\w+)/g, (m, which, col) => `the ${which === 'NEW' ? 'new' : 'old'} ${words(col)}`)
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+NOT\s+IN\s*\(([^)]*)\)/gi, (m, a, l) => `${name(a)} is none of ${items(l)}`)
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IN\s*\(([^)]*)\)/gi, (m, a, l) => (/^\s*select\b/i.test(l) ? `${name(a)} is in the results of a query` : `${name(a)} is one of ${items(l)}`))
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IS\s+NOT\s+NULL/gi, (m, a) => `${name(a)} is set`)
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IS\s+NULL/gi, (m, a) => `${name(a)} is missing`)
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+NOT\s+LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => `${name(a)} does not match ${hold(`"${pattern(n).replace(/%/g, '…')}"`)}`)
-    .replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+I?LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => { const p = pattern(n); return /^[^%_]+%$/.test(p) ? `${name(a)} starts with ${hold(`"${p.slice(0, -1)}"`)}` : /^%[^%_]+%$/.test(p) ? `${name(a)} contains ${hold(`"${p.slice(1, -1)}"`)}` : `${name(a)} matches ${hold(`"${p.replace(/%/g, '…')}"`)}`; })
-    .replace(/([\w."]+)\s+NOT\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is not from ${lo} to ${hi}`)
-    .replace(/([\w."]+)\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is from ${lo} to ${hi}`)
+  // (Each form is looked for only when its word is there.)
+  const up = c.toUpperCase();
+  let w = c.replace(/\b(NEW|OLD)\.(\w+)/g, (m, which, col) => `the ${which === 'NEW' ? 'new' : 'old'} ${words(col)}`);
+  if (up.includes('IN')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+NOT\s+IN\s*\(([^)]*)\)/gi, (m, a, l) => `${name(a)} is none of ${items(l)}`);
+  if (up.includes('IN')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IN\s*\(([^)]*)\)/gi, (m, a, l) => (/^\s*select\b/i.test(l) ? `${name(a)} is in the results of a query` : `${name(a)} is one of ${items(l)}`));
+  if (up.includes('NULL')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IS\s+NOT\s+NULL/gi, (m, a) => `${name(a)} is set`);
+  if (up.includes('NULL')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w."]+)\s+IS\s+NULL/gi, (m, a) => `${name(a)} is missing`);
+  if (up.includes('LIKE')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+NOT\s+LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => `${name(a)} does not match ${hold(`"${pattern(n).replace(/%/g, '…')}"`)}`);
+  if (up.includes('LIKE')) w = w.replace(/(\u0001\d+\u0002|(?!NOT\b)[A-Za-z_][\w.]*\([^()]*\)|(?!NOT\b)[\w.]+)\s+I?LIKE\s+\u0001(\d+)\u0002/gi, (m, a, n) => { const p = pattern(n); return /^[^%_]+%$/.test(p) ? `${name(a)} starts with ${hold(`"${p.slice(0, -1)}"`)}` : /^%[^%_]+%$/.test(p) ? `${name(a)} contains ${hold(`"${p.slice(1, -1)}"`)}` : `${name(a)} matches ${hold(`"${p.replace(/%/g, '…')}"`)}`; });
+  if (up.includes('BETWEEN')) w = w.replace(/([\w."]+)\s+NOT\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is not from ${lo} to ${hi}`);
+  if (up.includes('BETWEEN')) w = w.replace(/([\w."]+)\s+BETWEEN\s+(\S+)\s+AND\s+(\S+)/gi, (m, a, lo, hi) => `${name(a)} is from ${lo} to ${hi}`);
+  const out = w
     // `<>` and NOT IN read as a positive question ("is different from", "is none of"), never "is not" turned round:
     // with a NULL the code's condition is not true, so the code takes the No side, and so does the question.
     .replace(/\s*(<>|!=)\s*/g, ' is different from ').replace(/\s*>=\s*/g, ' is at least ').replace(/\s*<=\s*/g, ' is at most ')

@@ -26,7 +26,7 @@ function StepRow({ s, onLine }: { s: Step; onLine?: (line: number) => void }) {
   return (
     <li>
       <div className="flex items-start gap-2.5">
-        <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[11px] font-semibold ${m.cls}`}>{m.mark}</span>
+        <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] font-semibold ${m.cls}`}>{m.mark}</span>
         <span className="sr-only">{m.label}: </span>
         {onLine && s.line ? <button type="button" onClick={() => onLine(s.line!)} className="text-left hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">{body}</button> : body}
       </div>

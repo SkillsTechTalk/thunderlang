@@ -19,9 +19,9 @@ export default function ReadPage() {
         intro="Paste a file or open a folder of Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, or Ruby. Every rule Thunder can read becomes a picture you can ask questions; everything else is marked for a person to read. A quick, visual way to read, understand, and review code, including code AI wrote."
       >
         <p className="text-sm text-haze-300">
-          <Link href="/gallery" className="font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
+          <Link href="/gallery" className="tap font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
           <span className="mx-3 text-haze-500" aria-hidden="true">·</span>
-          <Link href="/r" className="font-medium text-gold-300 hover:text-gold-200">Read a public GitHub file →</Link>
+          <Link href="/r" className="tap font-medium text-gold-300 hover:text-gold-200">Read a public GitHub file →</Link>
         </p>
       </PageHero>
       <Section>

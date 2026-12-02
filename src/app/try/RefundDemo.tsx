@@ -88,8 +88,8 @@ export function RefundDemo({ initialSource }: { initialSource: string }) {
         {ran && !dirty && !error && report.tests.failed > 0 && <div className="mt-5 rounded-lg border border-gold-300/30 bg-gold-300/5 p-4 text-sm text-haze-200" data-placement="try:caught-failure">
           <strong className="text-gold-200">That is the mistake that slips through review.</strong> A one-character change broke a rule nobody re-read.
           <span className="mt-3 flex flex-wrap gap-x-5 gap-y-2">
-            <a className="font-medium text-gold-300 underline-offset-4 hover:underline" href="https://openthunder.dev">Catch it on every pull request with OpenThunder ↗</a>
-            <a className="font-medium text-gold-300 underline-offset-4 hover:underline" href="https://skillstechtalk.com">Practice explaining this decision in an interview ↗</a>
+            <a className="tap font-medium text-gold-300 underline-offset-4 hover:underline" href="https://openthunder.dev">Catch it on every pull request with OpenThunder ↗</a>
+            <a className="tap font-medium text-gold-300 underline-offset-4 hover:underline" href="https://skillstechtalk.com">Practice explaining this decision in an interview ↗</a>
           </span>
         </div>}
         <div className="mt-5 rounded-lg border border-amber-300/20 bg-amber-300/5 p-4 text-sm text-haze-200"><strong className="text-amber-200">Application: not checked.</strong> These results execute the contract only. They do not establish what your service does, or cover every possible input.</div>

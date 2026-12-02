@@ -36,7 +36,7 @@ export default function SharedReadingPage({ params, searchParams }: Props) {
         <PageHero eyebrow="Shared reading" title="This link doesn't point at a file" intro={parsed.reason} />
         <Section>
           <p className="text-haze-300">A shared reading looks like <code className="font-mono text-haze-100">/r/owner/repository/branch-or-commit/path/to/file.py</code>.{" "}
-            <Link href="/r" className="font-medium text-gold-300 hover:text-gold-200">Open a file by its GitHub address →</Link></p>
+            <Link href="/r" className="tap font-medium text-gold-300 hover:text-gold-200">Open a file by its GitHub address →</Link></p>
         </Section>
       </>
     );
