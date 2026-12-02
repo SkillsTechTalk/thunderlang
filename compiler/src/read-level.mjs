@@ -173,7 +173,7 @@ export function flowLines(flow) {
   walk(flow.blocks, '  ');
   // The end, when the tree does not already show it.
   const shown = new Set(L.join('\n').match(/■ [^\n]*/g) ?? []);
-  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !drawn.has(x.id) && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`))) L.push(`  ${text(n)}`);
+  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !drawn.has(x.id) && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`) || (!n.explained && l.includes(`? ${n.text}`)))) L.push(`  ${text(n)}`);
   return L;
 }
 

@@ -1110,7 +1110,9 @@ function callLoopKept(tree, says) {
 function valueKept(v, says, code, lang) {
   if (!v) return /^(?:Returns|Gives back)(?: nothing| an? (?:empty|new|computed)| this\b| itself| the same)/.test(says) || !/^(?:Returns|Gives back)/.test(says) ? null : null;
   const said = claimText(says);
-  const tn = treeNegations(v, / the result of /.test(says)), wn = saidNegations(says);
+  // (`return False, "reason"` said "Returns no, with "reason"": the no is the code's own False, not a negation.)
+  const saidNo = /^(?:Returns|Gives back) no, with "/.test(says) && v.kind === 'array' && v.items?.[0]?.kind === 'literal' && v.items[0].type === 'bool' && v.items[0].value === false ? 1 : 0;
+  const tn = treeNegations(v, / the result of /.test(says)) + saidNo, wn = saidNegations(says);
   if (wn > tn) return M('L459');
   if (wn < tn && !/the result of|the items|a new|computed/.test(said)) return M('L460');
   const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from| if )/.exec(says);

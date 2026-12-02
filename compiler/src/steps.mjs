@@ -228,7 +228,11 @@ function indexedWords(p) {
   if ((m = t.match(/^([\w.]+)\[\s*([^\[\]]+?)\s*\]$/))) return `the ${m[2]} entry in ${m[1].includes('.') ? possessivePlain(m[1]) : words(m[1])}`;
   return possessivePlain(p);
 }
-const possessivePlain = (path) => { const parts = String(path).replace(/^\$/, '').replace(/\[\s*['"]?([\w$]+)['"]?\s*\]/g, '.$1').split(/\.|->/).filter((x) => x && !/^(self|this)$/.test(x)); return parts.length > 1 ? `the ${words(parts[parts.length - 2])}'s ${words(parts[parts.length - 1])}` : words(parts[0] || path); };
+const possessivePlain = (path) => { const parts = String(path).replace(/^\$/, '').replace(/\[\s*['"]?([\w$]+)['"]?\s*\]/g, '.$1').split(/\.|->/).filter((x) => x && !/^(self|this)$/.test(x)); if (parts.length <= 1) return words(parts[0] || path);
+  // (`request.headers.host` is "the host header"; a longer path keeps every owner, `scan.qualityGate.status` is
+  // "the scan's quality gate's status", so no name the code reads is dropped from the words.)
+  if (parts.length <= 3 && /^headers?$/i.test(parts.at(-2)) && (parts.length === 2 || /^(?:req|request|ctx|c)$/.test(parts[0]))) return `the ${words(parts.at(-1))} header`;
+  return `the ${parts.slice(0, -1).map(words).join("'s ")}'s ${words(parts.at(-1))}`; };
 
 /** Enum values read as words: Status.ON_SHELF -> "on shelf", Color.RED -> "red". */
 // (Constants of the number and text classes are not choices: `Integer.TYPE`, `Long.MAX_VALUE` stay as written.)
@@ -2268,6 +2272,9 @@ function classifyWords(raw, { inner = 0 } = {}) {
       const msg = firstText(expr);
       return { kind: 'fail', says: `Returns an error${msg ? `: "${msg}"` : ''}`, code };
     }
+    // `return False, "Patient is allergic"` (Python, Ruby, Go, Lua, a tuple): a yes/no answer with its reason.
+    const pair = /^\(?\s*(True|False|true|false)\s*,\s*("[^"\n]*"|'[^'\n]*')\s*\)?$/.exec(expr);
+    if (pair) return { kind: 'return', says: `Returns ${/^t/i.test(pair[1]) ? 'yes' : 'no'}, with "${pair[2].slice(1, -1)}"`, code };
     // `return (@cache[:k] ||= {})` gives back what is stored there, set first when there is nothing yet.
     const memo = expr.replace(/^\((.*)\)$/, '$1').match(/^([@$]?[A-Za-z_][\w.@]*(?:\[[^\]]+\][\w.]*)*)\s*(\|\|=|\?\?=)\s*(.+)$/);
     if (memo && balancedText(memo[3])) { const v = sayValue(memo[3].trim()) ?? sayArithmetic(memo[3].trim()); return v ? { kind: 'return', says: `Returns ${targetWords(memo[1])}, first set to ${v} if it has no value yet`, code } : { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) }; }

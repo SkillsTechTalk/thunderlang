@@ -44,7 +44,9 @@ const title = (m) => m.route ?? m.label;
 
 /** The members worth showing a person: actions, rules and steps (not class set-up, callbacks or code Thunder skipped). */
 export function readableMembers(model) {
-  return model.members.filter((m) => ['action', 'rule', 'steps', 'setup'].includes(m.kind) && !m.callback);
+  // (A function with one step Thunder could not read is still a function: it is drawn, that step shown as code.)
+  const drawable = (m) => { try { return (readLevel(model, 'flow', m.id)?.flow?.nodes ?? []).some((n) => n.kind !== 'start' && !(n.kind === 'end' && n.text === 'Done')); } catch { return false; } };
+  return model.members.filter((m) => !m.callback && (['action', 'rule', 'steps', 'setup'].includes(m.kind) || (m.kind === 'not-read' && /#\d+$/.test(m.id ?? '') && drawable(m))));
 }
 
 /**
@@ -70,7 +72,7 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   }
   const values = fixedValues(source);
   if (values.size) { L.push('', 'Fixed values it uses:'); for (const [n, v] of values) L.push(`  ${nameWords(n)} = ${v}`); }
-  const unread = model.members.filter((m) => m.kind === 'not-read');
+  const unread = model.members.filter((m) => m.kind === 'not-read' && !members.includes(m));
   if (unread.length) L.push('', `Not read yet: ${unread.map((m) => `${m.label} (line ${m.lines?.[0] ?? '?'})`).join(', ')}. See them with --list.`);
   L.push('', 'How to read the diagrams:  ▶ start   ◆ a question (yes / no)   • a step   ✗ stops with an error   ■ the answer   ? shown as code: Thunder could not put it into words');
 

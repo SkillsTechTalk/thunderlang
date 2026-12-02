@@ -188,3 +188,32 @@ test('a folder reads as a table of contents: its requests with their comments, t
   // Any filter, or --list, keeps the searchable list.
   assert.match(spawnSync(process.execPath, [CLI, 'read', d, '--list'], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout, /files read \(typescript 2\)/);
 });
+
+test('a nurse-sized Python check reads as yes/no answers with their reasons, the limit beside its name', () => {
+  const f = join(dir, 'dose.py');
+  writeFileSync(f, 'MAX_DAILY_MG = 4000\n\ndef can_give_dose(patient, dose_mg, given_today_mg):\n    if patient.allergies and "paracetamol" in patient.allergies:\n        return False, "Patient is allergic"\n    if patient.weight_kg < 50 and dose_mg > 500:\n        return False, "Dose too high for weight"\n    if given_today_mg + dose_mg > MAX_DAILY_MG:\n        return False, "Over the daily limit"\n    return True, "OK to give"\n');
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /■ Gives back no, with "Patient is allergic"/);
+  assert.match(out, /If given today mg plus dose mg is more than max daily mg \(4000\):/);
+  assert.match(out, /■ Gives back yes, with "OK to give"/);
+  assert.match(out, /All 7 steps put into words\./);
+  assert.doesNotMatch(out, /decision\(s\)|not read|computed|\? return/);
+  // Each answer once: an answer drawn as code is not repeated at the end.
+  assert.equal(out.match(/Patient is allergic/g).length, 1);
+});
+
+test('a function with one step Thunder cannot read is still drawn, that step shown as code', () => {
+  const f = join(dir, 'dose2.py');
+  writeFileSync(f, 'def can_give_dose(patient, dose_mg):\n    weird = {k: v for k, v in patient.items() if v}\n    if dose_mg > 500:\n        return False, "Too high"\n    return True, "OK"\n');
+  const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
+  assert.match(out, /── Can give dose/);
+  assert.match(out, /\? weird = \{k: v for k, v in patient\.items\(\) if v\}/);
+  assert.match(out, /3 of 4 steps put into words; the rest \(marked \?\) are shown as code\./);
+});
+
+test('a longer path keeps every owner, and a request header is "the X header"', async () => {
+  const { readCode } = await import('../src/read.mjs');
+  const steps = readCode('export function f(scan: any, request: any) {\n  const gate = scan.qualityGate.status;\n  const host = request.headers.host;\n  return gate;\n}\n', { file: 'a.ts' }).items[0].steps;
+  assert.equal(steps[0].says, "Sets gate to the scan's quality gate's status");
+  assert.equal(steps[1].says, 'Sets host to the host header');
+});
