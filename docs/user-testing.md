@@ -41,7 +41,7 @@ example and one sample in a language they do not know (for example Go or Rust) o
 
 ## After each round
 
-Add a short record to DESIGN.md's review record: date, version, who (by group, not name), what worked, what failed,
+Add a short record to the review record: date, version, who (by group, not name), what worked, what failed,
 and what changed because of it. Fix the top problems, then run the same tasks again with new people.
 
 Thunder's pages say what has and has not been tested with people; until a round is done, they say "not yet tested

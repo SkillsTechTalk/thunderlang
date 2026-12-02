@@ -107,4 +107,4 @@ single-mission commands that already exist (`thunder check`, `graph`, `proof`,
 
 Nothing here claims production readiness. These views report what the repo can prove
 and what it cannot. Verifying the running code against the missions is
-[OpenThunder](/docs/ecosystem-brief)'s job.
+[OpenThunder](/docs/using-with-openthunder)'s job.

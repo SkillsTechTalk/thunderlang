@@ -92,11 +92,8 @@ const DOC_ORDER = [
   "language-versions",
   "release-story-tutorial",
   "compiler-contract",
-  "ecosystem-brief",
-  "ecosystem-current-state",
   "single-compiler",
   "certification",
-  "operating-checklist",
 ];
 
 const DOC_LABELS: Record<string, string> = {
@@ -173,11 +170,8 @@ const DOC_LABELS: Record<string, string> = {
   "language-versions": "Every version of every language",
   "release-story-tutorial": "Tutorial: 200 missions to a release",
   "compiler-contract": "Compiler contract",
-  "ecosystem-brief": "Ecosystem brief",
-  "ecosystem-current-state": "Ecosystem current-state map",
   "single-compiler": "One compiler, five consumers",
   certification: "Certification track",
-  "operating-checklist": "Operating checklist",
 };
 
 const DOC_BLURBS: Record<string, string> = {
@@ -242,11 +236,8 @@ const DOC_BLURBS: Record<string, string> = {
   "language-support-matrix": "Which languages lift, gen, and execute live, on one page.",
   "release-story-tutorial": "From 200 missions to one Release Story, step by step.",
   "compiler-contract": "The deterministic pipeline from source to proof.",
-  "ecosystem-brief": "How each SkillsTech sibling uses ThunderLang.",
-  "ecosystem-current-state": "Grounded inventory of the ecosystem: what exists, what is duplicated, what ThunderLang owns.",
   "single-compiler": "The universal /core surface OpenThunder, Repo Mastery, Studio, Mobile, and the CLI all share.",
   certification: "The Intent-Oriented Programming Associate credential, and how intent backs it.",
-  "operating-checklist": "The Top 100 things ThunderLang must do, mapped to status.",
 };
 
 marked.setOptions({ gfm: true });
@@ -309,12 +300,12 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Reference",
     blurb: "The exhaustive specification and catalogs.",
-    slugs: ["spec-2", "spec", "spec-v0-2", "diagnostics", "language-support-matrix", "language-versions", "intent-graph", "schema-stability", "single-compiler", "ai-age-best-practices", "operating-checklist"],
+    slugs: ["spec-2", "spec", "spec-v0-2", "diagnostics", "language-support-matrix", "language-versions", "intent-graph", "schema-stability", "single-compiler", "ai-age-best-practices"],
   },
   {
     title: "Ecosystem",
     blurb: "How ThunderLang fits the wider SkillsTech ecosystem.",
-    slugs: ["ecosystem-brief", "ecosystem-current-state", "certification"],
+    slugs: ["certification"],
   },
   {
     title: "Experimental and forward-looking",

@@ -15,5 +15,9 @@ for (const f of files) {
   try { text = readFileSync(f, "utf8"); } catch { continue; }
   text.split("\n").forEach((l, i) => { if (banned.some((b) => b.test(l))) bad.push(`${f}:${i + 1}`); });
 }
+// Agent instructions, design standards, plans, briefs, reviews and notes are internal: never in the public repository.
+const internal = /(^|\/)(AGENTS|CLAUDE|DESIGN|WEBSITE|MAILBOX|TODO|CLASSIFICATION|ROADMAP[^/]*)\.md$|^(notes|docs\/strategy|docs\/moat|docs\/reviews|tests\/e2e\/flows)\/|^docs\/(ecosystem-brief|ecosystem-current-state|operating-checklist)\.md$|\.private\.md$|(^|\/)\.cursorrules$|copilot-instructions\.md$/i;
+const leaked = execSync("git ls-files", { encoding: "utf8" }).split("\n").filter((f) => internal.test(f));
+if (leaked.length) { console.error(`privacy-check: internal files are tracked (keep them local; .gitignore lists them):\n  ${leaked.join("\n  ")}`); process.exit(1); }
 if (bad.length) { console.error(`privacy-check: personal details found in ${bad.length} place(s):\n  ${bad.join("\n  ")}`); process.exit(1); }
 console.log(`privacy-check: OK, ${files.length} files`);

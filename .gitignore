@@ -41,6 +41,25 @@ next-env.d.ts
 /MAILBOX.md
 /TODO.md
 /CLASSIFICATION.md
+# Agent instructions, design standards, plans, briefs, reviews and notes stay local (never public).
+/AGENTS.md
+/CLAUDE.md
+/DESIGN.md
+/WEBSITE.md
+/ROADMAP*.md
+**/AGENTS.md
+**/CLAUDE.md
+.cursorrules
+.github/copilot-instructions.md
+/notes/
+/docs/strategy/
+/docs/moat/
+/docs/reviews/
+/docs/ecosystem-brief.md
+/docs/ecosystem-current-state.md
+/docs/operating-checklist.md
+/tests/e2e/flows/
+*.private.md
 
 # Python bytecode (proof-by-running fixtures)
 __pycache__/
