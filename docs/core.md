@@ -1224,6 +1224,11 @@ holds it. Go's `append` may or may not copy, so a slice the caller also holds, o
 new item in Core and not always in Go: those are refused. `out == nil` on a slice declared with `var` is refused too,
 because Core's empty list is not nothing.
 
+**C# properties.** A property written with `=>` (`public decimal Total => Price * Units;`) is a function with no
+inputs (or one that receives its object), and a property of the class read by name inside it (`Total > 50`) is a call
+of that function. `{ get; set; }` properties are fields. A property worked out in `get { … }`, or one marked
+`virtual`, `abstract`, or `override`, is not read as a field.
+
 **Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
 Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's
 field:

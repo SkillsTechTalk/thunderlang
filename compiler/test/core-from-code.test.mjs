@@ -245,6 +245,13 @@ test('Go: append to a slice made in the function is Add; the caller slice or a s
   assert.match(fn(g, 'C').notTranslated[0].why, /also held by another name/);
 });
 
+test('C#: properties written with => are functions; one read by name inside the class is a call', () => {
+  const cs = codeToCore('public static class N\n{\n    public static string Home => "Home";\n}\npublic class L\n{\n    public decimal Price { get; set; }\n    public decimal Twice => Price * 2;\n    public bool Big => Twice > 50;\n}\n', 'csharp');
+  assert.match(cs.core, /To Home:\n  Give "Home"/);
+  assert.match(cs.core, /Give \(L Twice with l\) is more than 50/);
+  assert.equal(fn(cs, 'L.Big').exact, true);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

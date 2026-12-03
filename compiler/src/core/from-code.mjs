@@ -94,6 +94,9 @@ function signatureAt(src, line, name) {
   if (at > 0) { before = text.slice(0, at); text = text.slice(at); }
   before = before.split('\n').at(-1);
   const open = text.indexOf('(');
+  // C#: a property written with => (public static string Name => "x";) has no inputs.
+  const prop = name ? new RegExp(`^(.*?\\b${name.replace(/[$]/g, '\\$')})\\s*=>`).exec(src[line - 1] ?? '') : null;
+  if (prop && !/\(/.test(prop[1])) return { head: prop[1], inputs: '', after: (src[line - 1] ?? '').slice(prop[0].length - 2), property: true };
   // Ruby: def name (no inputs) or def name a, b (no parentheses).
   const rb = /^\s*def\s+[\w.]+[?!=]?\s*(?!\()(.*)$/.exec(before + text.split('\n')[0]);
   if (rb && (open < 0 || text.indexOf('(') > text.indexOf('\n'))) return { head: before + text.split('\n')[0], inputs: rb[1].trim(), after: '' };
@@ -232,6 +235,8 @@ function findMethods(lang, src, fns) {
     const lower = cls[0].toLowerCase() + cls.slice(1);
     f.method = { cls, name: f.name, self, selfName: lower, shared, copyWhy, fields: info.fields, statics: info.statics, info, overridable: !info.sealed && !/\b(private|final)\b/.test(head) && (lang !== 'csharp' || /\b(virtual|override|abstract)\b/.test(head)) };
     info.methods.add(f.name);
+    // C#: a property written with => (decimal Total => …;) is read without parentheses.
+    if (lang === 'csharp' && new RegExp(`^[^(]*\\b${f.name}\\s*=>`).test(head)) (info.props ??= new Set()).add(f.name);
     info.used = true;
   }
   for (const f of fns) if (f.method) {
@@ -252,6 +257,9 @@ function findMethods(lang, src, fns) {
       if (Array.isArray(v)) return v.map(rw);
       if (isSelf(v)) return selfE();
       if (v.kind === 'name' && bare && !names.has(v.name) && !sets.has(v.name) && m.info.fields.has(v.name)) return { kind: 'member', object: selfE(), property: v.name };
+      // A property of the class read by its name (Total, this.Total): a call of its Core function with the object.
+      const propRead = (v.kind === 'name' && bare && !names.has(v.name) && !sets.has(v.name) && m.info.props?.has(v.name)) ? v.name : (v.kind === 'member' && isSelf(v.object) && m.info.props?.has(v.property) ? v.property : null);
+      if (propRead) return { kind: 'call', callee: { kind: 'name', name: `${m.cls}.${propRead}` }, args: [selfE()], selfCall: propRead, selfOverridable: !!fns.find((g) => g.method && g.method.cls === m.cls && g.method.name === propRead)?.method.overridable };
       if (v.kind === 'call') {
         const c = v.callee;
         const own = (c?.kind === 'member' && isSelf(c.object) && m.info.methods.has(c.property)) ? c.property : (bare && c?.kind === 'name' && !names.has(c.name) && m.info.methods.has(c.name) ? c.name : null);
@@ -314,7 +322,7 @@ const PROFILES = {
         // int Twice(int x) => x * 2; is read as one return. It is trusted only when that step is the whole text from
         // => to ; read again on its own, so a body the reader cut short is never printed as if it were all of it.
         const text = src.slice(line - 1).join('\n');
-        const body = /=>([\s\S]*?);/.exec(text.slice(text.indexOf(')')))?.[1];
+        const body = /=>([\s\S]*?);/.exec(text.slice(sig?.property ? text.indexOf('=>') : text.indexOf(')')))?.[1];
         const steps = item?.readSteps ?? item?.steps;
         const step = steps?.length === 1 ? steps[0] : null;
         const value = step?.expr?.kind === 'return' ? step.expr.value : step?.expr;
@@ -650,7 +658,7 @@ class CPrinter extends FunctionPrinter {
     const body = this.lines.length ? this.lines : ['  Give nothing'];
     return {
       lines: [...head, ...receive, ...notes, ...body],
-      info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null, ...(p.label !== undefined ? { label: p.label } : {}) })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null, ...(m ? { object: { cls: m.cls, method: m.name, fields: [...m.fields] } } : {}) },
+      info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null, ...(p.label !== undefined ? { label: p.label } : {}) })), ...(sig?.property ? { property: true } : {}), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null, ...(m ? { object: { cls: m.cls, method: m.name, fields: [...m.fields] } } : {}) },
     };
   }
 

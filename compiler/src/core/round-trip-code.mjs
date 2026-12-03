@@ -132,7 +132,7 @@ function runCoreTypeScript(core, calls) {
 /** The class a static method is written in (Java, C#): the nearest class above its line; else the first class. */
 function classOfMethod(source, name) {
   const lines = String(source).split('\n');
-  const at = lines.findIndex((l) => /\bstatic\b/.test(l) && new RegExp(`\\b${name}\\s*(?:<[^>]*>)?\\s*\\(`).test(l));
+  const at = lines.findIndex((l) => /\bstatic\b/.test(l) && new RegExp(`\\b${name}\\s*(?:<[^>]*>)?\\s*(?:\\(|=>)`).test(l));
   for (let i = at; i >= 0; i--) { const m = /\bclass\s+([A-Za-z_]\w*)/.exec(lines[i]); if (m) return m[1]; }
   return /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
 }
@@ -404,10 +404,10 @@ ${c.inputs.map((args) => {
     // A method: the object is made without its constructor, given the fields of the plan, then called.
     const o = c.object, types = Object.fromEntries(o.fields);
     const make = `var o = (${o.cls})System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(${o.cls})); ${Object.entries(args[0]).map(([k, v]) => `Put(o, "${k}", ${literal('csharp', v, types[k])});`).join(' ')}`;
-    const call = `o.${o.method}(${args.slice(1).map((a, i) => literal('csharp', a, c.params[i + 1]?.type)).join(', ')})`;
+    const call = c.property ? `o.${o.method}` : `o.${o.method}(${args.slice(1).map((a, i) => literal('csharp', a, c.params[i + 1]?.type)).join(', ')})`;
     return `      rs.Add(Capture(() => { ${make} ${c.returns === 'void' ? `${call}; object v = null;` : `object v = ${call};`} return new List<object> { v${o.keys.map((k) => `, Get(o, "${k}")`).join('')} }; }));`;
   }
-  const call = `${classOfMethod(source, c.name) ?? cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
+  const call = c.property ? `${classOfMethod(source, c.name) ?? cls}.${c.name}` : `${classOfMethod(source, c.name) ?? cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
       all.Add(rs); }`).join('\n');
     const driver = `using System;
 using System.Collections;
