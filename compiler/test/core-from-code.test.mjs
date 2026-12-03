@@ -102,6 +102,9 @@ for (const lang of Object.keys(TOOLS)) {
     assert.ok(s.cases >= 10, `${lang}: only ${s.cases} cases ran`);
     const unexpected = s.differ.filter((d) => !KNOWN.has(d.split(':')[0]));
     assert.deepEqual(unexpected, [], `${lang}: different results`);
+    // The second target: the same Core compiled to TypeScript gives the same answers too.
+    assert.deepEqual(s.ts.errors, []);
+    assert.deepEqual(s.ts.differ.filter((d) => !KNOWN.has(d.split(':')[0])), [], `${lang}: different results from the Core as TypeScript`);
     // Every function printed is valid Core.
     for (const r of results) assert.ok(compileCore(r.printed.core).ok, `${r.file} does not compile as Core`);
   });

@@ -10,7 +10,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
-import { compileCore, PYTHON_RUNTIME } from './index.mjs';
+import { compileCore, PYTHON_RUNTIME, toTypeScript } from './index.mjs';
+import { TS_RUNTIME } from './runtime-typescript.mjs';
 import { findPython } from './project.mjs';
 import { findJava } from './java-run.mjs';
 import { sameValue, samePrinted } from './round-trip.mjs';
@@ -71,6 +72,48 @@ function runCore(core, calls) {
     const r = spawnSync(py.cmd, ['harness.py', 'plan.json'], { cwd: dir, encoding: 'utf8', timeout: 60000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     if (r.status !== 0) return { error: `The Core did not run: ${(r.stderr || r.error?.message || '').trim().split('\n').at(-1)}` };
     return { results: JSON.parse(r.stdout) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ── the Core, compiled to TypeScript (a second target) ──
+const TS_CORE_DRIVER = (calls) => `
+import * as T from './thunder_runtime.mjs';
+import * as core from './from_core.ts';
+const norm = (v) => v === null || v === undefined ? null : typeof v === 'bigint' ? { number: String(v), float: false } : v instanceof T.Dec ? { number: v.toString(), float: false } : v instanceof T.Money ? { number: v.amount.toString(), float: false } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: String(v) } : v;
+const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? T.Dec.parse(String(v.$float)) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? record(v) : typeof v === 'number' ? T.fromJs(v, 'an input') : v;
+const record = (v) => { const r = new T.RecordVal(T.recordKind('O', Object.keys(v).map((k) => ({ py: k, type: { k: 'any' } })))); for (const [k, x] of Object.entries(v)) r.f.set(k, make(x)); return r; };
+const calls = ${JSON.stringify(calls)};
+const write = process.stdout.write.bind(process.stdout); let out = '';
+const all = [];
+for (const c of calls) {
+  const rs = [];
+  for (const args of c.inputs) {
+    out = ''; process.stdout.write = (t) => { out += t; return true; };
+    try { const v = core[c.core](...args.map(make)); process.stdout.write = write; rs.push({ value: norm(v), printed: out, error: null }); }
+    catch (e) { process.stdout.write = write; rs.push({ value: null, printed: out, error: String(e?.message ?? e) }); }
+  }
+  all.push(rs);
+}
+write(JSON.stringify(all) + '\\n');
+`;
+
+function runCoreTypeScript(core, calls) {
+  const node = nodeFor('typescript');
+  if (node.error) return { error: node.error };
+  const compiled = compileCore(core, { file: 'from_code.thunder' });
+  if (compiled.diagnostics.length) return { error: `The Core does not compile: ${compiled.diagnostics[0].message}` };
+  const ts = toTypeScript(compiled.program, compiled.info, { source: 'from_code.thunder' });
+  const names = calls.map((c) => { const line = core.split('\n').findIndex((l) => l === `To ${c.coreName}:`) + 1; return line ? new RegExp(`^export function (\\w+)\\(.*// thunder:${line}$`, 'm').exec(ts)?.[1] : undefined; });
+  if (names.some((n) => !n)) return { error: `The TypeScript compiled from the Core has no function for ${calls[names.findIndex((n) => !n)].coreName}` };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-ts-'));
+  try {
+    writeFileSync(join(dir, 'from_core.ts'), ts);
+    writeFileSync(join(dir, 'thunder_runtime.mjs'), TS_RUNTIME);
+    writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
+    writeFileSync(join(dir, 'driver.mjs'), TS_CORE_DRIVER(calls.map((c, i) => ({ core: names[i], inputs: c.inputs }))));
+    const r = spawnSync(node.cmd, [...node.args, 'driver.mjs'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+    if (r.status !== 0) return { error: `The Core as TypeScript did not run: ${(r.stderr || '').trim().split('\n').find((l) => /Error/.test(l)) ?? (r.stderr || '').trim().split('\n')[0]}` };
+    return { results: JSON.parse(r.stdout.trim().split('\n').at(-1)) };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -355,21 +398,29 @@ export function verifyCodeRoundTrip({ language, source, core, calls }) {
   if (native.error) return { ran: false, error: native.error, calls: [] };
   const thunder = runCore(core, calls);
   if (thunder.error) return { ran: false, error: thunder.error, calls: [] };
+  // The second target: the same Core compiled to TypeScript and run by Node.
+  const second = runCoreTypeScript(core, calls);
+  const compare = (a, b, who) => {
+    const v = sameValue(a.value, b.value);
+    const p = samePrintedWords(a.printed, b.printed);
+    const err = (a.error == null) === (b.error == null);
+    const same = v.same && p.same && err;
+    // Core stopped at a check Thunder wrote in front of a line ("Line 9 of the Java divides whole numbers …"):
+    // not a different answer, a refusal at run time for an input outside what Core says the same way.
+    const atCheck = !same && a.error == null && b.error != null && /Line \d+ of the /.test(b.error) && !/was not translated/.test(b.error);
+    const why = same ? undefined : !err ? `errors differ (${language}: ${a.error ?? 'none'}; ${who}: ${b.error ?? 'none'})` : !v.same ? 'the values given back differ' : 'what was printed differs';
+    return { same, stoppedAtCheck: atCheck, tolerance: v.tolerance || p.tolerance, ...(why ? { why } : {}) };
+  };
   return {
     ran: true,
+    secondTarget: second.error ? { target: 'typescript', error: second.error } : { target: 'typescript' },
     calls: calls.map((c, ci) => ({
       name: c.name,
       cases: c.inputs.map((input, k) => {
         const a = native.results[ci][k], b = thunder.results[ci][k];
-        const v = sameValue(a.value, b.value);
-        const p = samePrintedWords(a.printed, b.printed);
-        const err = (a.error == null) === (b.error == null);
-        const same = v.same && p.same && err;
-        // Core stopped at a check Thunder wrote in front of a line ("Line 9 of the Java divides whole numbers …"):
-        // not a different answer, a refusal at run time for an input outside what Core says the same way.
-        const atCheck = !same && a.error == null && b.error != null && /^Line \d+ of the /.test(b.error) && !/was not translated/.test(b.error);
-        const why = same ? undefined : !err ? `errors differ (${language}: ${a.error ?? 'none'}; Core: ${b.error ?? 'none'})` : !v.same ? 'the values given back differ' : 'what was printed differs';
-        return { input: JSON.stringify(input), same, stoppedAtCheck: atCheck, tolerance: v.tolerance || p.tolerance, sameMessage: a.error == null || a.error === b.error, ...(why ? { why } : {}), native: a, core: b };
+        const py = compare(a, b, 'Core as Python');
+        const ts = second.results ? { ...compare(a, second.results[ci][k], 'Core as TypeScript'), core: second.results[ci][k] } : null;
+        return { input: JSON.stringify(input), ...py, sameMessage: a.error == null || a.error === b.error, native: a, core: b, ...(ts ? { typescript: ts } : {}) };
       }),
     })),
   };
