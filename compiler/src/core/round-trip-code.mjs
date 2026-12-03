@@ -440,7 +440,58 @@ function runRust(source, calls) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const RUNNERS = { rust: runRust, java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
+const RUBY_DRIVER = String.raw`
+require 'json'
+require 'stringio'
+plan = JSON.parse(File.read(ARGV[0]))
+load File.expand_path('original.rb', __dir__)
+def thunder_norm(v)
+  case v
+  when nil, true, false, String then v
+  when Integer then { 'number' => v.to_s, 'float' => false }
+  when Float then { 'number' => v.to_s, 'float' => true }
+  when Array then v.map { |x| thunder_norm(x) }
+  else { 'other' => v.inspect }
+  end
+end
+def thunder_make(v)
+  return v['$float'].to_f if v.is_a?(Hash) && v.keys == ['$float']
+  return v.map { |x| thunder_make(x) } if v.is_a?(Array)
+  v
+end
+all = plan.map do |call|
+  call['inputs'].map do |args|
+    out = StringIO.new
+    real = $stdout
+    $stdout = out
+    begin
+      v = send(call['name'], *args.map { |a| thunder_make(a) })
+      $stdout = real
+      { 'value' => thunder_norm(v), 'printed' => out.string, 'error' => nil }
+    rescue StandardError => e
+      $stdout = real
+      { 'value' => nil, 'printed' => out.string, 'error' => e.message }
+    end
+  end
+end
+puts JSON.generate(all)
+`;
+
+function runRuby(source, calls) {
+  const ruby = spawnSync('ruby', ['--version'], { encoding: 'utf8' });
+  if (ruby.status !== 0) return { error: 'Running Ruby needs ruby, and it was not found' };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-ruby-'));
+  try {
+    writeFileSync(join(dir, 'original.rb'), source);
+    writeFileSync(join(dir, 'driver.rb'), RUBY_DRIVER);
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify(calls.map((c) => ({ name: c.name, inputs: c.inputs }))));
+    const r = spawnSync('ruby', ['driver.rb', 'plan.json'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+    if (r.status !== 0) return { error: `ruby: ${(r.stderr || '').trim().split('\n')[0]}` };
+    return { results: JSON.parse(r.stdout.trim().split('\n').at(-1)) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const RUNNERS = { ruby: runRuby, rust: runRust, java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
 export const ROUND_TRIP_LANGUAGES = Object.keys(RUNNERS);
 
 /**

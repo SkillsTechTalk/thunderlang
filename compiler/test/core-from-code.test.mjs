@@ -25,8 +25,9 @@ test('languages by file extension', () => {
   assert.equal(coreLanguageForFile('a.mjs'), 'javascript');
   assert.equal(coreLanguageForFile('A.cs'), 'csharp');
   assert.equal(coreLanguageForFile('a.go'), 'go');
-  assert.equal(coreLanguageForFile('a.rb'), null);
-  assert.throws(() => codeToCore('x', 'ruby'), /not ruby/);
+  assert.equal(coreLanguageForFile('a.rb'), 'ruby');
+  assert.equal(coreLanguageForFile('a.kt'), null);
+  assert.throws(() => codeToCore('x', 'cobol'), /not cobol/);
 });
 
 test('Java: whole-number division is written with a check in front, never as exact division', () => {
@@ -124,10 +125,19 @@ test('overflow that cannot be checked in front of the line (a call in it) is wri
   assert.match(r.core, /# assumes \(line 6\): whole-number arithmetic stays within/);
 });
 
+test('Ruby: the last line is what a method gives back; / is refused unless both sides are whole numbers; % is mod', () => {
+  const r = codeToCore('def a(x)\n  y = x + 1\nend\n\ndef b(n)\n  n / 2\nend\n\ndef c(n)\n  n % 3\nend\n\ndef d\n  x = 7\n  x / 2\nend\n\nclass K\n  def e\n    1\n  end\nend\n', 'ruby');
+  assert.match(r.core, /To a_:\n  Receive x\n(?:  #.*\n)*  Set y to x \+ 1\n  Give y/);
+  assert.match(fn(r, 'b').notTranslated[0].why, /rounds down for whole numbers/);
+  assert.match(r.core, /Give n mod 3/);
+  assert.match(r.core, /Give \(x - \(x mod 2\)\) \/ 2/);
+  assert.match(fn(r, 'e').notTranslated[0].why, /inside a class/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
-const TOOLS = { rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
+const TOOLS = { ruby: () => has('ruby', ['--version']), rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
 // Known differences, each under an assumption Thunder writes down and does not check (none at present).
 const KNOWN = new Set([]);
 

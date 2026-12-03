@@ -15,7 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtur
 
 /** The checks a fixture names: [{ name, inputs }]. */
 export function checksOf(source) {
-  return [...source.matchAll(/^\s*(?:\/\/|#)\s*check\s+([A-Za-z_]\w*)\s*:\s*(\[.*\])\s*$/gm)].map((m) => ({ name: m[1], inputs: JSON.parse(m[2]) }));
+  return [...source.matchAll(/^\s*(?:\/\/|#)\s*check\s+([A-Za-z_]\w*[?!]?)\s*:\s*(\[.*\])\s*$/gm)].map((m) => ({ name: m[1], inputs: JSON.parse(m[2]) }));
 }
 
 /** Print one fixture as Core and run its exact functions both ways. */

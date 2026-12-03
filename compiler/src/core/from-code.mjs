@@ -21,12 +21,13 @@
 // What cannot be checked (a fixed-size whole number staying in range) is written as `# assumes …` and listed.
 
 import { readCode } from '../read.mjs';
+import { parseExpr } from '../meaning.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, pythonToCore } from './from-python.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
-export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust'];
-const LABEL = { rust: 'Rust', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
-const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go', rs: 'rust' };
+export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'ruby'];
+const LABEL = { ruby: 'Ruby', rust: 'Rust', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
+const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go', rs: 'rust', rb: 'ruby' };
 
 /** The language of a file name, by its extension, when Thunder prints it as Core; otherwise null. */
 export function coreLanguageForFile(file) {
@@ -84,6 +85,9 @@ function signatureAt(src, line, name) {
   if (at > 0) { before = text.slice(0, at); text = text.slice(at); }
   before = before.split('\n').at(-1);
   const open = text.indexOf('(');
+  // Ruby: def name (no inputs) or def name a, b (no parentheses).
+  const rb = /^\s*def\s+[\w.]+[?!=]?\s*(?!\()(.*)$/.exec(before + text.split('\n')[0]);
+  if (rb && (open < 0 || text.indexOf('(') > text.indexOf('\n'))) return { head: before + text.split('\n')[0], inputs: rb[1].trim(), after: '' };
   if (open < 0) return null;
   let depth = 0;
   for (let i = open; i < text.length; i++) {
@@ -215,6 +219,25 @@ PROFILES.rust = {
   printers: { 'println!': 'format' },
   nullNames: [],
 };
+PROFILES.ruby = {
+  params(sig) {
+    return splitTop(sig.inputs).map((p) => {
+      const m = /^([a-z_]\w*)(?:\s*=\s*(.+))?$/.exec(p);
+      if (!m) return { bad: `the input "${p}" (*rest, **options, a keyword, or &block) has no Core form` };
+      return { name: m[1], type: null, default: m[2] };
+    });
+  },
+  returns: () => null,
+  refuse(src, line) {
+    const head = src[line - 1] ?? '';
+    if (/^\s/.test(head)) return 'a method inside a class or module works on an object (self and @fields), which Thunder does not translate from Ruby yet';
+    if (/^def\s+self\./.test(head)) return 'a method of a class has no Core form yet';
+    return null;
+  },
+  numLit: (raw) => (/^-?\d+$/.test(raw) ? 'int' : /^-?\d+\.\d+$/.test(raw) ? 'float' : null),
+  printers: { puts: 'line' },
+  nullNames: ['nil'],
+};
 PROFILES.typescript = {
   ...PROFILES.javascript,
   params(sig) {
@@ -244,6 +267,7 @@ const RANK = { byte: 1, sbyte: 1, short: 2, ushort: 2, int: 3, uint: 3, long: 4,
 const MODULE_CONST = {
   java: /^\s*(?:(?:public|private|protected)\s+)?static\s+final\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
   csharp: /^\s*(?:(?:public|private|protected|internal)\s+)?(?:const|static\s+readonly)\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
+  ruby: /^([A-Z][A-Z0-9_]*)()\s*=\s*(.+?)\s*(?:#.*)?$/,
   rust: /^(?:pub\s+)?(?:const|static)\s+([A-Za-z_]\w*)\s*:\s*([^=]+?)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
   go: /^(?:const|var)\s+([A-Za-z_]\w*)(?:\s+([\w.]+))?\s*=\s*(.+?)\s*(?:\/\/.*)?$/,
   javascript: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)()\s*=\s*(.+?);?\s*(?:\/\/.*)?$/,
@@ -270,7 +294,7 @@ export function codeToCore(source, language) {
   src.forEach((text, i) => {
     const m = MODULE_CONST[lang].exec(text);
     if (!m || /=>|\bfunction\b/.test(m[3])) return;
-    const [name, type, valueText] = ['go', 'javascript', 'typescript', 'rust'].includes(lang) ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
+    const [name, type, valueText] = ['go', 'javascript', 'typescript', 'rust', 'ruby'].includes(lang) ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
     const textOf = (q) => { try { return JSON.parse(`"${q.replace(/\\'/g, "'").replace(/(^|[^\\])"/g, '$1\\"')}"`); } catch { return null; } };
     const quoted = /^"(?:[^"\\]|\\[\\"nt])*"$/.test(valueText) || (/^'(?:[^'\\]|\\[\\'nt])*'$/.test(valueText) && /script$/.test(lang));
     const literalText = quoted ? textOf(valueText.slice(1, -1)) : null;
@@ -292,7 +316,7 @@ export function codeToCore(source, language) {
   const valueNames = new Set();
   for (const f of fns) for (const p of f.inputs || []) valueNames.add(coreName(p.name).toLowerCase());
   for (const f of fns) {
-    let n = coreName(f.name);
+    let n = coreName(lang === 'ruby' ? f.name.replace(/[?!=]$/, '') : f.name);
     if (valueNames.has(n.toLowerCase()) || moduleNames.has(f.name)) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
     for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
     taken.add(n.toLowerCase());
@@ -315,6 +339,7 @@ class CPrinter extends FunctionPrinter {
     this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
     this.guards = null; this.noGuard = null; this.intTypes = new Set();
     this.scopes = [new Set()]; this.raw = new Map();
+    this.dyn = /script$/.test(lang) || lang === 'ruby'; // kinds are known only when the program runs
   }
 
   print() {
@@ -323,7 +348,7 @@ class CPrinter extends FunctionPrinter {
     const sig = f.sig ?? signatureAt(this.src, f.line, f.name);
     const head = [`To ${name}:`];
     const code = (this.src[f.line - 1] ?? '').trim();
-    const why = !sig ? 'its inputs were not read' : this.profile.refuse(this.src, f.line, sig, f);
+    const why = this.profile.refuse(this.src, f.line, sig, f) ?? (!sig ? 'its inputs were not read' : null);
     if (why) { this.notTranslated.push({ line: f.line, code, why }); return this.refuseWhole(head, name); }
     const params = this.profile.params(sig);
     const bad = params.find((p) => p.bad);
@@ -344,11 +369,22 @@ class CPrinter extends FunctionPrinter {
     }
     try { for (const p of params) this.named(p.name); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code, why: e.message }); return this.refuseWhole(head, name); }
     // Every name the function sets is one of its own (a module value of the same name is hidden by it).
-    const add = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(add); if (e.kind === 'assign' && e.target?.kind === 'name' && (e.declare || e.op === ':=')) this.locals.add(e.target.name); if (e.kind === 'loop') { for (const t of e.targets || []) if (t.kind === 'name') this.locals.add(t.name); if (e.init?.target?.kind === 'name') this.locals.add(e.init.target.name); } for (const v of Object.values(e)) if (v && typeof v === 'object') add(v); };
+    const add = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(add); if (e.kind === 'assign' && e.target?.kind === 'name' && (e.declare || e.op === ':=' || this.lang === 'ruby')) this.locals.add(e.target.name); if (e.kind === 'loop') { for (const t of e.targets || []) if (t.kind === 'name') this.locals.add(t.name); if (e.init?.target?.kind === 'name') this.locals.add(e.init.target.name); } for (const v of Object.values(e)) if (v && typeof v === 'object') add(v); };
     const w = (ss) => { for (const st of ss || []) { add(st.expr); w(st.children); w(st.otherwise); } };
     w(f.steps);
+    // JavaScript and Ruby: a name given a value in more than one place may hold a different kind each time (0, then
+    // 0.5), so its kind is not known from any one of them.
+    if (this.dyn) {
+      const times = new Map();
+      const count = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(count); if (e.kind === 'assign' && e.target?.kind === 'name') times.set(e.target.name, (times.get(e.target.name) ?? 0) + 1); if (e.kind === 'unary' && /\+\+|--/.test(e.op) && isName(e.value)) times.set(e.value.name, (times.get(e.value.name) ?? 0) + 1); for (const v of Object.values(e)) if (v && typeof v === 'object') count(v); };
+      const cw = (ss) => { for (const st of ss || []) { count(st.expr); cw(st.children); cw(st.otherwise); } };
+      cw(f.steps);
+      this.varies = new Set([...times].filter(([, n]) => n > 1).map(([n]) => n));
+    }
     if (f.stepsMore) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
+    if (this.lang === 'ruby') this.rubyTail(f.steps);
     this.block(f.steps, 1);
+    if (this.lang === 'ruby' && this.giveAfter) { this.emit(1, `Give ${this.named(this.giveAfter)}`); }
     const one = (p) => (this.defaults.has(p) ? `${coreName(p)} (${this.defaults.get(p)} if not given)` : coreName(p));
     const ps = params.map((p) => p.name);
     const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
@@ -359,6 +395,30 @@ class CPrinter extends FunctionPrinter {
       lines: [...head, ...receive, ...notes, ...body],
       info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null },
     };
+  }
+
+  /**
+   * A Ruby method gives back the value of its last line. A last `x = v` is followed by `Give x`; a last call to one
+   * of the file's methods becomes `Give` that call; `puts` and a while loop give nil, as Core's nothing. Anything
+   * else at the end (or an if whose branches end in something other than a value) is not translated.
+   */
+  rubyTail(steps) {
+    const last = steps.at(-1);
+    if (!last) return;
+    const e = last.expr;
+    const why = (line) => { this.notTranslated.push({ line, code: (this.src[line - 1] ?? '').trim(), why: 'a Ruby method gives back the value of its last line, and Thunder cannot say that value here' }); };
+    const endsWithValue = (ss) => { const l = (ss || []).at(-1); if (!l) return false; if (l.kind === 'return' || l.expr?.kind === 'return' || l.expr?.kind === 'throw' || l.kind === 'fail') return true; if (l.kind === 'branch' && l.expr?.kind === 'if') return endsWithValue(l.children) && (!(l.otherwise || []).length || endsWithValue(l.otherwise)); return false; };
+    if (last.kind === 'return' || e?.kind === 'return' || e?.kind === 'throw' || last.kind === 'fail') return;
+    if (last.kind === 'branch' && e?.kind === 'if') {
+      // An if without else gives nil when its condition is false, as Core gives nothing.
+      if (!endsWithValue(last.children) || ((last.otherwise || []).length && !endsWithValue(last.otherwise))) why(last.line);
+      return;
+    }
+    if (e?.kind === 'assign' && e.op === '=' && e.target?.kind === 'name') { this.giveAfter = e.target.name; return; }
+    if (e?.kind === 'call' && isName(e.callee, 'puts')) return;
+    if (e?.kind === 'loop' && e.form === 'while') return;
+    if (e?.kind === 'call' && e.callee?.kind === 'name' && this.own.has(e.callee.name)) { last.kind = 'return'; last.expr = { kind: 'return', value: e }; return; }
+    why(last.line);
   }
 
   // ── names and blocks ──
@@ -415,7 +475,13 @@ class CPrinter extends FunctionPrinter {
     if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
     if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
     // Rust: the last expression of a block, without a semicolon, is what the function gives back.
-    if (this.lang === 'rust' && s.kind === 'return' && e.kind !== 'return') return this.emit(d, `Give ${this.value(e)}`);
+    if ((this.lang === 'rust' || this.lang === 'ruby') && s.kind === 'return' && e.kind !== 'return') return this.emit(d, `Give ${this.value(e)}`);
+    if (this.lang === 'ruby' && e.kind === 'call' && e.callee?.kind === 'member' && e.callee.property === 'each' && (e.args || []).length === 1 && e.args[0].kind === 'lambda') {
+      const params = e.args[0].params || [];
+      if (params.length !== 1) nt('each with several block names has no Core form here');
+      if (!(s.children || []).length) nt('the block of this each was not read');
+      return this.cloop(s, { kind: 'loop', form: 'each', targets: [{ kind: 'name', name: typeof params[0] === 'string' ? params[0] : params[0].name }], iterable: e.callee.object }, d);
+    }
     switch (e.kind) {
       case 'assign': return this.cassign(e, d, s);
       case 'unary':
@@ -434,12 +500,23 @@ class CPrinter extends FunctionPrinter {
       case 'loop': return this.cloop(s, e, d);
       case 'throw': {
         const v = e.value;
+        if (this.lang === 'ruby' && v && this.kindOf(v) === 'text') return this.emit(d, `Stop with ${this.stopMessage(v)}`);
+        if (this.lang === 'ruby' && v?.kind === 'call' && isName(v.callee, 'raise') && (v.args || []).length === 2 && v.args[0].kind === 'name') return this.emit(d, `Stop with ${this.stopMessage(v.args[1])}`);
+        if (this.lang === 'ruby' && v?.kind === 'call' && isName(v.callee, 'raise') && (v.args || []).length === 1 && v.args[0].kind === 'call' && (v.args[0].args || []).length === 1) return this.emit(d, `Stop with ${this.stopMessage(v.args[0].args[0])}`);
         if (v?.kind === 'call' && (v.args || []).length === 1) return this.emit(d, `Stop with ${this.stopMessage(v.args[0])}`);
         if (v?.kind === 'call' && !(v.args || []).length) return this.emit(d, `Stop with ${coreText(v.callee?.name ?? 'an error')}`);
         nt('this throw is not of the form throw new SomeError("message")');
         break;
       }
       case 'pass': return undefined;
+      case 'binary':
+        if (this.lang === 'ruby' && e.op === '<<' && isName(e.left)) {
+          const k = this.kindOf(e.left);
+          if (k !== 'list' && k != null) nt(`<< on a ${k} means something else in Ruby`);
+          if (k == null) this.assume(`${this.named(e.left.name)} is a list (<< adds to its end; on text it joins)`);
+          return this.emit(d, `Add ${this.value(e.right)} to ${this.named(e.left.name)}`);
+        }
+        break;
       default: break;
     }
     nt(`Core has no step for a ${this.label} ${e.kind === 'code' ? 'line Thunder did not read' : e.kind}${e.kind === 'try' ? ' (an error handler)' : ''} yet`);
@@ -551,7 +628,7 @@ class CPrinter extends FunctionPrinter {
       if (how === 'format') return this.emit(d, `say ${this.rustFormat(args)}`);
       if (!args.length) nt('printing an empty line has no Core form yet');
       if (how === 'line' && args.length !== 1) nt(`${p} with several values formats them, which Core cannot say`);
-      if (lit(args[0])?.type === 'text' && args[0].interpolated) nt('interpolated text ($"…") is not read here yet');
+      if (lit(args[0])?.type === 'text' && args[0].interpolated && this.lang !== 'ruby') nt('interpolated text ($"…") is not read here yet');
       const shown = args.map((a) => this.shown(a, p));
       if (shown.length === 1) return this.emit(d, `say ${shown[0].value}`);
       return this.emit(d, `say "${shown.map((x) => x.inText).join(' ')}"`);
@@ -560,7 +637,7 @@ class CPrinter extends FunctionPrinter {
     if (e.callee?.kind === 'member' && ['add', 'Add', 'push'].includes(e.callee.property) && (e.args || []).length === 1) {
       const obj = e.callee.object;
       const k = this.kindOf(obj);
-      if (k !== 'list' && !(k == null && /script$/.test(this.lang))) nt(`${e.callee.property}() on a value Thunder cannot tell is a list`);
+      if (k !== 'list' && !(k == null && this.dyn)) nt(`${e.callee.property}() on a value Thunder cannot tell is a list`);
       if (k == null) this.assume(`${this.owner(obj)} is read as a list (${e.callee.property} adds to its end)`);
       return this.emit(d, `Add ${this.value(e.args[0])} to ${this.owner(obj)}`);
     }
@@ -572,6 +649,23 @@ class CPrinter extends FunctionPrinter {
     }
     nt(`calls ${p ?? 'a computed function'}, which Core does not know`);
     return undefined;
+  }
+
+  /** Ruby "n=#{n}": one Core text with holes. Each hole is printed with to_s, so it must print as Core prints it. */
+  rubyText(text, item) {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      if (text.startsWith('#{', i)) {
+        let depth = 1, j = i + 2;
+        for (; j < text.length && depth; j++) { if (text[j] === '{') depth++; else if (text[j] === '}') depth--; }
+        const ex = parseExpr(text.slice(i + 2, j - 1), 'ruby');
+        if (!ex) nt('a part of this text Thunder did not read');
+        out += this.kindOf(ex) === 'text' ? `{${this.value(ex, item)}}` : this.shown(ex, 'text with #{…}').inText;
+        i = j - 1; continue;
+      }
+      out += this.textOf(text[i]).slice(1, -1);
+    }
+    return `"${out}"`;
   }
 
   /** println!/format!("{} x{}", a, b): one Core text with holes. Only plain {} is read; {:.2} and friends are refused. */
@@ -604,9 +698,10 @@ class CPrinter extends FunctionPrinter {
     if (k === 'decimal') nt(`${how} prints a decimal with its trailing zeros, and Core without`);
     if (k === 'list' || k === 'map' || k === 'object') nt(`${how} prints a ${k} its own way, which Core prints differently`);
     if (k == null) {
-      if (!/script$/.test(this.lang)) nt(`Thunder cannot tell what kind of value ${how} prints here, and each kind is printed differently`);
-      this.assume(`${this.value(a)} is text or a number when printed (JavaScript prints true/false and lists its own way)`);
+      if (!this.dyn) nt(`Thunder cannot tell what kind of value ${how} prints here, and each kind is printed differently`);
+      this.assume(this.lang === 'ruby' ? `${this.value(a)} is text or a whole number when printed (Ruby prints true, nil, lists and 3.0 its own way)` : `${this.value(a)} is text or a number when printed (JavaScript prints true/false and lists its own way)`);
     }
+    if (k === 'null') nt(`${how} prints nothing its own way`);
     if (k === 'float') this.assume(`a number is printed with its exact decimal digits (${this.label} prints binary floats, so 0.1 + 0.2 shows 0.30000000000000004)`);
     const v = this.value(a);
     return { value: v, inText: lit(a)?.type === 'text' ? this.textOf(a.value).slice(1, -1) : `{${v}}` };
@@ -710,6 +805,7 @@ class CPrinter extends FunctionPrinter {
         return { text: 'text', bool: 'bool', null: 'null' }[e.type] ?? null;
       case 'template': return 'text';
       case 'name':
+        if (this.varies?.has(e.name)) return null;
         if (this.locals.has(e.name)) return this.types.get(e.name) ?? null;
         if (this.moduleKinds.has(e.name)) return this.moduleKinds.get(e.name);
         if (this.profile.nullNames.includes(e.name)) return 'null';
@@ -731,6 +827,7 @@ class CPrinter extends FunctionPrinter {
       case 'array': case 'list': return 'list';
       case 'index': return this.elemOf(e.object);
       case 'member':
+        if (this.lang === 'ruby') return this.rubyKind(e.object, e.property);
         if (e.property === 'length' && /script$|java/.test(this.lang)) return /script$/.test(this.lang) ? 'float' : 'int';
         if ((e.property === 'Length' || e.property === 'Count') && this.lang === 'csharp') return 'int';
         return null;
@@ -740,6 +837,7 @@ class CPrinter extends FunctionPrinter {
         if (path?.length === 2 && this.ownTarget(path)) return this.ownInfo.get(path[1])?.returns ?? null;
         const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
         if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
+        if (this.lang === 'ruby' && e.callee?.kind === 'member') return this.rubyKind(e.callee.object, m);
         if (this.lang === 'rust') {
           if (path?.join('.') === 'vec!') return 'list';
           if (path?.join('.') === 'format!' || path?.join('.') === 'String.from' || m === 'to_string' || m === 'to_uppercase' || m === 'to_lowercase' || m === 'trim') return 'text';
@@ -757,6 +855,16 @@ class CPrinter extends FunctionPrinter {
       default: return null;
     }
   }
+  rubyKind(obj, m) {
+    if (['length', 'size', 'count'].includes(m)) return 'int';
+    if (/\?$/.test(m)) return 'bool';
+    if (['upcase', 'downcase', 'strip', 'to_s'].includes(m)) return 'text';
+    if (m === 'round') return 'int';
+    if (m === 'abs') return this.kindOf(obj);
+    if (['max', 'min', 'first', 'last'].includes(m)) return this.elemOf(obj);
+    return null;
+  }
+
   elemOf(e) {
     if (!e) return null;
     if (e.kind === 'name' && this.locals.has(e.name)) return this.elems.get(e.name) ?? null;
@@ -767,7 +875,7 @@ class CPrinter extends FunctionPrinter {
 
   numeric(e, what) {
     const k = this.kindOf(e);
-    if (!['int', 'float', 'decimal', 'untyped'].includes(k) && !(k == null && /script$/.test(this.lang))) nt(`Thunder cannot tell that ${what} works on a number`);
+    if (!['int', 'float', 'decimal', 'untyped'].includes(k) && !(k == null && this.dyn)) nt(`Thunder cannot tell that ${what} works on a number`);
   }
 
   /** Whole numbers of a fixed size wrap (or stop) past their limit; Core's have none. Written down, not checked. */
@@ -821,7 +929,7 @@ class CPrinter extends FunctionPrinter {
    * down as an assumption.
    */
   overflow(e) {
-    if (/script$/.test(this.lang)) return;
+    if (this.dyn) return; // JavaScript numbers are floats; Ruby's whole numbers have no limit, as Core's
     if (this.kindOf(e) !== 'int' && this.kindOf(e) !== 'untyped') return;
     if (e.kind === 'binary' && ['+', '-', '*'].includes(e.op)) {
       const t = this.intType(e);
@@ -849,7 +957,7 @@ class CPrinter extends FunctionPrinter {
       const v = this.value(e, item);
       return ['compare', 'logic', 'not'].includes(e.kind) || (e.kind === 'unary' && e.op === '!') || lit(e)?.type === 'bool' ? v : `${paren(v)} is true`;
     }
-    if (!/script$/.test(this.lang)) {
+    if (!this.dyn) {
       if (k == null) return `${paren(this.value(e, item))} is true`; // the language only allows yes/no here
       nt(`a ${k} used as a condition`);
     }
@@ -864,6 +972,7 @@ class CPrinter extends FunctionPrinter {
       case 'literal':
         if (e.type === 'number') { const raw = String(e.raw ?? e.value); if (!/^-?\d+(\.\d+)?$/.test(raw)) nt(`the number ${raw} has no Core form`); return raw; }
         if (e.type === 'text') {
+          if (e.interpolated && this.lang === 'ruby') return this.rubyText(String(e.value), item);
           if (e.interpolated || e.raw?.startsWith?.('$')) nt('interpolated text ($"…") is not read here yet');
           if (e.char || /^'.'$/.test(e.raw ?? '') && !/script$/.test(this.lang)) nt('a single character is not text in this language');
           return this.textOf(e.value);
@@ -899,6 +1008,7 @@ class CPrinter extends FunctionPrinter {
       }
       case 'conditional': nt('a ? b : c inside a larger value has no Core form yet (Thunder writes it when it is the whole value of a return or a set)'); break;
       case 'member': {
+        if (this.lang === 'ruby') return this.rubyMethod(e.object, e.property, [], item);
         if (e.property === 'length' && (this.lang === 'java' || /script$/.test(this.lang))) {
           const k = this.kindOf(e.object);
           if (k === 'list' || (k == null && /script$/.test(this.lang))) { if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list, or as text of letters from the basic set (.length is its count; ${this.label} counts text in UTF-16 units)`); return `the count of ${paren(this.owner(e.object, item))}`; }
@@ -921,15 +1031,16 @@ class CPrinter extends FunctionPrinter {
         const key = e.index ?? e.key;
         if (k === 'text') nt('a letter of text by position: Core counts letters differently for letters outside the basic set');
         if (k === 'map') return `${this.owner(e.object, item)} at ${paren(this.value(key, item))}`;
-        if (k !== 'list' && !(k == null && /script$/.test(this.lang))) nt('Thunder cannot tell whether this is a list position (counted from 0) or a map key');
+        if (k !== 'list' && !(k == null && this.dyn)) nt('Thunder cannot tell whether this is a list position (counted from 0) or a map key');
+        if (this.lang === 'ruby' && lit(key)?.type === 'number' && Number(key.value) < 0) nt('a position below 0 counts from the end in Ruby, which Core says differently');
         if (lit(key)?.type === 'text') { if (k === 'list') nt('a text key on a list'); return `${this.owner(e.object, item)} at ${paren(this.value(key, item))}`; }
         if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list, so position 0 is Core's position 1`);
         if (lit(key)?.type === 'number' && /^\d+$/.test(String(key.raw ?? key.value))) return `${this.owner(e.object, item)} at ${Number(key.value) + 1}`;
         const ik = this.kindOf(key);
-        if (!['int', 'untyped'].includes(ik) && !(/script$/.test(this.lang) && (ik == null || ik === 'float'))) nt('a position that is not a whole number Thunder can tell');
-        if (/script$/.test(this.lang)) {
+        if (!['int', 'untyped'].includes(ik) && !(this.dyn && (ik == null || ik === 'float'))) nt('a position that is not a whole number Thunder can tell');
+        if (this.dyn) {
           if (!this.pure(key)) nt('a position worked out with a call (it would be checked twice)');
-          this.guard(`${paren(this.value(key, item))} is less than 0`, `reads position ${this.value(key, item)} of a list; a position below 0 gives undefined in ${this.label} and stops in Core`);
+          this.guard(`${paren(this.value(key, item))} is less than 0`, `reads position ${this.value(key, item)} of a list; a position below 0 ${this.lang === 'ruby' ? 'counts from the end' : 'gives undefined'} in ${this.label} and stops in Core`);
         }
         return `${this.owner(e.object, item)} at (${this.value(key, item)} + 1)`;
       }
@@ -967,6 +1078,7 @@ class CPrinter extends FunctionPrinter {
   }
 
   binary(e, item) {
+    if (this.lang === 'ruby') return this.rubyBinary(e, item);
     const a = this.kindOf(e.left), b = this.kindOf(e.right);
     const whole = (k) => k === 'int' || k === 'untyped';
     const js = /script$/.test(this.lang);
@@ -996,6 +1108,24 @@ class CPrinter extends FunctionPrinter {
     this.overflow(e);
     return `${L} ${e.op} ${R}`;
   }
+  /** Ruby: + joins or adds (and stops on mixed kinds, as Core does); / rounds down for whole numbers; % is Core's mod. */
+  rubyBinary(e, item) {
+    const a = this.kindOf(e.left), b = this.kindOf(e.right);
+    if (!['+', '-', '*', '/', '%'].includes(e.op)) nt(`Core has no ${e.op} operator here`);
+    const textOrList = (k) => k === 'text' || k === 'list';
+    if (e.op !== '+' && (textOrList(a) || textOrList(b))) nt(`${e.op} on text or a list means something else in Ruby (repeat, format, or difference)`);
+    if (e.op !== '+' && (a == null || b == null)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers (${e.op} on text or lists means something else in Ruby)`);
+    const L = paren(this.value(e.left, item)), R = paren(this.value(e.right, item));
+    if (e.op === '/') {
+      // Whole numbers: Ruby rounds down (-7 / 2 is -4), which is (a - (a mod b)) / b in Core for every sign.
+      if (a === 'int' && b === 'int') return `(${L} - (${L} mod ${R})) / ${R}`;
+      if ((a === 'float' && ['int', 'float'].includes(b)) || (b === 'float' && ['int', 'float'].includes(a))) { this.zero(e.right, R); return `${L} / ${R}`; }
+      nt("Ruby's / rounds down for whole numbers and divides exactly for decimals, and Thunder cannot tell which these are");
+    }
+    if (e.op === '%') return `${L} mod ${R}`; // Ruby's % and Core's mod both take the sign of the divisor
+    return `${L} ${e.op} ${R}`;
+  }
+
   /** A check in front of the line that left ≥ 0 and right > 0 (written only where the source does not already say so). */
   signs(e, L, R, what) {
     const nonNeg = (x) => lit(x)?.type === 'number';
@@ -1043,7 +1173,7 @@ class CPrinter extends FunctionPrinter {
     if (/script$/.test(this.lang) && (op === '==' || op === '!=')) {
       if (!(a && a === b && ['float', 'text', 'bool'].includes(a))) nt(`${op} converts values of different kinds before comparing; Thunder writes === only`);
     }
-    if (!/script$/.test(this.lang) && (op === '==' || op === '!=')) {
+    if (!this.dyn && (op === '==' || op === '!=')) {
       const prim = (k) => ['int', 'float', 'decimal', 'untyped', 'bool'].includes(k);
       const text = (k) => k === 'text';
       const boxed = (x) => this.lang === 'java' && ((x?.kind === 'name' && /^(Integer|Long|Short|Byte|Double|Float|Boolean|Character)$/.test(this.raw.get(x.name) ?? '')) || (x?.kind === 'call' && x.callee?.kind === 'member' && x.callee.property === 'get'));
@@ -1054,8 +1184,8 @@ class CPrinter extends FunctionPrinter {
     }
     if (['<', '>', '<=', '>='].includes(op)) {
       const ok = (k) => ['int', 'float', 'decimal', 'untyped'].includes(k);
-      if (!(ok(a) && ok(b)) && !(/script$/.test(this.lang) && (a == null || b == null || ok(a) || ok(b)) && a !== 'text' && b !== 'text')) nt(`${op} on values Thunder cannot tell are numbers`);
-      if ((a == null || b == null) && /script$/.test(this.lang)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers when compared with ${op}`);
+      if (!(ok(a) && ok(b)) && !(this.dyn && (a == null || b == null || ok(a) || ok(b)) && a !== 'text' && b !== 'text')) nt(`${op} on values Thunder cannot tell are numbers`);
+      if ((this.lang === 'ruby' ? a == null && b == null : a == null || b == null) && this.dyn) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers when compared with ${op}`);
     }
     return `${paren(this.value(e.left, item))} ${words} ${paren(this.value(e.right, item))}`;
   }
@@ -1105,9 +1235,42 @@ class CPrinter extends FunctionPrinter {
     return null;
   }
 
+  /** Ruby's own methods (with or without parentheses) that Core has: count, text, numbers, lists. */
+  rubyMethod(obj, m, args, item) {
+    const k = this.kindOf(obj);
+    const O = () => paren(this.owner(obj, item));
+    const A = (i) => paren(this.value(args[i], item));
+    const may = (kinds, what) => { if (k == null) this.assume(`${this.owner(obj, item)} is ${what} (.${m} is a ${what} method; Core stops if it is not)`); else if (!kinds.includes(k)) nt(`.${m} on a ${k} has no Core form`); };
+    if (!args.length) {
+      if (['length', 'size', 'count'].includes(m)) { if (k == null) this.assume(`${this.owner(obj, item)} is a list or text (Ruby and Core both count letters)`); else if (!['list', 'text'].includes(k)) nt(`.${m} on a ${k}`); return `the count of ${O()}`; }
+      if (m === 'empty?') { may(['list', 'text'], 'list or text'); return `${O()} is empty`; }
+      if (m === 'nil?') return `${O()} is nothing`;
+      if (m === 'upcase') { may(['text'], 'text'); this.assume(`upcase follows the same rules (Ruby's upcase can change the number of letters, as ß → SS; Core may not)`); return `the uppercase of ${O()}`; }
+      if (m === 'downcase') { may(['text'], 'text'); return `the lowercase of ${O()}`; }
+      if (m === 'strip') { may(['text'], 'text'); this.assume(`Ruby's strip and Core's trimmed remove the same spaces at either end (Ruby also removes a NUL character)`); return `the trimmed of ${O()}`; }
+      if (m === 'abs') { may(['int', 'float'], 'number'); return `the absolute value of ${O()}`; }
+      if (m === 'round') { may(['int', 'float'], 'number'); return `round ${O()}`; } // both round halves away from zero
+      if (m === 'even?' || m === 'odd?') { may(['int'], 'whole number'); return `${paren(`${O()} mod 2`)} is ${m === 'even?' ? 0 : 1}`; }
+      if (m === 'to_s') { if (k === 'text') return this.value(obj, item); if (k === 'int') return `"{${this.value(obj, item)}}"`; nt('to_s of a value Thunder cannot tell is text or a whole number'); }
+      if (['max', 'min', 'sum', 'first', 'last'].includes(m)) {
+        may(['list'], 'list');
+        if (m !== 'sum') this.assume(`${this.owner(obj, item)} is not empty (Ruby gives nil for an empty list; Core stops)`);
+        return `the ${{ max: 'largest', min: 'smallest', sum: 'sum', first: 'first', last: 'last' }[m]} of ${O()}`;
+      }
+    }
+    if (args.length === 1) {
+      if (m === 'start_with?') { may(['text'], 'text'); return `${O()} starts with ${A(0)}`; }
+      if (m === 'end_with?') { may(['text'], 'text'); return `${O()} ends with ${A(0)}`; }
+      if (m === 'include?') { may(['list', 'text'], 'list or text'); return `${A(0)} is in ${O()}`; }
+    }
+    nt(`calls .${m}${args.length ? '(…)' : ''}, which Core does not know (in Ruby, any name after a dot is a method)`);
+    return '';
+  }
+
   ccallValue(e, item) {
     const path = calleePath(e.callee);
     const args = e.args || [];
+    if (this.lang === 'ruby' && e.callee?.kind === 'member' && !(path && this.ownTarget(path))) return this.rubyMethod(e.callee.object, e.callee.property, args, item);
     if (this.lang === 'rust') { const r = this.rustCall(e, path, args, item); if (r != null) return r; }
     if (args.some((a) => a.kind === 'spread' || a.kind === 'named')) nt('a call with ...spread or name: value inputs has no Core form yet');
     if (path && this.ownTarget(path)) return this.callOwn(path, args, item);
