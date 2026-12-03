@@ -141,6 +141,20 @@ test('Swift: \\(…) in text is read as holes, also when joined with +; for-in l
   assert.equal(fn(r, 'total').exact, true);
 });
 
+test('C#: a method written with => is read when its body was read whole; a switch body is refused', () => {
+  const r = codeToCore('public static class A\n{\n    public static bool Big(int x) => x > 10;\n\n    public static int Sign(int x) => x switch\n    {\n        > 0 => 1,\n        _ => 0,\n    };\n}\n', 'csharp');
+  assert.equal(fn(r, 'Big').exact, true);
+  assert.match(r.core, /Give x is more than 10/);
+  assert.equal(fn(r, 'Sign').exact, false);
+});
+
+test('a callback written inside a function is not printed as a function of its own, so the file still compiles', () => {
+  const r = codeToCore('export function twice(n) {\n  return n * 2;\n}\n\nexport function later(xs) {\n  return xs.map((x) => {\n    return x + 1;\n  });\n}\n', 'javascript');
+  assert.ok(!r.functions.some((f) => /›|callback/.test(f.name)));
+  assert.equal(fn(r, 'twice').exact, true);
+  assert.doesNotMatch(r.core, /could not print this file/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

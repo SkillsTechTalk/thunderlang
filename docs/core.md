@@ -1160,7 +1160,7 @@ String equality, null, positions from 0). Measured on 2026-12-02:
 | Java | 21 of 24 | 71 | 65 | 6 | 0 | 0 |
 | JavaScript | 19 of 22 | 44 | 39 | 2 | 3 | 0 |
 | TypeScript | 11 of 11 | 26 | 25 | 0 | 1 | 0 |
-| C# | 15 of 15 | 34 | 31 | 3 | 0 | 0 |
+| C# | 19 of 20 | 41 | 36 | 5 | 0 | 0 |
 | Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
 | Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
 | Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |

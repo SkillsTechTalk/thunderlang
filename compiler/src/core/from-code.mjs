@@ -114,6 +114,12 @@ function splitTop(s) {
 }
 
 // ── each language's profile ──
+/** Two meaning trees say the same thing (where they were written is not compared). */
+function sameTree(a, b) {
+  const strip = (v) => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !['line', 'col', 'column', 'start', 'end', 'loc', 'span', 'raw'].includes(k)).map(([k, x]) => [k, strip(x)])) : v);
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
+
 const PROFILES = {
   java: {
     params(sig) {
@@ -145,12 +151,21 @@ const PROFILES = {
       });
     },
     returns: (sig) => /(?:^|\s)([\w<>[\],? ]+?)\s+\w+\s*$/.exec(sig.head.replace(/\s+/g, ' '))?.[1].split(' ').at(-1),
-    refuse(src, line) {
+    refuse(src, line, sig, item) {
       const head = src[line - 1] ?? '';
       if (!/\bstatic\b/.test(head)) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from C# yet';
       if (/\basync\b/.test(head)) return 'an async method gives back something to wait for, which Core cannot say';
       if (/\b\w+\s*<[^>(]+>\s*\(/.test(head)) return 'a generic method has no Core form yet';
-      if (/=>/.test(head) && !/\{/.test(head)) return 'a method written with => is not read step by step yet';
+      if (/=>/.test(head) && !/\{/.test(head)) {
+        // int Twice(int x) => x * 2; is read as one return. It is trusted only when that step is the whole text from
+        // => to ; read again on its own, so a body the reader cut short is never printed as if it were all of it.
+        const text = src.slice(line - 1).join('\n');
+        const body = /=>([\s\S]*?);/.exec(text.slice(text.indexOf(')')))?.[1];
+        const step = item?.steps?.length === 1 ? item.steps[0] : null;
+        const value = step?.expr?.kind === 'return' ? step.expr.value : step?.expr;
+        const again = body != null ? parseExpr(body.trim(), 'csharp') : null;
+        if (!again || !value || !sameTree(again, value)) return 'a method written with => whose body was not read whole';
+      }
       return null;
     },
     numLit: (raw) => (/^\d+$/.test(raw) ? 'int' : /^\d+\.\d+$/.test(raw) ? 'float' : null),
@@ -322,7 +337,9 @@ export function codeToCore(source, language) {
   const label = LABEL[lang];
   const reading = readCode(source, { language: lang, allSteps: true, sayEverything: true });
   const src = String(source).split('\n');
-  const fns = reading.items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps));
+  // A callback written inside a function ("save › callback at line 12") belongs to that function, which refuses it
+  // where it is written; it is not printed as a function of its own.
+  const fns = reading.items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps) && /^[A-Za-z_$][\w$]*[?!=]?$/.test(i.name ?? ''));
   // Module values: a fixed literal is kept ("Keep TAX at 0.07"); anything else at the top is not read as Core.
   const top = new CPrinter({ name: '(module)', steps: [], inputs: [], line: 0 }, new Map(), src, { lang, profile, label });
   const moduleNames = new Map(); const moduleKinds = new Map(); const kept = [];
