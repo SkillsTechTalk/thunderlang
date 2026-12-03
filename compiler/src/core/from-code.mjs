@@ -271,8 +271,11 @@ export function codeToCore(source, language) {
     const m = MODULE_CONST[lang].exec(text);
     if (!m || /=>|\bfunction\b/.test(m[3])) return;
     const [name, type, valueText] = ['go', 'javascript', 'typescript', 'rust'].includes(lang) ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
+    const textOf = (q) => { try { return JSON.parse(`"${q.replace(/\\'/g, "'").replace(/(^|[^\\])"/g, '$1\\"')}"`); } catch { return null; } };
+    const quoted = /^"(?:[^"\\]|\\[\\"nt])*"$/.test(valueText) || (/^'(?:[^'\\]|\\[\\'nt])*'$/.test(valueText) && /script$/.test(lang));
+    const literalText = quoted ? textOf(valueText.slice(1, -1)) : null;
     const v = /^-?\d+(\.\d+)?$/.test(valueText) ? { kind: 'literal', type: 'number', value: Number(valueText), raw: valueText }
-      : /^"(?:[^"\\]|\\[\\"nt])*"$/.test(valueText) || (/^'(?:[^'\\]|\\[\\'nt])*'$/.test(valueText) && /script$/.test(lang)) ? { kind: 'literal', type: 'text', value: JSON.parse(`"${valueText.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"`) }
+      : literalText != null ? { kind: 'literal', type: 'text', value: literalText }
       : /^(true|false)$/.test(valueText) ? { kind: 'literal', type: 'bool', value: valueText === 'true' } : null;
     if (!v) { kept.push(`# Not translated (line ${i + 1}): the value of ${name} is not one fixed number, text, or yes/no`); top.notTranslated.push({ line: i + 1, code: text.trim(), why: `the value of ${name} is not one fixed number, text, or yes/no` }); return; }
     moduleNames.set(name, name);
