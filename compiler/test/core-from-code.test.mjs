@@ -96,6 +96,26 @@ test('Rust: tail expressions give the value; println! with {} becomes text with 
   assert.match(fn(r, 'get').notTranslated[0].why, /Option/);
 });
 
+test('a name made inside a block that hides an outer one is refused (Core has one name per function); loops may reuse i', () => {
+  const js = codeToCore('function a(xs) {\n  let total = 0;\n  for (const x of xs) {\n    let total = x;\n  }\n  return total;\n}\nfunction b(xs) {\n  let n = 0;\n  for (let i = 0; i < xs.length; i++) {\n    n += 1;\n  }\n  for (let i = 0; i < xs.length; i++) {\n    n += 1;\n  }\n  return n;\n}\n', 'javascript');
+  assert.match(fn(js, 'a').notTranslated[0].why, /hiding the total outside it/);
+  assert.equal(fn(js, 'b').exact, true);
+  const go = codeToCore('package p\n\nfunc F(x int) int {\n\tif x > 0 {\n\t\tx := 5\n\t\t_ = x\n\t}\n\treturn x\n}\n', 'go');
+  assert.match(fn(go, 'F').notTranslated[0].why, /hiding the x outside it/);
+});
+
+test('Java == on two boxed Integers is refused; on a boxed and a plain int it compares numbers', () => {
+  const r = codeToCore('import java.util.List;\npublic class B {\n  public static boolean f(List<Integer> xs) {\n    return xs.get(0) == xs.get(1);\n  }\n  public static boolean g(List<Integer> xs, int n) {\n    return xs.get(0) == n;\n  }\n}\n', 'java');
+  assert.match(fn(r, 'f').notTranslated[0].why, /boxed/);
+  assert.equal(fn(r, 'g').exact, true);
+});
+
+test('JavaScript === on a list is refused; on values of unknown kind it is written down as an assumption', () => {
+  const r = codeToCore('function f(p) {\n  const xs = [1];\n  return xs === p;\n}\nfunction g(p, q) {\n  return p === q;\n}\n', 'javascript');
+  assert.match(fn(r, 'f').notTranslated[0].why, /same one/);
+  assert.match(fn(r, 'g').assumptions[0].says, /numbers, text, or yes\/no/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

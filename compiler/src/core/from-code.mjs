@@ -299,6 +299,7 @@ class CPrinter extends FunctionPrinter {
     this.label = label; this.lang = lang; this.profile = profile; this.ownInfo = ownInfo; this.moduleKinds = moduleKinds;
     this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
     this.guards = null; this.noGuard = null; this.intTypes = new Set();
+    this.scopes = [new Set()]; this.raw = new Map();
   }
 
   print() {
@@ -313,8 +314,10 @@ class CPrinter extends FunctionPrinter {
     const bad = params.find((p) => p.bad);
     if (bad) { this.notTranslated.push({ line: f.line, code, why: bad.bad }); return this.refuseWhole(head, name); }
     this.defaults = new Map();
+    this.scopes = [new Set(params.map((p) => p.name))];
     for (const p of params) {
       this.locals.add(p.name);
+      if (p.type) this.raw.set(p.name, String(p.type).trim());
       this.types.set(p.name, kindOfType(this.lang, p.type));
       if (elemOfType(this.lang, p.type)) this.elems.set(p.name, elemOfType(this.lang, p.type));
       if (kindOfType(this.lang, p.type) === 'int') this.intTypes.add(String(p.type).trim());
@@ -341,6 +344,21 @@ class CPrinter extends FunctionPrinter {
       lines: [...head, ...receive, ...notes, ...body],
       info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null },
     };
+  }
+
+  // ── names and blocks ──
+  // Core names belong to the whole function. A name made inside a block (JavaScript let, Go :=, Rust let, a loop's
+  // own name) that hides a name of an outer block would change the outer one in Core: it is not translated.
+
+  blockOrNothing(steps, d, names = []) {
+    for (const n of names) this.declare(n, 'loop');
+    this.scopes.push(new Set(names));
+    try { return super.blockOrNothing(steps, d); } finally { this.scopes.pop(); }
+  }
+  declare(name, how = 'set') {
+    const outer = how === 'loop' ? this.scopes : this.scopes.slice(0, -1);
+    if (outer.some((sc) => sc.has(name))) nt(`${how === 'loop' ? 'the loop makes its own' : 'this makes a new'} ${name} inside a block, hiding the ${name} outside it; Core has one ${name} for the whole function`);
+    if (how !== 'loop') this.scopes.at(-1).add(name);
   }
 
   // ── checks written in front of a line ──
@@ -462,7 +480,8 @@ class CPrinter extends FunctionPrinter {
     if (e.op === '=' || e.op === ':=') {
       if (t.kind === 'name') {
         if (e.value === undefined || e.value === null) {
-          if (e.type) this.types.set(t.name, kindOfType(this.lang, e.type));
+          if (e.declare) this.declare(t.name);
+          if (e.type) { this.types.set(t.name, kindOfType(this.lang, e.type)); this.raw.set(t.name, String(e.type).trim()); }
           if (/script$/.test(this.lang) && e.declare) return this.emit(d, `Set ${this.named(t.name)} to nothing`);
           return undefined; // int x; gives x no value yet: the line that does is translated
         }
@@ -472,6 +491,7 @@ class CPrinter extends FunctionPrinter {
         if (declared === 'int' && this.kindOf(e.value) === 'float') nt('a decimal put into a whole-number variable is cut, which Core cannot say');
         if (declared === 'float' && this.kindOf(e.value) === 'int' && e.value.kind === 'binary' && e.value.op === '/') nt('whole-number division put into a decimal variable: Thunder writes this only with the division on its own line');
         const v = this.value(e.value);
+        if (e.declare || e.op === ':=') { this.declare(t.name); if (e.type) this.raw.set(t.name, String(e.type).trim()); else this.raw.delete(t.name); }
         if (e.declare || e.op === ':=' || !this.types.has(t.name)) {
           this.types.set(t.name, k === 'untyped' ? 'int' : k ?? null);
           const el = e.type ? elemOfType(this.lang, e.type) : this.elemOf(e.value);
@@ -581,7 +601,7 @@ class CPrinter extends FunctionPrinter {
       for (const x of [left, right]) if (!['int', 'untyped'].includes(this.kindOf(x))) nt('a range whose ends Thunder cannot tell are whole numbers');
       this.types.set(e.targets[0].name, 'int');
       this.emit(d, `For each ${this.named(e.targets[0].name)} from ${this.value(left)} to ${op === '..=' ? this.value(right) : this.minusOne(right)}:`);
-      return this.blockOrNothing(s.children, d + 1);
+      return this.blockOrNothing(s.children, d + 1, [e.targets[0].name]);
     }
     if (e.form === 'each' && this.lang === 'rust' && e.iterable?.kind === 'call' && e.iterable.callee?.kind === 'member' && e.iterable.callee.property === 'iter' && !(e.iterable.args || []).length) {
       return this.cloop(s, { ...e, iterable: e.iterable.callee.object }, d);
@@ -606,9 +626,11 @@ class CPrinter extends FunctionPrinter {
       const over = this.value(e.iterable);
       const el = this.elemOf(e.iterable);
       this.types.set(targets[0].name, el ?? (e.type ? kindOfType(this.lang, e.type) : null));
+      const rawEl = isName(e.iterable) ? /^(?:List|ArrayList|IList|Vec|&\[|\[)<?(.+?)>?\]?$/.exec(this.raw.get(e.iterable.name) ?? '')?.[1] ?? /^(.+)\[\]$/.exec(this.raw.get(e.iterable.name) ?? '')?.[1] : null;
+      if (rawEl) this.raw.set(targets[0].name, rawEl); else this.raw.delete(targets[0].name);
       if (k == null) this.assume(`${over} is read as a list`);
       this.emit(d, `For each ${this.named(targets[0].name)} in ${over}:`);
-      return this.blockOrNothing(s.children, d + 1);
+      return this.blockOrNothing(s.children, d + 1, [targets[0].name]);
     }
     if (e.form === 'for') return this.countLoop(s, e, d);
     nt(`Core has no ${e.form} loop`);
@@ -647,7 +669,7 @@ class CPrinter extends FunctionPrinter {
     const end = test.op === '<=' ? this.value(test.right) : this.minusOne(test.right);
     this.types.set(i, 'int');
     this.emit(d, `For each ${this.named(i)} from ${from} to ${end}:`);
-    return this.blockOrNothing(s.children, d + 1);
+    return this.blockOrNothing(s.children, d + 1, [i]);
   }
   /** A JavaScript count that is whole: a whole literal, or a .length. */
   wholeCount(x) { return (lit(x)?.type === 'number' && Number.isInteger(Number(x.value))) || (x.kind === 'member' && x.property === 'length'); }
@@ -702,6 +724,7 @@ class CPrinter extends FunctionPrinter {
           if (/^(abs|max|min)$/.test(m) && e.callee?.kind === 'member') return this.kindOf(e.callee.object);
         }
         if (['length', 'size'].includes(m) && this.lang === 'java') return 'int';
+        if (m === 'get' && this.lang === 'java' && e.callee?.kind === 'member' && this.kindOf(e.callee.object) === 'list') return this.elemOf(e.callee.object);
         if (/^(toUpperCase|toLowerCase|trim|ToUpper|ToLower|Trim|ToUpper|ToLower|TrimSpace)$/.test(m)) return 'text';
         if (/^(equals|startsWith|endsWith|contains|includes|isEmpty|StartsWith|EndsWith|Contains|HasPrefix|HasSuffix)$/.test(m)) return 'bool';
         if (/^(max|min|abs|Max|Min|Abs)$/.test(m)) { const ks = (e.args || []).map((a) => this.kindOf(a)); return ks.every((k) => k === ks[0]) ? ks[0] : null; }
@@ -793,7 +816,7 @@ class CPrinter extends FunctionPrinter {
       case 'member': {
         if (e.property === 'length' && (this.lang === 'java' || /script$/.test(this.lang))) {
           const k = this.kindOf(e.object);
-          if (k === 'list' || (k == null && /script$/.test(this.lang))) { if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list or text (.length is its count)`); return `the count of ${paren(this.owner(e.object, item))}`; }
+          if (k === 'list' || (k == null && /script$/.test(this.lang))) { if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list, or as text of letters from the basic set (.length is its count; ${this.label} counts text in UTF-16 units)`); return `the count of ${paren(this.owner(e.object, item))}`; }
           if (k === 'text') { this.assumeUnits(e.object); return `the length of ${paren(this.owner(e.object, item))}`; }
           nt('.length of a value Thunder cannot tell is a list or text');
         }
@@ -929,12 +952,18 @@ class CPrinter extends FunctionPrinter {
     }
     const words = { '==': 'is', '!=': 'is not', '===': 'is', '!==': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than' }[op];
     if (!words) nt(`Core has no ${op} comparison`);
+    if (/script$/.test(this.lang) && (op === '===' || op === '!==')) {
+      if ([a, b].some((k) => ['list', 'map', 'object'].includes(k))) nt(`${op} on a list or an object asks whether they are the same one, and Core compares what is in them`);
+      if (a == null && b == null) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers, text, or yes/no (${op} on lists and objects asks whether they are the same one; Core compares what is in them)`);
+    }
     if (/script$/.test(this.lang) && (op === '==' || op === '!=')) {
       if (!(a && a === b && ['float', 'text', 'bool'].includes(a))) nt(`${op} converts values of different kinds before comparing; Thunder writes === only`);
     }
     if (!/script$/.test(this.lang) && (op === '==' || op === '!=')) {
       const prim = (k) => ['int', 'float', 'decimal', 'untyped', 'bool'].includes(k);
       const text = (k) => k === 'text';
+      const boxed = (x) => this.lang === 'java' && ((x?.kind === 'name' && /^(Integer|Long|Short|Byte|Double|Float|Boolean|Character)$/.test(this.raw.get(x.name) ?? '')) || (x?.kind === 'call' && x.callee?.kind === 'member' && x.callee.property === 'get'));
+      if (boxed(e.left) && boxed(e.right)) nt('== on two boxed numbers (Integer, Long, …) in Java asks whether they are the same object, which depends on the value (-128 to 127 are shared)');
       if (this.lang === 'java' && (text(a) || text(b))) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
       if (!((prim(a) && prim(b)) || (text(a) && text(b) && this.lang !== 'java'))) nt(`${op} on values Thunder cannot tell are numbers${this.lang === 'java' ? '' : ' or text'} (on objects it asks whether they are the same object)`);
       if ((a === 'float' || b === 'float')) this.assume('a binary float is compared as its exact decimal (0.1 + 0.2 == 0.3 is false there and true in Core)');
