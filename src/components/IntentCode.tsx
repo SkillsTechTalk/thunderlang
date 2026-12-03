@@ -1,7 +1,7 @@
 import { HighlightedLine } from "@/lib/highlight";
 
 /**
- * Lightweight, dependency-free highlighter for ThunderLang's (pre-1.0) syntax.
+ * Lightweight, dependency-free highlighter for ThunderLang's syntax.
  * Intentionally simple (keyword + comment + string tinting) for display only; the
  * canonical grammar lives in the compiler (@skillstech/thunderlang), not here.
  */

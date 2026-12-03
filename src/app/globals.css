@@ -1,3 +1,4 @@
+@import "../../compiler/src/react/workshop.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -70,16 +71,16 @@
     @apply font-semibold text-[#C4B5FD];
   }
   .tok-key-soft {
-    @apply text-[#A78BFA];
+    @apply text-[#C4B5FD];
   }
   .tok-logic {
     @apply font-semibold text-[#F9A8D4];
   }
   .tok-op {
-    @apply text-[#F472B6];
+    @apply text-[#F9A8D4];
   }
   .tok-fn {
-    @apply text-[#7FB2FF];
+    @apply text-[#93C5FD];
   }
   .tok-type {
     @apply text-[#67E8F9];
@@ -97,10 +98,10 @@
     @apply text-[#BEF264];
   }
   .tok-interp {
-    @apply font-semibold text-[#FCD34D];
+    @apply font-semibold text-[#93C5FD];
   }
   .tok-comment {
-    @apply text-haze-400 italic;
+    @apply text-[#AAB6C8] italic;
   }
   .tok-punc {
     @apply text-haze-400;
@@ -364,4 +365,16 @@ pre.terminal-code code {
     display: inline-block;
     padding-block: 4px;
   }
+}
+
+.tok-name { color: #93C5FD; }
+
+/* Every control has visible keyboard focus; motion is optional. */
+a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible {
+  outline: 2px solid #C4B5FD;
+  outline-offset: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

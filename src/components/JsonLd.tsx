@@ -1,7 +1,7 @@
 // Structured data (schema.org JSON-LD): tells search engines plainly what this site is about. The Thunder
 // programming language (also called ThunderLang), its open-source compiler, and the tutorial. Everything here is
 // also said in words on the page it describes.
-import { siteConfig, LEARN_COURSE_URL, OPENTHUNDER_URL } from "@/lib/site";
+import { siteConfig, OPENTHUNDER_URL } from "@/lib/site";
 import { PUBLISHED_VERSION, NPM_PACKAGE } from "@/lib/facts";
 
 const URL = siteConfig.url;
@@ -70,15 +70,14 @@ export const COURSE_LD = {
   name: "Learn Thunder: read software in the Thunder programming language",
   description:
     "Twelve short, free lessons on reading software in Thunder: shapes, things, flow, steps, rule cards, actions, Thunder Text, and reading a whole app in OpenThunder. Every quiz answer is worked out by the Thunder compiler.",
-  url: `${URL}/learn`,
+  url: `${URL}/learn/read`,
   provider: PUBLISHER,
   about: { "@id": `${URL}/#thunder` },
   isAccessibleForFree: true,
   educationalLevel: "Beginner",
   inLanguage: "en",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD", category: "Free" },
-  hasCourseInstance: { "@type": "CourseInstance", courseMode: "Online", courseWorkload: "PT10M" },
-  sameAs: [LEARN_COURSE_URL],
+  hasCourseInstance: { "@type": "CourseInstance", courseMode: "Online" },
 };
 
 /** The language page: Thunder, and its IDE. */

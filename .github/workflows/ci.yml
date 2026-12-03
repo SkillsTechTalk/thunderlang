@@ -43,3 +43,8 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Site behavior and rendered links
+        run: |
+          npm run site:test
+          npm run site:check

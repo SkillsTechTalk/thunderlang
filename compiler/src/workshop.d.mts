@@ -1,0 +1,11 @@
+export const SUPPLY_PLANNER: string;
+export const WORKSHOP_FILE: string;
+export const WORKSHOP_LIMITS: string;
+export const WORKSHOP_CASES: {label: string; values: string[]}[];
+export function workshopJob(job: any): any;
+export function reserveOf(source: string): number | null;
+export function changeReserve(source: string, value: number): string;
+export function reviewWorkshop(before: string, after: string, values?: string[]): any;
+export function reviewMarkdown(review: any): string;
+export function restoreWorkshop(raw: string | null): any;
+export function callTrace(source: string, values: string[]): any;

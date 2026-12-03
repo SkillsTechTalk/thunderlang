@@ -4,18 +4,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PLAYGROUND_EXAMPLES } from '../../src/app/playground/examples.mjs';
 import * as P from '../../src/app/playground/core-playground.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (f) => readFileSync(join(ROOT, f), 'utf8');
 
 test('every example on the playground compiles and runs', () => {
-  const page = read('src/app/playground/page.tsx');
-  const files = [...page.matchAll(/"((?:examples\/core|thunderbench\/programs)\/[\w-]+\.thunder)"/g)].map((m) => m[1]);
-  assert.ok(files.length >= 6);
-  for (const f of files) {
-    assert.deepEqual(P.problemsOf(read(f)), [], f);
-    assert.equal(P.runProgram(read(f)).status, 0, f);
+  assert.ok(PLAYGROUND_EXAMPLES.length >= 7);
+  for (const ex of PLAYGROUND_EXAMPLES) {
+    const src = read(ex.file);
+    assert.deepEqual(P.problemsOf(src), [], ex.id);
+    assert.equal(P.runProgram(src).status, 0, ex.id);
+    for (const [fn, values] of Object.entries(ex.calls)) {
+      assert.deepEqual(P.tryCall(src, fn, values), { ok: true, value: ex.expected }, ex.id);
+    }
+    assert.equal(P.testProgram(src).failed ?? 0, 0, ex.id);
   }
 });
 
@@ -50,4 +54,11 @@ test('tests, steps, problems, and share links', () => {
   assert.equal(P.decodeProgram(P.encodeProgram(src)), src);
   assert.match(P.encodeProgram(src), /^[\w-]+$/);
   assert.equal(P.decodeProgram('%%%'), null);
+});
+
+ test('money invoice handles the discount boundary and empty list', () => {
+  const src = read('examples/core/invoice.thunder');
+  for (const [prices, expected] of [['[$199.99]', '$199.99'], ['[$200]', '$180.00'], ['[]', '$0.00']]) {
+    assert.deepEqual(P.tryCall(src, 'total invoice', [prices, '0%']), { ok: true, value: expected });
+  }
 });

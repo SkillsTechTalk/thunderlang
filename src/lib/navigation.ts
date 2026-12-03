@@ -38,23 +38,18 @@ export const NAV_GROUPS: NavGroup[] = [
     says: "See Thunder work on real code, in your browser. Nothing to install.",
     sections: [
       {
-        title: "Read code",
+        title: "Build and run",
         links: [
-          { href: "/read", label: "Read your code in Thunder", says: "Paste code in any of 17 languages and see what it does, in words and pictures." },
-          { href: "/live", label: "Translate as you type", says: "Type Python or JavaScript and watch it appear in Thunder." },
-          { href: "/explain", label: "Explain code in plain English", says: "Python, JavaScript, TypeScript, Java, C#, Go, or Rust, step by step." },
-          { href: "/gallery", label: "Famous code, read in Thunder", says: "Real functions from Flask, Express, Go, Redis, and more." },
-          { href: "/map", label: "Read a whole app", says: "Thunder Atlas: zoom from a whole product down to one rule.", status: "Prototype" },
-          { href: "/zoom", label: "Read at five levels of detail", says: "Semantic Zoom: from the big picture down to the original code.", status: "Preview" },
+          { href: "/playground", label: "Build a working app", says: "Change a supply planner, run it, test it, and review the difference." },
+          { href: "/playground/programs", label: "Run a small program", says: "Editable examples, real output, tests, and execution steps." },
+          { href: "/try", label: "Change a refund rule", says: "Ask it questions, edit the rule, and check the examples." },
         ],
       },
       {
-        title: "Change and run",
+        title: "Read existing code",
         links: [
-          { href: "/playground", label: "Write and run a program", says: "Write Thunder, run it, and see each step and the result." },
-          { href: "/convert", label: "Convert code to another language", says: "Python to Java, C#, TypeScript, Go, or Rust, through Thunder." },
-          { href: "/try", label: "Change a rule safely", says: "Ask a refund rule questions, change it, and see what breaks." },
-          { href: "/review", label: "Review an AI change", says: "See what a change kept, broke, or left unchecked." },
+          { href: "/read", label: "Read your code in Thunder", says: "Paste code in any of 17 languages and see what it does, in words and pictures." },
+          { href: "/gallery", label: "Famous code, read in Thunder", says: "Real functions from Flask, Express, Go, Redis, and more." },
         ],
       },
     ],
@@ -66,10 +61,11 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         title: "Start",
         links: [
-          { href: "/install", label: "Install Thunder", says: "The thunder command for your terminal, and the VS Code extension." },
-          { href: "/learn", label: "Tutorial: read Thunder", says: "Twelve short lessons in your browser. No install." },
+          { href: "/learn/start", label: "Learn to code from scratch", says: "Six short lessons: read, change, run, and understand." },
+          { href: "/learn", label: "All learning paths", says: "Choose coding, reading existing software, or writing decisions." },
+          { href: "/learn/read", label: "Read software visually", says: "Twelve lessons using a small pizza-delivery app." },
           { href: "/learn/write-rules", label: "Tutorial: write rules", says: "Write a rule once, prove it with examples, get it in six languages." },
-          { href: LEARN_COURSE_URL, label: "Full course", says: "Practice and progress on Skills Tech Talk." },
+          { href: LEARN_COURSE_URL, label: "Practice on SkillsTech", says: "Practice and progress on SkillsTech." },
         ],
       },
       {
@@ -77,7 +73,8 @@ export const NAV_GROUPS: NavGroup[] = [
         links: [
           { href: "/language", label: "The language", says: "What Thunder is, how it reads, and how it fits with OpenThunder." },
           { href: "/docs", label: "Documentation", says: "Every guide, grouped by what you want to do." },
-          { href: "/docs/spec", label: "Specification", says: "Every part of the language, as a picture and as text." },
+          { href: "/install", label: "Install Thunder", says: "The compiler, terminal command, and editor setup." },
+          { href: "/docs/spec-2", label: "Language 2 specification", says: "The grammar, meaning, and compatibility promise for programs." },
           { href: "/examples", label: "Examples", says: "Programs and rules you can run." },
           { href: "/docs/mcp", label: "For AI agents", says: "Connect an AI agent to Thunder's tools (MCP)." },
         ],
@@ -133,7 +130,7 @@ export const TRUST_LINKS: NavLink[] = [
 ];
 
 /** The header's one main button. Its label says where it goes. */
-export const PRIMARY_ACTION = { href: "/install", label: "Install" } as const;
+export const PRIMARY_ACTION = { href: "/learn/start", label: "Start coding" } as const;
 
 /** Every link in a group, in order. */
 export const groupLinks = (g: NavGroup) => g.sections.flatMap((s) => s.links);

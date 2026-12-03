@@ -48,7 +48,7 @@ test("F230: a shell block keeps every character, with escaped quotes and text ov
 });
 
 test("F252, F253: Remove, Sort, Reverse and print are statements, and {holes} are colored in every surface", async () => {
-  const { tokenizeLine, highlightToHtml } = await load("./thunder-tokens.ts");
+  const { tokenizeLine, highlightToHtml } = await import("../../compiler/src/thunder-tokens.mjs");
   for (const line of ["Remove \"a\" from names", "Sort names", "Reverse names", "print total"]) assert.deepEqual(tokenizeLine(line)[0], { text: line.split(" ")[0], cls: "tok-key" }, line);
   assert.equal(tokenizeLine('Remove "a" from names').find((t) => t.text === "from").cls, "tok-key-soft");
   assert.deepEqual(tokenizeLine('say "Hello, {name}!"').slice(2), [{ text: '"Hello, ', cls: "tok-str" }, { text: "{name}", cls: "tok-interp" }, { text: '!"', cls: "tok-str" }]);

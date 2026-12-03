@@ -36,7 +36,16 @@ export type MapSection = { title: string; says: string; links: MapLink[] };
  * and the footer name every page the same way. A few pages are on the map without a header slot (EXTRA).
  */
 const EXTRA: Record<string, MapLink[]> = {
-  "Try it": [{ href: "/r", label: "Share a reading", says: "Open a public GitHub file in Thunder and copy a link to one function at one level." }],
+  "Try it": [
+    {href:"/live",label:"Translate as you type",says:"Type Python or JavaScript and inspect the Thunder reading."},
+    {href:"/explain",label:"Explain code",says:"Read a function step by step."},
+    {href:"/convert",label:"Convert code",says:"Convert supported programs between languages and inspect the result."},
+    {href:"/map",label:"Whole-app map prototype",says:"Explore a sample app from its overview down to a rule."},
+    {href:"/zoom",label:"Reading levels preview",says:"Explore the big picture, flow, text, and original code."},
+    {href:"/review",label:"Review an AI change",says:"Inspect the evidence for a change."},
+    {href:"/playground/missions",label:"Advanced playground: missions",says:"Compile contracts and evaluate decisions and lifecycles."},
+    {href:"/r",label:"Share a reading",says:"Link to a public GitHub function read in Thunder."},
+  ],
   Learn: [{ href: "/docs/thunder-vocabulary", label: "Thunder vocabulary", says: "Thunder, Thunder Text, Thundered code, and the views." }],
 };
 const SECTIONS: MapSection[] = [
@@ -68,7 +77,7 @@ export function getSiteMap(): { sections: MapSection[]; rest: string[] } {
 /** How important a page is to a search engine, by how people arrive. */
 export function priorityOf(route: string): number {
   if (route === "/") return 1;
-  if (["/language", "/learn", "/read"].includes(route)) return 0.9;
+  if (["/language", "/learn", "/learn/start", "/playground", "/read"].includes(route)) return 0.9;
   if (["/try", "/install", "/map", "/docs", "/docs/spec", "/blog/why-i-created-thunder"].includes(route)) return 0.8;
   if (["/license", "/privacy", "/security", "/site-map"].includes(route)) return 0.3;
   return 0.7;

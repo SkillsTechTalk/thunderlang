@@ -24,7 +24,8 @@
     "diagnostics:emit": "node scripts/diagnostics-doc.mjs --write",
     "diagnostics:check": "node scripts/diagnostics-doc.mjs --check",
     "fmt:check": "node compiler/src/cli.mjs fmt . --check",
-    "atlas:build": "node scripts/build-atlas.mjs"
+    "atlas:build": "node scripts/build-atlas.mjs",
+    "site:check": "node scripts/site-check.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

@@ -63,7 +63,7 @@ export function NavMenu({
         onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); openFromKeyboard(); } }}
         aria-expanded={open}
         aria-controls={panelId}
-        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm transition-colors active:bg-white/10 ${
+        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-sm transition-colors active:bg-white/10 ${
           open || current ? "text-white" : "text-haze-300 hover:text-haze-100"
         }`}
       >
