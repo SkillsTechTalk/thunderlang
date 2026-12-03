@@ -1149,8 +1149,9 @@ part of the sum, which would run twice.
   in Core). In Ruby, printing a value whose kind Thunder cannot tell is refused, because a decimal input prints `3.0`.
 - `Math.round`: halves go up or to even, and Thunder rounds halves away from zero. Also casts that cut or round, and
   `{:.2}`-style formats.
-- Methods that work on an object: Java and C# methods that are not static, Go receivers, Rust `self`, JavaScript
-  class methods, Ruby methods inside a class or module, and Swift functions inside a type.
+- Methods whose object Thunder cannot say: constructors, getters and setters, a field the class does not declare
+  (or JavaScript does not set), a set on a Go value receiver or Rust `self`/`&self` (the caller's value would not
+  change; in Core it would), C# structs, Ruby methods inside a class or module, and Swift functions inside a type.
 - Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
   have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
 - Functions that give back several values or a `Result` or `Option`, generics, `async`, `try`, `break` and
@@ -1161,21 +1162,42 @@ part of the sum, which would run twice.
   refused.
 - A counting loop whose counter or end changes inside it, or whose counter is used after it.
 
+**Methods.** A method that uses its object's fields becomes a function that receives the object, as for Python. The
+class or struct is written once as a record when every field has a kind Core has:
+
+```text
+public final class Account {                         An Account has:
+    private int balance;                               balance is whole number
+    private final String owner;                        owner is text
+
+    public void deposit(int amount) {                To Account deposit:
+        balance = balance + amount;                    Receive account as Account and amount as whole number
+    }                                                  When account's balance + amount is not between smallest int and largest int:
+}                                                        Stop with "Line 28 of the Java works out account's balance + amount, which does not fit in an int (Java would wrap it around)"
+                                                       Set account's balance to account's balance + amount
+```
+
+A Core function that sets a record's field changes the caller's record, as a Java, C#, or JavaScript object, a Go
+pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
+could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
+JavaScript, TypeScript, C#, Go, and Rust.
+
 **Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
 `compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet,
 rustc, ruby, or swiftc. Its Core is compiled to Python and to TypeScript, and all three run on the same inputs. The value given back,
-what was printed, and any error are compared. Only functions printed exactly are run. The programs are small ones
+what was printed, and any error are compared. A method's object is made from the fields written in the check (without
+its constructor), and its fields after the call are compared too. Only functions printed exactly are run. The programs are small ones
 written for this check: pricing, invoices, validation, loops, and the hard cases (negative division, overflow,
 String equality, null, positions from 0). Measured on 2026-12-02:
 
 | Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
 | --- | --- | --- | --- | --- | --- | --- |
-| Java | 23 of 27 | 79 | 73 | 6 | 0 | 0 |
-| JavaScript | 19 of 22 | 44 | 39 | 2 | 3 | 0 |
-| TypeScript | 11 of 11 | 26 | 25 | 0 | 1 | 0 |
-| C# | 21 of 22 | 49 | 44 | 5 | 0 | 0 |
-| Go | 18 of 18 | 49 | 46 | 3 | 0 | 0 |
-| Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
+| Java | 28 of 33 | 89 | 81 | 8 | 0 | 0 |
+| JavaScript | 22 of 26 | 49 | 44 | 2 | 3 | 0 |
+| TypeScript | 13 of 14 | 30 | 29 | 0 | 1 | 0 |
+| C# | 25 of 27 | 56 | 50 | 6 | 0 | 0 |
+| Go | 21 of 22 | 54 | 51 | 3 | 0 | 0 |
+| Rust | 21 of 21 | 45 | 42 | 3 | 0 | 0 |
 | Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |
 | Swift | 19 of 21 | 40 | 32 | 6 | 0 | 2 |
 

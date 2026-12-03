@@ -176,6 +176,8 @@ function findMethods(lang, src, fns) {
       info = classAt(cls, () => {
         const c = { cls, ...((/script$/.test(lang)) ? { fields: new Map(), statics: new Set() } : fieldsIn(lang, src, i + 1, end, ind)), methods: new Set(), sealed: /\bfinal\b|\bsealed\b/.test(src[i]), extends: /\bextends\b|:\s*[A-Z]/.test(src[i].replace(/^.*\bclass\s+\w+/, '')) };
         if (/script$/.test(lang)) for (let k = i + 1; k < end; k++) for (const mm of src[k].matchAll(/\bthis\.([A-Za-z_$][\w$]*)\s*=(?!=)/g)) c.fields.set(mm[1], null);
+        // TypeScript (and JavaScript class fields): declared at the top of the class body, `total: number = 0;`.
+        if (/script$/.test(lang)) for (let k = i + 1; k < end; k++) { const d = indentOf(src[k]) === ind && !/\(/.test(src[k]) ? /^\s*(?:(?:private|public|protected|readonly|declare)\s+)*([A-Za-z_$][\w$]*)\s*[?!]?\s*[:=;]/.exec(src[k]) : null; if (d) c.fields.set(d[1], null); }
         return c;
       });
     } else if (lang === 'go') {
@@ -529,7 +531,8 @@ export function codeToCore(source, language) {
   // The limits the checks name ("largest int"), kept once at the top so each check reads as a sentence.
   if (limits.size) {
     const taken = new Set([...moduleNames.keys()].map((n) => coreName(n).toLowerCase()));
-    const keep = [...limits].filter(([n]) => !taken.has(n.toLowerCase())).sort(([a], [b]) => a.replace(/^\w+ /, '').localeCompare(b.replace(/^\w+ /, '')) || b.localeCompare(a)).map(([n, v]) => `Keep ${n} at ${v}`);
+    // By type, smallest first ("smallest int", "largest int", "smallest long", …); no localeCompare in the compiler.
+    const keep = [...limits].filter(([n]) => !taken.has(n.toLowerCase())).sort(([a], [b]) => { const ta = a.replace(/^\w+ /, ''), tb = b.replace(/^\w+ /, ''); return ta < tb ? -1 : ta > tb ? 1 : a < b ? 1 : a > b ? -1 : 0; }).map(([n, v]) => `Keep ${n} at ${v}`);
     out.unshift(...keep, ...(out.length ? [] : ['']));
   }
   const core = finishCore(out, printed, top, label);
@@ -922,6 +925,7 @@ class CPrinter extends FunctionPrinter {
   }
 
   ccall(e, d) {
+    if (e.selfCall && e.selfOverridable) this.assume(`${this.method.self}.${e.selfCall}() is read as ${this.method.cls}'s own ${e.selfCall}; a subclass that replaces it would run its own version`);
     const path = calleePath(e.callee);
     const p = path?.join('.');
     const how = this.profile.printers[p];

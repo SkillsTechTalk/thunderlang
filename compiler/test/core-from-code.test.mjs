@@ -169,6 +169,23 @@ test('switch: Go, Java, and C# cases become When / Otherwise when; a case that c
   assert.ok(fn(text, 't').assumptions.some((a) => /not null/.test(a.says)));
 });
 
+test('methods: the class becomes a record and each method a function that receives it; a set the caller would not see is refused', () => {
+  const j = codeToCore('public class Account {\n    private int balance;\n\n    public boolean ok(int n) {\n        return n <= balance;\n    }\n\n    public int take(int n) {\n        if (!ok(n)) {\n            throw new IllegalStateException("no");\n        }\n        balance -= n;\n        return balance;\n    }\n}\n', 'java');
+  assert.match(j.core, /An Account has:\n  balance is whole number/);
+  assert.match(j.core, /To Account take:\n  Receive account as Account and n as whole number/);
+  assert.match(j.core, /Set account's balance to account's balance - n/);
+  // Account is not final, so this.ok() could be replaced by a subclass: written as an assumption.
+  assert.ok(fn(j, 'Account.take').assumptions.some((a) => /subclass/.test(a.says)));
+  const g = codeToCore('package p\n\ntype Box struct {\n\tN int\n}\n\nfunc (b Box) Grow() {\n\tb.N = b.N + 1\n}\n\nfunc (b *Box) Bump() {\n\tb.N = b.N + 1\n}\n', 'go');
+  assert.match(fn(g, 'Box.Grow').notTranslated[0].why, /copy of the Box/);
+  assert.equal(fn(g, 'Box.Bump').exact, true);
+  const r = codeToCore('pub struct Box {\n    pub n: i64,\n}\n\nimpl Box {\n    pub fn peek(&self) -> i64 {\n        self.n\n    }\n}\n', 'rust');
+  assert.equal(fn(r, 'Box.peek').exact, true);
+  const js = codeToCore('export class Cart {\n  constructor() {\n    this.items = [];\n  }\n  size() {\n    return this.items.length;\n  }\n  peek() {\n    return this.other;\n  }\n}\n', 'javascript');
+  assert.equal(fn(js, 'Cart.size').exact, true);
+  assert.match(fn(js, 'Cart.peek').notTranslated[0].why, /not a field written in Cart/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
