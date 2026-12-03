@@ -332,11 +332,20 @@ export class ExprParser {
     for (;;) {
       const t = s.peek();
       if (isSym(t, '*') || isWord(t, 'times')) { s.next(); l = { k: 'bin', op: '*', l, r: this.unary(s, o), line: s.line }; }
-      else if (isSym(t, '/')) { s.next(); l = { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }; }
-      else if (isWord(t, 'divided') && isWord(s.peek(1), 'by')) { s.i += 2; l = { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }; }
+      else if (isSym(t, '/')) { s.next(); l = this.wholeDivision(s, { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }); }
+      else if (isWord(t, 'divided') && isWord(s.peek(1), 'by')) { s.i += 2; l = this.wholeDivision(s, { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }); }
       else if (isWord(t, 'mod')) { s.next(); l = { k: 'bin', op: 'mod', l, r: this.unary(s, o), line: s.line }; }
       else return l;
     }
+  }
+  /**
+   * Whole-number division, said right after the division it belongs to: `a / b without the remainder` drops the
+   * fraction (toward zero: -7 / 2 is -3), `a / b rounded down` rounds down (-7 / 2 is -4). Plain / stays exact.
+   */
+  wholeDivision(s, e) {
+    if (s.words('without', 'the', 'remainder')) e.op = 'div';
+    else if (s.words('rounded', 'down')) e.op = 'floordiv';
+    return e;
   }
   unary(s, o) {
     if (s.sym('-')) return { k: 'neg', e: this.unary(s, o), line: s.line };

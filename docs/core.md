@@ -370,6 +370,12 @@ Kinds can be named where needed: `number`, `whole number`, `text`, `yes/no`, `mo
 ### Expressions
 
 - Arithmetic: `+ - * /` and `mod`, or in words: `plus`, `minus`, `times`, `divided by`.
+- Whole-number division, said after the division: `a / b without the remainder` (toward zero, as Java's or C#'s `int`
+  division: `-7 / 2` is `-3`) and `a / b rounded down` (as Python's `//`: `-7 / 2` is `-4`). Both work on whole numbers
+  and give a whole number. A decimal, money, or text is refused before running when Thunder can tell (TC305), and
+  stops with `"rounded down" divides whole numbers, but this is the number 2.5.` (TC506) when it can't. Dividing by
+  zero stops with "You divided by zero." (TC501). The words belong to the `/` just before them:
+  `10 / 4 without the remainder * 2` is `4`.
 - Comparisons: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `is between 1 and 10`,
   `is in`, `contains`, `does not contain`, `is empty`, `is positive`, `is negative`, `is zero`, `is nothing`.
 - Logic: `and`, `or`, `not`.
@@ -410,7 +416,9 @@ equals contains between joined split replacing starts ends`. A yes/no function t
 The short version. [What Thunder means](./meaning.md) has every rule, topic by topic, with the tests that check it on
 every target.
 
-1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`.
+1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`. To divide whole numbers and keep a
+   whole number, say how: `7 / 2 without the remainder` is `3` and `-7 / 2 without the remainder` is `-3` (the
+   fraction is dropped, toward zero); `-7 / 2 rounded down` is `-4` (rounded down, toward the smaller number).
 2. **Money is exact.** Money adds to money and multiplies or divides by plain numbers. `$5 + 1` is an error
    (write `$1`). `$2 * $3` is an error. An average of money keeps every digit; round it to show cents.
 3. **Rounding** is half away from zero: `round 2.5` is `3`, `round -2.5` is `-3`, and `round $2.345 to 2 places` is
@@ -1047,7 +1055,7 @@ A function with such a line is **not safe to edit**. `--as-core` says so on stde
 `exact: false` with each line and its reason. Today it refuses these, among others:
 - `split(sep, maxsplit)`, `replace(a, b, count)`, `startswith((…))` with a tuple, and `max(…, key=…)`.
 - `round()`: it rounds halves to even.
-- `//`: floor division.
+- `//` on a value that is not a whole number (it gives a decimal in Python).
 - `try`/`except` that names its error kinds.
 - List positions it cannot tell from map keys.
 - Bytes.
@@ -1098,22 +1106,27 @@ guess.
 check in front of such a line, so any other input stops with a message instead of giving a different answer:
 
 ```text
-public static int perItem(int total, int items) {   To perItem:
-    return total / items;                              Receive total as whole number and items as whole number
-}                                                      When total is negative or items is at most 0:
-                                                         Stop with "Line 2 of the Java divides whole numbers, dropping the remainder; Core gives the same answer only when total is not negative and items is more than 0"
-                                                       Give (total - total mod items) / items
+public static int leftOver(int total, int items) {   To leftOver:
+    return total % items;                               Receive total as whole number and items as whole number
+}                                                       When total is negative or items is at most 0:
+                                                          Stop with "Line 2 of the Java takes a remainder with %, which has the sign of the left value (Core's mod has the sign of the divisor); Core gives the same answer only when total is not negative and items is more than 0"
+                                                        Give total mod items
 ```
 
-Java, C#, Go, and Rust drop the remainder when they divide whole numbers, rounding toward zero. Their `%` takes the
-sign of the left value. In Core, division is exact and `mod` takes the sign of the divisor. The two agree when the
-left value is not negative and the divisor is more than 0, so that is what the check asks. Ruby rounds whole-number
-division down, which Core says exactly as `(a - (a mod b)) / b` for every sign, so no check is needed; when Thunder
-cannot tell that both sides are whole numbers, a Ruby `/` is not translated. Ruby's `%` is Core's `mod`.
+Java, C#, Go, and Rust `%` takes the sign of the left value, and Core's `mod` takes the sign of the divisor. The two
+agree when the left value is not negative and the divisor is more than 0, so that is what the check asks.
+
+Whole-number division needs no sign check: Core says it in words. Java's, C#'s, Go's, and Rust's `total / items`
+on whole numbers is `total / items without the remainder` (toward zero, for every sign). Python's `//` and Ruby's
+whole-number `/` are `a / b rounded down`. Python's `//` also rounds decimals down and keeps them decimals, so Thunder
+writes `# assumes` both sides are whole numbers, and Core stops if one is not. When Thunder cannot tell that both sides
+of a Ruby `/` are whole numbers, it is not translated. JavaScript's `Math.trunc(a / b)` and `Math.floor(a / b)` are
+read the same way, with the assumption that `a` and `b` are whole numbers. Ruby's `%` is Core's `mod`.
 
 Whole numbers of a fixed size are checked the same way. Java's `int` wraps around past 2147483647 and Rust's `i32`
 and Swift's `Int` stop there, while Core's whole numbers have no limit. When Thunder knows the type, `a * b` gets a check in front
-that stops where the answer would not fit:
+that stops where the answer would not fit (a whole-number division gets one too unless the divisor is a number other
+than -1, because only the smallest value divided by -1 does not fit):
 
 ```text
 Keep smallest int at -2147483648

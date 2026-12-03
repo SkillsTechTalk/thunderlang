@@ -14,7 +14,7 @@ import {
   Dec, Money, PyDate, PyDict, RecordVal, Tuple, NOT_GIVEN, ThunderErr, PyErr, TypeErr,
   Stop, RuleBroken, ExpectationFailed, KindMismatch, ConversionFailed, MissingValue,
   explain, codeOf, asPyErr, describe, show, pyStr, truthy, yesNo, toDec,
-  pyLen, pyIter, pyList, add, sub, mul, neg, intMod, divide, modulo, roundTo, eq, compare, contains, pySort,
+  pyLen, pyIter, pyList, add, sub, mul, neg, intMod, intDiv, floorDiv, divide, modulo, roundTo, eq, compare, contains, pySort,
   attrErr, strMethod, splitLines, pySplit, pyStrip, jsonParse, jsonText, isInt, isNumber,
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
@@ -572,6 +572,8 @@ class Engine {
         if (e.op === '-') return sub(l, r);
         if (e.op === '*') return mul(l, r);
         if (e.op === '/') return divide(l, r);
+        if (e.op === 'div') return intDiv(l, r);
+        if (e.op === 'floordiv') return floorDiv(l, r);
         if (e.op === 'mod') return e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? intMod(l, r) : modulo(l, r);
         throw new PyErr('NameError', `name '${e.op}' is not defined`);
       }

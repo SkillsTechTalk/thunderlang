@@ -524,8 +524,15 @@ export class FunctionPrinter {
         return `${this.owner(e.object, item)}'s ${e.property}`;
       case 'index': return this.indexed(e, item);
       case 'binary': {
+        if (e.op === '//') {
+          // Python's // rounds down; Core's "rounded down" does the same for whole numbers and stops for any other
+          // value (Python would round a float down and keep it a float).
+          if ([e.left, e.right].some((x) => lit(x)?.type === 'text' || (lit(x)?.type === 'number' && !/^-?\d+$/.test(String(x.raw ?? x.value))))) nt('// on a value that is not a whole number gives a decimal in Python, which Core says differently');
+          this.assume(`${this.value(e.left, item)} and ${this.value(e.right, item)} are whole numbers when divided with // (Core stops if either is not)`);
+          return `${paren(this.value(e.left, item))} / ${paren(this.value(e.right, item))} rounded down`;
+        }
         const op = { __proto__: null, '+': '+', '-': '-', '*': '*', '/': '/', '%': 'mod' }[e.op];
-        if (!op) nt(e.op === '//' ? 'Python // rounds down to a whole number, which Core cannot say yet' : `Core has no ${e.op} operator`);
+        if (!op) nt(`Core has no ${e.op} operator`);
         if (op !== '+' && [e.left, e.right].some((x) => lit(x)?.type === 'text')) nt(`${e.op} with text means something else in Python here (a path, a repeat, or a format), not arithmetic`);
         return `${paren(this.value(e.left, item))} ${op} ${paren(this.value(e.right, item))}`;
       }

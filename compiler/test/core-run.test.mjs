@@ -284,5 +284,36 @@ test('a continued condition keeps the first line number, and "and" alone never s
   assert.deepEqual(t.diagnostics.map((d) => d.code), ['TC303']);
 });
 
+test('whole-number division: "without the remainder" goes toward zero, "rounded down" goes down, the same on every target', { skip }, () => {
+  says([
+    'say 7 / 2 without the remainder', 'say -7 / 2 without the remainder', 'say 7 / -2 without the remainder', 'say -7 / -2 without the remainder',
+    'say 7 / 2 rounded down', 'say -7 / 2 rounded down', 'say 7 / -2 rounded down', 'say -7 / -2 rounded down',
+    'say 6 divided by 3 rounded down', 'say -6 divided by 3 without the remainder', 'say 10 / 4 without the remainder * 2', 'say 7 / 2',
+    'say 123456789012345678901234567891 / -7 without the remainder', 'say -123456789012345678901234567891 / 7 rounded down',
+  ].join('\n'), ['3', '-3', '-3', '3', '3', '-4', '-4', '3', '2', '-2', '4', '3.5', '-17636684144620811271604938270', '-17636684144620811271604938271'].join('\n'));
+});
+
+test('whole-number division stops on zero as / does, and on a value that is not a whole number', { skip }, () => {
+  const zero = run('To f:\n  Receive n\n  Give n / 0 without the remainder\n\nsay f with 5\n');
+  assert.notEqual(zero.status, 0);
+  assert.match(zero.err, /You divided by zero\.  \[TC501\]/);
+  const floorZero = run('To f:\n  Receive n\n  Give n / 0 rounded down\n\nsay f with 5\n');
+  assert.match(floorZero.err, /You divided by zero\.  \[TC501\]/);
+  const decimal = run('To f:\n  Receive n\n  Give n / 2 rounded down\n\nsay f with 2.5\n');
+  assert.match(decimal.err, /"rounded down" divides whole numbers, but this is the number 2\.5\.  \[TC506\]/);
+  const money = run('To f:\n  Receive n\n  Give n / 2 without the remainder\n\nsay f with $5\n');
+  assert.match(money.err, /"without the remainder" divides whole numbers, but this is .*\[TC506\]/);
+});
+
+test('whole-number division on a value known not to be whole is refused before running (TC305)', () => {
+  for (const [src, words] of [['say 7.5 / 2 rounded down', 'rounded down'], ['say $7 / 2 without the remainder', 'without the remainder'], ['say "7" / 2 rounded down', 'rounded down']]) {
+    const r = compileCore(src, { file: 'main.thunder' });
+    assert.ok(r.diagnostics.some((d) => d.code === 'TC305' && d.message.includes(words)), `${src}: ${JSON.stringify(r.diagnostics)}`);
+  }
+  // Old programs are unchanged: "rounded" and "down" are not Thunder words, and a name may still use them.
+  const names = compileCore('Set rounded down to 3\nSet remainder to 2\nsay rounded down / remainder', { file: 'main.thunder' });
+  assert.deepEqual(names.diagnostics, []);
+});
+
 // Last: every program above, compiled to C# and built together, gives the same result (see core-engines.mjs).
 csharpAgrees(test);

@@ -1264,6 +1264,18 @@ class CPrinter extends FunctionPrinter {
    * front of the line stops where the answer would not fit (there it wraps around or stops). Otherwise it is written
    * down as an assumption.
    */
+  /** A whole-number division's answer must fit its type too (only the smallest value divided by -1 does not). */
+  overflowText(e, text) {
+    const t = this.intType(e);
+    const range = t && t !== 'lit' ? INT_RANGES[this.lang][t] : null;
+    if (!range) return;
+    if (!(this.pure(e) && this.guards && !this.noGuard)) { this.assume(`${text} fits in its whole-number type (the smallest value divided by -1 does not)`); return; }
+    const lo = `smallest ${t}`, hi = `largest ${t}`;
+    this.limits.set(lo, String(range[0])); this.limits.set(hi, String(range[1]));
+    const how = this.lang === 'rust' || this.lang === 'csharp' ? `${this.label} stops there` : `${this.label} would wrap it around`;
+    this.guard(`${text} is not between ${lo} and ${hi}`, `works out ${text}, which does not fit in ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t} (${how})`);
+  }
+
   overflow(e) {
     if (this.dyn) return; // JavaScript numbers are floats; Ruby's whole numbers have no limit, as Core's
     if (this.kindOf(e) !== 'int' && this.kindOf(e) !== 'untyped') return;
@@ -1438,15 +1450,16 @@ class CPrinter extends FunctionPrinter {
     if (js && e.op === '+' && (a == null || b == null)) this.assume(`${this.safeText(e.left)} + ${this.safeText(e.right)} adds numbers or joins text of the same kind; Core stops if one is text and the other a number (${this.label} would join them)`);
     const L = paren(this.value(e.left, item)), R = paren(this.value(e.right, item));
     if (e.op === '/' && whole(a) && whole(b) && !js) {
-      // Whole-number division drops the remainder (toward zero). Core divides exactly; for a ≥ 0 and b > 0 the same
-      // answer is (a - (a mod b)) / b, so Thunder writes that and checks the signs first.
-      this.signs(e, L, R, 'divides whole numbers');
-      return `(${L} - ${L} mod ${R}) / ${R}`;
+      // Whole-number division drops the remainder, toward zero: Core says exactly that, for every sign.
+      const text = `${L} / ${R} without the remainder`;
+      // The one answer that does not fit: the smallest value divided by -1 (it wraps around or stops there).
+      if (!(lit(e.right)?.type === 'number' && Number(e.right.value) !== -1)) this.overflowText(e, text);
+      return text;
     }
     if (e.op === '%') {
       if ((a === 'float' || b === 'float') && !js) nt('% on decimals has no Core form yet');
       // The remainder takes the sign of the left value here, and Core's mod the sign of the divisor: the same for a ≥ 0, b > 0.
-      this.signs(e, L, R, 'takes a remainder');  
+      this.signs(e, L, R, 'takes a remainder with %, which has the sign of the left value (Core\'s mod has the sign of the divisor)');
       return `${L} mod ${R}`;
     }
     if (e.op === '/' && (a === 'float' || b === 'float' || js)) {
@@ -1466,8 +1479,8 @@ class CPrinter extends FunctionPrinter {
     if (e.op !== '+' && (a == null || b == null)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers (${e.op} on text or lists means something else in Ruby)`);
     const L = paren(this.value(e.left, item)), R = paren(this.value(e.right, item));
     if (e.op === '/') {
-      // Whole numbers: Ruby rounds down (-7 / 2 is -4), which is (a - (a mod b)) / b in Core for every sign.
-      if (a === 'int' && b === 'int') return `(${L} - (${L} mod ${R})) / ${R}`;
+      // Whole numbers: Ruby rounds down (-7 / 2 is -4), as Core's "rounded down" does.
+      if (a === 'int' && b === 'int') return `${L} / ${R} rounded down`;
       if ((a === 'float' && ['int', 'float'].includes(b)) || (b === 'float' && ['int', 'float'].includes(a))) { this.zero(e.right, R); return `${L} / ${R}`; }
       nt("Ruby's / rounds down for whole numbers and divides exactly for decimals, and Thunder cannot tell which these are");
     }
@@ -1480,10 +1493,10 @@ class CPrinter extends FunctionPrinter {
     const nonNeg = (x) => lit(x)?.type === 'number';
     const positive = (x) => lit(x)?.type === 'number' && Number(x.value) > 0;
     const conds = [], wants = [];
-    if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what} (dropping the remainder), and the value has a call in it, so Thunder cannot check its sign first`); conds.push(`${L} is negative`); wants.push(`${this.safeText(e.left)} is not negative`); }
-    if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what} (dropping the remainder), and the divisor has a call in it, so Thunder cannot check its sign first`); conds.push(`${R} is at most 0`); wants.push(`${this.safeText(e.right)} is more than 0`); }
+    if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what}, and the value has a call in it, so Thunder cannot check its sign first`); conds.push(`${L} is negative`); wants.push(`${this.safeText(e.left)} is not negative`); }
+    if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what}, and the divisor has a call in it, so Thunder cannot check its sign first`); conds.push(`${R} is at most 0`); wants.push(`${this.safeText(e.right)} is more than 0`); }
     // One check for both signs: the two languages agree only when the value is not negative and the divisor is above 0.
-    if (conds.length) this.guard(conds.join(' or '), `${what}, dropping the remainder; Core gives the same answer only when ${wants.join(' and ')}`);
+    if (conds.length) this.guard(conds.join(' or '), `${what}; Core gives the same answer only when ${wants.join(' and ')}`);
   }
   zero(x, R) {
     if (lit(x)?.type === 'number' && Number(x.value) !== 0) return;
@@ -1661,6 +1674,12 @@ class CPrinter extends FunctionPrinter {
       const fn = path[1].toLowerCase();
       if ((fn === 'max' || fn === 'min') && args.length === 2 && nums) return `the ${fn === 'max' ? 'largest' : 'smallest'} of [${args.map((a) => this.itemValue(a, item)).join(', ')}]`;
       if (fn === 'abs' && args.length === 1 && nums) return `the absolute value of ${paren(this.value(args[0], item))}`;
+      // JavaScript: Math.trunc(a / b) and Math.floor(a / b) on whole numbers are Core's whole-number divisions.
+      if ((fn === 'trunc' || fn === 'floor') && /script$/.test(this.lang) && args.length === 1 && args[0].kind === 'binary' && args[0].op === '/') {
+        const d = args[0];
+        this.assume(`${this.safeText(d.left)} and ${this.safeText(d.right)} are whole numbers (below 2^53; Core stops if either is not)`);
+        return `${paren(this.value(d.left, item))} / ${paren(this.value(d.right, item))} ${fn === 'trunc' ? 'without the remainder' : 'rounded down'}`;
+      }
       if (fn === 'round') nt(`${p} rounds halves up (toward the larger number: -2.5 gives -2) or to even, and Thunder rounds halves away from zero`);
       nt(`calls ${p}, which Core does not know`);
     }

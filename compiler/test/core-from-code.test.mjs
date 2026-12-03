@@ -30,12 +30,23 @@ test('languages by file extension', () => {
   assert.throws(() => codeToCore('x', 'cobol'), /not cobol/);
 });
 
-test('Java: whole-number division is written with a check in front, never as exact division', () => {
-  const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }'), 'java');
-  assert.match(r.core, /Receive n as whole number\n  When n is negative:\n\s+Stop with "Line 3 of the Java divides whole numbers, dropping the remainder; Core gives the same answer only when n is not negative"/);
-  assert.match(r.core, /Give \(n - n mod 2\) \/ 2/);
+test('Java: whole-number division is said in Core words, never as exact division, for every sign', () => {
+  const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }\n  public static int per(int a, int b) {\n    return a / b;\n  }'), 'java');
+  assert.match(r.core, /To half:\n  Receive n as whole number\n  Give n \/ 2 without the remainder\n/);
+  // Only the smallest int divided by -1 does not fit, so a divisor that may be -1 keeps the overflow check.
+  assert.match(r.core, /When a_ \/ b without the remainder is not between smallest int and largest int:\n\s+Stop with "Line 6 of the Java works out a_ \/ b without the remainder, which does not fit in an int \(Java would wrap it around\)"\n  Give a_ \/ b without the remainder/);
   assert.equal(fn(r, 'half').exact, true);
   assert.ok(compileCore(r.core).ok);
+});
+
+test('JavaScript Math.trunc(a / b) and Math.floor(a / b), and Rust whole-number /, are Core\'s whole-number divisions', () => {
+  const js = codeToCore('function per(a, b) {\n  return Math.trunc(a / b);\n}\nfunction down(a, b) {\n  return Math.floor(a / b);\n}\n', 'javascript');
+  assert.match(js.core, /Give a_ \/ b without the remainder/);
+  assert.match(js.core, /Give a_ \/ b rounded down/);
+  assert.match(fn(js, 'per').assumptions.map((a) => a.says).join(' | '), /whole numbers/);
+  assert.ok(compileCore(js.core).ok);
+  const rs = codeToCore('fn half(a: i64) -> i64 {\n    a / 2\n}\n', 'rust');
+  assert.match(rs.core, /To half:\n  Receive a_ as whole number\n  Give a_ \/ 2 without the remainder\n/);
 });
 
 test('Java: decimals divide exactly; == on Strings is refused (it compares objects)', () => {
@@ -133,7 +144,7 @@ test('Ruby: the last line is what a method gives back; / is refused unless both 
   assert.match(r.core, /To a_:\n  Receive x\n(?:  #.*\n)*  Set y to x \+ 1\n  Give y/);
   assert.match(fn(r, 'b').notTranslated[0].why, /rounds down for whole numbers/);
   assert.match(r.core, /Give n mod 3/);
-  assert.match(r.core, /Give \(x - \(x mod 2\)\) \/ 2/);
+  assert.match(r.core, /Give x \/ 2 rounded down/);
   assert.match(fn(r, 'e').notTranslated[0].why, /inside a class/);
 });
 

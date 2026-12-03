@@ -1222,6 +1222,12 @@ class Checker {
   }
 
   arith(op, l, r, line) {
+    if (op === 'div' || op === 'floordiv') {
+      // Whole numbers only: a decimal or money has no remainder to drop in the same sense (round it instead).
+      const words = op === 'div' ? 'without the remainder' : 'rounded down';
+      for (const t of [l, r]) if (known(t) && t.k !== 'whole') { this.err('TC305', line, `"/ … ${words}" divides whole numbers, but this is ${typeWords(t)}.`, 'For other numbers, divide with / and round the answer: round (a / b).'); return UNKNOWN; }
+      return T('whole');
+    }
     const sym = { __proto__: null, '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide', mod: 'take the remainder of' }[op];
     if (!known(l) || !known(r)) {
       if ((l.k === 'text' || r.k === 'text') && op !== '+') this.err('TC305', line, `Text can't be used to ${sym}.`);

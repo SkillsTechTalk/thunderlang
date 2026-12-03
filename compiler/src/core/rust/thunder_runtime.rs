@@ -829,6 +829,21 @@ pub fn int_mod(a: Value, b: Value) -> Value {
     Int(r)
 }
 
+fn whole_parts(a: &Value, b: &Value, words: &str) -> (BigInt, BigInt) {
+    for v in [a, b] { if !matches!(v, Int(_)) { kind_mismatch(format!("\"{}\" divides whole numbers, but this is {}.", words, describe(v))) } }
+    let (x, y) = (as_big(a), as_big(b));
+    if y.is_zero() { divided_by_zero() }
+    (x, y)
+}
+/// a / b without the remainder: toward zero (7 / 2 is 3, -7 / 2 is -3).
+pub fn int_div(a: Value, b: Value) -> Value { let (x, y) = whole_parts(&a, &b, "without the remainder"); Int(x.divrem(&y).0) }
+/// a / b rounded down: -7 / 2 is -4, as Python's //.
+pub fn floor_div(a: Value, b: Value) -> Value {
+    let (x, y) = whole_parts(&a, &b, "rounded down");
+    let (q, r) = x.divrem(&y);
+    Int(if !r.is_zero() && r.is_neg() != y.is_neg() { q.sub(&big(1)) } else { q })
+}
+
 /// divide(a, b) in thunder_runtime.py: always exact.
 pub fn divide(a: Value, b: Value) -> Value {
     if let Money(x) = &a {

@@ -1184,6 +1184,35 @@ func IntMod(a, b V) V {
 	return r
 }
 
+func wholeParts(a, b V, words string) (*big.Int, *big.Int) {
+	for _, v := range []V{a, b} {
+		if !isInt(v) {
+			panic(KindMismatch("\"" + words + "\" divides whole numbers, but this is " + describe(v) + "."))
+		}
+	}
+	x, y := a.(*big.Int), b.(*big.Int)
+	if y.Sign() == 0 {
+		panic(DividedByZero("You divided by zero."))
+	}
+	return x, y
+}
+
+// IntDiv is a / b without the remainder: toward zero (7 / 2 is 3, -7 / 2 is -3).
+func IntDiv(a, b V) V {
+	x, y := wholeParts(a, b, "without the remainder")
+	return new(big.Int).Quo(x, y)
+}
+
+// FloorDiv is a / b rounded down: -7 / 2 is -4, as Python's //.
+func FloorDiv(a, b V) V {
+	x, y := wholeParts(a, b, "rounded down")
+	q, r := new(big.Int).QuoRem(x, y, new(big.Int))
+	if r.Sign() != 0 && (r.Sign() < 0) != (y.Sign() < 0) {
+		q.Sub(q, big.NewInt(1))
+	}
+	return q
+}
+
 // Divide is divide(a, b) in thunder_runtime.py: always exact.
 func Divide(a, b V) V {
 	if m, ok := a.(*Money); ok {

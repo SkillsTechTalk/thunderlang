@@ -1,5 +1,14 @@
 # Unreleased
 
+**Whole-number division in Thunder Core words.** `a / b without the remainder` drops the fraction, toward zero
+(`-7 / 2` is `-3`, as Java's, C#'s, Go's, and Rust's whole-number `/`). `a / b rounded down` rounds toward the smaller
+number (`-7 / 2` is `-4`, as Python's `//` and Ruby's `/`). Both take whole numbers and give a whole number; a decimal,
+money, or text is refused before running (TC305) or stops while running (TC506), and dividing by zero stops with
+"You divided by zero." (TC501). Every target agrees: the Thunder engine, Python, TypeScript, C#, Java, Go, and Rust.
+Plain `/` is unchanged and still exact, and `rounded`, `down`, and `remainder` are still free to use in names.
+`thunder read --as-core` now writes these words for Java, C#, Go, Rust, Python `//`, and Ruby `/`, so the sign checks
+it used to write in front of those lines are gone.
+
 **Beginner lessons and a working app you can change, in the package.** Nothing changes for existing programs.
 
 - **Six beginner lessons** (`@skillstech/thunderlang/beginner`): show a message, name a value, choose a path, reuse a

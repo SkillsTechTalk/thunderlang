@@ -67,11 +67,18 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
   assert.equal(r.f.exact, true);
 });
 
+test('// on whole numbers is Core\'s "rounded down", with the assumption that both sides are whole', () => {
+  const r = fn('def f(a, b):\n    return a // b\n');
+  assert.match(r.core, /Give a_ \/ b rounded down/);
+  assert.match(r.f.assumptions.map((a) => a.says).join(' | '), /are whole numbers when divided with \/\//);
+  assert.equal(r.compiles, true);
+});
+
 test('a meaning Core cannot say is refused, marked, and stops loudly if it runs: never rewritten into something close', () => {
   const cases = [
     ['def f(t):\n    return t.split(",", 2)\n', /maximum number of parts/],
     ['def f(x):\n    return round(x, 2)\n', /rounds halves to even; Thunder rounds halves away from zero/],
-    ['def f(a, b):\n    return a // b\n', /rounds down to a whole number/],
+    ['def f(a):\n    return a // 2.5\n', /not a whole number gives a decimal/],
     ['def f(x, y):\n    try:\n        return x / y\n    except ZeroDivisionError:\n        return None\n', /Python try/],
     ['def f(xs):\n    return sorted(xs, key=len)\n', /sort key other than lambda/],
     ['def f(xs, i):\n    return xs[i]\n', /list position \(Python counts from 0, Core from 1\) or a map key/],

@@ -33,10 +33,15 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 - Money divided by a number is money; money divided by money is a plain number. A plain number divided by money stops
   with "A plain number can't be divided by money." (TC506).
 - Dividing by zero, with `/`, `mod`, or money, stops with "You divided by zero." (TC501).
+- **Whole-number division** is said in words after the `/`: `7 / 2 without the remainder` is `3` and
+  `-7 / 2 without the remainder` is `-3` (toward zero); `-7 / 2 rounded down` is `-4` (toward the smaller number).
+  Both need whole numbers: a decimal, money, or text is refused before running (TC305) when the kind is known, and
+  otherwise stops with `"without the remainder" divides whole numbers, but this is …` (TC506). Dividing by zero stops
+  with "You divided by zero." (TC501). Whole numbers have no limit here either.
 
 | Checked by | |
 |---|---|
-| `core-run.test.mjs` | "division is exact and never cut to a whole number"; "a runtime error is reported against the Thunder line…" |
+| `core-run.test.mjs` | "whole-number division: "without the remainder" goes toward zero, "rounded down" goes down, the same on every target"; "whole-number division stops on zero as / does…"; "division is exact and never cut to a whole number"; "a runtime error is reported against the Thunder line…" |
 | `core-engine.test.mjs` | both engines agree: "dividing money by money and numbers by money"; "money: display keeps the cents…" |
 | `core-meaning.test.mjs` | "If this fails catches a failure; the statements before it have already happened" |
 
