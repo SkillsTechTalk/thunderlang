@@ -644,6 +644,7 @@ class CPrinter extends FunctionPrinter {
   cswitch(s, d) {
     const e = s.expr;
     if (!['go', 'java', 'csharp'].includes(this.lang)) nt('a switch has no Core form here yet');
+    if (e.init) nt('a switch with a statement before its value (switch x := …; x) has no Core form here yet');
     const text = this.blockSource(s.line);
     if (text == null) nt('the end of this switch was not found');
     const bare = text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`/g, '""');
