@@ -15,7 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtur
 
 /** The checks a fixture names: [{ name, inputs }]. */
 export function checksOf(source) {
-  return [...source.matchAll(/^\s*(?:\/\/|#)\s*check\s+([A-Za-z_]\w*[?!]?)\s*:\s*(\[.*\])\s*$/gm)].map((m) => ({ name: m[1], inputs: JSON.parse(m[2]) }));
+  return [...source.matchAll(/^\s*(?:\/\/|#)\s*check\s+([A-Za-z_][\w.]*[?!]?)\s*:\s*(\[.*\])\s*$/gm)].map((m) => ({ name: m[1], inputs: JSON.parse(m[2]) }));
 }
 
 /** Print one fixture as Core and run its exact functions both ways. */
@@ -31,7 +31,10 @@ export function checkFixture(file) {
     const f = byName.get(c.name);
     if (!f) { skipped.push({ name: c.name, why: 'no such function was read' }); continue; }
     if (!f.exact) { skipped.push({ name: c.name, why: 'not exact', notTranslated: f.notTranslated }); continue; }
-    calls.push({ name: f.name, coreName: f.coreName, params: f.inputs, returns: language === 'go' ? f.returnType : f.returnType, inputs: c.inputs });
+    // A method: its first input is the object, written as its fields ({"balance": 100}); after the call the object's
+    // fields are compared too, so a field the method sets is checked as well as the value it gives back.
+    const object = f.object ? { ...f.object, keys: Object.keys(c.inputs[0]?.[0] ?? {}) } : undefined;
+    calls.push({ name: f.name, coreName: f.coreName, params: f.inputs, returns: f.returnType, inputs: c.inputs, ...(object ? { object } : {}) });
   }
   const run = calls.length ? verifyCodeRoundTrip({ language, source, core: printed.core, calls }) : { ran: true, calls: [] };
   return { file, language, printed, checks, skipped, run };

@@ -22,7 +22,7 @@
 
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
-import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, pythonToCore } from './from-python.mjs';
+import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
 export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'ruby', 'swift'];
@@ -114,6 +114,137 @@ function splitTop(s) {
 }
 
 // ── each language's profile ──
+// ── methods: a class or struct's fields as a record, its methods as functions that receive it ──
+
+const indentOf = (l) => /^\s*/.exec(l)[0].replace(/\t/g, '    ').length;
+const FIELD_MODS = /\b(public|private|protected|internal|static|final|readonly|const|volatile|transient)\s+/g;
+
+/** A kind Core can write for a record field: whole number, number, text, yes/no, list of …; null if none. */
+function recordKind(lang, t) {
+  const w = { int: 'whole number', float: 'number', decimal: 'number', text: 'text', bool: 'yes/no' };
+  const k = kindOfType(lang, t);
+  if (k === 'list') { const e = w[elemOfType(lang, t)]; return e ? `list of ${e}` : null; }
+  return w[k] ?? null;
+}
+
+/** The fields of a struct or class body (lines start..end of the source), name → written type. */
+function fieldsIn(lang, src, start, end, ind) {
+  const fields = new Map(), statics = new Set();
+  for (let i = start; i < end; i++) {
+    const l = src[i] ?? '';
+    if (!l.trim() || indentOf(l) !== ind) continue;
+    if (lang === 'go') { const m = /^\s*([A-Za-z_]\w*)\s+([^\s`/]+)/.exec(l); if (m) fields.set(m[1], m[2]); continue; }
+    if (lang === 'rust') { const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?([a-z_]\w*)\s*:\s*([^,]+?),?\s*(?:\/\/.*)?$/.exec(l); if (m) fields.set(m[1], m[2].trim()); continue; }
+    if (lang === 'java' || lang === 'csharp') {
+      if (/\(/.test(l) && !/\{\s*get/.test(l)) continue;
+      const m = /^\s*((?:(?:public|private|protected|internal|static|final|readonly|const|volatile|transient)\s+)*)([\w<>[\],.? ]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]*;|;|\{\s*get)/.exec(l);
+      if (!m || /^(return|throw|new|class|struct|enum|interface)$/.test(m[2].trim())) continue;
+      if (/\bstatic\b|\bconst\b/.test(m[1])) { statics.add(m[3]); continue; }
+      fields.set(m[3], m[2].replace(FIELD_MODS, '').trim());
+    }
+  }
+  return { fields, statics };
+}
+
+/**
+ * Which functions are methods, and of what. Java, C#, JavaScript: inside a class (not a struct, record, interface,
+ * or enum). Go: a receiver (func (a *Account) …). Rust: inside impl Account { } and receiving self. A method keeps
+ * its object as its first input; its fields are read as the object's (this.balance, a bare balance in Java and C#).
+ * A field may be set only where the caller sees the change: Java, C#, and JavaScript classes, a Go pointer receiver,
+ * and Rust &mut self. Constructors are not methods here (they make the object) and stay not translated.
+ */
+function findMethods(lang, src, fns) {
+  const classes = new Map();
+  const classAt = (cls, make) => { if (!classes.has(cls)) classes.set(cls, make()); return classes.get(cls); };
+  for (const f of fns) {
+    const head = src[f.line - 1] ?? '';
+    let cls = null, self = null, shared = true, copyWhy = '', info = null;
+    if (lang === 'java' || lang === 'csharp' || lang === 'javascript' || lang === 'typescript') {
+      if (/\bstatic\b/.test(head) || (/script$/.test(lang) && /^\s*(export\s+)?(async\s+)?(function|const|let|var)\b/.test(head))) continue;
+      const ind = indentOf(head);
+      if (!ind) continue;
+      let i = f.line - 2;
+      for (; i >= 0; i--) { const l = src[i]; if (l.trim() && indentOf(l) < ind && !/^\s*[})\]]/.test(l) && !/^\s*(\/\/|\*|\/\*|@)/.test(l)) break; }
+      const cm = /\b(class|struct|record|interface|enum)\s+([A-Za-z_]\w*)/.exec(src[i] ?? '');
+      if (!cm || cm[1] !== 'class') continue;
+      cls = cm[2];
+      if (f.name === cls || f.name === 'constructor') { f.ctor = { cls, name: f.name }; continue; } // makes the object: not translated
+      if (/^\s*(get|set|static)\s/.test(head)) continue;
+      const cind = indentOf(src[i]);
+      let end = i + 1; while (end < src.length && !(src[end].trim() && indentOf(src[end]) <= cind && /^\s*}/.test(src[end]))) end++;
+      self = lang === 'java' || lang === 'csharp' ? 'this' : 'this';
+      info = classAt(cls, () => {
+        const c = { cls, ...((/script$/.test(lang)) ? { fields: new Map(), statics: new Set() } : fieldsIn(lang, src, i + 1, end, ind)), methods: new Set(), sealed: /\bfinal\b|\bsealed\b/.test(src[i]), extends: /\bextends\b|:\s*[A-Z]/.test(src[i].replace(/^.*\bclass\s+\w+/, '')) };
+        if (/script$/.test(lang)) for (let k = i + 1; k < end; k++) for (const mm of src[k].matchAll(/\bthis\.([A-Za-z_$][\w$]*)\s*=(?!=)/g)) c.fields.set(mm[1], null);
+        return c;
+      });
+    } else if (lang === 'go') {
+      const m = /^\s*func\s*\(\s*([A-Za-z_]\w*)\s+(\*?)\s*([A-Za-z_]\w*)\s*\)/.exec(head);
+      if (!m) continue;
+      cls = m[3]; self = m[1]; shared = m[2] === '*'; copyWhy = `a copy of the ${cls} (the receiver is not a pointer)`;
+      info = classAt(cls, () => {
+        const at = src.findIndex((l) => new RegExp(`^type\\s+${cls}\\s+struct\\s*\\{`).test(l));
+        if (at < 0) return { cls, fields: null, statics: new Set(), methods: new Set(), sealed: true };
+        const one = /\{(.*)\}\s*$/.exec(src[at]); // type A struct{ n int; s string }
+        if (one) { const parts = one[1].split(';').map((x) => x.trim()).filter(Boolean); return { cls, ...fieldsIn('go', parts.map((x) => `\t${x}`), 0, parts.length, 4), methods: new Set(), sealed: true }; }
+        let end = at + 1; while (end < src.length && !/^}/.test(src[end])) end++;
+        const inner = src.slice(at + 1, end).find((l) => l.trim());
+        return { cls, ...fieldsIn('go', src, at + 1, end, inner ? indentOf(inner) : 1), methods: new Set(), sealed: true };
+      });
+    } else if (lang === 'rust') {
+      const sm = /\(\s*(&\s*)?(mut\s+)?self\b/.exec(head);
+      if (!sm) continue;
+      let i = f.line - 2; while (i >= 0 && !/^\S/.test(src[i] ?? '')) i--;
+      const im = /^impl(?:<[^>]*>)?\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\{/.exec(src[i] ?? '');
+      if (!im) continue;
+      cls = im[1]; self = 'self'; shared = !!(sm[1] && sm[2]); copyWhy = sm[1] ? `a value it only borrows to read (&self)` : `its own copy of the ${cls} (self, not &mut self)`;
+      info = classAt(cls, () => {
+        const at = src.findIndex((l) => new RegExp(`^(pub\\s+)?struct\\s+${cls}\\s*\\{`).test(l));
+        if (at < 0) return { cls, fields: null, statics: new Set(), methods: new Set(), sealed: true };
+        let end = at + 1; while (end < src.length && !/^}/.test(src[end])) end++;
+        const inner = src.slice(at + 1, end).find((l) => l.trim());
+        return { cls, ...fieldsIn('rust', src, at + 1, end, inner ? indentOf(inner) : 4), methods: new Set(), sealed: true };
+      });
+    } else continue;
+    if (!info.fields) continue;
+    const lower = cls[0].toLowerCase() + cls.slice(1);
+    f.method = { cls, name: f.name, self, selfName: lower, shared, copyWhy, fields: info.fields, statics: info.statics, info, overridable: !info.sealed && !/\b(private|final)\b/.test(head) && (lang !== 'csharp' || /\b(virtual|override|abstract)\b/.test(head)) };
+    info.methods.add(f.name);
+    info.used = true;
+  }
+  for (const f of fns) if (f.method) {
+    const m = f.method;
+    const names = new Set((f.inputs || []).map((p) => p.name));
+    const sets = new Set();
+    const bare0 = lang === 'java' || lang === 'csharp';
+    // Names made in the method (Java and C# declare them: int x = …; a bare balance = … sets the field).
+    const walk = (v) => { if (!v || typeof v !== 'object') return; if (Array.isArray(v)) return v.forEach(walk); if (v.kind === 'assign' && v.target?.kind === 'name' && (!bare0 || v.declare || v.type)) sets.add(v.target.name); if (v.kind === 'loop') for (const t of v.targets || []) if (t?.kind === 'name') sets.add(t.name); for (const x of Object.values(v)) if (x && typeof x === 'object') walk(x); };
+    walk(f.steps);
+    // The object's own name in Core must not be one the method already uses.
+    for (let k = 0; names.has(m.selfName) || sets.has(m.selfName) || m.info.fields.has(m.selfName); k++) m.selfName = `${m.selfName}_${k ? k : 'object'}`.replace(/_object_\d+$/, `_object${k}`);
+    const bare = lang === 'java' || lang === 'csharp';
+    const selfE = () => ({ kind: 'name', name: m.selfName });
+    const isSelf = (x) => x?.kind === 'name' && x.name === m.self;
+    const rw = (v) => {
+      if (!v || typeof v !== 'object') return v;
+      if (Array.isArray(v)) return v.map(rw);
+      if (isSelf(v)) return selfE();
+      if (v.kind === 'name' && bare && !names.has(v.name) && !sets.has(v.name) && m.info.fields.has(v.name)) return { kind: 'member', object: selfE(), property: v.name };
+      if (v.kind === 'call') {
+        const c = v.callee;
+        const own = (c?.kind === 'member' && isSelf(c.object) && m.info.methods.has(c.property)) ? c.property : (bare && c?.kind === 'name' && !names.has(c.name) && m.info.methods.has(c.name) ? c.name : null);
+        if (own) return { ...v, callee: { kind: 'name', name: `${m.cls}.${own}` }, args: [selfE(), ...rw(v.args || [])], selfCall: own, selfOverridable: !!fns.find((g) => g.method && g.method.cls === m.cls && g.method.name === own)?.method.overridable };
+      }
+      const out = {};
+      for (const [k, x] of Object.entries(v)) out[k] = rw(x);
+      return out;
+    };
+    f.steps = rw(f.steps);
+    f.name = `${m.cls}.${m.name}`;
+  }
+  return classes;
+}
+
 /** Two meaning trees say the same thing (where they were written is not compared). */
 function sameTree(a, b) {
   const strip = (v) => (Array.isArray(v) ? v.map(strip) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => !['line', 'col', 'column', 'start', 'end', 'loc', 'span', 'raw'].includes(k)).map(([k, x]) => [k, strip(x)])) : v);
@@ -130,9 +261,9 @@ const PROFILES = {
       });
     },
     returns: (sig) => /(?:^|\s)([\w<>[\],? ]+?)\s+\w+\s*$/.exec(sig.head.replace(/\s+/g, ' '))?.[1].split(' ').at(-1),
-    refuse(src, line) {
+    refuse(src, line, sig, item) {
       const head = src[line - 1] ?? '';
-      if (!/\bstatic\b/.test(head)) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from Java yet';
+      if (!/\bstatic\b/.test(head) && !item?.method) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from Java yet';
       if (/\bsynchronized\b|\bnative\b|\babstract\b/.test(head)) return 'a synchronized, native or abstract method has no Core form';
       if (/\bstatic\s+(?:final\s+)?<|\s<\s*[A-Z]\w*\s*(?:extends[^>]*)?>\s+[\w<>[\]]+\s+\w+\s*\(/.test(head)) return 'a generic method has no Core form yet';
       return null;
@@ -153,7 +284,7 @@ const PROFILES = {
     returns: (sig) => /(?:^|\s)([\w<>[\],? ]+?)\s+\w+\s*$/.exec(sig.head.replace(/\s+/g, ' '))?.[1].split(' ').at(-1),
     refuse(src, line, sig, item) {
       const head = src[line - 1] ?? '';
-      if (!/\bstatic\b/.test(head)) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from C# yet';
+      if (!/\bstatic\b/.test(head) && !item?.method) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from C# yet';
       if (/\basync\b/.test(head)) return 'an async method gives back something to wait for, which Core cannot say';
       if (/\b\w+\s*<[^>(]+>\s*\(/.test(head)) return 'a generic method has no Core form yet';
       if (/=>/.test(head) && !/\{/.test(head)) {
@@ -186,9 +317,9 @@ const PROFILES = {
       return out;
     },
     returns: (sig) => /^\s*([\w[\].]+)\s*\{/.exec(sig.after)?.[1],
-    refuse(src, line, sig) {
+    refuse(src, line, sig, item) {
       const head = src[line - 1] ?? '';
-      if (/^\s*func\s*\(/.test(head)) return 'a method with a receiver works on a value of its type, which Thunder does not translate from Go yet';
+      if (/^\s*func\s*\(/.test(head) && !item?.method) return 'a method with a receiver works on a value of its type, which Thunder does not translate from Go yet';
       if (/^\s*\(/.test(sig?.after ?? '')) return 'a function that gives back several values (a value and an error, say) has no Core form';
       if (/^\s*func\s+\w+\s*\[/.test(head)) return 'a generic function has no Core form yet';
       return null;
@@ -210,7 +341,7 @@ const PROFILES = {
       const head = src[line - 1] ?? '';
       if (/\basync\b/.test(sig?.head ?? head)) return 'an async function gives back something to wait for, which Core cannot say';
       if (/function\s*\*/.test(head)) return 'a generator function has no Core form';
-      if (/^\s/.test(head) && !/^\s*(export\s+)?(function|const|let|var)\b/.test(head)) return 'a method of a class or an object works on an object (this), which Thunder does not translate from JavaScript yet';
+      if (/^\s/.test(head) && !/^\s*(export\s+)?(function|const|let|var)\b/.test(head) && !item?.method) return 'a method of a class or an object works on an object (this), which Thunder does not translate from JavaScript yet';
       if (/=>\s*[^{\s]/.test(head) && !(item.steps || []).length) return 'an arrow function written without { } is not read step by step yet';
       return null;
     },
@@ -222,6 +353,7 @@ const PROFILES = {
 PROFILES.rust = {
   params(sig) {
     return splitTop(sig.inputs).map((p) => {
+      if (/^&?\s*(mut\s+)?self\b/.test(p) && sig.method) return null;
       if (/^&?\s*(mut\s+)?self\b/.test(p)) return { bad: 'a method (it receives self) works on a value of its type, which Thunder does not translate from Rust yet' };
       const m = /^(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(p);
       if (!m) return { bad: `the input "${p}" (a pattern) has no Core form` };
@@ -361,6 +493,15 @@ export function codeToCore(source, language) {
     kept.push(`Keep ${coreName(name)} at ${top.value(v)}`);
   });
   const out = kept.length ? [...kept, ''] : [];
+  const classes = findMethods(lang, src, fns);
+  // A class or struct whose fields all have a kind Core has: written once as a record ("An Account has:").
+  for (const c of classes.values()) {
+    if (!c.used || !c.fields.size) continue;
+    const words = [...c.fields].map(([n, t]) => [n, recordKind(lang, t)]);
+    if (words.some(([, w]) => !w) || moduleNames.has(c.cls) || coreName(c.cls) !== c.cls || /^(a|an|the)$/i.test(c.cls) || [...c.fields.keys()].some((n) => coreName(n) !== n)) continue;
+    c.record = true;
+    out.push(`${/^[AEIOU]/i.test(c.cls) ? 'An' : 'A'} ${c.cls} has:`, ...words.map(([n, w]) => `  ${coreName(n)} is ${w}`), '');
+  }
   // Function names: one Core name each; a name defined twice (Java/C# overloads) is printed for each, and a call to it
   // is not translated (which one runs depends on the kinds of the values).
   const count = new Map(); for (const f of fns) count.set(f.name, (count.get(f.name) ?? 0) + 1);
@@ -371,13 +512,13 @@ export function codeToCore(source, language) {
   const locals = (v) => { if (!v || typeof v !== 'object') return; if (Array.isArray(v)) return v.forEach(locals); if (v.kind === 'assign' && v.target?.kind === 'name') valueNames.add(coreName(v.target.name).toLowerCase()); if (v.kind === 'loop') for (const t of v.targets || []) if (t?.kind === 'name') valueNames.add(coreName(t.name).toLowerCase()); for (const x of Object.values(v)) if (x && typeof x === 'object') locals(x); };
   for (const f of fns) locals(f.steps);
   for (const f of fns) {
-    let n = coreName(lang === 'ruby' ? f.name.replace(/[?!=]$/, '') : f.name);
+    let n = f.method ? methodName(f.method.cls, f.method.name) : f.ctor ? methodName(f.ctor.cls, '__init__') : coreName(lang === 'ruby' ? f.name.replace(/[?!=]$/, '') : f.name);
     if (valueNames.has(n.toLowerCase()) || moduleNames.has(f.name)) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
     for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
     taken.add(n.toLowerCase());
     f.coreName = n;
     if (count.get(f.name) === 1) own.set(f.name, n);
-    const sig = signatureAt(src, f.line, f.name);
+    const sig = signatureAt(src, f.line, f.method ? f.method.name : f.ctor ? f.ctor.name : f.name);
     f.sig = sig;
     ownInfo.set(f.name, { returnType: sig ? profile.returns(sig) ?? null : null, returns: sig ? kindOfType(lang, profile.returns(sig)) : null, returnsElem: sig ? elemOfType(lang, profile.returns(sig)) : null });
   }
@@ -413,7 +554,9 @@ class CPrinter extends FunctionPrinter {
     const code = (this.src[f.line - 1] ?? '').trim();
     const why = this.profile.refuse(this.src, f.line, sig, f) ?? (!sig ? 'its inputs were not read' : null);
     if (why) { this.notTranslated.push({ line: f.line, code, why }); return this.refuseWhole(head, name); }
-    const params = this.profile.params(sig);
+    const m = f.method;
+    const params = [...(m ? [{ name: m.selfName, type: m.cls }] : []), ...this.profile.params(m ? { ...sig, method: true } : sig).filter(Boolean)];
+    if (m) { this.locals.add(m.selfName); this.fields = m.fields; this.selfName = m.selfName; this.method = m; }
     const bad = params.find((p) => p.bad);
     if (bad) { this.notTranslated.push({ line: f.line, code, why: bad.bad }); return this.refuseWhole(head, name); }
     this.defaults = new Map();
@@ -455,6 +598,7 @@ class CPrinter extends FunctionPrinter {
       if (this.lang === 'typescript' && /\bnumber\b/.test(p.type)) return [p.name, null]; // whole or not: TypeScript does not say
       const k = kindOfType(this.lang, p.type);
       if (k === 'list') { const el = kindWord(elemOfType(this.lang, p.type)); return [p.name, el ? `list of ${el}` : null]; }
+      if (m && p.name === m.selfName) return [p.name, m.info.record ? m.cls : null];
       return [p.name, kindWord(k) ?? null];
     }));
     const one = (p) => `${coreName(p)}${kinds.get(p) ? ` as ${kinds.get(p)}` : ''}${this.defaults.has(p) ? ` (${this.defaults.get(p)} if not given)` : ''}`;
@@ -465,7 +609,7 @@ class CPrinter extends FunctionPrinter {
     const body = this.lines.length ? this.lines : ['  Give nothing'];
     return {
       lines: [...head, ...receive, ...notes, ...body],
-      info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null, ...(p.label !== undefined ? { label: p.label } : {}) })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null },
+      info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null, ...(p.label !== undefined ? { label: p.label } : {}) })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null, ...(m ? { object: { cls: m.cls, method: m.name, fields: [...m.fields] } } : {}) },
     };
   }
 
@@ -621,7 +765,10 @@ class CPrinter extends FunctionPrinter {
   place(t) {
     if (t.kind === 'index') return this.value(t);
     if (t.kind === 'member') {
-      if (this.lang === 'java' || this.lang === 'csharp' || this.lang === 'go') nt(`sets the field ${t.property} of an object, which Thunder does not translate from ${this.label} yet`);
+      const own = this.fields && isName(t.object, this.selfName);
+      if (own && !this.fields.has(t.property)) nt(`sets ${t.property}, which is not a field written in ${this.method.cls} here`);
+      if (own && !this.method.shared) nt(`sets a field of ${this.method.copyWhy}, so the caller's value would not change; in Core it would`);
+      if (!own && (this.lang === 'java' || this.lang === 'csharp' || this.lang === 'go')) nt(`sets the field ${t.property} of an object, which Thunder does not translate from ${this.label} yet`);
       return `${this.owner(t.object)}'s ${t.property}`;
     }
     nt('only a name, a field, or a list position can be set in Core');
@@ -1002,6 +1149,7 @@ class CPrinter extends FunctionPrinter {
       case 'array': case 'list': return 'list';
       case 'index': return this.elemOf(e.object);
       case 'member':
+        if (this.fields && isName(e.object, this.selfName) && this.fields.has(e.property)) return kindOfType(this.lang, this.fields.get(e.property));
         if (this.lang === 'ruby') return this.rubyKind(e.object, e.property);
         if (e.property === 'length' && /script$|java/.test(this.lang)) return /script$/.test(this.lang) ? 'float' : 'int';
         if ((e.property === 'Length' || e.property === 'Count') && this.lang === 'csharp') return 'int';
@@ -1047,6 +1195,7 @@ class CPrinter extends FunctionPrinter {
 
   elemOf(e) {
     if (!e) return null;
+    if (e.kind === 'member' && this.fields && isName(e.object, this.selfName) && this.fields.has(e.property)) return elemOfType(this.lang, this.fields.get(e.property));
     if (e.kind === 'name' && this.locals.has(e.name)) return this.elems.get(e.name) ?? null;
     if (e.kind === 'array' || e.kind === 'list') { const ks = (e.items || e.elements || []).map((x) => this.kindOf(x)); return ks.length && ks.every((k) => k === ks[0]) ? ks[0] : (e.type ? elemOfType(this.lang, e.type) : null); }
     if (e.kind === 'call') { const path = calleePath(e.callee); if (path && this.ownTarget(path)) return this.ownInfo.get(path.at(-1))?.returnsElem ?? null; }
@@ -1072,6 +1221,7 @@ class CPrinter extends FunctionPrinter {
     switch (e.kind) {
       case 'literal': return e.type === 'number' && /^\d+$/.test(String(e.raw ?? e.value)) ? 'lit' : null;
       case 'name': return this.locals.has(e.name) ? norm(this.raw.get(e.name)) : null;
+      case 'member': return this.fields && isName(e.object, this.selfName) && this.fields.has(e.property) ? norm(this.fields.get(e.property)) : null;
       case 'unary': return e.op === '-' ? this.intType(e.value ?? e.operand) : null;
       case 'binary': {
         if (!['+', '-', '*', '/', '%'].includes(e.op)) return null;
@@ -1214,7 +1364,9 @@ class CPrinter extends FunctionPrinter {
         }
         const k = this.kindOf(e.object);
         if (k === 'text' || k === 'list' || k === 'int' || k === 'float') nt(`.${e.property} of a ${k} has no Core form`);
-        if (this.lang === 'java' || this.lang === 'csharp') nt(`reads the field ${e.property} of an object, which Thunder does not translate from ${this.label} yet`);
+        const own = this.fields && isName(e.object, this.selfName);
+        if (own && !this.fields.has(e.property)) nt(`reads ${e.property}, which is not a field written in ${this.method.cls} here`);
+        if (!own && (this.lang === 'java' || this.lang === 'csharp')) nt(`reads the field ${e.property} of an object, which Thunder does not translate from ${this.label} yet`);
         return super.value(e, item);
       }
       case 'index': {
@@ -1488,6 +1640,7 @@ class CPrinter extends FunctionPrinter {
   ccallValue(e, item) {
     const path = calleePath(e.callee);
     const args = e.args || [];
+    if (e.selfCall && e.selfOverridable) this.assume(`${this.method.self}.${e.selfCall}() is read as ${this.method.cls}'s own ${e.selfCall}; a subclass that replaces it would run its own version`);
     if (this.lang === 'ruby' && e.callee?.kind === 'member' && !(path && this.ownTarget(path))) return this.rubyMethod(e.callee.object, e.callee.property, args, item);
     if (this.lang === 'rust') { const r = this.rustCall(e, path, args, item); if (r != null) return r; }
     if (path && this.ownTarget(path) && this.lang === 'swift') return this.callOwn(path, args, item);

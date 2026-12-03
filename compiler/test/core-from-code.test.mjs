@@ -48,8 +48,10 @@ test('Java: decimals divide exactly; == on Strings is refused (it compares objec
 
 test('Java: a method that is not static, positions from 0, text joined with +, overflow checked', () => {
   const r = codeToCore(java('  int balance;\n  public int get() {\n    return balance;\n  }\n  public static int first(int[] xs, int i) {\n    return xs[i];\n  }\n  public static String label(int n) {\n    return "n=" + n;\n  }\n  public static int times(int a, int b) {\n    return a * b;\n  }'), 'java');
-  assert.equal(fn(r, 'get').exact, false);
-  assert.match(fn(r, 'get').notTranslated[0].why, /not static/);
+  // A method reads the object's field: the object is its first input, the field is the object's.
+  assert.equal(fn(r, 'T.get').exact, true);
+  assert.match(r.core, /A T has:\n  balance is whole number/);
+  assert.match(r.core, /To T get:\n  Receive t as T\n  Give t's balance/);
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
   // a * b on ints: a check in front stops where Java would wrap around.
@@ -76,9 +78,10 @@ test('JavaScript: == and === null are refused; % gets its check; a check never m
   assert.match(fn(r, 'd').notTranslated[0].why, /right side of &&/);
 });
 
-test('Go: a receiver, several results, and range with a position are refused', () => {
-  const r = codeToCore('package p\n\ntype A struct{ n int }\n\nfunc (a A) Get() int {\n\treturn a.n\n}\n\nfunc Div(a int, b int) (int, error) {\n\treturn a / b, nil\n}\n\nfunc Sum(xs []int) int {\n\tt := 0\n\tfor i, x := range xs {\n\t\tt += x * i\n\t}\n\treturn t\n}\n', 'go');
-  assert.match(fn(r, 'Get').notTranslated[0].why, /receiver/);
+test('Go: a value receiver that only reads is a function of the struct; several results and range with a position are refused', () => {
+  const r = codeToCore('package p\n\ntype Box struct{ n int }\n\nfunc (b Box) Get() int {\n\treturn b.n\n}\n\nfunc Div(a int, b int) (int, error) {\n\treturn a / b, nil\n}\n\nfunc Sum(xs []int) int {\n\tt := 0\n\tfor i, x := range xs {\n\t\tt += x * i\n\t}\n\treturn t\n}\n', 'go');
+  assert.equal(fn(r, 'Box.Get').exact, true);
+  assert.match(r.core, /To Box Get:\n  Receive box as Box\n  Give box's n/);
   assert.match(fn(r, 'Div').notTranslated[0].why, /several values/);
   assert.match(fn(r, 'Sum').notTranslated[0].why, /position/);
   assert.ok(compileCore(r.core).ok);

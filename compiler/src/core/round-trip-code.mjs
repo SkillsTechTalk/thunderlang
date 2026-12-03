@@ -31,7 +31,7 @@ def norm(v):
     return {"other": repr(v)}
 def make(v):
     if isinstance(v, dict) and set(v.keys()) == {"$float"}: return Decimal(str(v["$float"]))  # Core holds decimals, never binary floats
-    if isinstance(v, dict): return O(**{k: make(x) for k, x in v.items()})
+    if isinstance(v, dict): return O(**{**{k: make(x) for k, x in v.items()}, **{k.lower(): make(x) for k, x in v.items()}})  # Core's Python reads Balance as balance
     if isinstance(v, list): return [make(x) for x in v]
     if isinstance(v, float): return Decimal(repr(v))  # 1.5 in the plan is the decimal 1.5 in Core
     return v
@@ -42,9 +42,12 @@ for call in plan["calls"]:
     for case in call["inputs"]:
         out = io.StringIO()
         try:
+            made = [make(a) for a in case]
             with contextlib.redirect_stdout(out):
-                value = fn(*[make(a) for a in case])
-            rs.append({"value": norm(value), "printed": out.getvalue(), "error": None})
+                value = fn(*made)
+            value = norm(value)
+            if call.get("fields"): value = [value] + [norm(getattr(made[0], k.lower(), getattr(made[0], k, None))) for k in call["fields"]]
+            rs.append({"value": value, "printed": out.getvalue(), "error": None})
         except Exception as e:
             rs.append({"value": None, "printed": out.getvalue(), "error": str(e)})
     results.append(rs)
@@ -69,7 +72,7 @@ function runCore(core, calls) {
     writeFileSync(join(dir, 'from_core.py'), compiled.python);
     writeFileSync(join(dir, 'thunder_runtime.py'), PYTHON_RUNTIME);
     writeFileSync(join(dir, 'harness.py'), CORE_HARNESS);
-    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ calls: calls.map((c, i) => ({ core: names[i], inputs: c.inputs })) }));
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ calls: calls.map((c, i) => ({ core: names[i], inputs: c.inputs, ...(c.object ? { fields: c.object.keys } : {}) })) }));
     const r = spawnSync(py.cmd, ['harness.py', 'plan.json'], { cwd: dir, encoding: 'utf8', timeout: 60000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
     if (r.status !== 0) return { error: `The Core did not run: ${(r.stderr || r.error?.message || '').trim().split('\n').at(-1)}` };
     return { results: JSON.parse(r.stdout) };
@@ -82,7 +85,7 @@ import * as T from './thunder_runtime.mjs';
 import * as core from './from_core.ts';
 const norm = (v) => v === null || v === undefined ? null : typeof v === 'bigint' ? { number: String(v), float: false } : v instanceof T.Dec ? { number: v.toString(), float: false } : v instanceof T.Money ? { number: v.amount.toString(), float: false } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: String(v) } : v;
 const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? T.Dec.parse(String(v.$float)) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? record(v) : typeof v === 'number' ? T.fromJs(v, 'an input') : v;
-const record = (v) => { const r = new T.RecordVal(T.recordKind('O', Object.keys(v).map((k) => ({ py: k, type: { k: 'any' } })))); for (const [k, x] of Object.entries(v)) r.f.set(k, make(x)); return r; };
+const record = (v) => { const keys = [...new Set([...Object.keys(v), ...Object.keys(v).map((k) => k.toLowerCase())])]; const r = new T.RecordVal(T.recordKind('O', keys.map((k) => ({ py: k, type: { k: 'any' } })))); for (const [k, x] of Object.entries(v)) { r.f.set(k, make(x)); r.f.set(k.toLowerCase(), make(x)); } return r; };
 const calls = ${JSON.stringify(calls)};
 const write = process.stdout.write.bind(process.stdout); let out = '';
 const all = [];
@@ -90,7 +93,7 @@ for (const c of calls) {
   const rs = [];
   for (const args of c.inputs) {
     out = ''; process.stdout.write = (t) => { out += t; return true; };
-    try { const v = core[c.core](...args.map(make)); process.stdout.write = write; rs.push({ value: norm(v), printed: out, error: null }); }
+    try { const made = args.map(make); const v = core[c.core](...made); process.stdout.write = write; rs.push({ value: c.fields ? [norm(v), ...c.fields.map((k) => norm(made[0].f.has(k.toLowerCase()) ? made[0].f.get(k.toLowerCase()) : made[0].f.get(k)))] : norm(v), printed: out, error: null }); }
     catch (e) { process.stdout.write = write; rs.push({ value: null, printed: out, error: String(e?.message ?? e) }); }
   }
   all.push(rs);
@@ -111,7 +114,7 @@ function runCoreTypeScript(core, calls) {
     writeFileSync(join(dir, 'from_core.ts'), ts);
     writeFileSync(join(dir, 'thunder_runtime.mjs'), TS_RUNTIME);
     writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
-    writeFileSync(join(dir, 'driver.mjs'), TS_CORE_DRIVER(calls.map((c, i) => ({ core: names[i], inputs: c.inputs }))));
+    writeFileSync(join(dir, 'driver.mjs'), TS_CORE_DRIVER(calls.map((c, i) => ({ core: names[i], inputs: c.inputs, ...(c.object ? { fields: c.object.keys } : {}) }))));
     const r = spawnSync(node.cmd, [...node.args, 'driver.mjs'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
     if (r.status !== 0) return { error: `The Core as TypeScript did not run: ${(r.stderr || '').trim().split('\n').find((l) => /Error/.test(l)) ?? (r.stderr || '').trim().split('\n')[0]}` };
     return { results: JSON.parse(r.stdout.trim().split('\n').at(-1)) };
@@ -170,12 +173,20 @@ const JAVA_JSON = String.raw`
 function javaDriver(source, calls) {
   const cls = /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
   const body = calls.map((c, ci) => c.inputs.map((args) => {
-    const call = `${cls}.${c.name}(${args.map((a, i) => literal('java', a, c.params[i]?.type)).join(', ')})`;
+    const o = c.object;
+    // A method: the object is made without its constructor and given the fields of the plan, then called.
+    const make = o ? `${o.cls} o = (${o.cls}) U.allocateInstance(${o.cls}.class); ${Object.entries(args[0]).map(([k, v]) => `put(o, "${k}", ${literal('java', v, Object.fromEntries(o.fields)[k])});`).join(' ')} ` : '';
+    const call = o ? `o.${o.method}(${args.slice(1).map((a, i) => literal('java', a, c.params[i + 1]?.type)).join(', ')})` : `${cls}.${c.name}(${args.map((a, i) => literal('java', a, c.params[i]?.type)).join(', ')})`;
+    const after = o ? `val = "[" + val + ${o.keys.map((k) => `"," + j(get(o, "${k}"))`).join(' + ') || '""'} + "]";` : '';
     return `    { java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(); System.setOut(new java.io.PrintStream(buf, true, "UTF-8")); String val = "null"; String err = null;
-      try { ${c.returns === 'void' ? `${call};` : `val = j(${call});`} } catch (Throwable t) { err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()); }
+      try { ${make}${c.returns === 'void' ? `${call};` : `val = j(${call});`} ${after} } catch (Throwable t) { err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()); }
       System.setOut(real); if (!first[${ci}]) parts[${ci}].append(','); first[${ci}] = false; parts[${ci}].append("{\\"value\\":" + val + ",\\"printed\\":" + q(buf.toString("UTF-8")) + ",\\"error\\":" + (err == null ? "null" : q(err)) + "}"); }`;
   }).join('\n')).join('\n');
   return { files: { [`${cls}.java`]: source, 'ThunderDriver.java': `public class ThunderDriver {${JAVA_JSON}
+  static final sun.misc.Unsafe U; static { try { java.lang.reflect.Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); f.setAccessible(true); U = (sun.misc.Unsafe) f.get(null); } catch (Exception e) { throw new RuntimeException(e); } }
+  static java.lang.reflect.Field fld(Object o, String n) throws Exception { java.lang.reflect.Field f = o.getClass().getDeclaredField(n); f.setAccessible(true); return f; }
+  static void put(Object o, String n, Object v) throws Exception { fld(o, n).set(o, v); }
+  static Object get(Object o, String n) throws Exception { return fld(o, n).get(o); }
   public static void main(String[] a) throws Exception {
     java.io.PrintStream real = System.out;
     StringBuilder[] parts = new StringBuilder[${calls.length}]; boolean[] first = new boolean[${calls.length}];
@@ -210,7 +221,7 @@ import { format } from 'node:util';
 import * as m from './${file}';
 const norm = (v) => v === undefined || v === null ? null : typeof v === 'number' ? { number: String(v), float: true } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: JSON.stringify(v) } : v;
 const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? Number(v.$float) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, make(x)])) : v;
-const calls = ${JSON.stringify(calls.map((c) => ({ name: c.name, inputs: c.inputs })))};
+const calls = ${JSON.stringify(calls.map((c) => ({ name: c.name, inputs: c.inputs, ...(c.object ? { object: c.object } : {}) })))};
 const real = console.log; let out = '';
 console.log = (...a) => { out += format(...a) + '\\n'; };
 const all = [];
@@ -218,7 +229,9 @@ for (const c of calls) {
   const rs = [];
   for (const args of c.inputs) {
     out = '';
-    try { const v = m[c.name](...args.map(make)); rs.push({ value: norm(v), printed: out, error: null }); }
+    try {
+      if (c.object) { const o = Object.assign(Object.create(m[c.object.cls].prototype), make(args[0])); const v = o[c.object.method](...args.slice(1).map(make)); rs.push({ value: [norm(v), ...c.object.keys.map((k) => norm(o[k]))], printed: out, error: null }); continue; }
+      const v = m[c.name](...args.map(make)); rs.push({ value: norm(v), printed: out, error: null }); }
     catch (e) { rs.push({ value: null, printed: out, error: String(e?.message ?? e) }); }
   }
   all.push(rs);
@@ -243,7 +256,7 @@ function runScript(lang, source, calls) {
   if (node.error) return { error: node.error };
   const file = lang === 'typescript' ? 'original.mts' : 'original.mjs';
   const exported = (n) => new RegExp(`export\\s+(?:async\\s+)?(?:function\\s*\\*?|const|let|var)\\s+${n}\\b|export\\s*\\{[^}]*\\b${n}\\b`).test(source);
-  const missing = [...new Set(calls.map((c) => c.name))].filter((n) => !exported(n));
+  const missing = [...new Set(calls.map((c) => (c.object ? c.object.cls : c.name)))].filter((n) => !exported(n) && !new RegExp(`export\\s+class\\s+${n}\\b`).test(source));
   const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-js-'));
   try {
     writeFileSync(join(dir, file), `${source}\n${missing.length ? `export { ${missing.join(', ')} };\n` : ''}`);
@@ -262,7 +275,9 @@ function runGo(source, calls) {
     const src = source.replace(/^package\s+\w+/m, 'package main').replace(/^func\s+main\s*\(\s*\)/m, 'func originalMain()');
     const imports = ['"encoding/json"', '"fmt"', '"os"', '"io"', '"reflect"'];
     const body = calls.map((c) => `\tfunc() { rs := []map[string]any{}
-${c.inputs.map((args) => `\t\trs = append(rs, capture(func() any { ${c.returns ? 'return ' : ''}${c.name}(${args.map((a, i) => literal('go', a, c.params[i]?.type)).join(', ')})${c.returns ? '' : '; return nil'} }))`).join('\n')}
+${c.inputs.map((args) => c.object
+    ? `\t\trs = append(rs, capture(func() any { o := &${c.object.cls}{${Object.entries(args[0]).map(([k, v]) => `${k}: ${literal('go', v, Object.fromEntries(c.object.fields)[k])}`).join(', ')}}; ${c.returns ? 'v := ' : ''}o.${c.object.method}(${args.slice(1).map((a, i) => literal('go', a, c.params[i + 1]?.type)).join(', ')}); return []any{${c.returns ? 'v' : 'nil'}${c.object.keys.map((k) => `, o.${k}`).join('')}} }))`
+    : `\t\trs = append(rs, capture(func() any { ${c.returns ? 'return ' : ''}${c.name}(${args.map((a, i) => literal('go', a, c.params[i]?.type)).join(', ')})${c.returns ? '' : '; return nil'} }))`).join('\n')}
 \t\tall = append(all, rs) }()`).join('\n');
     const driver = `package main
 
@@ -418,7 +433,9 @@ fn main() {
   let a: Vec<String> = std::env::args().collect();
   let (c, k): (usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap());
   match (c, k) {
-${calls.map((call, ci) => call.inputs.map((args, k) => `    (${ci}, ${k}) => thunder_run(|| { let v = ${call.name}(${args.map((x, i) => literal('rust', x, call.params[i]?.type)).join(', ')}); v.tj() }),`).join('\n')).join('\n')}
+${calls.map((call, ci) => call.inputs.map((args, k) => call.object
+    ? `    (${ci}, ${k}) => thunder_run(|| { let mut o = ${call.object.cls} { ${Object.entries(args[0]).map(([f, v]) => `${f}: ${literal('rust', v, Object.fromEntries(call.object.fields)[f])}`).join(', ')} }; let v = o.${call.object.method}(${args.slice(1).map((x, i) => literal('rust', x, call.params[i + 1]?.type)).join(', ')}); format!("[{}${',{}'.repeat(call.object.keys.length)}]", v.tj()${call.object.keys.map((f) => `, o.${f}.tj()`).join('')}) }),`
+    : `    (${ci}, ${k}) => thunder_run(|| { let v = ${call.name}(${args.map((x, i) => literal('rust', x, call.params[i]?.type)).join(', ')}); v.tj() }),`).join('\n')).join('\n')}
     _ => {}
   }
 }
