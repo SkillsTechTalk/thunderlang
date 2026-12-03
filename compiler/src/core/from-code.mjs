@@ -24,9 +24,9 @@ import { readCode } from '../read.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, pythonToCore } from './from-python.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
-export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go'];
-const LABEL = { java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
-const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go' };
+export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust'];
+const LABEL = { rust: 'Rust', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
+const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go', rs: 'rust' };
 
 /** The language of a file name, by its extension, when Thunder prints it as Core; otherwise null. */
 export function coreLanguageForFile(file) {
@@ -37,8 +37,8 @@ export function coreLanguageForFile(file) {
 // ── kinds ──
 // A value's kind, as far as the source says: 'int' (a fixed-size whole number), 'float' (a binary float, and every
 // JavaScript number), 'decimal' (C# decimal), 'text', 'bool', 'list', 'map', 'object', or null (not known).
-const INT_TYPES = { java: /^(int|long|short|byte|Integer|Long|Short|Byte)$/, csharp: /^(int|long|short|byte|sbyte|uint|ulong|ushort|Int32|Int64)$/, go: /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|byte|rune)$/ };
-const INT_RANGE = { int: '-2147483648 to 2147483647', Integer: '-2147483648 to 2147483647', long: '-9223372036854775808 to 9223372036854775807', Long: '-9223372036854775808 to 9223372036854775807', int64: '-9223372036854775808 to 9223372036854775807', int32: '-2147483648 to 2147483647' };
+const INT_TYPES = { java: /^(int|long|short|byte|Integer|Long|Short|Byte)$/, csharp: /^(int|long|short|byte|sbyte|uint|ulong|ushort|Int32|Int64)$/, go: /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|byte|rune)$/, rust: /^(i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize)$/ };
+const INT_RANGE = { i32: '-2147483648 to 2147483647', i64: '-9223372036854775808 to 9223372036854775807', usize: '0 to 18446744073709551615', u32: '0 to 4294967295', u64: '0 to 18446744073709551615', int: '-2147483648 to 2147483647', Integer: '-2147483648 to 2147483647', long: '-9223372036854775808 to 9223372036854775807', Long: '-9223372036854775808 to 9223372036854775807', int64: '-9223372036854775808 to 9223372036854775807', int32: '-2147483648 to 2147483647' };
 function kindOfType(lang, raw) {
   if (raw == null) return null;
   const t = String(raw).trim().replace(/^final\s+/, '').replace(/\?$/, '');
@@ -49,6 +49,15 @@ function kindOfType(lang, raw) {
     if (t === 'boolean') return 'bool';
     if (/\[\]$|^(Array|ReadonlyArray)</.test(t)) return 'list';
     return null;
+  }
+  if (lang === 'rust') {
+    const r = t.replace(/^&(?:'\w+\s+)?(?:mut\s+)?/, '');
+    if (r !== t) return kindOfType(lang, r);
+    if (/^(str|String)$/.test(r)) return 'text';
+    if (/^\[.+\]$|^Vec</.test(r)) return 'list';
+    if (/^(f32|f64)$/.test(r)) return 'float';
+    if (r === 'bool') return 'bool';
+    if (r === '()') return null;
   }
   if (INT_TYPES[lang]?.test(t)) return 'int';
   if (/^(double|float|Double|Float|float64|float32)$/.test(t)) return 'float';
@@ -61,7 +70,8 @@ function kindOfType(lang, raw) {
 }
 /** The element kind of a list type: int[] → 'int', List<String> → 'text', []float64 → 'float'. */
 function elemOfType(lang, raw) {
-  const t = String(raw ?? '').trim();
+  let t = String(raw ?? '').trim();
+  if (lang === 'rust') { t = t.replace(/^&(?:'\w+\s+)?(?:mut\s+)?/, ''); const m = /^\[([^;\]]+)\]$|^Vec<(.+)>$/.exec(t); return m ? kindOfType(lang, m[1] ?? m[2]) : null; }
   const m = /^(.+)\[\]$/.exec(t) || /^\[\](.+)$/.exec(t) || /^(?:List|ArrayList|IList|IEnumerable|ICollection|Array|ReadonlyArray)<(.+)>$/.exec(t);
   return m ? kindOfType(lang, m[1]) : null;
 }
@@ -181,6 +191,30 @@ const PROFILES = {
     nullNames: ['undefined'],
   },
 };
+PROFILES.rust = {
+  params(sig) {
+    return splitTop(sig.inputs).map((p) => {
+      if (/^&?\s*(mut\s+)?self\b/.test(p)) return { bad: 'a method (it receives self) works on a value of its type, which Thunder does not translate from Rust yet' };
+      const m = /^(?:mut\s+)?([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(p);
+      if (!m) return { bad: `the input "${p}" (a pattern) has no Core form` };
+      if (/&\s*mut\b/.test(m[2])) return { bad: `the input ${m[1]} is borrowed to be changed (&mut), which Core says differently` };
+      return { name: m[1], type: m[2].trim() };
+    });
+  },
+  returns: (sig) => /^\s*->\s*([^{]+?)\s*(?:where\b[^{]*)?\{/.exec(sig.after)?.[1] ?? '()',
+  refuse(src, line, sig) {
+    const head = sig?.head ?? src[line - 1] ?? '';
+    if (/\basync\b/.test(head)) return 'an async function gives back something to wait for, which Core cannot say';
+    if (/\bunsafe\b|\bextern\b/.test(head)) return 'an unsafe or extern function has no Core form';
+    if (/\bfn\s+\w+\s*</.test(head)) return 'a generic function has no Core form yet';
+    const ret = /^\s*->\s*([^{]+?)\s*\{/.exec(sig?.after ?? '')?.[1] ?? '';
+    if (/^(Result|Option|impl|Box|&mut|\()/.test(ret.trim()) && ret.trim() !== '()') return `a function that gives back ${ret.trim()} has no Core form yet`;
+    return null;
+  },
+  numLit: (raw) => (/^\d+$/.test(raw) ? 'int' : /^\d+\.\d+$/.test(raw) ? 'float' : null),
+  printers: { 'println!': 'format' },
+  nullNames: [],
+};
 PROFILES.typescript = {
   ...PROFILES.javascript,
   params(sig) {
@@ -198,6 +232,7 @@ PROFILES.typescript = {
 const MODULE_CONST = {
   java: /^\s*(?:(?:public|private|protected)\s+)?static\s+final\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
   csharp: /^\s*(?:(?:public|private|protected|internal)\s+)?(?:const|static\s+readonly)\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
+  rust: /^(?:pub\s+)?(?:const|static)\s+([A-Za-z_]\w*)\s*:\s*([^=]+?)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
   go: /^(?:const|var)\s+([A-Za-z_]\w*)(?:\s+([\w.]+))?\s*=\s*(.+?)\s*(?:\/\/.*)?$/,
   javascript: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)()\s*=\s*(.+?);?\s*(?:\/\/.*)?$/,
   typescript: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*(\w+))?\s*=\s*(.+?);?\s*(?:\/\/.*)?$/,
@@ -223,7 +258,7 @@ export function codeToCore(source, language) {
   src.forEach((text, i) => {
     const m = MODULE_CONST[lang].exec(text);
     if (!m || /=>|\bfunction\b/.test(m[3])) return;
-    const [name, type, valueText] = lang === 'go' || lang === 'javascript' || lang === 'typescript' ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
+    const [name, type, valueText] = ['go', 'javascript', 'typescript', 'rust'].includes(lang) ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
     const v = /^-?\d+(\.\d+)?$/.test(valueText) ? { kind: 'literal', type: 'number', value: Number(valueText), raw: valueText }
       : /^"(?:[^"\\]|\\[\\"nt])*"$/.test(valueText) || (/^'(?:[^'\\]|\\[\\'nt])*'$/.test(valueText) && /script$/.test(lang)) ? { kind: 'literal', type: 'text', value: JSON.parse(`"${valueText.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"`) }
       : /^(true|false)$/.test(valueText) ? { kind: 'literal', type: 'bool', value: valueText === 'true' } : null;
@@ -299,7 +334,8 @@ class CPrinter extends FunctionPrinter {
     const one = (p) => (this.defaults.has(p) ? `${coreName(p)} (${this.defaults.get(p)} if not given)` : coreName(p));
     const ps = params.map((p) => p.name);
     const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
-    const notes = this.assumptions.length ? [] : [];
+    // What the Core assumes is written in it, not only reported: a reader of the Core sees it next to the code.
+    const notes = [...new Map(this.assumptions.map((a) => [a.says, a])).values()].map((a) => `  # assumes${a.line ? ` (line ${a.line})` : ''}: ${a.says}`);
     const body = this.lines.length ? this.lines : ['  Give nothing'];
     return {
       lines: [...head, ...receive, ...notes, ...body],
@@ -319,6 +355,10 @@ class CPrinter extends FunctionPrinter {
   /** Is this value safe to work out twice (no calls, nothing changed)? */
   pure(e) {
     if (!e || typeof e !== 'object') return true;
+    // A count (len(xs), xs.len(), xs.size(), s.length()) changes nothing and gives the same answer twice.
+    const count = e.kind === 'call' && !(e.args || []).length && e.callee?.kind === 'member' && ['len', 'size', 'length', 'Count'].includes(e.callee.property) && isName(e.callee.object);
+    const goLen = e.kind === 'call' && this.lang === 'go' && isName(e.callee, 'len') && (e.args || []).length === 1 && isName(e.args[0]);
+    if (count || goLen) return true;
     if (e.kind === 'call' || e.kind === 'assign' || (e.kind === 'unary' && /\+\+|--/.test(e.op))) return false;
     return Object.values(e).every((v) => (Array.isArray(v) ? v.every((x) => this.pure(x)) : v && typeof v === 'object' ? this.pure(v) : true));
   }
@@ -341,6 +381,8 @@ class CPrinter extends FunctionPrinter {
     if (s.kind === 'branch' && e?.kind === 'switch') nt('a switch has no Core form here yet');
     if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
     if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
+    // Rust: the last expression of a block, without a semicolon, is what the function gives back.
+    if (this.lang === 'rust' && s.kind === 'return' && e.kind !== 'return') return this.emit(d, `Give ${this.value(e)}`);
     switch (e.kind) {
       case 'assign': return this.cassign(e, d, s);
       case 'unary':
@@ -462,6 +504,7 @@ class CPrinter extends FunctionPrinter {
     const how = this.profile.printers[p];
     if (how && this.builtinPath(path)) {
       const args = e.args || [];
+      if (how === 'format') return this.emit(d, `say ${this.rustFormat(args)}`);
       if (!args.length) nt('printing an empty line has no Core form yet');
       if (how === 'line' && args.length !== 1) nt(`${p} with several values formats them, which Core cannot say`);
       if (lit(args[0])?.type === 'text' && args[0].interpolated) nt('interpolated text ($"…") is not read here yet');
@@ -482,18 +525,40 @@ class CPrinter extends FunctionPrinter {
     return undefined;
   }
 
+  /** println!/format!("{} x{}", a, b): one Core text with holes. Only plain {} is read; {:.2} and friends are refused. */
+  rustFormat(args) {
+    const f = args[0];
+    if (lit(f)?.type !== 'text') nt('the format is not written as text here');
+    const text = String(f.value);
+    let out = '', k = 1;
+    for (let i = 0; i < text.length; i++) {
+      if (text.startsWith('{{', i)) { out += '{{'; i++; continue; }
+      if (text.startsWith('}}', i)) { out += '}'; i++; continue; }
+      if (text[i] === '{') {
+        const close = text.indexOf('}', i);
+        const spec = text.slice(i + 1, close);
+        if (close < 0 || spec !== '') nt(`the format {${spec}} has no Core form yet (only {} is read)`);
+        if (k >= args.length) nt('the format has more {} than values');
+        out += this.shown(args[k++], 'println!').inText; i = close; continue;
+      }
+      out += this.textOf(text[i]).slice(1, -1);
+    }
+    if (k !== args.length) nt('the format has fewer {} than values');
+    return `"${out}"`;
+  }
+
   /** A printed value: its Core form, and how it goes into text. Core prints yes/no as yes, and decimals without .0. */
   shown(a, how) {
     const k = this.kindOf(a);
-    if (k === 'bool') nt(`${how} prints a ${this.label === 'C#' ? 'bool as True' : 'boolean as true'}, and Core prints yes/no as yes`);
-    if (k === 'float' && this.lang !== 'javascript' && this.lang !== 'typescript') nt(`${how} prints decimals its own way (${this.lang === 'go' ? '1e+06' : '2.0'}), which Core prints differently`);
+    if (k === 'bool') nt(`${how} prints a ${this.label === 'C#' ? 'bool as True' : 'yes/no value as true'}, and Core prints yes/no as yes`);
+    if (k === 'float' && !['javascript', 'typescript', 'rust'].includes(this.lang)) nt(`${how} prints decimals its own way (${this.lang === 'go' ? '1e+06' : '2.0'}), which Core prints differently`);
     if (k === 'decimal') nt(`${how} prints a decimal with its trailing zeros, and Core without`);
     if (k === 'list' || k === 'map' || k === 'object') nt(`${how} prints a ${k} its own way, which Core prints differently`);
     if (k == null) {
       if (!/script$/.test(this.lang)) nt(`Thunder cannot tell what kind of value ${how} prints here, and each kind is printed differently`);
       this.assume(`${this.value(a)} is text or a number when printed (JavaScript prints true/false and lists its own way)`);
     }
-    if (k === 'float') this.assume(`a number is printed with its exact decimal digits (JavaScript prints binary floats, so 0.1 + 0.2 shows 0.30000000000000004)`);
+    if (k === 'float') this.assume(`a number is printed with its exact decimal digits (${this.label} prints binary floats, so 0.1 + 0.2 shows 0.30000000000000004)`);
     const v = this.value(a);
     return { value: v, inText: lit(a)?.type === 'text' ? this.textOf(a.value).slice(1, -1) : `{${v}}` };
   }
@@ -505,6 +570,16 @@ class CPrinter extends FunctionPrinter {
       if (/^\s*do\b/.test(code)) nt('a do-while loop has no Core form yet');
       this.emit(d, `Repeat while ${this.withoutGuards('a loop condition is worked out again on every round', () => this.condition(e.test ?? e.condition, s.line))}:`);
       return this.blockOrNothing(s.children, d + 1);
+    }
+    if (e.form === 'each' && this.lang === 'rust' && e.iterable?.kind === 'binary' && (e.iterable.op === '..' || e.iterable.op === '..=') && (e.targets || []).length === 1 && isName(e.targets[0])) {
+      const { left, right, op } = e.iterable;
+      for (const x of [left, right]) if (!['int', 'untyped'].includes(this.kindOf(x))) nt('a range whose ends Thunder cannot tell are whole numbers');
+      this.types.set(e.targets[0].name, 'int');
+      this.emit(d, `For each ${this.named(e.targets[0].name)} from ${this.value(left)} to ${op === '..=' ? this.value(right) : this.minusOne(right)}:`);
+      return this.blockOrNothing(s.children, d + 1);
+    }
+    if (e.form === 'each' && this.lang === 'rust' && e.iterable?.kind === 'call' && e.iterable.callee?.kind === 'member' && e.iterable.callee.property === 'iter' && !(e.iterable.args || []).length) {
+      return this.cloop(s, { ...e, iterable: e.iterable.callee.object }, d);
     }
     if (e.form === 'each') {
       if (/script$/.test(this.lang) && /\bfor\s*\(\s*(?:const|let|var)?\s*[\w$]+\s+in\b/.test(code)) nt('for…in goes through the names of an object\'s fields, which Core says differently');
@@ -599,8 +674,9 @@ class CPrinter extends FunctionPrinter {
         if ([a, b].includes('decimal')) return 'decimal';
         return 'int';
       }
-      case 'unary': return e.op === '-' ? this.kindOf(e.value ?? e.operand) : e.op === '!' ? 'bool' : null;
+      case 'unary': return e.op === '-' || (e.op === '*' && this.lang === 'rust') ? this.kindOf(e.value ?? e.operand) : e.op === '!' ? 'bool' : null;
       case 'not': case 'compare': case 'logic': return 'bool';
+      case 'cast': return kindOfType(this.lang, e.type);
       case 'array': case 'list': return 'list';
       case 'index': return this.elemOf(e.object);
       case 'member':
@@ -613,6 +689,13 @@ class CPrinter extends FunctionPrinter {
         if (path?.length === 2 && this.ownTarget(path)) return this.ownInfo.get(path[1])?.returns ?? null;
         const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
         if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
+        if (this.lang === 'rust') {
+          if (path?.join('.') === 'vec!') return 'list';
+          if (path?.join('.') === 'format!' || path?.join('.') === 'String.from' || m === 'to_string' || m === 'to_uppercase' || m === 'to_lowercase' || m === 'trim') return 'text';
+          if (m === 'len') return 'int';
+          if (/^(starts_with|ends_with|contains|is_empty)$/.test(m)) return 'bool';
+          if (/^(abs|max|min)$/.test(m) && e.callee?.kind === 'member') return this.kindOf(e.callee.object);
+        }
         if (['length', 'size'].includes(m) && this.lang === 'java') return 'int';
         if (/^(toUpperCase|toLowerCase|trim|ToUpper|ToLower|Trim|ToUpper|ToLower|TrimSpace)$/.test(m)) return 'text';
         if (/^(equals|startsWith|endsWith|contains|includes|isEmpty|StartsWith|EndsWith|Contains|HasPrefix|HasSuffix)$/.test(m)) return 'bool';
@@ -684,6 +767,8 @@ class CPrinter extends FunctionPrinter {
       case 'unary':
         if (e.op === '!') return `not ${paren(this.condition(e.value ?? e.operand, null, item))}`;
         if (e.op === '-') { this.numeric(e.value ?? e.operand, 'minus'); return `-${paren(this.value(e.value ?? e.operand, item))}`; }
+        if (e.op === '*' && this.lang === 'rust') return this.value(e.value ?? e.operand, item); // *x reads the value x refers to
+        if (e.op === '&' && this.lang === 'rust') return this.value(e.value ?? e.operand, item); // &x lends x, the value is the same
         nt(`Core has no ${e.op} here`);
         break;
       case 'not': return `not ${paren(this.condition(e.value ?? e.operand ?? e.expr, null, item))}`;
@@ -750,6 +835,13 @@ class CPrinter extends FunctionPrinter {
         return super.value(e, item);
       }
       case 'lambda': nt('a function written as a value (a lambda) has no Core form here'); break;
+      case 'cast': {
+        const from = this.kindOf(e.value), to = kindOfType(this.lang, e.type);
+        if (from === 'int' && to === 'float') return this.value(e.value, item); // a whole number as a decimal: the same value
+        if (from === 'int' && to === 'int') { this.assume(`${this.safeText(e.value)} fits in ${e.type} (as cuts it to fit; Core keeps every digit)`); return this.value(e.value, item); }
+        nt(`${e.form ?? 'as'} ${e.type} from ${from ?? 'a value Thunder cannot tell'} changes the value (it may cut or round), which Core cannot say`);
+        break;
+      }
       default: break;
     }
     nt(`Core has no form for a ${this.label} ${e.kind}`);
@@ -757,7 +849,7 @@ class CPrinter extends FunctionPrinter {
   }
 
   assumeUnits(obj) {
-    const unit = this.lang === 'go' ? 'bytes' : 'UTF-16 units';
+    const unit = this.lang === 'go' || this.lang === 'rust' ? 'bytes' : 'UTF-16 units';
     this.assume(`${this.value(obj)} holds only letters of the basic set (${this.label} counts ${unit}; Core counts letters)`);
   }
 
@@ -867,9 +959,38 @@ class CPrinter extends FunctionPrinter {
     return `${name} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}`;
   }
 
+  /** Rust's own: vec![…], format!(…), String::from, to_string, len, and the text and number methods Core has. */
+  rustCall(e, path, args, item) {
+    const p = path?.join('.');
+    if (p === 'vec!' && this.builtinPath(path)) { if (e.form && e.form !== 'macro[]') nt('vec![value; count] has no Core form yet'); return `[${args.map((x) => this.itemValue(x, item)).join(', ')}]`; }
+    if (p === 'format!' && this.builtinPath(path)) return this.rustFormat(args);
+    if (p === 'String.from' && args.length === 1 && this.kindOf(args[0]) === 'text') return this.value(args[0], item);
+    if (e.callee?.kind !== 'member' || path?.length === 2 && path[0] === 'String') return null;
+    const m = e.callee.property, obj = e.callee.object, k = this.kindOf(obj);
+    const O = () => paren(this.owner(obj, item));
+    if (m === 'to_string' && !args.length) { if (k === 'text') return this.value(obj, item); if (k === 'int') return `"{${this.value(obj, item)}}"`; nt('to_string of a value Thunder cannot tell is text or a whole number'); }
+    if (m === 'len' && !args.length) { if (k === 'list') return `the count of ${O()}`; if (k === 'text') { this.assumeUnits(obj); return `the length of ${O()}`; } nt('len of a value Thunder cannot tell is a list or text'); }
+    if (m === 'is_empty' && !args.length && (k === 'list' || k === 'text')) return `${O()} is empty`;
+    if (k === 'text') {
+      if (m === 'to_uppercase' && !args.length) return `the uppercase of ${O()}`;
+      if (m === 'to_lowercase' && !args.length) return `the lowercase of ${O()}`;
+      if (m === 'trim' && !args.length) { this.assume(`Rust's trim() and Core's trimmed remove the same spaces at either end (they differ only for unusual space characters)`); return `the trimmed of ${O()}`; }
+      if (m === 'starts_with' && args.length === 1 && this.kindOf(args[0]) === 'text') return `${O()} starts with ${paren(this.value(args[0], item))}`;
+      if (m === 'ends_with' && args.length === 1 && this.kindOf(args[0]) === 'text') return `${O()} ends with ${paren(this.value(args[0], item))}`;
+      if (m === 'contains' && args.length === 1 && this.kindOf(args[0]) === 'text') return `${O()} contains ${paren(this.value(args[0], item))}`;
+    }
+    if (['int', 'float'].includes(k)) {
+      if (m === 'abs' && !args.length) return `the absolute value of ${O()}`;
+      if ((m === 'max' || m === 'min') && args.length === 1 && this.kindOf(args[0]) === k) return `the ${m === 'max' ? 'largest' : 'smallest'} of [${this.itemValue(obj, item)}, ${this.itemValue(args[0], item)}]`;
+    }
+    if (k === 'list' && m === 'contains' && args.length === 1) return `${paren(this.value(args[0], item))} is in ${O()}`;
+    return null;
+  }
+
   ccallValue(e, item) {
     const path = calleePath(e.callee);
     const args = e.args || [];
+    if (this.lang === 'rust') { const r = this.rustCall(e, path, args, item); if (r != null) return r; }
     if (args.some((a) => a.kind === 'spread' || a.kind === 'named')) nt('a call with ...spread or name: value inputs has no Core form yet');
     if (path && this.ownTarget(path)) return this.callOwn(path, args, item);
     const p = path?.join('.');

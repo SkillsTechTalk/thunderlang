@@ -52,13 +52,14 @@ test('Java: a method that is not static, positions from 0, text joined with +, o
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
   assert.match(fn(r, 'times').assumptions.map((a) => a.says).join(), /stays within -2147483648 to 2147483647/);
+  assert.match(r.core, /To times_:\n  Receive a_ and b\n  # assumes \(line 13\): whole-number arithmetic stays within -2147483648 to 2147483647/);
 });
 
 test('Java: printing a double or a boolean is refused (Java prints 2.0 and true; Core prints 2 and yes)', () => {
   const r = codeToCore(java('  public static void show(double d, boolean b, int n) {\n    System.out.println(n);\n    System.out.println(d);\n    System.out.println(b);\n  }'), 'java');
   const why = fn(r, 'show').notTranslated.map((n) => n.why).join(' | ');
   assert.match(why, /prints decimals its own way/);
-  assert.match(why, /boolean as true/);
+  assert.match(why, /as true/);
   assert.match(r.core, /say n/);
 });
 
@@ -87,12 +88,20 @@ test('C#: interpolated text and instance methods are refused; == on strings is v
   assert.equal(fn(r, 'Show').exact, false);
 });
 
+test('Rust: tail expressions give the value; println! with {} becomes text with holes; {:.2} is refused', () => {
+  const r = codeToCore('pub fn g(score: i32) -> &\'static str {\n    if score >= 90 {\n        "A"\n    } else {\n        "B"\n    }\n}\n\npub fn show(n: i64, x: f64) {\n    println!("n = {}", n);\n    println!("{:.2}", x);\n}\n\npub fn get(v: Option<i64>) -> Option<i64> {\n    v\n}\n', 'rust');
+  assert.match(r.core, /When score is at least 90:\n\s+Give "A"\n\s+Otherwise:\n\s+Give "B"/);
+  assert.match(r.core, /say "n = \{n\}"/);
+  assert.match(fn(r, 'show').notTranslated[0].why, /\{:\.2\}/);
+  assert.match(fn(r, 'get').notTranslated[0].why, /Option/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
-const TOOLS = { java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
+const TOOLS = { rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
 // Known differences, each under an assumption Thunder writes down and does not check.
-const KNOWN = new Set(['Adversarial.java bigProduct([50000,50000])']);
+const KNOWN = new Set(['Adversarial.java bigProduct([50000,50000])', 'pricing.rs big([60000,60000])']);
 
 for (const lang of Object.keys(TOOLS)) {
   test(`round trip, ${lang}: the original and its Core give the same value, printing, and errors`, { skip: !TOOLS[lang]() && `${lang} toolchain not found`, timeout: 600000 }, () => {

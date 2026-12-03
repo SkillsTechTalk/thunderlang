@@ -125,6 +125,12 @@ function runCoreTypeScript(core, calls) {
 function literal(lang, v, type) {
   const t = String(type ?? '').trim();
   if (v && typeof v === 'object' && !Array.isArray(v) && '$float' in v) v = Number(v.$float);
+  if (Array.isArray(v) && lang === 'rust') {
+    const r = t.replace(/^&(?:'\w+\s+)?/, '');
+    const el = /^\[(.+)\]$/.exec(r)?.[1] ?? /^Vec<(.+)>$/.exec(r)?.[1];
+    const items = v.map((x) => literal(lang, x, el)).join(', ');
+    return /^Vec</.test(r) ? `${t.startsWith('&') ? '&' : ''}vec![${items}]` : `&[${items}]`;
+  }
   if (Array.isArray(v)) {
     const el = /^(.+)\[\]$/.exec(t)?.[1] ?? /^\[\](.+)$/.exec(t)?.[1] ?? /^(?:List|ArrayList|IList)<(.+)>$/.exec(t)?.[1];
     const items = v.map((x) => literal(lang, x, el)).join(', ');
@@ -133,11 +139,12 @@ function literal(lang, v, type) {
     if (lang === 'go') return `[]${el}{${items}}`;
     return `[${items}]`;
   }
+  if (lang === 'rust' && Array.isArray(v) === false && typeof v === 'string' && /^String$/.test(t)) return `String::from(${JSON.stringify(v)})`;
   if (typeof v === 'string') return JSON.stringify(v);
   if (typeof v === 'boolean') return String(v);
   if (v === null) return lang === 'go' ? 'nil' : 'null';
   if (typeof v === 'number') {
-    if (/^(double|float64|Double)$/.test(t)) return Number.isInteger(v) ? `${v}.0` : String(v);
+    if (/^(double|float64|Double|f64|f32)$/.test(t)) return Number.isInteger(v) ? `${v}.0` : String(v);
     if (/^(long|Long)$/.test(t) && lang === 'java') return `${v}L`;
     if (/^decimal$/.test(t)) return `${v}m`;
     return String(v);
@@ -382,7 +389,58 @@ function samePrintedWords(a, b) {
   return { same: true, tolerance };
 }
 
-const RUNNERS = { java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
+const RUST_DRIVER = (calls) => `
+trait ThunderJ { fn tj(&self) -> String; }
+macro_rules! tj_int { ($($t:ty),*) => { $(impl ThunderJ for $t { fn tj(&self) -> String { format!("{{\\"number\\":\\"{}\\",\\"float\\":false}}", self) } })* } }
+tj_int!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+impl ThunderJ for f64 { fn tj(&self) -> String { format!("{{\\"number\\":\\"{:?}\\",\\"float\\":true}}", self) } }
+impl ThunderJ for f32 { fn tj(&self) -> String { format!("{{\\"number\\":\\"{:?}\\",\\"float\\":true}}", self) } }
+impl ThunderJ for bool { fn tj(&self) -> String { format!("{}", self) } }
+impl ThunderJ for () { fn tj(&self) -> String { "null".to_string() } }
+fn thunder_q(s: &str) -> String { let mut o = String::from("\\""); for c in s.chars() { match c { '"' => o.push_str("\\\\\\""), '\\\\' => o.push_str("\\\\\\\\"), '\\n' => o.push_str("\\\\n"), c if (c as u32) < 32 => o.push_str(&format!("\\\\u{:04x}", c as u32)), c => o.push(c) } } o.push('"'); o }
+impl ThunderJ for String { fn tj(&self) -> String { thunder_q(self) } }
+impl ThunderJ for &str { fn tj(&self) -> String { thunder_q(self) } }
+impl<T: ThunderJ> ThunderJ for Vec<T> { fn tj(&self) -> String { format!("[{}]", self.iter().map(|x| x.tj()).collect::<Vec<_>>().join(",")) } }
+fn thunder_run<F: FnOnce() -> String + std::panic::UnwindSafe>(f: F) {
+  std::panic::set_hook(Box::new(|_| {}));
+  let r = std::panic::catch_unwind(f);
+  use std::io::Write;
+  let _ = std::io::stdout().flush();
+  match r {
+    Ok(v) => print!("\\u{1}{{\\"value\\":{},\\"error\\":null}}", v),
+    Err(p) => { let m = if let Some(s) = p.downcast_ref::<&str>() { s.to_string() } else if let Some(s) = p.downcast_ref::<String>() { s.clone() } else { "panic".to_string() }; print!("\\u{1}{{\\"value\\":null,\\"error\\":{}}}", thunder_q(&m)) }
+  }
+}
+fn main() {
+  let a: Vec<String> = std::env::args().collect();
+  let (c, k): (usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap());
+  match (c, k) {
+${calls.map((call, ci) => call.inputs.map((args, k) => `    (${ci}, ${k}) => thunder_run(|| { let v = ${call.name}(${args.map((x, i) => literal('rust', x, call.params[i]?.type)).join(', ')}); v.tj() }),`).join('\n')).join('\n')}
+    _ => {}
+  }
+}
+`;
+
+function runRust(source, calls) {
+  const rustc = spawnSync('rustc', ['--version'], { encoding: 'utf8' });
+  if (rustc.status !== 0) return { error: 'Running Rust needs rustc, and it was not found' };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-rust-'));
+  try {
+    const src = source.replace(/^(\s*(?:pub\s+)?fn\s+)main\s*\(/m, '$1original_main(');
+    writeFileSync(join(dir, 'main.rs'), `#![allow(unused, dead_code, unused_mut, unused_variables)]\n${src}\n${RUST_DRIVER(calls)}`);
+    const c = spawnSync('rustc', ['--edition', '2021', '-o', 'roundtrip', 'main.rs'], { cwd: dir, encoding: 'utf8', timeout: 180000 });
+    if (c.status !== 0) return { error: `rustc: ${(c.stderr || '').trim().split('\n').slice(0, 4).join(' ')}` };
+    const results = calls.map((call, ci) => call.inputs.map((_, k) => {
+      const r = spawnSync(join(dir, 'roundtrip'), [String(ci), String(k)], { cwd: dir, encoding: 'utf8', timeout: 30000 });
+      const at = (r.stdout ?? '').lastIndexOf('\u0001');
+      if (at < 0) return { value: null, printed: r.stdout ?? '', error: `the program ended without an answer (${r.status})` };
+      return { ...JSON.parse(r.stdout.slice(at + 1)), printed: r.stdout.slice(0, at) };
+    }));
+    return { results };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const RUNNERS = { rust: runRust, java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
 export const ROUND_TRIP_LANGUAGES = Object.keys(RUNNERS);
 
 /**
