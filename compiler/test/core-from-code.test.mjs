@@ -45,14 +45,15 @@ test('Java: decimals divide exactly; == on Strings is refused (it compares objec
   assert.match(r.core, /Give a_ is b/);
 });
 
-test('Java: a method that is not static, positions from 0, text joined with +, overflow written down', () => {
+test('Java: a method that is not static, positions from 0, text joined with +, overflow checked', () => {
   const r = codeToCore(java('  int balance;\n  public int get() {\n    return balance;\n  }\n  public static int first(int[] xs, int i) {\n    return xs[i];\n  }\n  public static String label(int n) {\n    return "n=" + n;\n  }\n  public static int times(int a, int b) {\n    return a * b;\n  }'), 'java');
   assert.equal(fn(r, 'get').exact, false);
   assert.match(fn(r, 'get').notTranslated[0].why, /not static/);
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
-  assert.match(fn(r, 'times').assumptions.map((a) => a.says).join(), /stays within -2147483648 to 2147483647/);
-  assert.match(r.core, /To times_:\n  Receive a_ and b\n  # assumes \(line 13\): whole-number arithmetic stays within -2147483648 to 2147483647/);
+  // a * b on ints: a check in front stops where Java would wrap around.
+  assert.match(r.core, /To times_:\n  Receive a_ and b\n  When \(a_ \* b\) is less than -2147483648 or \(a_ \* b\) is more than 2147483647:\n    Stop with "Line 13 of the Java works out a_ \* b, which does not fit in int/);
+  assert.equal(fn(r, 'times').exact, true);
 });
 
 test('Java: printing a double or a boolean is refused (Java prints 2.0 and true; Core prints 2 and yes)', () => {
@@ -116,12 +117,19 @@ test('JavaScript === on a list is refused; on values of unknown kind it is writt
   assert.match(fn(r, 'g').assumptions[0].says, /numbers, text, or yes\/no/);
 });
 
+test('overflow that cannot be checked in front of the line (a call in it) is written down as an assumption', () => {
+  const r = codeToCore(java('  public static int one() {\n    return 1;\n  }\n  public static int f(int a) {\n    return a + one();\n  }'), 'java');
+  assert.equal(fn(r, 'f').exact, true);
+  assert.match(fn(r, 'f').assumptions[0].says, /stays within -2147483648 to 2147483647/);
+  assert.match(r.core, /# assumes \(line 6\): whole-number arithmetic stays within/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
 const TOOLS = { rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
-// Known differences, each under an assumption Thunder writes down and does not check.
-const KNOWN = new Set(['Adversarial.java bigProduct([50000,50000])', 'pricing.rs big([60000,60000])']);
+// Known differences, each under an assumption Thunder writes down and does not check (none at present).
+const KNOWN = new Set([]);
 
 for (const lang of Object.keys(TOOLS)) {
   test(`round trip, ${lang}: the original and its Core give the same value, printing, and errors`, { skip: !TOOLS[lang]() && `${lang} toolchain not found`, timeout: 600000 }, () => {

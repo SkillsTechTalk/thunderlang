@@ -1109,15 +1109,25 @@ public static int perItem(int total, int items) {   To perItem:
 
 Java, C#, Go, and Rust drop the remainder when they divide whole numbers, rounding toward zero. Their `%` takes the
 sign of the left value. In Core, division is exact and `mod` takes the sign of the divisor. The two agree when the
-left value is not negative and the divisor is more than 0, so that is what the check asks. A check is never moved
-out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side of `a ? b : c`. Those
-places run only sometimes, so such a line is not translated.
+left value is not negative and the divisor is more than 0, so that is what the check asks.
+
+Whole numbers of a fixed size are checked the same way. Java's `int` wraps around past 2147483647 and Rust's `i32`
+stops there, while Core's whole numbers have no limit. When Thunder knows the type, `a * b` gets a check in front
+that stops where the answer would not fit:
+
+```text
+When (a * b) is less than -2147483648 or (a * b) is more than 2147483647:
+  Stop with "Line 13 of the Java works out a * b, which does not fit in int for these inputs (Java wraps it around; Core's whole numbers have no limit)"
+```
+
+A check is never moved out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side
+of `a ? b : c`. Those places run only sometimes, so a division there is not translated.
 
 **Assumptions are written in the Core** as `# assumes (line N): …` under `Receive`. They are also listed in
-`--json` and on stderr. One kind is not checked when the program runs: whole numbers of a fixed size. Java's `int`
-wraps past 2147483647 and Rust's stops, while Core's whole numbers have no limit. The other assumptions are written
-the same way. Examples: `.length` counts UTF-16 units or bytes where Core counts letters, or a JavaScript value is
-read as a list.
+`--json` and on stderr. They are not checked when the program runs. Examples: `.length` counts UTF-16 units or
+bytes where Core counts letters, or a JavaScript value is read as a list. A fixed-size whole number is an assumption
+only where its check cannot be written: its type is not known (Rust works it out from later lines), or a call is
+part of the sum, which would run twice.
 
 **Refused, with the reason**, among others:
 - Java `==` on Strings: it compares objects, not text (`equals` is translated). Also `==` and `!=` on values Thunder
@@ -1143,16 +1153,16 @@ String equality, null, positions from 0). Measured on 2026-12-02:
 
 | Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
 | --- | --- | --- | --- | --- | --- | --- |
-| Java | 21 of 24 | 71 | 65 | 5 | 0 | 1 (overflow) |
+| Java | 21 of 24 | 71 | 65 | 6 | 0 | 0 |
 | JavaScript | 19 of 22 | 44 | 39 | 2 | 3 | 0 |
 | TypeScript | 11 of 11 | 26 | 25 | 0 | 1 | 0 |
 | C# | 15 of 15 | 34 | 31 | 3 | 0 | 0 |
 | Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
-| Rust | 18 of 18 | 41 | 37 | 3 | 0 | 1 (overflow) |
+| Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
 
-The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. The two
-differences come from the unchecked assumption above. `50000 * 50000` wraps in a Java `int` and stops in a Rust
-`i32`, and Core gives `2500000000`. "Stopped by Core's rules" means Core stopped with a message where JavaScript went
+The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. No input gave
+a different answer. `50000 * 50000` in a Java `int` stopped at its check, where Java wraps it around to
+`-1794967296`. In a Rust `i32` both stopped. "Stopped by Core's rules" means Core stopped with a message where JavaScript went
 on: `"a" + 1` mixes text and a number, and `items[5]` past the end gives `undefined`. Numbers from binary floats
 match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted.
 

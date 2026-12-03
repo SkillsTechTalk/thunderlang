@@ -228,6 +228,18 @@ PROFILES.typescript = {
   returns: (sig) => /^\s*:\s*([\w[\]<>]+)/.exec(sig.after)?.[1],
 };
 
+// The range of each fixed-size whole-number type: an arithmetic step whose answer falls outside it wraps around (Java,
+// C#, Go) or stops (Rust) there, and Core, whose whole numbers have no limit, would go on with the exact answer.
+const R8 = ['-128', '127'], R16 = ['-32768', '32767'], R32 = ['-2147483648', '2147483647'], R64 = ['-9223372036854775808', '9223372036854775807'];
+const U8 = ['0', '255'], U16 = ['0', '65535'], U32 = ['0', '4294967295'], U64 = ['0', '18446744073709551615'];
+const INT_RANGES = {
+  java: { byte: R8, short: R16, int: R32, long: R64 },
+  csharp: { sbyte: R8, byte: U8, short: R16, ushort: U16, int: R32, uint: U32, long: R64, ulong: U64 },
+  go: { int8: R8, int16: R16, int32: R32, rune: R32, int64: R64, int: R64, uint8: U8, byte: U8, uint16: U16, uint32: U32, uint64: U64, uint: U64 },
+  rust: { i8: R8, i16: R16, i32: R32, i64: R64, isize: R64, u8: U8, u16: U16, u32: U32, u64: U64, usize: U64 },
+};
+const RANK = { byte: 1, sbyte: 1, short: 2, ushort: 2, int: 3, uint: 3, long: 4, ulong: 4 };
+
 /** The kind of a module value's literal, for `Keep`. */
 const MODULE_CONST = {
   java: /^\s*(?:(?:public|private|protected)\s+)?static\s+final\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
@@ -404,7 +416,7 @@ class CPrinter extends FunctionPrinter {
     switch (e.kind) {
       case 'assign': return this.cassign(e, d, s);
       case 'unary':
-        if ((e.op === '++' || e.op === '--') && isName(e.value)) { this.numeric(e.value, `${e.op} on ${e.value.name}`); this.overflow(e.value); return this.emit(d, `${e.op === '++' ? 'Increase' : 'Decrease'} ${this.named(e.value.name)} by 1`); }
+        if ((e.op === '++' || e.op === '--') && isName(e.value)) { this.numeric(e.value, `${e.op} on ${e.value.name}`); this.overflow({ kind: 'binary', op: e.op === '++' ? '+' : '-', left: e.value, right: { kind: 'literal', type: 'number', value: 1, raw: '1' } }); return this.emit(d, `${e.op === '++' ? 'Increase' : 'Decrease'} ${this.named(e.value.name)} by 1`); }
         break;
       case 'return': {
         if (e.value?.kind === 'conditional') return this.choose(e.value, d, (v) => `Give ${v}`);
@@ -491,7 +503,16 @@ class CPrinter extends FunctionPrinter {
         if (declared === 'int' && this.kindOf(e.value) === 'float') nt('a decimal put into a whole-number variable is cut, which Core cannot say');
         if (declared === 'float' && this.kindOf(e.value) === 'int' && e.value.kind === 'binary' && e.value.op === '/') nt('whole-number division put into a decimal variable: Thunder writes this only with the division on its own line');
         const v = this.value(e.value);
-        if (e.declare || e.op === ':=') { this.declare(t.name); if (e.type) this.raw.set(t.name, String(e.type).trim()); else this.raw.delete(t.name); }
+        if (e.declare || e.op === ':=') {
+          this.declare(t.name);
+          // The fixed-size type a declaration without one gets: Go's := of a number written out is an int; C# var
+          // and Go := take the type of the value. (Rust works it out from later lines, so it stays unknown.)
+          const it = e.type ? null : this.intType(e.value);
+          if (e.type) this.raw.set(t.name, String(e.type).trim());
+          else if (it === 'lit' && this.lang === 'go') this.raw.set(t.name, 'int');
+          else if (it && it !== 'lit' && this.lang !== 'rust') this.raw.set(t.name, it);
+          else this.raw.delete(t.name);
+        }
         if (e.declare || e.op === ':=' || !this.types.has(t.name)) {
           this.types.set(t.name, k === 'untyped' ? 'int' : k ?? null);
           const el = e.type ? elemOfType(this.lang, e.type) : this.elemOf(e.value);
@@ -747,9 +768,70 @@ class CPrinter extends FunctionPrinter {
   }
 
   /** Whole numbers of a fixed size wrap (or stop) past their limit; Core's have none. Written down, not checked. */
+  /** The fixed-size type of a whole-number value ('int', 'i64', …), 'lit' for a number written out, or null. */
+  intType(e) {
+    const ranges = INT_RANGES[this.lang];
+    if (!ranges || !e) return null;
+    const norm = (t) => {
+      if (!t) return null;
+      let x = String(t).trim().replace(/^&(?:'\w+\s+)?(?:mut\s+)?/, '');
+      x = ({ Integer: 'int', Long: 'long', Short: 'short', Byte: 'byte', Int32: 'int', Int64: 'long', Int16: 'short' })[x] ?? x;
+      return ranges[x] ? x : null;
+    };
+    switch (e.kind) {
+      case 'literal': return e.type === 'number' && /^\d+$/.test(String(e.raw ?? e.value)) ? 'lit' : null;
+      case 'name': return this.locals.has(e.name) ? norm(this.raw.get(e.name)) : null;
+      case 'unary': return e.op === '-' ? this.intType(e.value ?? e.operand) : null;
+      case 'binary': {
+        if (!['+', '-', '*', '/', '%'].includes(e.op)) return null;
+        const a = this.intType(e.left), b = this.intType(e.right);
+        if (a === 'lit') return b === 'lit' ? null : b;
+        if (b === 'lit') return a;
+        if (!a || !b) return null;
+        if (a === b) return a;
+        if ((this.lang === 'java' || this.lang === 'csharp') && RANK[a] && RANK[b] && !/^u/.test(a) && !/^u/.test(b)) return [a, b, 'int'].sort((x, y) => RANK[y] - RANK[x])[0];
+        return null;
+      }
+      case 'member': return (e.property === 'length' && this.lang === 'java') || ((e.property === 'Length' || e.property === 'Count') && this.lang === 'csharp') ? 'int' : null;
+      case 'call': {
+        const path = calleePath(e.callee);
+        if (path && this.ownTarget(path)) return norm(this.ownInfo.get(this.ownTarget(path))?.returnType);
+        const m = e.callee?.kind === 'member' ? e.callee.property : null;
+        if (this.lang === 'go' && isName(e.callee, 'len')) return 'int';
+        if (this.lang === 'rust' && m === 'len') return 'usize';
+        if (this.lang === 'java' && (m === 'size' || m === 'length')) return 'int';
+        if (this.lang === 'java' && m === 'get' && isName(e.callee.object)) return norm(/<(.+)>$/.exec(this.raw.get(e.callee.object.name) ?? '')?.[1]);
+        return null;
+      }
+      case 'index': {
+        if (!isName(e.object)) return null;
+        const r = String(this.raw.get(e.object.name) ?? '').replace(/^&(?:'\w+\s+)?(?:mut\s+)?/, '');
+        return norm(/^(.+)\[\]$/.exec(r)?.[1] ?? /^\[\](.+)$/.exec(r)?.[1] ?? /^\[([^;\]]+)\]$/.exec(r)?.[1] ?? /^(?:Vec|List)<(.+)>$/.exec(r)?.[1]);
+      }
+      default: return null;
+    }
+  }
+
+  /**
+   * A + - * on fixed-size whole numbers: when the type is known and the parts can be worked out twice, a check in
+   * front of the line stops where the answer would not fit (there it wraps around or stops). Otherwise it is written
+   * down as an assumption.
+   */
   overflow(e) {
     if (/script$/.test(this.lang)) return;
     if (this.kindOf(e) !== 'int' && this.kindOf(e) !== 'untyped') return;
+    if (e.kind === 'binary' && ['+', '-', '*'].includes(e.op)) {
+      const t = this.intType(e);
+      const range = t && t !== 'lit' ? INT_RANGES[this.lang][t] : null;
+      if (range && this.pure(e) && this.guards && !this.noGuard) {
+        const text = `${paren(this.value(e.left))} ${e.op} ${paren(this.value(e.right))}`;
+        const how = this.lang === 'rust' ? 'Rust stops there' : `${this.label} wraps it around`;
+        const lowOk = e.op === '+' && /^u/.test(t) === false && false;
+        void lowOk;
+        this.guard(`(${text}) is less than ${range[0]} or (${text}) is more than ${range[1]}`, `works out ${text}, which does not fit in ${t} for these inputs (${how}; Core's whole numbers have no limit)`);
+        return;
+      }
+    }
     if (this.saidOverflow) return;
     this.saidOverflow = true;
     const sizes = [...new Set([...this.intTypes].map((t) => (this.lang === 'go' && t === 'int' ? INT_RANGE.int64 : INT_RANGE[t])).filter(Boolean))];
@@ -895,7 +977,6 @@ class CPrinter extends FunctionPrinter {
       // Whole-number division drops the remainder (toward zero). Core divides exactly; for a ≥ 0 and b > 0 the same
       // answer is (a - (a mod b)) / b, so Thunder writes that and checks the signs first.
       this.signs(e, L, R, 'divides whole numbers (dropping the remainder)');
-      this.overflow(e);
       return `(${L} - (${L} mod ${R})) / ${R}`;
     }
     if (e.op === '%') {
