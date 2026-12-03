@@ -134,10 +134,17 @@ test('Ruby: the last line is what a method gives back; / is refused unless both 
   assert.match(fn(r, 'e').notTranslated[0].why, /inside a class/);
 });
 
+test('Swift: \\(…) in text is read as holes, also when joined with +; for-in loops over ranges and lists', () => {
+  const r = codeToCore('func label(name: String, count: Int) -> String {\n    return name + " x\\(count)"\n}\n\nfunc total(_ xs: [Int]) -> Int {\n    var t = 0\n    for i in 0..<xs.count {\n        t += xs[i]\n    }\n    return t\n}\n', 'swift');
+  assert.match(r.core, /Give "\{name\} x\{count\}"/);
+  assert.match(r.core, /For each i from 0 to \(the count of xs\) - 1:/);
+  assert.equal(fn(r, 'total').exact, true);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
-const TOOLS = { ruby: () => has('ruby', ['--version']), rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
+const TOOLS = { swift: () => has('swiftc', ['--version']), ruby: () => has('ruby', ['--version']), rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
 // Known differences, each under an assumption Thunder writes down and does not check (none at present).
 const KNOWN = new Set([]);
 

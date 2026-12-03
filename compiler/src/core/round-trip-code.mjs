@@ -144,7 +144,7 @@ function literal(lang, v, type) {
   if (typeof v === 'boolean') return String(v);
   if (v === null) return lang === 'go' ? 'nil' : 'null';
   if (typeof v === 'number') {
-    if (/^(double|float64|Double|f64|f32)$/.test(t)) return Number.isInteger(v) ? `${v}.0` : String(v);
+    if (/^(double|float64|Double|f64|f32|Float)$/.test(t)) return Number.isInteger(v) ? `${v}.0` : String(v);
     if (/^(long|Long)$/.test(t) && lang === 'java') return `${v}L`;
     if (/^decimal$/.test(t)) return `${v}m`;
     return String(v);
@@ -491,7 +491,59 @@ function runRuby(source, calls) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const RUNNERS = { ruby: runRuby, rust: runRust, java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
+const SWIFT_DRIVER = (calls) => `
+import Foundation
+setvbuf(stdout, nil, _IONBF, 0)
+func thunderQ(_ s: String) -> String {
+  var o = "\\""
+  for c in s.unicodeScalars {
+    switch c {
+    case "\\"": o += "\\\\\\""
+    case "\\\\": o += "\\\\\\\\"
+    case "\\n": o += "\\\\n"
+    default: if c.value < 32 { o += String(format: "\\\\u%04x", c.value) } else { o.unicodeScalars.append(c) }
+    }
+  }
+  return o + "\\""
+}
+protocol ThunderJ { func tj() -> String }
+extension Int: ThunderJ { func tj() -> String { "{\\"number\\":\\"\\(self)\\",\\"float\\":false}" } }
+extension Int32: ThunderJ { func tj() -> String { "{\\"number\\":\\"\\(self)\\",\\"float\\":false}" } }
+extension Int64: ThunderJ { func tj() -> String { "{\\"number\\":\\"\\(self)\\",\\"float\\":false}" } }
+extension Double: ThunderJ { func tj() -> String { "{\\"number\\":\\"\\(self)\\",\\"float\\":true}" } }
+extension String: ThunderJ { func tj() -> String { thunderQ(self) } }
+extension Bool: ThunderJ { func tj() -> String { self ? "true" : "false" } }
+extension Array: ThunderJ where Element: ThunderJ { func tj() -> String { "[" + map { $0.tj() }.joined(separator: ",") + "]" } }
+let thunderArgs = CommandLine.arguments
+switch (Int(thunderArgs[1])!, Int(thunderArgs[2])!) {
+${calls.map((call, ci) => call.inputs.map((args, k) => {
+    const call0 = `${call.name}(${args.map((x, i) => { const p = call.params[i] ?? {}; return `${p.label ? `${p.label}: ` : ''}${literal('swift', x, p.type)}`; }).join(', ')})`;
+    return /^(Void|\(\))$/.test(String(call.returns ?? 'Void')) ? `case (${ci}, ${k}): ${call0}; print("\\u{1}{\\"value\\":null,\\"error\\":null}", terminator: "")` : `case (${ci}, ${k}): let v = ${call0}; print("\\u{1}{\\"value\\":\\(v.tj()),\\"error\\":null}", terminator: "")`;
+  }).join('\n')).join('\n')}
+default: break
+}
+`;
+
+function runSwift(source, calls) {
+  const sw = spawnSync('swiftc', ['--version'], { encoding: 'utf8' });
+  if (sw.status !== 0) return { error: 'Running Swift needs swiftc, and it was not found' };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-swift-'));
+  try {
+    writeFileSync(join(dir, 'main.swift'), `${source}\n${SWIFT_DRIVER(calls)}`);
+    const c = spawnSync('swiftc', ['-Onone', '-o', 'roundtrip', 'main.swift'], { cwd: dir, encoding: 'utf8', timeout: 300000 });
+    if (c.status !== 0) return { error: `swiftc: ${(c.stderr || '').trim().split('\n').filter((l) => /error/.test(l)).slice(0, 2).join(' ')}` };
+    const results = calls.map((call, ci) => call.inputs.map((_, k) => {
+      const r = spawnSync(join(dir, 'roundtrip'), [String(ci), String(k)], { cwd: dir, encoding: 'utf8', timeout: 30000 });
+      const out = r.stdout ?? '';
+      const at = out.lastIndexOf('\u0001');
+      if (at < 0) return { value: null, printed: out, error: ((r.stderr || '').split('\n').find((l) => /Fatal error|error/i.test(l)) || `the program stopped (${r.signal ?? r.status})`).trim() };
+      return { ...JSON.parse(out.slice(at + 1)), printed: out.slice(0, at) };
+    }));
+    return { results };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const RUNNERS = { swift: runSwift, ruby: runRuby, rust: runRust, java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
 export const ROUND_TRIP_LANGUAGES = Object.keys(RUNNERS);
 
 /**
