@@ -43,7 +43,7 @@ export function checkLanguage(lang) {
 }
 
 export function summarize(results) {
-  const s = { ts: { cases: 0, same: 0, atCheck: 0, differ: [], errors: [] }, atCheck: 0, files: results.length, functions: 0, exact: 0, checked: 0, cases: 0, same: 0, tolerance: 0, differ: [], notRun: [], reasons: new Map(), assumptions: 0 };
+  const s = { ts: { cases: 0, same: 0, atCheck: 0, byCore: 0, differ: [], errors: [] }, atCheck: 0, byCore: 0, stops: [], files: results.length, functions: 0, exact: 0, checked: 0, cases: 0, same: 0, tolerance: 0, differ: [], notRun: [], reasons: new Map(), assumptions: 0 };
   for (const r of results) {
     s.functions += r.printed.functions.length;
     s.exact += r.printed.functions.filter((f) => f.exact).length;
@@ -51,10 +51,10 @@ export function summarize(results) {
     for (const f of r.printed.functions) for (const n of f.notTranslated) { const k = n.why.replace(/\b(line \d+|[A-Za-z_]\w*\(\))/g, '…'); s.reasons.set(n.why, (s.reasons.get(n.why) ?? 0) + 1); void k; }
     if (!r.run.ran) { s.notRun.push(`${r.file}: ${r.run.error}`); continue; }
     if (r.run.secondTarget?.error) s.ts.errors.push(`${r.file.split('/').pop()}: ${r.run.secondTarget.error}`);
-    for (const c of r.run.calls) for (const k of c.cases) if (k.typescript) { s.ts.cases++; if (k.typescript.same) s.ts.same++; else if (k.typescript.stoppedAtCheck) s.ts.atCheck++; else s.ts.differ.push(`${r.file.split('/').pop()} ${c.name}(${k.input}): ${k.typescript.why}`); }
+    for (const c of r.run.calls) for (const k of c.cases) if (k.typescript) { s.ts.cases++; if (k.typescript.same) s.ts.same++; else if (k.typescript.stoppedAtCheck) s.ts.atCheck++; else if (k.typescript.stoppedByCore) s.ts.byCore++; else s.ts.differ.push(`${r.file.split('/').pop()} ${c.name}(${k.input}): ${k.typescript.why}`); }
     for (const c of r.run.calls) {
       s.checked++;
-      for (const k of c.cases) { s.cases++; if (k.same) s.same++; if (k.tolerance) s.tolerance++; if (k.stoppedAtCheck) s.atCheck++; else if (!k.same) s.differ.push(`${r.file.split('/').pop()} ${c.name}(${k.input}): ${k.why}`); }
+      for (const k of c.cases) { s.cases++; if (k.same) s.same++; if (k.tolerance) s.tolerance++; if (k.stoppedAtCheck) s.atCheck++; else if (k.stoppedByCore) { s.byCore++; s.stops.push(`${r.file.split('/').pop()} ${c.name}(${k.input}): ${k.core.error}`); } else if (!k.same) s.differ.push(`${r.file.split('/').pop()} ${c.name}(${k.input}): ${k.why}`); }
     }
   }
   return s;
@@ -67,8 +67,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const results = checkLanguage(lang);
     const s = summarize(results);
     if (json) { console.log(JSON.stringify(results.map((r) => ({ file: r.file, core: r.printed.core, functions: r.printed.functions, skipped: r.skipped, run: r.run })), null, 2)); continue; }
-    console.log(`\n${lang}: ${s.files} files, ${s.functions} functions, ${s.exact} printed exactly; ${s.checked} run both ways on ${s.cases} inputs: ${s.same} the same${s.tolerance ? ` (${s.tolerance} within float tolerance)` : ''}, ${s.atCheck} stopped at a check Thunder wrote (the input is outside what Core says the same way), ${s.cases - s.same - s.atCheck} different; ${s.assumptions} assumptions written`);
-    console.log(`  second target (Core compiled to TypeScript): ${s.ts.cases} inputs: ${s.ts.same} the same, ${s.ts.atCheck} stopped at a check, ${s.ts.cases - s.ts.same - s.ts.atCheck} different`);
+    console.log(`\n${lang}: ${s.files} files, ${s.functions} functions, ${s.exact} printed exactly; ${s.checked} run both ways on ${s.cases} inputs: ${s.same} the same${s.tolerance ? ` (${s.tolerance} within float tolerance)` : ''}, ${s.atCheck} stopped at a check Thunder wrote, ${s.byCore} stopped by Core's own rules where the original went on, ${s.cases - s.same - s.atCheck - s.byCore} different; ${s.assumptions} assumptions written`);
+    console.log(`  second target (Core compiled to TypeScript): ${s.ts.cases} inputs: ${s.ts.same} the same, ${s.ts.atCheck} stopped at a check, ${s.ts.byCore} stopped by Core's rules, ${s.ts.cases - s.ts.same - s.ts.atCheck - s.ts.byCore} different`);
+    for (const x of s.stops) console.log(`  stopped by Core ${x}`);
     for (const d of s.ts.differ) console.log(`  DIFFERENT as TypeScript ${d}`);
     for (const e of s.ts.errors) console.log(`  TypeScript target not run: ${e}`);
     for (const d of s.differ) console.log(`  DIFFERENT ${d}`);

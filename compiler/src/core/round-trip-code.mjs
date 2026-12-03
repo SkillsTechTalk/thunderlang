@@ -466,8 +466,11 @@ export function verifyCodeRoundTrip({ language, source, core, calls }) {
     // Core stopped at a check Thunder wrote in front of a line ("Line 9 of the Java divides whole numbers …"):
     // not a different answer, a refusal at run time for an input outside what Core says the same way.
     const atCheck = !same && a.error == null && b.error != null && /Line \d+ of the /.test(b.error) && !/was not translated/.test(b.error);
+    // Core stopped by its own rules (mixed kinds, a position that is not there) where the original went on with a
+    // value of its own making ("a1", undefined): a stop with a message, not a different answer. Counted apart.
+    const byCore = !same && !atCheck && a.error == null && b.error != null && !/was not translated/.test(b.error);
     const why = same ? undefined : !err ? `errors differ (${language}: ${a.error ?? 'none'}; ${who}: ${b.error ?? 'none'})` : !v.same ? 'the values given back differ' : 'what was printed differs';
-    return { same, stoppedAtCheck: atCheck, tolerance: v.tolerance || p.tolerance, ...(why ? { why } : {}) };
+    return { same, stoppedAtCheck: atCheck, stoppedByCore: byCore, tolerance: v.tolerance || p.tolerance, ...(why ? { why } : {}) };
   };
   return {
     ran: true,

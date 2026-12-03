@@ -521,6 +521,11 @@ class CPrinter extends FunctionPrinter {
       return this.emit(d, `Add ${this.value(e.args[0])} to ${this.owner(obj)}`);
     }
     if (path?.length >= 1 && this.ownTarget(path)) return this.emit(d, this.callOwn(path, e.args || []));
+    // Rust: s.push_str(t) adds text to the end of s.
+    if (this.lang === 'rust' && e.callee?.kind === 'member' && e.callee.property === 'push_str' && isName(e.callee.object) && (e.args || []).length === 1 && this.kindOf(e.callee.object) === 'text' && this.kindOf(e.args[0]) === 'text') {
+      const n = this.named(e.callee.object.name);
+      return this.emit(d, `Set ${n} to ${n} + ${paren(this.value(e.args[0]))}`);
+    }
     nt(`calls ${p ?? 'a computed function'}, which Core does not know`);
     return undefined;
   }
@@ -813,7 +818,7 @@ class CPrinter extends FunctionPrinter {
         if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list, so position 0 is Core's position 1`);
         if (lit(key)?.type === 'number' && /^\d+$/.test(String(key.raw ?? key.value))) return `${this.owner(e.object, item)} at ${Number(key.value) + 1}`;
         const ik = this.kindOf(key);
-        if (!['int', 'untyped'].includes(ik) && !(/script$/.test(this.lang) && ik == null)) nt('a position that is not a whole number Thunder can tell');
+        if (!['int', 'untyped'].includes(ik) && !(/script$/.test(this.lang) && (ik == null || ik === 'float'))) nt('a position that is not a whole number Thunder can tell');
         if (/script$/.test(this.lang)) {
           if (!this.pure(key)) nt('a position worked out with a call (it would be checked twice)');
           this.guard(`${paren(this.value(key, item))} is less than 0`, `reads position ${this.value(key, item)} of a list; a position below 0 gives undefined in ${this.label} and stops in Core`);
@@ -1030,7 +1035,9 @@ class CPrinter extends FunctionPrinter {
       const k = this.kindOf(obj);
       const O = () => paren(this.owner(obj, item));
       const A = (i) => paren(this.value(args[i], item));
-      if (k === 'text') {
+      const textLike = k === 'text' || (k == null && /script$/.test(this.lang) && /^(toUpperCase|toLowerCase|trim|startsWith|endsWith)$/.test(m));
+      if (k == null && textLike) this.assume(`${this.owner(obj, item)} is text (${m} is a text method; Core stops if it is not text)`);
+      if (textLike) {
         if (/^(toUpperCase|ToUpper)$/.test(m) && !args.length) { this.assume(`uppercase follows the same rules (${this.label}'s ${m} can change the number of letters, as ß → SS; Core may not)`); return `the uppercase of ${O()}`; }
         if (/^(toLowerCase|ToLower)$/.test(m) && !args.length) return `the lowercase of ${O()}`;
         if (/^(trim|Trim)$/.test(m) && !args.length) { this.assume(`${this.label}'s ${m}() and Core's trimmed remove the same spaces at either end (they differ only for unusual space characters)`); return `the trimmed of ${O()}`; }
