@@ -27,11 +27,15 @@ def norm(v):
     if isinstance(v, (int, float, Decimal)): return {"number": str(v), "float": isinstance(v, float)}
     if type(v).__name__ == "Money": return {"number": str(v.amount), "float": False}
     if isinstance(v, (list, tuple)): return [norm(x) for x in v]
+    if isinstance(v, O) and hasattr(v, "_tk"): return {"record": {k: norm(getattr(v, k)) for k in v._tk}}
     if isinstance(v, dict): return {"map": [[norm(k), norm(x)] for k, x in v.items()]}
     return {"other": repr(v)}
 def make(v):
     if isinstance(v, dict) and set(v.keys()) == {"$float"}: return Decimal(str(v["$float"]))  # Core holds decimals, never binary floats
-    if isinstance(v, dict): return O(**{**{k: make(x) for k, x in v.items()}, **{k.lower(): make(x) for k, x in v.items()}})  # Core's Python reads Balance as balance
+    if isinstance(v, dict):
+        o = O(**{**{k: make(x) for k, x in v.items()}, **{k.lower(): make(x) for k, x in v.items()}})  # Core's Python reads Balance as balance
+        o._tk = list(v.keys())
+        return o
     if isinstance(v, list): return [make(x) for x in v]
     if isinstance(v, float): return Decimal(repr(v))  # 1.5 in the plan is the decimal 1.5 in Core
     return v
@@ -83,9 +87,9 @@ function runCore(core, calls) {
 const TS_CORE_DRIVER = (calls) => `
 import * as T from './thunder_runtime.mjs';
 import * as core from './from_core.ts';
-const norm = (v) => v === null || v === undefined ? null : typeof v === 'bigint' ? { number: String(v), float: false } : v instanceof T.Dec ? { number: v.toString(), float: false } : v instanceof T.Money ? { number: v.amount.toString(), float: false } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: String(v) } : v;
+const norm = (v) => v === null || v === undefined ? null : v instanceof T.RecordVal && v._tk ? { record: Object.fromEntries(v._tk.map((k) => [k, norm(v.f.get(k))])) } : typeof v === 'bigint' ? { number: String(v), float: false } : v instanceof T.Dec ? { number: v.toString(), float: false } : v instanceof T.Money ? { number: v.amount.toString(), float: false } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: String(v) } : v;
 const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? T.Dec.parse(String(v.$float)) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? record(v) : typeof v === 'number' ? T.fromJs(v, 'an input') : v;
-const record = (v) => { const keys = [...new Set([...Object.keys(v), ...Object.keys(v).map((k) => k.toLowerCase())])]; const r = new T.RecordVal(T.recordKind('O', keys.map((k) => ({ py: k, type: { k: 'any' } })))); for (const [k, x] of Object.entries(v)) { r.f.set(k, make(x)); r.f.set(k.toLowerCase(), make(x)); } return r; };
+const record = (v) => { const keys = [...new Set([...Object.keys(v), ...Object.keys(v).map((k) => k.toLowerCase())])]; const r = new T.RecordVal(T.recordKind('O', keys.map((k) => ({ py: k, type: { k: 'any' } })))); for (const [k, x] of Object.entries(v)) { r.f.set(k, make(x)); r.f.set(k.toLowerCase(), make(x)); } r._tk = Object.keys(v); return r; };
 const calls = ${JSON.stringify(calls)};
 const write = process.stdout.write.bind(process.stdout); let out = '';
 const all = [];
@@ -125,10 +129,52 @@ function runCoreTypeScript(core, calls) {
 // Each driver prints one JSON array per call: [{ value, printed, error }] with values written as the Python harness
 // writes them ({ number, float } for numbers).
 
+/** The class a static method is written in (Java, C#): the nearest class above its line; else the first class. */
+function classOfMethod(source, name) {
+  const lines = String(source).split('\n');
+  const at = lines.findIndex((l) => /\bstatic\b/.test(l) && new RegExp(`\\b${name}\\s*(?:<[^>]*>)?\\s*\\(`).test(l));
+  for (let i = at; i >= 0; i--) { const m = /\bclass\s+([A-Za-z_]\w*)/.exec(lines[i]); if (m) return m[1]; }
+  return /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
+}
+
+/** The source being run (Java, C#): where an input's class is read from, to make an object of it. */
+let LITERAL_SOURCE = '';
+
+/**
+ * The fields of a class, struct, or record written in the source, in order: [{ name, type }], and whether it is a
+ * positional record (made with its constructor). Null when the class is not written there.
+ */
+function classFields(source, cls) {
+  const lines = String(source).split('\n');
+  const i = lines.findIndex((l) => new RegExp(`\\b(class|record|struct)\\s+${cls}\\b`).test(l));
+  if (i < 0) return null;
+  const pos = new RegExp(`\\brecord\\s+(?:struct\\s+|class\\s+)?${cls}\\s*\\(([^)]*)\\)`).exec(lines[i]);
+  if (pos) return { positional: true, fields: pos[1].split(',').map((p) => /^\s*(?:final\s+)?(.+?)\s+([A-Za-z_]\w*)\s*$/.exec(p)).filter(Boolean).map((m) => ({ name: m[2], type: m[1].trim() })) };
+  const fields = [];
+  const ind = /^\s*/.exec(lines[i])[0].length;
+  for (let k = i + 1; k < lines.length; k++) {
+    const l = lines[k];
+    if (l.trim() && /^\s*}/.test(l) && /^\s*/.exec(l)[0].length <= ind) break;
+    const m = /^\s*(?:(?:public|private|protected|internal|readonly|final)\s+)*([\w<>[\],.? ]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]*;|;|\{\s*get)/.exec(l);
+    if (m && !/\bstatic\b|\bconst\b/.test(l) && !/^(return|throw|new)$/.test(m[1].trim())) fields.push({ name: m[2], type: m[1].trim() });
+  }
+  return { positional: false, fields };
+}
+
 /** A JSON input value as a literal of the language, for an input of the given type. */
 function literal(lang, v, type) {
   const t = String(type ?? '').trim();
   if (v && typeof v === 'object' && !Array.isArray(v) && '$float' in v) v = Number(v.$float);
+  // An object of a class written in the source (Java, C#): made with its constructor when it is a positional record,
+  // otherwise without one, and given the fields of the input.
+  if (v && typeof v === 'object' && !Array.isArray(v) && (lang === 'java' || lang === 'csharp')) {
+    const c = classFields(LITERAL_SOURCE, t);
+    if (!c) throw new Error(`an input of type ${t} cannot be made: its class is not written in the source`);
+    const types = Object.fromEntries(c.fields.map((f) => [f.name, f.type]));
+    if (c.positional) return `new ${t}(${c.fields.map((f) => literal(lang, v[f.name] ?? null, f.type)).join(', ')})`;
+    const kv = Object.entries(v).map(([k, x]) => `"${k}", ${literal(lang, x, types[k])}`).join(', ');
+    return lang === 'java' ? `ThunderDriver.make(${t}.class${kv ? `, ${kv}` : ''})` : `ThunderDriver.Make<${t}>(${kv})`;
+  }
   if (Array.isArray(v) && lang === 'rust') {
     const r = t.replace(/^&(?:'\w+\s+)?/, '');
     const el = /^\[(.+)\]$/.exec(r)?.[1] ?? /^Vec<(.+)>$/.exec(r)?.[1];
@@ -136,7 +182,7 @@ function literal(lang, v, type) {
     return /^Vec</.test(r) ? `${t.startsWith('&') ? '&' : ''}vec![${items}]` : `&[${items}]`;
   }
   if (Array.isArray(v)) {
-    const el = /^(.+)\[\]$/.exec(t)?.[1] ?? /^\[\](.+)$/.exec(t)?.[1] ?? /^(?:List|ArrayList|IList)<(.+)>$/.exec(t)?.[1];
+    const el = /^(.+)\[\]$/.exec(t)?.[1] ?? /^\[\](.+)$/.exec(t)?.[1] ?? /^(?:List|ArrayList|IList|IEnumerable|ICollection|IReadOnlyList|IReadOnlyCollection)<(.+)>$/.exec(t)?.[1];
     const items = v.map((x) => literal(lang, x, el)).join(', ');
     if (lang === 'java') return /^(List|ArrayList)</.test(t) ? `new java.util.ArrayList<>(java.util.List.of(${items}))` : `new ${el}[]{${items}}`;
     if (lang === 'csharp') return /^(List|IList)</.test(t) ? `new System.Collections.Generic.List<${el}>{${items}}` : `new ${el}[]{${items}}`;
@@ -167,16 +213,18 @@ const JAVA_JSON = String.raw`
     if (v instanceof Number) return "{\"number\":" + q(v.toString()) + ",\"float\":false}";
     if (v instanceof java.util.List) { StringBuilder b = new StringBuilder("["); for (Object x : (java.util.List<?>) v) { if (b.length() > 1) b.append(','); b.append(j(x)); } return b.append(']').toString(); }
     if (v.getClass().isArray()) { StringBuilder b = new StringBuilder("["); int n = java.lang.reflect.Array.getLength(v); for (int i = 0; i < n; i++) { if (i > 0) b.append(','); b.append(j(java.lang.reflect.Array.get(v, i))); } return b.append(']').toString(); }
+    if (v.getClass().getPackageName().isEmpty() && !v.getClass().isEnum()) { StringBuilder b = new StringBuilder("{\"record\":{"); boolean f1 = true; for (java.lang.reflect.Field f : v.getClass().getDeclaredFields()) { if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue; try { f.setAccessible(true); if (!f1) b.append(','); f1 = false; b.append(q(f.getName())).append(':').append(j(f.get(v))); } catch (Exception e) { return "{\"other\":" + q(v.toString()) + "}"; } } return b.append("}}").toString(); }
     return "{\"other\":" + q(v.toString()) + "}";
   }`;
 
 function javaDriver(source, calls) {
-  const cls = /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
+  // The file is named after its public class (javac requires it), else after the first class.
+  const cls = /\bpublic\s+(?:final\s+|abstract\s+)*class\s+([A-Za-z_]\w*)/.exec(source)?.[1] ?? /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
   const body = calls.map((c, ci) => c.inputs.map((args) => {
     const o = c.object;
     // A method: the object is made without its constructor and given the fields of the plan, then called.
     const make = o ? `${o.cls} o = (${o.cls}) U.allocateInstance(${o.cls}.class); ${Object.entries(args[0]).map(([k, v]) => `put(o, "${k}", ${literal('java', v, Object.fromEntries(o.fields)[k])});`).join(' ')} ` : '';
-    const call = o ? `o.${o.method}(${args.slice(1).map((a, i) => literal('java', a, c.params[i + 1]?.type)).join(', ')})` : `${cls}.${c.name}(${args.map((a, i) => literal('java', a, c.params[i]?.type)).join(', ')})`;
+    const call = o ? `o.${o.method}(${args.slice(1).map((a, i) => literal('java', a, c.params[i + 1]?.type)).join(', ')})` : `${classOfMethod(source, c.name) ?? cls}.${c.name}(${args.map((a, i) => literal('java', a, c.params[i]?.type)).join(', ')})`;
     const after = o ? `val = "[" + val + ${o.keys.map((k) => `"," + j(get(o, "${k}"))`).join(' + ') || '""'} + "]";` : '';
     return `    { java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(); System.setOut(new java.io.PrintStream(buf, true, "UTF-8")); String val = "null"; String err = null;
       try { ${make}${c.returns === 'void' ? `${call};` : `val = j(${call});`} ${after} } catch (Throwable t) { err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()); }
@@ -187,6 +235,7 @@ function javaDriver(source, calls) {
   static java.lang.reflect.Field fld(Object o, String n) throws Exception { java.lang.reflect.Field f = o.getClass().getDeclaredField(n); f.setAccessible(true); return f; }
   static void put(Object o, String n, Object v) throws Exception { fld(o, n).set(o, v); }
   static Object get(Object o, String n) throws Exception { return fld(o, n).get(o); }
+  @SuppressWarnings("unchecked") static <T> T make(Class<T> c, Object... kv) { try { T o = (T) U.allocateInstance(c); for (int i = 0; i < kv.length; i += 2) put(o, (String) kv[i], kv[i + 1]); return o; } catch (Exception e) { throw new RuntimeException(e); } }
   public static void main(String[] a) throws Exception {
     java.io.PrintStream real = System.out;
     StringBuilder[] parts = new StringBuilder[${calls.length}]; boolean[] first = new boolean[${calls.length}];
@@ -206,6 +255,7 @@ function runJava(source, calls) {
   if (jdk.error) return { error: jdk.error };
   const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-java-'));
   try {
+    LITERAL_SOURCE = source;
     const { files } = javaDriver(source, calls);
     for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
     const c = spawnSync(jdk.javac, ['-nowarn', '-encoding', 'UTF-8', '-d', 'out', ...Object.keys(files)], { cwd: dir, encoding: 'utf8', timeout: 120000 });
@@ -219,7 +269,7 @@ function runJava(source, calls) {
 const JS_DRIVER = (file, calls) => `
 import { format } from 'node:util';
 import * as m from './${file}';
-const norm = (v) => v === undefined || v === null ? null : typeof v === 'number' ? { number: String(v), float: true } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: JSON.stringify(v) } : v;
+const norm = (v) => v === undefined || v === null ? null : typeof v === 'number' ? { number: String(v), float: true } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype ? { record: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)])) } : typeof v === 'object' ? { other: JSON.stringify(v) } : v;
 const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? Number(v.$float) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, make(x)])) : v;
 const calls = ${JSON.stringify(calls.map((c) => ({ name: c.name, inputs: c.inputs, ...(c.object ? { object: c.object } : {}) })))};
 const real = console.log; let out = '';
@@ -345,6 +395,7 @@ function runCSharp(source, calls) {
   const cls = /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
   const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-cs-'));
   try {
+    LITERAL_SOURCE = source;
     const body = calls.map((c) => `    { var rs = new List<object>();
 ${c.inputs.map((args) => {
   if (c.object) {
@@ -354,7 +405,7 @@ ${c.inputs.map((args) => {
     const call = `o.${o.method}(${args.slice(1).map((a, i) => literal('csharp', a, c.params[i + 1]?.type)).join(', ')})`;
     return `      rs.Add(Capture(() => { ${make} ${c.returns === 'void' ? `${call}; object v = null;` : `object v = ${call};`} return new List<object> { v${o.keys.map((k) => `, Get(o, "${k}")`).join('')} }; }));`;
   }
-  const call = `${cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
+  const call = `${classOfMethod(source, c.name) ?? cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
       all.Add(rs); }`).join('\n');
     const driver = `using System;
 using System.Collections;
@@ -366,6 +417,7 @@ public static class ThunderDriver {
   const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
   static void Put(object o, string n, object v) { var f = o.GetType().GetField(n, Any); if (f != null) f.SetValue(o, v); else o.GetType().GetProperty(n, Any).SetValue(o, v); }
   static object Get(object o, string n) { var f = o.GetType().GetField(n, Any); return f != null ? f.GetValue(o) : o.GetType().GetProperty(n, Any).GetValue(o); }
+  public static T Make<T>(params object[] kv) { object o = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(T)); for (int i = 0; i < kv.Length; i += 2) { var n = (string)kv[i]; var f = o.GetType().GetField(n, Any) ?? o.GetType().GetField("<" + n + ">k__BackingField", Any); if (f != null) f.SetValue(o, kv[i + 1]); else o.GetType().GetProperty(n, Any).SetValue(o, kv[i + 1]); } return (T)o; }
   static object Norm(object v) {
     if (v == null) return null;
     if (v is string || v is bool) return v;
@@ -374,6 +426,12 @@ public static class ThunderDriver {
     if (v is decimal m) return new Dictionary<string, object> { ["number"] = m.ToString(CultureInfo.InvariantCulture), ["float"] = false };
     if (v is int || v is long || v is short || v is byte) return new Dictionary<string, object> { ["number"] = Convert.ToString(v, CultureInfo.InvariantCulture), ["float"] = false };
     if (v is IEnumerable e) { var l = new List<object>(); foreach (var x in e) l.Add(Norm(x)); return l; }
+    if (v.GetType().Namespace == null && !v.GetType().IsEnum) {
+      var r = new Dictionary<string, object>();
+      foreach (var p in v.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)) if (p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract") r[p.Name] = Norm(p.GetValue(v));
+      foreach (var fi in v.GetType().GetFields(Any)) if (!fi.Name.Contains("k__BackingField")) r[fi.Name] = Norm(fi.GetValue(v));
+      return new Dictionary<string, object> { ["record"] = r };
+    }
     return new Dictionary<string, object> { ["other"] = v.ToString() };
   }
   static object Capture(Func<object> f) {

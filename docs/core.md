@@ -1168,7 +1168,7 @@ part of the sum, which would run twice.
 - Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
   have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
 - Functions that give back several values or a `Result` or `Option`, generics, `async`, `try`, `break` and
-  `continue`, lambdas, and `for…in`.
+  `continue`, lambdas other than the small functions of a list (below), and `for…in`.
 - A `switch` where a case could run on into the next. Go, Java, and C# `switch` becomes `When … / Otherwise when …`
   only when the switch has no `break`, `continue`, `goto`, or `fallthrough`, every Java or C# case but the last ends
   in `return` or `throw`, and each case is a fixed value. Rust `match`, JavaScript `switch`, and pattern cases are
@@ -1194,6 +1194,34 @@ A Core function that sets a record's field changes the caller's record, as a Jav
 pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
 could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
 JavaScript, TypeScript, C#, Go, and Rust.
+
+**Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
+Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's
+field:
+
+```text
+orders.Where(o => o.Price > least).Count()        the count of (orders where Price is more than least)
+items.filter((x) => x.price > limit)              items where price is more than limit
+items.map((x) => x.name)                          name from items
+items.some((x) => x.qty === 0)                    not ((items where qty is 0) is empty)
+items.stream().allMatch(i -> i.price <= most)     (items where not (price is at most most)) is empty
+numbers.Where(n => n > 0).ToList()                numbers where it is more than 0
+```
+
+JavaScript and TypeScript `filter`, `map`, `some`, `every`, and `find`; C# `Where`, `Select`, `Any`, `All`,
+`Count`, `First`, `ToList`, and `ToArray`; Java streams with `filter`, `map`, `anyMatch`, `allMatch`, `noneMatch`,
+`count`, `toList()`, and `collect(Collectors.toList())`. This is printed only when the reading is exact:
+
+- The small function has one input, and its body is one value (not `{ … }`). A map picks one field (`x => x.name`).
+- The item itself is `it`, only where Core knows the items are numbers, text, or yes/no (`List<int>`, `string[]`).
+- In Java and C#, the items' class is written in the same file, and the fields read are stored fields. A property
+  worked out when read (`=> …`, `get { … }`) or one a subclass may replace is not a field.
+- No field read inside `where` has the name of an input, a value, or a function of yours. Core names ignore case, so
+  `o.Name == name` is refused: inside `where`, `name` would be your input.
+- A C# query or a Java stream is worked out before it is used (`ToList()`, `Count()`, `Any()`, a collect). One given
+  back as it is would be worked out later and see later changes to the list, so it is refused.
+- JavaScript's `find` gives `undefined` when nothing matches. A check stops there in Core. C#'s `First` stops on an
+  empty list, as Core does. `FirstOrDefault` is refused.
 
 **Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
 `compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet,

@@ -197,6 +197,30 @@ test('methods: the class becomes a record and each method a function that receiv
   assert.match(fn(js, 'Cart.peek').notTranslated[0].why, /not a field written in Cart/);
 });
 
+test('lists with a small function: where, from, count, any, all, and first, only when the reading is exact', () => {
+  const js = codeToCore('export function f(items, limit) {\n  return items.filter((x) => x.price > limit).map((x) => x.name);\n}\nexport function g(items, price) {\n  return items.filter((x) => x.price > price);\n}\nexport function h(xs) {\n  return xs.filter((x) => x > 0);\n}\nexport function k(items, wanted) {\n  const found = items.find((x) => x.name === wanted);\n  return found;\n}\n', 'javascript');
+  assert.match(js.core, /Give name from \(items where price is more than limit\)/);
+  assert.equal(fn(js, 'f').exact, true);
+  // A field with the name of an input would be read as the input inside where: the input is renamed in Core.
+  assert.match(js.core, /To g:\n  Receive items and wanted price\n(?:  #.*\n)*  Give items where price is more than wanted price/);
+  assert.equal(fn(js, 'g').exact, true);
+  // The item itself, where Core does not know what the items are.
+  assert.equal(fn(js, 'h').exact, false);
+  // find gives undefined when nothing matches: a check stops there.
+  assert.match(js.core, /When \(items where name is wanted\) is empty:\n    Stop with/);
+  const cs = codeToCore('using System.Linq;\npublic class Order\n{\n    public decimal Price { get; set; }\n    public decimal Total => Price * 2;\n}\npublic static class P\n{\n    public static int A(List<Order> orders, decimal least)\n    {\n        return orders.Count(o => o.Price > least);\n    }\n    public static IEnumerable<Order> B(List<Order> orders)\n    {\n        return orders.Where(o => o.Price > 1);\n    }\n    public static int C(List<Order> orders)\n    {\n        return orders.Count(o => o.Total > 1);\n    }\n    public static List<int> D(List<int> xs)\n    {\n        return xs.Where(x => x > 0).ToList();\n    }\n}\n', 'csharp');
+  assert.match(cs.core, /Give the count of \(orders where Price is more than least\)/);
+  // A query given back unworked would see later changes to the list.
+  assert.match(fn(cs, 'B').notTranslated[0].why, /worked out again each time/);
+  // A property worked out when read is not a stored field.
+  assert.equal(fn(cs, 'C').exact, false);
+  assert.match(cs.core, /Give xs where it is more than 0/);
+  const java = codeToCore('class Item {\n  int qty;\n}\npublic class S {\n  static long a(List<Item> items) {\n    return items.stream().filter(i -> i.qty > 0).count();\n  }\n  static boolean b(List<Integer> xs, Integer n) {\n    return xs.stream().anyMatch(x -> x == n);\n  }\n}\n', 'java');
+  assert.match(java.core, /Give the count of \(items where qty is more than 0\)/);
+  // == on two Integers compares objects in Java.
+  assert.equal(fn(java, 'b').exact, false);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

@@ -73,7 +73,7 @@ function kindOfType(lang, raw) {
   if (lang === 'csharp' && /^(decimal|Decimal)$/.test(t)) return 'decimal';
   if (/^(String|string)$/.test(t)) return 'text';
   if (/^(boolean|bool|Boolean)$/.test(t)) return 'bool';
-  if (/\[\]$|^\[\]|^(List|ArrayList|IList|IEnumerable|ICollection)</.test(t)) return 'list';
+  if (/\[\]$|^\[\]|^(List|ArrayList|IList|IEnumerable|ICollection|IReadOnlyList|IReadOnlyCollection)</.test(t)) return 'list';
   if (/^(Map|HashMap|Dictionary|IDictionary)<|^map\[/.test(t)) return 'map';
   return 'object';
 }
@@ -82,7 +82,7 @@ function elemOfType(lang, raw) {
   let t = String(raw ?? '').trim();
   if (lang === 'swift') { const m = /^\[([^:\]]+)\]$/.exec(t); return m ? kindOfType(lang, m[1]) : null; }
   if (lang === 'rust') { t = t.replace(/^&(?:'\w+\s+)?(?:mut\s+)?/, ''); const m = /^\[([^;\]]+)\]$|^Vec<(.+)>$/.exec(t); return m ? kindOfType(lang, m[1] ?? m[2]) : null; }
-  const m = /^(.+)\[\]$/.exec(t) || /^\[\](.+)$/.exec(t) || /^(?:List|ArrayList|IList|IEnumerable|ICollection|Array|ReadonlyArray)<(.+)>$/.exec(t);
+  const m = /^(.+)\[\]$/.exec(t) || /^\[\](.+)$/.exec(t) || /^(?:List|ArrayList|IList|IEnumerable|ICollection|IReadOnlyList|IReadOnlyCollection|Array|ReadonlyArray)<(.+)>$/.exec(t);
   return m ? kindOfType(lang, m[1]) : null;
 }
 
@@ -113,6 +113,21 @@ function splitTop(s) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
+/** The class name of a list's items, from its written type: List<Order>, Order[], IEnumerable<Order> → Order. */
+function elemTypeName(lang, raw) {
+  const t = String(raw ?? '').trim();
+  const m = /^(?:List|ArrayList|IList|IEnumerable|ICollection|IReadOnlyList|IReadOnlyCollection)<\s*([A-Za-z_]\w*)\s*>$/.exec(t) || /^([A-Za-z_]\w*)\[\]$/.exec(t);
+  return m ? m[1] : null;
+}
+/** The list functions Thunder reads, by language: what each one is in Core. */
+const PLAIN_KINDS = ['int', 'float', 'decimal', 'text', 'bool', 'list', 'map'];
+const JS_LIST_OPS = { filter: 'where', map: 'from', some: 'any', every: 'all', find: 'find' };
+const LIST_OPS = {
+  javascript: JS_LIST_OPS, typescript: JS_LIST_OPS,
+  csharp: { Where: 'where', Select: 'from', Any: 'any', All: 'all', Count: 'count', First: 'first', ToList: 'copy', ToArray: 'copy' },
+  java: { stream: 'stream', filter: 'where', map: 'from', anyMatch: 'any', allMatch: 'all', noneMatch: 'none', count: 'count', toList: 'copy', collect: 'collect' },
+};
+
 // ── each language's profile ──
 // ── methods: a class or struct's fields as a record, its methods as functions that receive it ──
 
@@ -137,6 +152,9 @@ function fieldsIn(lang, src, start, end, ind) {
     if (lang === 'rust') { const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?([a-z_]\w*)\s*:\s*([^,]+?),?\s*(?:\/\/.*)?$/.exec(l); if (m) fields.set(m[1], m[2].trim()); continue; }
     if (lang === 'java' || lang === 'csharp') {
       if (/\(/.test(l) && !/\{\s*get/.test(l)) continue;
+      // A property worked out when read (=> …, or get { … }) or one a subclass may replace is not a stored field.
+      if (/=>/.test(l) || /\b(virtual|abstract|override)\b/.test(l)) continue;
+      if (/\{\s*(?:(?:private|protected|internal)\s+)?get\b/.test(l) && !/\{\s*(?:(?:private|protected|internal)\s+)?get\s*;\s*(?:(?:private|protected|internal)\s+)?(?:(?:set|init)\s*;\s*)?\}/.test(l)) continue;
       const m = /^\s*((?:(?:public|private|protected|internal|static|final|readonly|const|volatile|transient)\s+)*)([\w<>[\],.? ]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]*;|;|\{\s*get)/.exec(l);
       if (!m || /^(return|throw|new|class|struct|enum|interface)$/.test(m[2].trim())) continue;
       if (/\bstatic\b|\bconst\b/.test(m[1])) { statics.add(m[3]); continue; }
@@ -527,7 +545,16 @@ export function codeToCore(source, language) {
     ownInfo.set(f.name, { returnType: sig ? profile.returns(sig) ?? null : null, returns: sig ? kindOfType(lang, profile.returns(sig)) : null, returnsElem: sig ? elemOfType(lang, profile.returns(sig)) : null });
   }
   const limits = new Map();
-  const printed = fns.map((f) => new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo, limits }).print());
+  // A name of the function that is also a field read inside where is given another Core name ("wanted slug"), and the
+  // function is printed again with it.
+  const printOne = (f) => {
+    const renames = new Map();
+    for (;;) {
+      try { return new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo, limits, renames }).print(); }
+      catch (e) { if (!(e instanceof Rename) || renames.has(e.name)) throw e; renames.set(e.name, e.to); }
+    }
+  };
+  const printed = fns.map(printOne);
   // The limits the checks name ("largest int"), kept once at the top so each check reads as a sentence.
   if (limits.size) {
     const taken = new Set([...moduleNames.keys()].map((n) => coreName(n).toLowerCase()));
@@ -540,9 +567,13 @@ export function codeToCore(source, language) {
   return { core, language: lang, functions, module: { notTranslated: top.notTranslated } };
 }
 
+/** Print the function again, with this name of it called something else in Core. */
+class Rename extends Error { constructor(name, to) { super(`rename ${name} to ${to}`); this.name = name; this.to = to; } }
+
 class CPrinter extends FunctionPrinter {
-  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map(), limits = new Map() }) {
+  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map(), limits = new Map(), renames = new Map() }) {
     super(fn, own, src, { moduleNames });
+    this.renames = renames;
     this.limits = limits; // "largest int" → 2147483647: the limits the checks name, kept once at the top
     this.label = label; this.lang = lang; this.profile = profile; this.ownInfo = ownInfo; this.moduleKinds = moduleKinds;
     this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
@@ -578,6 +609,9 @@ class CPrinter extends FunctionPrinter {
         else this.defaults.set(p.name, d);
       }
     }
+    // Inputs Core knows to be lists of numbers, text, or yes/no (Receive xs as list of whole number): only over these
+    // can where name the item itself ("it").
+    this.coreLists = new Set(params.filter((p) => this.lang !== 'javascript' && this.lang !== 'ruby' && p.type && kindOfType(this.lang, p.type) === 'list' && ['int', 'float', 'decimal', 'text', 'bool'].includes(elemOfType(this.lang, p.type)) && !(this.lang === 'typescript' && /\bnumber\b/.test(p.type))).map((p) => p.name));
     try { for (const p of params) this.named(p.name); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code, why: e.message }); return this.refuseWhole(head, name); }
     // Every name the function sets is one of its own (a module value of the same name is hidden by it).
     const add = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(add); if (e.kind === 'assign' && e.target?.kind === 'name' && (e.declare || e.op === ':=' || this.lang === 'ruby')) this.locals.add(e.target.name); if (e.kind === 'loop') { for (const t of e.targets || []) if (t.kind === 'name') this.locals.add(t.name); if (e.init?.target?.kind === 'name') this.locals.add(e.init.target.name); } for (const v of Object.values(e)) if (v && typeof v === 'object') add(v); };
@@ -606,7 +640,7 @@ class CPrinter extends FunctionPrinter {
       if (m && p.name === m.selfName) return [p.name, m.info.record ? m.cls : null];
       return [p.name, kindWord(k) ?? null];
     }));
-    const one = (p) => `${coreName(p)}${kinds.get(p) ? ` as ${kinds.get(p)}` : ''}${this.defaults.has(p) ? ` (${this.defaults.get(p)} if not given)` : ''}`;
+    const one = (p) => `${this.renames.get(p) ?? coreName(p)}${kinds.get(p) ? ` as ${kinds.get(p)}` : ''}${this.defaults.has(p) ? ` (${this.defaults.get(p)} if not given)` : ''}`;
     const ps = params.map((p) => p.name);
     const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
     // What the Core assumes is written in it, not only reported: a reader of the Core sees it next to the code.
@@ -640,6 +674,12 @@ class CPrinter extends FunctionPrinter {
     if (e?.kind === 'loop' && e.form === 'while') return;
     if (e?.kind === 'call' && e.callee?.kind === 'name' && this.own.has(e.callee.name)) { last.kind = 'return'; last.expr = { kind: 'return', value: e }; return; }
     why(last.line);
+  }
+
+  /** A name of the function, renamed where a field read inside where has the same name. */
+  named(id) {
+    if (this.renames.has(id) && this.locals.has(id)) { this.used.set(this.renames.get(id).toLowerCase(), id); return this.renames.get(id); }
+    return super.named(id);
   }
 
   // ── names and blocks ──
@@ -1133,6 +1173,7 @@ class CPrinter extends FunctionPrinter {
         return { text: 'text', bool: 'bool', null: 'null' }[e.type] ?? null;
       case 'template': return 'text';
       case 'name':
+        if (this.itemCtx && e.name === this.itemCtx.name) return this.itemCtx.elem?.kind ?? null;
         if (this.varies?.has(e.name)) return null;
         if (this.locals.has(e.name)) return this.types.get(e.name) ?? null;
         if (this.moduleKinds.has(e.name)) return this.moduleKinds.get(e.name);
@@ -1155,7 +1196,9 @@ class CPrinter extends FunctionPrinter {
       case 'array': case 'list': return 'list';
       case 'index': return this.elemOf(e.object);
       case 'member':
+        if (this.itemCtx && isName(e.object, this.itemCtx.name) && !PLAIN_KINDS.includes(this.itemCtx.elem?.kind)) { const t = this.itemCtx.elem?.fields?.get(e.property); return t ? kindOfType(this.lang, t) : null; }
         if (this.fields && isName(e.object, this.selfName) && this.fields.has(e.property)) return kindOfType(this.lang, this.fields.get(e.property));
+        { const cf = this.classFieldsOf(e.object); if (cf?.has(e.property)) return kindOfType(this.lang, cf.get(e.property)); }
         if (this.lang === 'ruby') return this.rubyKind(e.object, e.property);
         if (e.property === 'length' && /script$|java/.test(this.lang)) return /script$/.test(this.lang) ? 'float' : 'int';
         if ((e.property === 'Length' || e.property === 'Count') && this.lang === 'csharp') return 'int';
@@ -1166,6 +1209,9 @@ class CPrinter extends FunctionPrinter {
         const path = calleePath(e.callee);
         if (path?.length === 1 && this.ownTarget(path)) return this.ownInfo.get(path[0])?.returns ?? null;
         if (path?.length === 2 && this.ownTarget(path)) return this.ownInfo.get(path[1])?.returns ?? null;
+        if (this.itemAccessor(e)) { const t = this.itemCtx.elem.fields?.get(e.callee.property); return t ? kindOfType(this.lang, t) : null; }
+        const sh = this.listShape(e);
+        if (sh) return { where: 'list', from: 'list', copy: 'list', collect: 'list', stream: 'list', any: 'bool', all: 'bool', none: 'bool', count: 'int', first: this.elemInfo(sh.obj).kind, find: this.elemInfo(sh.obj).kind }[sh.op] ?? null;
         const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
         if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
         if (this.lang === 'ruby' && e.callee?.kind === 'member') return this.rubyKind(e.callee.object, m);
@@ -1205,8 +1251,11 @@ class CPrinter extends FunctionPrinter {
     if (e.kind === 'name' && this.locals.has(e.name)) return this.elems.get(e.name) ?? null;
     if (e.kind === 'array' || e.kind === 'list') { const ks = (e.items || e.elements || []).map((x) => this.kindOf(x)); return ks.length && ks.every((k) => k === ks[0]) ? ks[0] : (e.type ? elemOfType(this.lang, e.type) : null); }
     if (e.kind === 'call') { const path = calleePath(e.callee); if (path && this.ownTarget(path)) return this.ownInfo.get(path.at(-1))?.returnsElem ?? null; }
+    if (e.kind === 'call' && ['where', 'from', 'copy', 'collect', 'stream'].includes(this.listShape(e)?.op)) return this.elemInfo(e).kind;
     return null;
   }
+  /** Inside where (Java): item.price() of a record of this file reads its field. */
+  itemAccessor(e) { return !!(this.itemCtx && this.lang === 'java' && this.itemCtx.elem?.record && e?.kind === 'call' && !(e.args || []).length && e.callee?.kind === 'member' && isName(e.callee.object, this.itemCtx.name)); }
 
   numeric(e, what) {
     const k = this.kindOf(e);
@@ -1247,6 +1296,7 @@ class CPrinter extends FunctionPrinter {
         if (this.lang === 'go' && isName(e.callee, 'len')) return 'int';
         if (this.lang === 'rust' && m === 'len') return 'usize';
         if (this.lang === 'java' && (m === 'size' || m === 'length')) return 'int';
+        if (this.listShape(e)?.op === 'count') return this.lang === 'java' ? 'long' : 'int';
         if (this.lang === 'java' && m === 'get' && isName(e.callee.object)) return norm(/<(.+)>$/.exec(this.raw.get(e.callee.object.name) ?? '')?.[1]);
         return null;
       }
@@ -1335,6 +1385,7 @@ class CPrinter extends FunctionPrinter {
         }
         return super.value(e, item);
       case 'name':
+        if (this.itemCtx && e.name === this.itemCtx.name) return this.itemSelf();
         if (this.profile.nullNames.includes(e.name) && !this.locals.has(e.name)) { if (e.name === 'undefined') nt('JavaScript has two empty values (null and undefined) and Core has one'); return 'nothing'; }
         if (this.own.has(e.name) && !this.locals.has(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
         return this.named(e.name);
@@ -1360,6 +1411,7 @@ class CPrinter extends FunctionPrinter {
       }
       case 'conditional': nt('a ? b : c inside a larger value has no Core form yet (Thunder writes it when it is the whole value of a return or a set)'); break;
       case 'member': {
+        if (this.itemCtx && isName(e.object, this.itemCtx.name) && !PLAIN_KINDS.includes(this.itemCtx.elem?.kind)) return this.itemField(e.property);
         if (this.lang === 'ruby') return this.rubyMethod(e.object, e.property, [], item);
         if (e.property === 'length' && (this.lang === 'java' || /script$/.test(this.lang))) {
           const k = this.kindOf(e.object);
@@ -1384,7 +1436,10 @@ class CPrinter extends FunctionPrinter {
         if (k === 'text' || k === 'list' || k === 'int' || k === 'float') nt(`.${e.property} of a ${k} has no Core form`);
         const own = this.fields && isName(e.object, this.selfName);
         if (own && !this.fields.has(e.property)) nt(`reads ${e.property}, which is not a field written in ${this.method.cls} here`);
-        if (!own && (this.lang === 'java' || this.lang === 'csharp')) nt(`reads the field ${e.property} of an object, which Thunder does not translate from ${this.label} yet`);
+        if (e.object?.kind === 'call') nt(`reads ${e.property} of a value worked out on the same line, and Core reads a field only from a name (set the value to a name first)`);
+        const known = !own && this.classFieldsOf(e.object);
+        if (known && !known.has(e.property)) nt(`reads ${e.property}, which is not a field written in its class here`);
+        if (!own && !known && (this.lang === 'java' || this.lang === 'csharp')) nt(`reads the field ${e.property} of an object, which Thunder does not translate from ${this.label} yet`);
         return super.value(e, item);
       }
       case 'index': {
@@ -1541,7 +1596,7 @@ class CPrinter extends FunctionPrinter {
     if (!this.dyn && (op === '==' || op === '!=')) {
       const prim = (k) => ['int', 'float', 'decimal', 'untyped', 'bool'].includes(k);
       const text = (k) => k === 'text';
-      const boxed = (x) => this.lang === 'java' && ((x?.kind === 'name' && /^(Integer|Long|Short|Byte|Double|Float|Boolean|Character)$/.test(this.raw.get(x.name) ?? '')) || (x?.kind === 'call' && x.callee?.kind === 'member' && x.callee.property === 'get'));
+      const boxed = (x) => this.lang === 'java' && ((x?.kind === 'name' && /^(Integer|Long|Short|Byte|Double|Float|Boolean|Character)$/.test((this.itemCtx && x.name === this.itemCtx.name ? this.itemCtx.elem?.raw : this.raw.get(x.name)) ?? '')) || (x?.kind === 'call' && x.callee?.kind === 'member' && x.callee.property === 'get'));
       if (boxed(e.left) && boxed(e.right)) nt('== on two boxed numbers (Integer, Long, …) in Java asks whether they are the same object, which depends on the value (-128 to 127 are shared)');
       if (this.lang === 'java' && (text(a) || text(b)) && !e.fromSwitch) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
       if (this.lang === 'java' && e.fromSwitch && (text(a) || text(b))) this.assume(`${this.safeText(e.left)} is not null (a Java switch on a null String stops; Core goes on to the next case)`);
@@ -1656,6 +1711,203 @@ class CPrinter extends FunctionPrinter {
     return '';
   }
 
+  // ── lists with a small function: filter / Where, map / Select, some / Any, every / All, find / First, count ──
+  // xs.filter(x => x.price > 10) is "xs where price is more than 10": inside where, a bare name is each item's field.
+  // Printed only when that reading is exact: the small function has one input, its body is one value, it reads only
+  // fields of that input (each a plain name that is no other name of the function), and nothing in it needs a check.
+
+  /** The shape of a list call, read from the tree only: { op, obj, lambda } or null. */
+  listShape(e) {
+    if (e?.kind !== 'call' || e.callee?.kind !== 'member') return null;
+    const ops = LIST_OPS[this.lang];
+    const op = ops?.[e.callee.property];
+    if (!op) return null;
+    const args = e.args || [];
+    const lam = args[0]?.kind === 'lambda' ? args[0] : null;
+    if (['where', 'from', 'all', 'none', 'find'].includes(op) || (op === 'any' && /script$/.test(this.lang))) return args.length === 1 && lam ? { op, obj: e.callee.object, lambda: lam } : null;
+    if (['any', 'count', 'first'].includes(op)) return args.length === 0 || (args.length === 1 && lam) ? { op, obj: e.callee.object, lambda: lam } : null;
+    if (op === 'collect') { const a = args[0]; return args.length === 1 && a?.kind === 'call' && !(a.args || []).length && calleePath(a.callee)?.join('.') === 'Collectors.toList' ? { op, obj: e.callee.object } : null; }
+    return args.length === 0 ? { op, obj: e.callee.object } : null; // stream, copy (ToList, ToArray, toList)
+  }
+
+  /** What the items of a list are: their kind, and their fields when a class or record of this file says. */
+  elemInfo(e) {
+    const sh = this.listShape(e);
+    // Core still knows what the items are after where, and after a stream or a copy of a list worked out here.
+    if (sh && ['where', 'copy', 'collect', 'stream'].includes(sh.op)) { const inner = this.elemInfo(sh.obj); return { ...inner, coreTyped: inner.coreTyped && (sh.op === 'where' || sh.op === 'stream' || !!this.listShape(sh.obj)) }; }
+    if (sh?.op === 'from') {
+      const inner = this.elemInfo(sh.obj);
+      const f = this.lambdaFieldName(sh.lambda, inner);
+      const t = f && inner.fields?.get(f);
+      return { kind: t ? kindOfType(this.lang, t) : null, fields: t ? this.recordFields(elemTypeName(this.lang, t) ?? t) : null, coreTyped: false };
+    }
+    let raw = null;
+    if (isName(e) && this.locals.has(e.name)) raw = this.raw.get(e.name) ?? null;
+    else if (e?.kind === 'member' && this.fields && isName(e.object, this.selfName)) raw = this.fields.get(e.property) ?? null;
+    const cls = raw ? elemTypeName(this.lang, raw) : null;
+    const fields = cls ? this.recordFields(cls) : null;
+    return { kind: this.elemOf(e), raw: cls, fields, record: cls ? !!this.javaRecords?.has(cls) : false, coreTyped: isName(e) && !!this.coreLists?.has(e.name) };
+  }
+
+  /** The fields of a class, struct, or record written in this file (Java, C#), name → written type; null if none. */
+  recordFields(cls) {
+    if (!cls || !/^[A-Za-z_]\w*$/.test(cls) || !(this.lang === 'java' || this.lang === 'csharp')) return null;
+    this.recordCache ??= new Map();
+    if (this.recordCache.has(cls)) return this.recordCache.get(cls);
+    let out = null;
+    const i = this.src.findIndex((l) => new RegExp(`\\b(class|record|struct)\\s+${cls}\\b`).test(l));
+    if (i >= 0) {
+      const pos = new RegExp(`\\brecord\\s+(?:struct\\s+|class\\s+)?${cls}\\s*\\(([^)]*)\\)`).exec(this.src[i]);
+      if (pos) {
+        out = new Map();
+        for (const p of splitTop(pos[1])) { const m = /^(?:final\s+)?(.+?)\s+([A-Za-z_]\w*)$/.exec(p); if (!m) { out = null; break; } out.set(m[2], m[1].trim()); }
+        if (out && this.lang === 'java') (this.javaRecords ??= new Set()).add(cls);
+      } else if (!/\b(extends|implements)\b|:\s*\w/.test(this.src[i].replace(new RegExp(`^.*\\b${cls}\\b`), ''))) {
+        const cind = indentOf(this.src[i]);
+        let end = i + 1; while (end < this.src.length && !(this.src[end].trim() && indentOf(this.src[end]) <= cind && /^\s*}/.test(this.src[end]))) end++;
+        const inner = this.src.slice(i + 1, end).find((l) => l.trim() && !/^\s*(\/\/|\/\*|\*|[{}]\s*$)/.test(l));
+        if (inner) out = fieldsIn(this.lang, this.src, i + 1, end, indentOf(inner)).fields;
+      }
+    }
+    this.recordCache.set(cls, out);
+    return out;
+  }
+
+  /**
+   * Java, C#: the stored fields of the class a value is an object of, when a class of this file says (a name declared
+   * with that class, or the item First gives back); null otherwise. Its fields are read as Core reads a record's.
+   */
+  classFieldsOf(e) {
+    if (!(this.lang === 'java' || this.lang === 'csharp') || !e) return null;
+    if (isName(e) && this.locals.has(e.name) && !(this.fields && e.name === this.selfName)) { const t = this.raw.get(e.name); return t && /^[A-Za-z_]\w*$/.test(t) ? this.recordFields(t) : null; }
+    const sh = this.listShape(e);
+    if (sh && (sh.op === 'first' || sh.op === 'find')) return this.elemInfo(sh.obj).fields;
+    return null;
+  }
+
+  /** The one input of a small function, by name. */
+  lambdaParam(lam) {
+    const ps = lam.params || [];
+    if (ps.length !== 1) nt('a small function with other than one input has no Core form inside where');
+    const p = String(typeof ps[0] === 'string' ? ps[0] : ps[0]?.name ?? '').trim().replace(/^\((.*)\)$/, '$1').trim();
+    const m = /script$/.test(this.lang) ? /^([A-Za-z_$][\w$]*)(?:\s*:\s*.+)?$/.exec(p) : /^(?:(?:final\s+)?[\w<>[\].?]+\s+)?([A-Za-z_]\w*)$/.exec(p);
+    if (!m) nt(`the input of this small function (${p}) has a form Core does not have`);
+    if (lam.async || lam.generator) nt('an async small function has no Core form');
+    if (!lam.body || lam.body.kind === 'block') nt('a small function written with { } (several steps) has no Core form inside where yet');
+    return m[1];
+  }
+  /** x => x.name: the field name, or null when the body is anything else. */
+  lambdaFieldName(lam, elem) {
+    const ps = lam?.params || [];
+    if (ps.length !== 1 || !lam.body) return null;
+    let p; try { p = this.lambdaParam(lam); } catch { return null; }
+    const b = lam.body;
+    if (b.kind === 'member' && isName(b.object, p)) return b.property;
+    if (this.lang === 'java' && elem?.record && b.kind === 'call' && !(b.args || []).length && b.callee?.kind === 'member' && isName(b.callee.object, p)) return b.callee.property;
+    return null;
+  }
+
+  /** Work out fn with the small function's input as "each item"; afterwards no field read may be another name. */
+  withItem(lam, elem, fn) {
+    if (this.itemCtx) nt('a small function inside another one has no Core form here yet');
+    const name = this.lambdaParam(lam);
+    // Calls to the file's own functions could print or change something; where works every item out.
+    const own = (x) => { if (!x || typeof x !== 'object') return false; if (x.kind === 'call') { const p = calleePath(x.callee); if (x.selfCall || (p && this.ownTarget(p))) return true; } return Object.values(x).some((v) => (Array.isArray(v) ? v.some(own) : own(v))); };
+    if (own(lam.body)) nt('the small function calls a function of this file, which where would run for every item');
+    this.itemCtx = { name, elem, used: new Set() };
+    try {
+      const out = this.withoutGuards('it is worked out once for each item, inside where', fn);
+      const taken = new Set(['it', ...[...this.locals].map((n) => (this.renames.get(n) ?? coreName(n)).toLowerCase()), ...[...this.moduleNames.keys()].map((n) => coreName(n).toLowerCase()), ...[...this.own.values()].map((n) => String(n).toLowerCase())]);
+      for (const f of this.itemCtx.used) {
+        if (!taken.has(f.toLowerCase())) continue;
+        // An input or a name set in this function: called "wanted …" in Core, as Core's own advice for this says (TC219).
+        const mine = [...this.locals].find((n) => coreName(n).toLowerCase() === f.toLowerCase() && !this.renames.has(n));
+        const to = mine ? `wanted ${coreName(mine)}` : null;
+        if (mine && /^[A-Za-z]+( [A-Za-z]+)*$/.test(to) && !taken.has(to.toLowerCase()) && !this.locals.has(to)) throw new Rename(mine, to);
+        nt(`each item's ${f} has the name of another value here, and inside where Core would read that value instead`);
+      }
+      return out;
+    } finally { this.itemCtx = null; }
+  }
+  /** A field of each item, inside where: written as its bare name. */
+  itemField(f) {
+    const ctx = this.itemCtx;
+    if (ctx.elem?.fields && !ctx.elem.fields.has(f)) nt(`reads ${f}, which is not a field written in the item's class here`);
+    if (!ctx.elem?.fields && !this.dyn) nt(`reads ${f} of each item, and Thunder cannot tell what the items are (their class is not written in this file)`);
+    if (['int', 'float', 'decimal', 'text', 'bool'].includes(ctx.elem?.kind)) nt(`reads .${f} of a ${ctx.elem.kind}, which has no Core form`);
+    if (!/^[A-Za-z][A-Za-z0-9]*$/.test(f) || coreName(f) !== f) nt(`the field name ${f} has no plain Core form inside where`);
+    ctx.used.add(f);
+    return f;
+  }
+  /** The item itself, inside where: Core's "it", when Core knows the items are numbers, text, or yes/no. */
+  itemSelf() {
+    const ctx = this.itemCtx;
+    if (!ctx.elem?.coreTyped || !['int', 'float', 'decimal', 'text', 'bool'].includes(ctx.elem.kind)) nt('the item itself is used here, and Core says that ("it") only for a list whose items it knows are numbers, text, or yes/no');
+    if (this.locals.has('it')) nt('the item itself is used here, and "it" is already a name of this function');
+    return 'it';
+  }
+
+  /** A list made from another: { text, elem, lazy } (lazy: a C# query or Java stream not yet worked out), or null. */
+  seq(e, item) {
+    const sh = this.listShape(e);
+    if (sh && ['where', 'from', 'copy', 'collect', 'stream'].includes(sh.op)) {
+      const b = this.seq(sh.obj, item);
+      if (!b) return null;
+      if (sh.op === 'stream') { if (b.stream) return null; return { ...b, stream: true, lazy: true }; }
+      if (this.lang === 'java' && !b.stream) return null;
+      const elem = this.elemInfo(sh.obj);
+      if (sh.op === 'where') return { text: `${paren(b.text)} where ${this.withItem(sh.lambda, elem, () => this.condition(sh.lambda.body, this.line))}`, elem, lazy: this.lang !== 'javascript' && this.lang !== 'typescript', stream: b.stream, fresh: true };
+      if (sh.op === 'from') {
+        const f = this.lambdaFieldName(sh.lambda, elem);
+        if (!f) nt(`${e.callee.property} with a small function other than x => x.field has no Core form ("field from list") yet`);
+        return { text: `${this.withItem(sh.lambda, elem, () => this.itemField(f))} from ${paren(b.text)}`, elem: this.elemInfo(e), lazy: this.lang !== 'javascript' && this.lang !== 'typescript', stream: b.stream, fresh: true };
+      }
+      // ToList, ToArray, toList(), collect(Collectors.toList()): the query worked out into a new list.
+      if (sh.op === 'copy' && this.lang === 'java') this.assume(`the list from toList() is not changed later (Java's cannot be changed; Core's can)`);
+      if (sh.op === 'copy' && e.callee.property === 'ToArray') this.assume('the array from ToArray() is used as a list');
+      return { text: b.fresh ? b.text : `${paren(b.text)} as list`, elem, lazy: false, fresh: true };
+    }
+    if (sh) return null;
+    const k = this.kindOf(e);
+    if (k !== 'list' && !(k == null && this.dyn)) return null;
+    const text = this.owner(e, item);
+    if (k == null) this.assume(`${text} is a list (an array)`);
+    return { text, elem: this.elemInfo(e), lazy: false, fresh: false };
+  }
+
+  /** The value of a list call, or null when it is not one Thunder reads. */
+  listValue(e, item) {
+    const sh = this.listShape(e);
+    if (!sh) return null;
+    const lazyWhy = this.lang === 'java' ? 'a Java stream is worked out only when something reads it, and Core makes the list at once' : 'a C# query (Where, Select) is worked out again each time it is read, so it would see later changes to the list; Core makes the list at once';
+    if (['where', 'from', 'copy', 'collect', 'stream'].includes(sh.op)) {
+      const s = this.seq(e, item);
+      if (!s) return null;
+      if (s.lazy) nt(`${lazyWhy} (add ToList() or collect the stream to say when)`);
+      return s.text;
+    }
+    const b = this.seq(sh.obj, item);
+    if (!b) return null;
+    if (this.lang === 'java' && !b.stream) return null;
+    const elem = this.elemInfo(sh.obj);
+    const cond = () => this.withItem(sh.lambda, elem, () => this.condition(sh.lambda.body, this.line));
+    const some = sh.lambda ? `${paren(b.text)} where ${cond()}` : b.text;
+    switch (sh.op) {
+      case 'any': return `not (${paren(some)} is empty)`;
+      case 'all': return `${paren(`${paren(b.text)} where not (${cond()})`)} is empty`;
+      case 'none': return `${paren(some)} is empty`;
+      case 'count': return `the count of ${paren(some)}`;
+      case 'first': return `the first of ${paren(some)}`; // C# First stops on an empty list, as Core does
+      case 'find': {
+        // JavaScript's find gives undefined when no item matches; Core has no undefined, so that case stops here.
+        if (!this.pure(sh.obj)) nt('find on a list worked out with a call (Thunder checks it first, so it would be worked out twice)');
+        this.guard(`${paren(some)} is empty`, `finds no item, where ${this.label} gives undefined (Core has no undefined)`);
+        return `the first of ${paren(some)}`;
+      }
+      default: return null;
+    }
+  }
+
   ccallValue(e, item) {
     const path = calleePath(e.callee);
     const args = e.args || [];
@@ -1665,6 +1917,8 @@ class CPrinter extends FunctionPrinter {
     if (path && this.ownTarget(path) && this.lang === 'swift') return this.callOwn(path, args, item);
     if (args.some((a) => a.kind === 'spread' || a.kind === 'named')) nt('a call with ...spread or name: value inputs has no Core form yet');
     if (path && this.ownTarget(path)) return this.callOwn(path, args, item);
+    if (this.itemAccessor(e)) return this.itemField(e.callee.property);
+    { const lv = this.listValue(e, item); if (lv != null) return lv; }
     if (this.lang === 'swift') { const r = this.swiftCall(e, path, args, item); if (r != null) return r; }
     const p = path?.join('.');
     const k0 = args[0] ? this.kindOf(args[0]) : null;
@@ -1715,7 +1969,11 @@ class CPrinter extends FunctionPrinter {
         if (/^(toUpperCase|ToUpper)$/.test(m) && !args.length) { this.assume(`uppercase follows the same rules (${this.label}'s ${m} can change the number of letters, as ß → SS; Core may not)`); return `the uppercase of ${O()}`; }
         if (/^(toLowerCase|ToLower)$/.test(m) && !args.length) return `the lowercase of ${O()}`;
         if (/^(trim|Trim)$/.test(m) && !args.length) { this.assume(`${this.label}'s ${m}() and Core's trimmed remove the same spaces at either end (they differ only for unusual space characters)`); return `the trimmed of ${O()}`; }
-        if (/^(equals|Equals)$/.test(m) && args.length === 1) { if (this.kindOf(args[0]) !== 'text') nt('equals with a value Thunder cannot tell is text'); return `${O()} is ${A(0)}`; }
+        if (/^(equals|Equals)$/.test(m) && args.length === 1) {
+          if (this.kindOf(args[0]) !== 'text') nt('equals with a value Thunder cannot tell is text');
+          if (this.lang === 'java' || this.lang === 'csharp') this.assume(`${this.owner(obj, item)} is not null (${m} on null stops in ${this.label}; Core compares nothing as a different value)`);
+          return `${O()} is ${A(0)}`;
+        }
         if (/^(startsWith|StartsWith)$/.test(m) && args.length === 1) return `${O()} starts with ${A(0)}`;
         if (/^(endsWith|EndsWith)$/.test(m) && args.length === 1) return `${O()} ends with ${A(0)}`;
         if (/^(contains|Contains|includes)$/.test(m) && args.length === 1) { if (this.kindOf(args[0]) !== 'text') nt(`${m} with a value Thunder cannot tell is text`); return `${O()} contains ${A(0)}`; }
