@@ -33,6 +33,7 @@ def make(v):
     if isinstance(v, dict) and set(v.keys()) == {"$float"}: return Decimal(str(v["$float"]))  # Core holds decimals, never binary floats
     if isinstance(v, dict): return O(**{k: make(x) for k, x in v.items()})
     if isinstance(v, list): return [make(x) for x in v]
+    if isinstance(v, float): return Decimal(repr(v))  # 1.5 in the plan is the decimal 1.5 in Core
     return v
 results = []
 for call in plan["calls"]:

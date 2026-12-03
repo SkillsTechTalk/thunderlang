@@ -32,8 +32,8 @@ test('languages by file extension', () => {
 
 test('Java: whole-number division is written with a check in front, never as exact division', () => {
   const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }'), 'java');
-  assert.match(r.core, /When n is less than 0:\n\s+Stop with "Line 3 of the Java divides whole numbers/);
-  assert.match(r.core, /Give \(n - \(n mod 2\)\) \/ 2/);
+  assert.match(r.core, /Receive n as whole number\n  When n is negative:\n\s+Stop with "Line 3 of the Java divides whole numbers, dropping the remainder; Core gives the same answer only when n is not negative"/);
+  assert.match(r.core, /Give \(n - n mod 2\) \/ 2/);
   assert.equal(fn(r, 'half').exact, true);
   assert.ok(compileCore(r.core).ok);
 });
@@ -53,7 +53,7 @@ test('Java: a method that is not static, positions from 0, text joined with +, o
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
   // a * b on ints: a check in front stops where Java would wrap around.
-  assert.match(r.core, /To times_:\n  Receive a_ and b\n  When \(a_ \* b\) is less than -2147483648 or \(a_ \* b\) is more than 2147483647:\n    Stop with "Line 13 of the Java works out a_ \* b, which does not fit in int/);
+  assert.match(r.core, /To times_:\n  Receive a_ as whole number and b as whole number\n  When a_ \* b is not between smallest int and largest int:\n    Stop with "Line 13 of the Java works out a_ \* b, which does not fit in an int/);
   assert.equal(fn(r, 'times').exact, true);
 });
 
@@ -71,7 +71,7 @@ test('JavaScript: == and === null are refused; % gets its check; a check never m
   assert.equal(fn(r, 'b').exact, false);
   assert.match(fn(r, 'b').notTranslated[0].why, /null from undefined/);
   assert.equal(fn(r, 'c').exact, true);
-  assert.match(r.core, /When y is at most 0:/);
+  assert.match(r.core, /When x is negative or y is at most 0:/);
   assert.equal(fn(r, 'd').exact, false);
   assert.match(fn(r, 'd').notTranslated[0].why, /right side of &&/);
 });

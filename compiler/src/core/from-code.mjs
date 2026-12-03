@@ -381,15 +381,23 @@ export function codeToCore(source, language) {
     f.sig = sig;
     ownInfo.set(f.name, { returnType: sig ? profile.returns(sig) ?? null : null, returns: sig ? kindOfType(lang, profile.returns(sig)) : null, returnsElem: sig ? elemOfType(lang, profile.returns(sig)) : null });
   }
-  const printed = fns.map((f) => new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo }).print());
+  const limits = new Map();
+  const printed = fns.map((f) => new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo, limits }).print());
+  // The limits the checks name ("largest int"), kept once at the top so each check reads as a sentence.
+  if (limits.size) {
+    const taken = new Set([...moduleNames.keys()].map((n) => coreName(n).toLowerCase()));
+    const keep = [...limits].filter(([n]) => !taken.has(n.toLowerCase())).sort(([a], [b]) => a.replace(/^\w+ /, '').localeCompare(b.replace(/^\w+ /, '')) || b.localeCompare(a)).map(([n, v]) => `Keep ${n} at ${v}`);
+    out.unshift(...keep, ...(out.length ? [] : ['']));
+  }
   const core = finishCore(out, printed, top, label);
   const functions = printed.map((p) => p.info).sort((a, b) => a.line - b.line);
   return { core, language: lang, functions, module: { notTranslated: top.notTranslated } };
 }
 
 class CPrinter extends FunctionPrinter {
-  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map() }) {
+  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map(), limits = new Map() }) {
     super(fn, own, src, { moduleNames });
+    this.limits = limits; // "largest int" → 2147483647: the limits the checks name, kept once at the top
     this.label = label; this.lang = lang; this.profile = profile; this.ownInfo = ownInfo; this.moduleKinds = moduleKinds;
     this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
     this.guards = null; this.noGuard = null; this.intTypes = new Set();
@@ -440,7 +448,16 @@ class CPrinter extends FunctionPrinter {
     if (this.lang === 'ruby') this.rubyTail(f.steps);
     this.block(f.steps, 1);
     if (this.lang === 'ruby' && this.giveAfter) { this.emit(1, `Give ${this.named(this.giveAfter)}`); }
-    const one = (p) => (this.defaults.has(p) ? `${coreName(p)} (${this.defaults.get(p)} if not given)` : coreName(p));
+    // Typed languages: each input keeps its kind (Receive price as whole number), which Core checks.
+    const kindWord = (k) => ({ int: 'whole number', float: 'number', decimal: 'number', text: 'text', bool: 'yes/no' })[k];
+    const kinds = new Map(params.map((p) => {
+      if (this.lang === 'javascript' || this.lang === 'ruby' || !p.type) return [p.name, null];
+      if (this.lang === 'typescript' && /\bnumber\b/.test(p.type)) return [p.name, null]; // whole or not: TypeScript does not say
+      const k = kindOfType(this.lang, p.type);
+      if (k === 'list') { const el = kindWord(elemOfType(this.lang, p.type)); return [p.name, el ? `list of ${el}` : null]; }
+      return [p.name, kindWord(k) ?? null];
+    }));
+    const one = (p) => `${coreName(p)}${kinds.get(p) ? ` as ${kinds.get(p)}` : ''}${this.defaults.has(p) ? ` (${this.defaults.get(p)} if not given)` : ''}`;
     const ps = params.map((p) => p.name);
     const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
     // What the Core assumes is written in it, not only reported: a reader of the Core sees it next to the code.
@@ -498,6 +515,8 @@ class CPrinter extends FunctionPrinter {
     if (this.noGuard) nt(`${says}, and here the check could not be written in front of the line (${this.noGuard})`);
     if (!this.guards) nt(says);
     if (!this.guards.some((g) => g.cond === cond)) this.guards.push({ cond, says });
+    else this.guards.push({ dup: true }); // so the caller's .at(-1) never marks another check
+    this.guards = this.guards.filter((g) => !g.dup || g === this.guards.at(-1));
   }
   withoutGuards(why, fn) { const saved = this.noGuard; this.noGuard = this.noGuard ?? why; try { return fn(); } finally { this.noGuard = saved; } }
   /** Is this value safe to work out twice (no calls, nothing changed)? */
@@ -517,9 +536,14 @@ class CPrinter extends FunctionPrinter {
     const saved = this.guards; this.guards = [];
     try { this.cstep(s, d); }
     finally {
-      const g = this.guards; this.guards = saved;
+      const g = this.guards.filter((x) => !x.dup); this.guards = saved;
       if (g.length) {
-        const lines = g.flatMap((x) => [`${'  '.repeat(d)}When ${x.cond}:`, `${'  '.repeat(d + 1)}Stop with ${coreText(`Line ${s.line} of the ${this.label} ${x.says}`)}`]);
+        // One check per line: every condition in one When, every reason in one Stop.
+        const cond = g.length === 1 ? g[0].cond : g.map((x) => (/ or | between /.test(x.cond) ? `(${x.cond})` : x.cond)).join(' or ');
+        const fits = g.filter((x) => x.fit);
+        const sameFit = fits.length > 1 && fits.length === g.length && fits.every((x) => x.fit.t === fits[0].fit.t);
+        const says = sameFit ? `works out ${fits.map((x) => x.fit.text).join(' and ')}, and one does not fit in ${/^[aeiou]/i.test(fits[0].fit.t) ? 'an' : 'a'} ${fits[0].fit.t} (${fits[0].fit.how})` : g.map((x) => x.says).join('; it also ');
+        const lines = [`${'  '.repeat(d)}When ${cond}:`, `${'  '.repeat(d + 1)}Stop with ${coreText(`Line ${s.line} of the ${this.label} ${says}`)}`];
         this.lines.splice(mark, 0, ...lines);
       }
     }
@@ -1092,10 +1116,13 @@ class CPrinter extends FunctionPrinter {
       const range = t && t !== 'lit' ? INT_RANGES[this.lang][t] : null;
       if (range && this.pure(e) && this.guards && !this.noGuard) {
         const text = `${paren(this.value(e.left))} ${e.op} ${paren(this.value(e.right))}`;
-        const how = this.lang === 'rust' || this.lang === 'swift' ? `${this.label} stops there` : `${this.label} wraps it around`;
+        const how = this.lang === 'rust' || this.lang === 'swift' ? `${this.label} stops there` : `${this.label} would wrap it around`;
         const lowOk = e.op === '+' && /^u/.test(t) === false && false;
         void lowOk;
-        this.guard(`(${text}) is less than ${range[0]} or (${text}) is more than ${range[1]}`, `works out ${text}, which does not fit in ${t} for these inputs (${how}; Core's whole numbers have no limit)`);
+        const lo = `smallest ${t}`, hi = `largest ${t}`;
+        this.limits.set(lo, String(range[0])); this.limits.set(hi, String(range[1]));
+        this.guard(`${text} is not between ${lo} and ${hi}`, `works out ${text}, which does not fit in ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t} (${how})`);
+        this.guards.at(-1).fit ??= { text, t, how };
         return;
       }
     }
@@ -1255,13 +1282,13 @@ class CPrinter extends FunctionPrinter {
     if (e.op === '/' && whole(a) && whole(b) && !js) {
       // Whole-number division drops the remainder (toward zero). Core divides exactly; for a ≥ 0 and b > 0 the same
       // answer is (a - (a mod b)) / b, so Thunder writes that and checks the signs first.
-      this.signs(e, L, R, 'divides whole numbers (dropping the remainder)');
-      return `(${L} - (${L} mod ${R})) / ${R}`;
+      this.signs(e, L, R, 'divides whole numbers');
+      return `(${L} - ${L} mod ${R}) / ${R}`;
     }
     if (e.op === '%') {
       if ((a === 'float' || b === 'float') && !js) nt('% on decimals has no Core form yet');
       // The remainder takes the sign of the left value here, and Core's mod the sign of the divisor: the same for a ≥ 0, b > 0.
-      this.signs(e, L, R, 'takes a remainder');
+      this.signs(e, L, R, 'takes a remainder');  
       return `${L} mod ${R}`;
     }
     if (e.op === '/' && (a === 'float' || b === 'float' || js)) {
@@ -1294,8 +1321,11 @@ class CPrinter extends FunctionPrinter {
   signs(e, L, R, what) {
     const nonNeg = (x) => lit(x)?.type === 'number';
     const positive = (x) => lit(x)?.type === 'number' && Number(x.value) > 0;
-    if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what}, and the value has a call in it, so Thunder cannot check its sign first`); this.guard(`${L} is less than 0`, `${what}, and Core says that the same way only when ${this.safeText(e.left)} is not negative`); }
-    if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what}, and the divisor has a call in it, so Thunder cannot check its sign first`); this.guard(`${R} is at most 0`, `${what}, and Core says that the same way only when ${this.safeText(e.right)} is more than 0`); }
+    const conds = [], wants = [];
+    if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what} (dropping the remainder), and the value has a call in it, so Thunder cannot check its sign first`); conds.push(`${L} is negative`); wants.push(`${this.safeText(e.left)} is not negative`); }
+    if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what} (dropping the remainder), and the divisor has a call in it, so Thunder cannot check its sign first`); conds.push(`${R} is at most 0`); wants.push(`${this.safeText(e.right)} is more than 0`); }
+    // One check for both signs: the two languages agree only when the value is not negative and the divisor is above 0.
+    if (conds.length) this.guard(conds.join(' or '), `${what}, dropping the remainder; Core gives the same answer only when ${wants.join(' and ')}`);
   }
   zero(x, R) {
     if (lit(x)?.type === 'number' && Number(x.value) !== 0) return;

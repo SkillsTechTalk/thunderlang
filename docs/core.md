@@ -1099,12 +1099,10 @@ check in front of such a line, so any other input stops with a message instead o
 
 ```text
 public static int perItem(int total, int items) {   To perItem:
-    return total / items;                              Receive total and items
-}                                                      When total is less than 0:
-                                                         Stop with "Line 2 of the Java divides whole numbers (dropping the remainder), and Core says that the same way only when total is not negative"
-                                                       When items is at most 0:
-                                                         Stop with "Line 2 of the Java divides whole numbers (dropping the remainder), and Core says that the same way only when items is more than 0"
-                                                       Give (total - (total mod items)) / items
+    return total / items;                              Receive total as whole number and items as whole number
+}                                                      When total is negative or items is at most 0:
+                                                         Stop with "Line 2 of the Java divides whole numbers, dropping the remainder; Core gives the same answer only when total is not negative and items is more than 0"
+                                                       Give (total - total mod items) / items
 ```
 
 Java, C#, Go, and Rust drop the remainder when they divide whole numbers, rounding toward zero. Their `%` takes the
@@ -1118,9 +1116,20 @@ and Swift's `Int` stop there, while Core's whole numbers have no limit. When Thu
 that stops where the answer would not fit:
 
 ```text
-When (a * b) is less than -2147483648 or (a * b) is more than 2147483647:
-  Stop with "Line 13 of the Java works out a * b, which does not fit in int for these inputs (Java wraps it around; Core's whole numbers have no limit)"
+Keep smallest int at -2147483648
+Keep largest int at 2147483647
+
+To area:
+  Receive width as whole number and height as whole number
+  When width * height is not between smallest int and largest int:
+    Stop with "Line 2 of the Java works out width * height, which does not fit in an int (Java would wrap it around)"
+  Give width * height
 ```
+
+The limits are kept once at the top of the file, and every check on one line is one `When` with one message.
+Inputs keep the kind their language gave them (`as whole number`, `as text`, `as list of whole number`), and Core
+checks those kinds. Core has no word for whole-number division yet, so `(total - total mod items) / items` is
+written out.
 
 A check is never moved out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side
 of `a ? b : c`. Those places run only sometimes, so a division there is not translated.
