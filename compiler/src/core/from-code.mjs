@@ -164,7 +164,7 @@ function findMethods(lang, src, fns) {
       const ind = indentOf(head);
       if (!ind) continue;
       let i = f.line - 2;
-      for (; i >= 0; i--) { const l = src[i]; if (l.trim() && indentOf(l) < ind && !/^\s*[})\]]/.test(l) && !/^\s*(\/\/|\*|\/\*|@)/.test(l)) break; }
+      for (; i >= 0; i--) { const l = src[i]; if (l.trim() && indentOf(l) < ind && !/^\s*[{})\]]/.test(l) && !/^\s*(\/\/|\*|\/\*|@)/.test(l)) break; }
       const cm = /\b(class|struct|record|interface|enum)\s+([A-Za-z_]\w*)/.exec(src[i] ?? '');
       if (!cm || cm[1] !== 'class') continue;
       cls = cm[2];
@@ -239,6 +239,7 @@ function findMethods(lang, src, fns) {
       for (const [k, x] of Object.entries(v)) out[k] = rw(x);
       return out;
     };
+    f.readSteps = f.steps; // as the reader gave them (a => body is compared with these)
     f.steps = rw(f.steps);
     f.name = `${m.cls}.${m.name}`;
   }
@@ -292,7 +293,8 @@ const PROFILES = {
         // => to ; read again on its own, so a body the reader cut short is never printed as if it were all of it.
         const text = src.slice(line - 1).join('\n');
         const body = /=>([\s\S]*?);/.exec(text.slice(text.indexOf(')')))?.[1];
-        const step = item?.steps?.length === 1 ? item.steps[0] : null;
+        const steps = item?.readSteps ?? item?.steps;
+        const step = steps?.length === 1 ? steps[0] : null;
         const value = step?.expr?.kind === 'return' ? step.expr.value : step?.expr;
         const again = body != null ? parseExpr(body.trim(), 'csharp') : null;
         if (!again || !value || !sameTree(again, value)) return 'a method written with => whose body was not read whole';

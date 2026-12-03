@@ -346,7 +346,15 @@ function runCSharp(source, calls) {
   const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-cs-'));
   try {
     const body = calls.map((c) => `    { var rs = new List<object>();
-${c.inputs.map((args) => { const call = `${cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
+${c.inputs.map((args) => {
+  if (c.object) {
+    // A method: the object is made without its constructor, given the fields of the plan, then called.
+    const o = c.object, types = Object.fromEntries(o.fields);
+    const make = `var o = (${o.cls})System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(${o.cls})); ${Object.entries(args[0]).map(([k, v]) => `Put(o, "${k}", ${literal('csharp', v, types[k])});`).join(' ')}`;
+    const call = `o.${o.method}(${args.slice(1).map((a, i) => literal('csharp', a, c.params[i + 1]?.type)).join(', ')})`;
+    return `      rs.Add(Capture(() => { ${make} ${c.returns === 'void' ? `${call}; object v = null;` : `object v = ${call};`} return new List<object> { v${o.keys.map((k) => `, Get(o, "${k}")`).join('')} }; }));`;
+  }
+  const call = `${cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
       all.Add(rs); }`).join('\n');
     const driver = `using System;
 using System.Collections;
@@ -355,6 +363,9 @@ using System.Globalization;
 using System.Text.Json;
 
 public static class ThunderDriver {
+  const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+  static void Put(object o, string n, object v) { var f = o.GetType().GetField(n, Any); if (f != null) f.SetValue(o, v); else o.GetType().GetProperty(n, Any).SetValue(o, v); }
+  static object Get(object o, string n) { var f = o.GetType().GetField(n, Any); return f != null ? f.GetValue(o) : o.GetType().GetProperty(n, Any).GetValue(o); }
   static object Norm(object v) {
     if (v == null) return null;
     if (v is string || v is bool) return v;
