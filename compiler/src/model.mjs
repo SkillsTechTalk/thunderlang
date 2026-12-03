@@ -756,7 +756,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
       if (kind === 'rule') { try { rule = plainFromReading(item); } catch { rule = null; } }
       const m = {
         id: ownId(idOf(f.path, inside?.name ?? '', item.name, item.line)), kind, name: item.name,
-        label: setup ? `A new ${owner.label} starts with` : infra && item.label ? item.label : /^~/.test(item.name) ? 'Clean up' : cap(words(own.replace(/^__|__$/g, ''))),
+        label: setup ? `A new ${owner.label} starts with` : infra && item.label ? item.label : item.route?.path && item.name === `${item.route.method} ${item.route.path}` ? item.name /* a route keeps its address exactly: it is typed and searched as written */ : /^~/.test(item.name) ? 'Clean up' : cap(words(own.replace(/^__|__$/g, ''))),
         ...(owner ? { owner: owner.id } : {}), file: f.path, language, lines: [item.line, bodyEnd],
         ...(item.doc ? { doc: item.doc } : {}), ...(item.route ? { route: `${item.route.method} ${item.route.path}`.trim() } : {}), ...(item.when ? { when: item.when } : {}),
         ...(item.assignedTo ? { assignedTo: item.assignedTo } : {}), ...(item.callback ? { callback: true, ...(item.passedTo ? { passedTo: item.passedTo } : {}) } : {}),

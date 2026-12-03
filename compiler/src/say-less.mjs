@@ -120,6 +120,12 @@ longest shortest instead
 const IDIOM = [
   [/^(?:log|logs|message|messages|prints|warns|warning)$/, /print|log|echo|write|puts|warn|info|debug|error|trace|fmt\.|console|cat\b|say|message|Write-|out|stdout|stderr|emit|notice|fatal|panic|<<|Host|cli_|inform|signal|message|alert/i],
   [/^json$/, /json/i],
+  // "a, falling back to b when that is empty, zero, false, or missing": a fallback written with || / or.
+  [/^(?:falling)$/, /\|\||\bor\b|\?\?|IsNullOr|blank|empty|isset/],
+  // `!name?.trim()`: "name is not filled in"; case-folded comparisons: "(ignoring capitals, extra spaces)".
+  [/^(?:filled)$/, /trim|strip|blank|IsNullOrWhiteSpace|isBlank/i],
+  [/^(?:ignoring|capitals)$/, /toLowerCase|toUpperCase|toLocaleLowerCase|lower\(|upper\(|casefold|equalsIgnoreCase|EqualsIgnoreCase|OrdinalIgnoreCase/],
+  [/^(?:extra|spaces)$/, /trim|strip/i],
   [/^(?:matches|match|matching)$/, /%%|##|\$\{[^}]*[#%/]|\)\s*$|\[\[|!=|find|filter|first|where|select|any\b|all\b|some|every|grep|match|reject|detect|includes|contains|index|search|test|=~|-like|Where-Object|keep|take|drop|skip|case|when|switch|guard|is\b|in\b|\bfor\b|Regex|regex|re\.|\?|startswith|endswith|startsWith|endsWith|glob|fnmatch|==|-eq/i],
   [/^(?:entry|entries)$/, /get|\[|fetch|lookup|at\b|entry|Get|find|::|\$|\./i],
   [/^(?:table|lookup)$/, /map|dict|hash|table|\{|object|Object|list|@\{/i],
@@ -426,7 +432,10 @@ function newThing(v, says) {
 const ARITH = new Set(['+', '-', '*', '/', '%', '**', '//', '<<', '>>', '>>>', '&', '|', '^', '&^']);
 const arithCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'binary' && ARITH.has(x.op)) n++; return n; };
 // (A C pointer cast `(T *)p` changes how a value is read, not the value; it is not counted.)
-const castCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'cast' && x.form !== 'nonnull' && !(x.form === 'c' && /\*\s*$/.test(String(x.type)))) n++; return n; };
+// (TypeScript's `x as T` and `x satisfies T` only tell the type checker: nothing is converted when the code runs, so
+// the words need not say it. In C#, Kotlin, Rust and Swift `as` converts, and is counted.)
+let STEP_LANG = '';
+const castCount = (tree) => { let n = 0; for (const x of nodesOf(tree)) if (x.kind === 'cast' && x.form !== 'nonnull' && !(x.form === 'c' && /\*\s*$/.test(String(x.type))) && !(/^(?:typescript|javascript)$/.test(STEP_LANG) && (x.form === 'as' || x.form === 'satisfies'))) n++; return n; };
 
 // Names a reader says by what they stand for.
 const SAID_AS = { __proto__: null,
@@ -497,6 +506,8 @@ function namesKept(tree, said) {
         if (onType === 'Math' && /^(?:max|min)$/.test(name) && / (?:largest|smallest) /.test(sw)) return ok(n.args);
         if (onType === 'Math' && /^(?:round|floor|ceil|abs|trunc)$/.test(name) && / (?:rounded|absolute|fraction) /.test(sw)) return ok(n.args);
         if (onType === 'Date' && name === 'parse' && / time written /.test(sw)) return ok(n.args);
+        // `Date.now()` / `datetime.now()` / `DateTime.Now`: "the current time" (libraries.mjs says it so).
+        if (/^(?:Date|datetime|time|Instant|LocalDateTime|Time)$/.test(onType ?? '') && /^(?:now|utcnow|Now)$/.test(name) && !n.args?.length && / current time /.test(sw)) return true;
         if (name === 'exec' && / first match of /.test(sw)) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         if (name === 'parse' && onType && /^[A-Z]/.test(onType) && / checked and read by /.test(sw) && has(onType)) return ok(n.args);
         if (name === 'from' && onType && / made from /.test(sw)) return ok(n.args);
@@ -507,9 +518,13 @@ function namesKept(tree, said) {
         if (c?.kind === 'name' && name === 'reversed' && / reverse order /.test(sw)) return ok(n.args);
         if (name === 'index' && c?.kind === 'member' && / position of /.test(sw)) return ok(c.object) && ok(n.args);
         // Questions about a collection said in words: "any item in xs matches", "every …", "the first … that matches".
-        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts|ends|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
+        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts?|ends?|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         if (name && /^(?:len|length|size|count|nrow|NROW|Count|sizeof|strlen|wcslen|mb_strlen|nchar|str_length|lengths|Length)$/.test(name) && howMany) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         if (name && /^(?:isinstance|is_a\??|kind_of\??|instance_of\??|inherits|is)$/.test(name) && isA) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
+        // `x.trim()` as "x is (not) filled in"; `x.toLowerCase()` (and `.trim()` after it) as "(ignoring capitals, …)".
+        if (name && /^(?:trim|strip)$/.test(name) && own && / (?:filled in|extra spaces) /.test(sw)) return ok(own);
+        if (name && /^(?:toLowerCase|toUpperCase|toLocaleLowerCase|lower|upper|casefold)$/.test(name) && own && / ignoring capitals /.test(sw)) return ok(own);
+        // A call the code waits for is the same question (`await store.isMember(x)`).
         // (C#'s String.IsNullOrEmpty(x) is a question about x: the type it is asked on is not a value.)
         if (name && /^IsNullOr(?:Empty|WhiteSpace)$/.test(name) && c?.kind === 'member' && /^[Ss]tring$/.test(c.object?.name ?? '') && setWords) return ok(n.args);
         if (name && /^(?:is\.null|is_null|isNull|is\.na|isset|empty|is_none|isNone|isNil|is_nil|nil\?|null\?|blank\?|present\?|empty\?|isEmpty|IsNullOrEmpty|IsNullOrWhiteSpace|isBlank|isNotEmpty|isNotBlank|any\?|none\?)$/.test(name) && setWords) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
@@ -604,6 +619,7 @@ function checkStep(step, ctx) {
   }
   const e = step.expr;
   const lang = ctx.lang;
+  STEP_LANG = lang;
   const tree = e && e.kind !== 'code' ? e : null;
   const hasTreeLang = !['shell', 'powershell', 'r', 'sql'].includes(lang);
 
@@ -872,7 +888,8 @@ function conditionCore(test, says, code, lang) {
   if (arithCount(test) > (said.match(/\b(?:plus|minus|times|divided|multiplied|remainder|shifted|bits?|mod|modulo)\b|[-+*/%&|^~]|<<|>>/g) || []).length + (/\bhow many\b/.test(said) ? 1 : 0)) return M('L383');
   // A question that is one call (`if not self.can_borrow(…)`, "If cannot borrow") names the call; what it is given is
   // one level down, as for "Calls X".
-  const one = test.kind === 'not' ? test.value : test;
+  const unwait = (x) => (x?.kind === 'await' || (x?.kind === 'unary' && x.op === 'await') ? x.value : x);
+  const one = unwait(test.kind === 'not' ? unwait(test.value) : test);
   if (one?.kind === 'call') {
     const name = one.callee?.kind === 'member' ? one.callee.property : one.callee?.name;
     const w = ` ${splitWords(said).join(' ')} `;
@@ -1093,10 +1110,12 @@ function callLoopKept(tree, says) {
 function valueKept(v, says, code, lang) {
   if (!v) return /^(?:Returns|Gives back)(?: nothing| an? (?:empty|new|computed)| this\b| itself| the same)/.test(says) || !/^(?:Returns|Gives back)/.test(says) ? null : null;
   const said = claimText(says);
-  const tn = treeNegations(v, / the result of /.test(says)), wn = saidNegations(says);
+  // (`return False, "reason"` said "Returns no, with "reason"": the no is the code's own False, not a negation.)
+  const saidNo = /^(?:Returns|Gives back) no, with "/.test(says) && v.kind === 'array' && v.items?.[0]?.kind === 'literal' && v.items[0].type === 'bool' && v.items[0].value === false ? 1 : 0;
+  const tn = treeNegations(v, / the result of /.test(says)) + saidNo, wn = saidNegations(says);
   if (wn > tn) return M('L459');
   if (wn < tn && !/the result of|the items|a new|computed/.test(said)) return M('L460');
-  const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from)/.exec(says);
+  const m = /^(?:Returns|Gives back) the result of ([\w ]+?)(?:,|$| with| on| from| if )/.exec(says);
   if (m) {
     const callees = chainCallees(v);
     if (!callees.some((c) => callNamed(c, m[1], code))) return M('L464');

@@ -4,6 +4,7 @@
 // not explain is marked, never smoothed over.
 import { LEVELS } from './visual.mjs';
 import { readLevel } from './model.mjs';
+import { HTTP_STATUS } from './steps.mjs';
 
 /** A path or name as one shell word: quoted only when it holds something a shell would read. */
 const arg = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
@@ -34,23 +35,127 @@ export function findFocus(model, name) {
   return { error: `Nothing here is called "${name}".${near.length ? ` Did you mean: ${near.map((x) => `"${x.label}"`).join(', ')}?` : ''}` };
 }
 
+/** The HTTP status a step only sets (`reply.status(401)`), or null. */
+const statusOf = (n) => {
+  const e = n.expr;
+  if (e?.kind === 'call' && e.callee?.kind === 'member' && /^(status|code)$/.test(e.callee.property) && /^(reply|res|response|resp)$/.test(e.callee.object?.name ?? '') && e.args?.[0]?.kind === 'literal' && typeof e.args[0].value === 'number') return e.args[0].value;
+  const m = String(n.text).match(/^(?:reply|res|response|resp)\.(?:status|code)\((\d{3})\);?$/);
+  return m ? Number(m[1]) : null;
+};
+/** The words a returned object says to the person (`{ error: 'Unauthorized' }` -> Unauthorized), or null. */
+const messageOf = (n) => {
+  const v = n.expr?.kind === 'return' ? n.expr.value : null;
+  if (v?.kind !== 'object') return null;
+  const e = v.entries?.find((x) => /^(error|message|detail|reason)$/.test(x.key?.value ?? x.key?.name ?? '') && x.value?.kind === 'literal' && typeof x.value.value === 'string');
+  return e ? e.value.value : null;
+};
+const statusWords = (code) => `${code}${HTTP_STATUS[code] ? ` ${HTTP_STATUS[code]}` : ''}`;
+/** A status and what is sent with it, as one line: a stop for an error status, the answer otherwise. */
+const answered = (code, end) => {
+  const msg = messageOf(end);
+  if (code >= 400) return `✗ Stops: ${statusWords(code)}${msg && msg !== HTTP_STATUS[code] ? `: "${msg}"` : ''}`;
+  const what = String(end.text).replace(/^(Gives back|Returns|Sends back) /, '');
+  return `■ Answers ${statusWords(code)}${what && what !== end.text ? ` with ${what}` : ''}`;
+};
+
+// "Works out caller from get caller" says the call twice. When the call's name starts with a doing word, the step
+// says that word: "Gets caller", "Finds active invite by token, as invite". Words only from the step's own text.
+const DOING = { __proto__: null, get: 'Gets', find: 'Finds', load: 'Loads', fetch: 'Fetches', list: 'Lists', read: 'Reads', create: 'Creates', count: 'Counts', build: 'Builds', make: 'Makes', look: 'Looks', search: 'Searches', verify: 'Checks', check: 'Checks', calculate: 'Works out', compute: 'Works out', parse: 'Reads' };
+function plainStep(text) {
+  const m = /^Works out (.+?) from ((\w+) (.+))$/.exec(text);
+  if (!m || !DOING[m[3].toLowerCase()]) return text;
+  const [, target, , verb, rest] = m;
+  return rest === target ? `${DOING[verb.toLowerCase()]} ${rest}` : `${DOING[verb.toLowerCase()]} ${rest}, as ${target}`;
+}
+const plainName = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().trim();
+/** A number of milliseconds as days, hours or minutes when it is a whole number of them. */
+const spanWords = (ms) => {
+  for (const [unit, size] of [['day', 86400000], ['hour', 3600000], ['minute', 60000]]) if (ms >= size && ms % size === 0) return `${ms / size} ${unit}${ms / size === 1 ? '' : 's'}`;
+  return null;
+};
+/** The value of a product of plain numbers (`7 * 24 * 60 * 60 * 1000`), or null. */
+const product = (e) => (e?.kind === 'literal' && typeof e.value === 'number' ? e.value : e?.kind === 'binary' && e.op === '*' ? ((a, b) => (a == null || b == null ? null : a * b))(product(e.left), product(e.right)) : null);
+const isNow = (e) => e?.kind === 'call' && !e.args?.length && e.callee?.kind === 'member' && e.callee.object?.name === 'Date' && e.callee.property === 'now';
+/**
+ * A step said from its code tree where the reader's sentence names the code instead of the meaning:
+ * `X.safeParse(request.body)` checks what was sent against X; `new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)` is
+ * "7 days from now". Null when the step is not one of these exactly.
+ */
+function plainFromTree(n) {
+  const e = n.expr;
+  if (e?.kind !== 'assign' || e.target?.kind !== 'name') return null;
+  const target = plainName(e.target.name);
+  let v = e.value;
+  if (v?.kind === 'unary' && v.op === 'await') v = v.value;
+  // InviteBody.safeParse(request.body ?? {}): checks what was sent against the InviteBody rules.
+  if (v?.kind === 'call' && v.callee?.kind === 'member' && /^(?:safeParse|parse|validate)$/.test(v.callee.property) && v.callee.object?.kind === 'name' && /^[A-Z]/.test(v.callee.object.name)) {
+    const a = v.args?.[0]?.kind === 'binary' && v.args[0].op === '??' ? v.args[0].left : v.args?.[0];
+    if (a?.kind === 'member' && /^(?:req|request|ctx\.request)$/.test(a.object?.name ?? '') && a.property === 'body') return `Checks what was sent against the ${plainName(v.callee.object.name)} rules, as ${target}`;
+  }
+  // new Date(Date.now() + N) (and .toISOString() on it): a time that far from now.
+  const d = v?.kind === 'call' && v.callee?.kind === 'member' && /^(?:toISOString|toJSON|getTime|valueOf)$/.test(v.callee.property) ? v.callee.object : v;
+  if (d?.kind === 'call' && d.new && d.callee?.name === 'Date' && d.args?.length === 1) {
+    const sum = d.args[0];
+    if (sum?.kind === 'binary' && sum.op === '+' && isNow(sum.left)) { const span = spanWords(product(sum.right)); if (span) return `Sets ${target} to ${span} from now`; }
+  }
+  return null;
+}
+/** "Takes id from create invite" says the call as a noun: "Creates invite, keeps id". */
+const plainTakes = (text) => {
+  const m = /^Takes (.+) from ((\w+) (.+))$/.exec(text);
+  return m && DOING[m[3].toLowerCase()] && !/^the /.test(m[2]) ? `${DOING[m[3].toLowerCase()]} ${m[4]}, keeps ${m[1]}` : text;
+};
+
+/** What the code gives back, said for a person: null is nothing. */
+const plainAnswer = (text) => String(text).replace(/^(Gives back|Returns) (?:null|None|nil|undefined)$/, '$1 nothing').replace(/, otherwise (?:null|None|nil|undefined)$/, ', otherwise nothing');
+
 const MARK = { __proto__: null, start: '▶', decision: '◆', stop: '✗', end: '■', loop: '↻', step: '•' };
 
 /** A flow as an indented tree: questions with their yes and no branches, repeats, error handlers, and "always". */
-function flowLines(flow) {
+export function flowLines(flow) {
   const byId = new Map(flow.nodes.map((n) => [n.id, n]));
   const L = [];
+  const drawn = new Set(); // ends said together with the status before them
+  const checked = new Map(); // a name holding the result of checking what was sent -> the rules it was checked against
+  // "the invite body's success is not set" right after that check: "what was sent does not pass the invite body rules".
+  const passes = (said) => String(said).replace(/^the ([\w ]+)'s success is (not )?set$/, (all, name, not) => (checked.has(name) ? `what was sent does ${not ? 'not ' : ''}pass the ${checked.get(name)} rules` : all));
   const text = (n) => {
     const unexplained = n.explained === false || n.does === 'code';
-    return `${MARK[n.kind] ?? '•'} ${n.text}${unexplained ? '  [not read: shown as code]' : ''}`;
+    // A step Thunder could not put into words is shown as written, with its own mark (the legend says what it means).
+    return unexplained ? `? ${n.text}` : `${MARK[n.kind] ?? '•'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : (n.kind === 'step' && plainFromTree(n)) || plainAnswer(plainTakes(plainStep(n.text)))}`;
   };
   const start = flow.nodes.find((n) => n.kind === 'start');
   if (start) L.push(`  ${text(start)}`);
   const walk = (blocks, pad) => {
-    for (const b of blocks || []) {
+    for (let i = 0; i < (blocks || []).length; i++) {
+      const b = blocks[i];
       const n = byId.get(b.id);
       if (!n) continue;
-      L.push(`${pad}${text(n)}${lineNote(n)}`);
+      // "Sets the response status to 401" then "Gives back error" is one thing to a reader: the request is answered
+      // with that status and that message. Said as one line, with the message the code sends.
+      const answer = statusOf(n) && byId.get(blocks[i + 1]?.id);
+      if (answer && (answer.kind === 'end' || answer.kind === 'stop') && !blocks[i + 1].yes && !blocks[i + 1].no) {
+        L.push(`${pad}${answered(statusOf(n), answer)}${lineNote(n)}`);
+        drawn.add(answer.id);
+        i++;
+        continue;
+      }
+      // A question with only one side that does anything reads as "If …:" with that side under it.
+      // (Without the condition in words for each side, the question is asked and "If so:" / "If not:" follows it.)
+      const oneSide = n.kind === 'decision' && n.explained !== false && !b.cases && (b.yes || b.no) && (!b.yes?.length) !== (!b.no?.length);
+      if (oneSide) {
+        const side = b.yes?.length ? 'yes' : 'no';
+        const q = String(n.text).replace(/\?$/, '');
+        // (A question already written as a statement, "the user's email is not …", reads as "If the user's email is not …:".)
+        const statement = side === 'yes' && !/^(?:is|are|was|were|does|do|did|has|have|had|can|could|should|will|would|may|must)\b/i.test(q);
+        L.push(`${pad}◆ ${n.holds?.[side] ? `If ${passes(n.holds[side])}:` : statement ? `If ${q.charAt(0).toLowerCase()}${q.slice(1)}:` : `${q.charAt(0).toUpperCase()}${q.slice(1)}? If ${side === 'yes' ? 'so' : 'not'}:`}${lineNote(n)}`);
+        walk(b[side], `${pad}    `);
+        continue;
+      }
+      const t = text(n);
+      const ck = /^• Checks what was sent against the ([\w ]+) rules, as ([\w ]+)$/.exec(t);
+      if (ck) checked.set(ck[2], ck[1]);
+      L.push(`${pad}${t}${lineNote(n)}`);
       const branch = (label, xs) => {
         if (!xs) return;
         if (!xs.length) { L.push(`${pad}    ${label} → carry on`); return; }
@@ -61,14 +166,14 @@ function flowLines(flow) {
       if (b.yes || b.no) { branch('yes', b.yes); branch('no', b.no); }
       if (b.each) walk(b.each, `${pad}    `);
       if (b.body) walk(b.body, `${pad}    `);
-      for (const h of b.handlers || []) { const hn = byId.get(h.id); L.push(`${pad}    ${hn ? hn.text.replace(/\?$/, '') : 'if something goes wrong'} →`); walk(h.blocks, `${pad}        `); }
+      for (const h of b.handlers || []) { const hn = byId.get(h.id); L.push(`${pad}    ${hn ? hn.text.replace(/\?$/, '') : 'if something goes wrong'} →${h.blocks?.length ? '' : ' the error is ignored'}`); walk(h.blocks, `${pad}        `); }
       if (b.always) { L.push(`${pad}    always, at the end →`); walk(b.always.blocks, `${pad}        `); }
     }
   };
   walk(flow.blocks, '  ');
   // The end, when the tree does not already show it.
   const shown = new Set(L.join('\n').match(/■ [^\n]*/g) ?? []);
-  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`))) L.push(`  ${text(n)}`);
+  for (const n of flow.nodes.filter((x) => x.kind === 'end' && !drawn.has(x.id) && !(flow.blocks || []).some((b) => b.id === x.id))) if (!shown.has(`■ ${n.text}`) && !L.some((l) => l.includes(`■ ${n.text}`) || (!n.explained && l.includes(`? ${n.text}`)))) L.push(`  ${text(n)}`);
   return L;
 }
 
@@ -164,7 +269,9 @@ export function renderLevel(r, { sources = {}, file = 'file', model = null } = {
   }
 
   if (r.level === 'flow') {
-    L.push(...flowLines(r.flow));
+    const drawn = flowLines(r.flow);
+    L.push(...drawn);
+    if (drawn.some((l) => /^\s*\? /.test(l))) L.push('', '? = shown as code: Thunder could not put this step into words.');
     L.push('', `Next: ${next('details', { id: r.id, label: r.title })}`);
     return L.join('\n');
   }
@@ -197,3 +304,94 @@ export function renderLevel(r, { sources = {}, file = 'file', model = null } = {
 }
 
 export { LEVELS, readLevel };
+
+/**
+ * A flow as its outcomes, for a person who wants what the code decides rather than every step: each answer or error,
+ * one line each in the order the code reaches them, with the conditions that lead there; then what it does along the
+ * way. Only lines the flow says (the same words flowLines draws); a condition or answer Thunder could not put into
+ * words is shown as code, marked "?". Returns { lines, outcomes, steps, inWords }.
+ */
+export function outcomeLines(flow) {
+  const byId = new Map(flow.nodes.map((n) => [n.id, n]));
+  const out = []; // { conds: [text], says }
+  // (The first outcome of a question's "no" side, right after an outcome of its "yes" side, at the top: "Otherwise".)
+  const sides = new Map(), sideOf = new Map();
+  const along = [];
+  let steps = 0, inWords = 0;
+  const seenEnds = new Set();
+  const unexplained = (n) => n.explained === false || n.does === 'code';
+  const lower = (s) => `${s.charAt(0).toLowerCase()}${s.slice(1)}`;
+  const condOf = (n, side) => {
+    if (unexplained(n)) return `? ${String(n.text).length > 80 ? `${String(n.text).slice(0, 79)}…` : n.text}${side === 'no' ? ' (no)' : ''}`;
+    if (n.holds?.[side]) return passes(n.holds[side]);
+    const q = lower(String(n.text).replace(/\?$/, ''));
+    // (A question asked as a question, "Is email member?", is quoted with its answer.)
+    if (/^(?:is|are|was|were|does|do|did|has|have|had|can|could|should|will|would|may|must)\b/.test(q) || !/\b(?:is|are|was|were|has|have|does|do|can|gives|exists?|matches|contains|starts|ends)\b/.test(q)) return `"${q}?" is ${side}`;
+    // (`fs.existsSync(p)`: "p exists".)
+    const ex = /^fs\.exists ?sync\((.+)\)$/i.exec(q);
+    if (ex) return side === 'yes' ? `${ex[1]} exists` : `${ex[1]} does not exist`;
+    if (side === 'yes') return q;
+    if (/ gives back a result$/.test(q)) return q.replace(/ gives back a result$/, ' gives back no result');
+    return `it is not true that ${q}`;
+  };
+  const checked = new Map();
+  const passes = (said) => String(said).replace(/^the ([\w ]+)'s success is (not )?set$/, (all, name, not) => (checked.has(name) ? `what was sent does ${not ? 'not ' : ''}pass the ${checked.get(name)} rules` : all));
+  const clipCode = (t) => (String(t).length > 100 ? `${String(t).slice(0, 99)}…` : String(t));
+  const answer = (n) => (unexplained(n) ? `? ${clipCode(n.text)}` : `${MARK[n.kind] ?? '■'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : plainAnswer(n.text)}`);
+  const count = (n) => { steps++; if (!unexplained(n)) inWords++; };
+  let inner = false;
+  const walk = (blocks, conds) => {
+    for (let i = 0; i < (blocks || []).length; i++) {
+      const b = blocks[i];
+      const n = byId.get(b.id);
+      if (!n) continue;
+      const next = byId.get(blocks[i + 1]?.id);
+      if (statusOf(n) && next && (next.kind === 'end' || next.kind === 'stop') && !blocks[i + 1].yes && !blocks[i + 1].no) {
+        count(n); out.push({ conds, says: answered(statusOf(n), next) }); seenEnds.add(next.id); i++; continue;
+      }
+      count(n);
+      if (n.kind === 'end' || n.kind === 'stop') { seenEnds.add(n.id); if (!(n.kind === 'end' && n.text === 'Done')) out.push({ conds, says: answer(n) }); continue; }
+      if (n.kind === 'decision' && (b.yes || b.no)) { const y0 = out.length; walk(b.yes, [...conds, condOf(n, 'yes')]); const n0 = out.length; if (n0 > y0) sides.set(n0, n.id); walk(b.no, [...conds, condOf(n, 'no')]); if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
+      if (b.cases) { for (const c of b.cases) walk(c.blocks, [...conds, unexplained(n) ? `? ${n.text}: ${c.label}` : `${lower(String(n.text).replace(/\?$/, ''))}: ${lower(c.label)}`]); continue; }
+      if (b.handlers || b.always) {
+        walk(b.body, conds);
+        for (const h of b.handlers || []) { const hn = byId.get(h.id); walk(h.blocks, [...conds, hn ? lower(hn.text.replace(/\?$/, '')).replace(/^if /, '') : 'something goes wrong']); }
+        if (b.always) walk(b.always.blocks, conds);
+        continue;
+      }
+      // (A callback or a helper defined inside, `list.map((f) => …)`, `function notify(m) {…}`: what it gives back
+      // answers that helper, not the person; the step itself is said along the way.)
+      if (b.body && b.nested) {
+        const mark = (xs) => { for (const x of xs || []) { seenEnds.add(x.id); for (const k of ['yes', 'no', 'body', 'each']) mark(x[k]); for (const c of x.cases || []) mark(c.blocks); for (const h of x.handlers || []) mark(h.blocks); mark(x.always?.blocks); } };
+        mark(b.body);
+        // (Except an error it sends to the person, `.catch(() => reply.status(500).send(…))`: that is an answer.)
+        if (!inner) { const at = out.length, a = along.length; inner = true; walk(b.body, [...conds, unexplained(n) ? `? ${n.text}` : lower(n.text)]); inner = false; along.length = a; out.splice(at, out.length - at, ...out.slice(at).filter((o) => /^✗ |^\? .*\b(?:status|code|sendStatus)\s*\(\s*[45]\d\d/.test(o.says))); }
+        count(n); if (!unexplained(n) && !/^(?:Defines|Works out|Sets)\b/.test(n.text)) along.push(n.text); continue; }
+      if (b.each || b.body) { walk(b.each ?? b.body, [...conds, unexplained(n) ? `? ${n.text}` : lower(n.text)]); continue; }
+      if (n.kind === 'start') continue;
+      const t = unexplained(n) ? `? ${n.text}` : String(n.kind === 'step' && plainFromTree(n) || plainAnswer(plainTakes(plainStep(n.text))));
+      // What it does along the way: steps that act (find, create, save, send, …), not ones that only name a value.
+      const ck = /^Checks what was sent against the ([\w ]+) rules, as ([\w ]+)$/.exec(t);
+      if (ck) checked.set(ck[2], ck[1]);
+      // (A step Thunder could not read that answers or fails, `reply.code(400).send(…)`, `throw …`, is an outcome: shown as code.)
+      if (unexplained(n) && /\b(?:status|sendStatus|send|json|throw|raise|abort|HttpError|HTTPException|redirect|return)\b/.test(String(n.text))) { out.push({ conds, says: `? ${clipCode(n.text)}` }); continue; }
+      // (Logging is for the programmer, not something the code does for a person.)
+      if (/^Calls (?:error|warn|warning|info|debug|log|trace)\b|^Logs\b|^Writes .*\b(?:log|console)\b/.test(t)) continue;
+      if (!unexplained(n) && !/^(?:Sets|Works out|Takes|Declares|Starts with|Defines|Makes a note|Stores the result of)\b/.test(t)) along.push(t.replace(/ \(its steps are in that action\)$/, ''));
+    }
+  };
+  walk(flow.blocks, []);
+  for (const n of flow.nodes) if (n.kind === 'end' && !seenEnds.has(n.id) && n.text !== 'Done' && !(flow.blocks || []).some((b) => b.id === n.id)) { count(n); out.push({ conds: [], says: answer(n) }); }
+  const lines = [];
+  // "If <conditions>: <answer>", "Otherwise: <answer>" after the first; the answer as its own words, minus the mark.
+  const said = (o) => lower(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with '));
+  out.forEach((o, i) => {
+    const no = sides.get(i);
+    const otherwise = !o.conds.length || (no != null && i > 0 && sideOf.get(no) === 0 && o.conds.length === 1 && out[i - 1].conds.length >= 1);
+    const lead = otherwise ? (i ? 'Otherwise: ' : '') : `If ${o.conds.join(', and ')}: `;
+    const line = `${lead}${said(o)}`;
+    lines.push(`  ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
+  });
+  if (along.length) lines.push(`  Along the way: ${along.slice(0, 6).join(' · ')}${along.length > 6 ? ` · and ${along.length - 6} more` : ''}`);
+  return { lines, outcomes: out.length, steps, inWords };
+}

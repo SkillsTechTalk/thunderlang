@@ -30,7 +30,9 @@ test('big picture: the Things, what they know and can do, and where to go next',
 test('flow: one action as a tree of questions, branches, error handlers, and "always"; without --focus, a list to choose from', () => {
   const r = read('--level', 'flow', '--focus', 'return book');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /◆ Is book in the student's books\? {2}\(line 32\)\n {6}yes → carry on\n {6}no →\n {10}✗ Stop: NotBorrowed/);
+  // A question with only one side that does anything reads as "If …:", with that side under it.
+  assert.match(r.stdout, /◆ If book is not in the student's books: {2}\(line 32\)\n {6}✗ Stops: NotBorrowed: "This student does not have this book"/);
+  assert.match(r.stdout, /◆ Is days late more than 0\? {2}\(line 35\)\n {6}yes →\n[\s\S]*\n {6}no →\n/);
   assert.match(r.stdout, /If ShelfFull goes wrong →\n {10}• Adds book to overflow/);
   assert.match(r.stdout, /always, at the end →\n {10}• Sets the book's status to on shelf/);
   const choose = read('--level', 'flow');
@@ -54,7 +56,8 @@ test('text and original: Thunder Text, and the exact lines with their numbers', 
 test('a step Thunder could not explain is marked, never smoothed over', () => {
   const m = thunderModel([{ path: 'a.py', source: 'def handle(d):\n    with open(d) as fh:\n        exec(fh.read())\n    return 1\n' }]);
   const out = renderLevel(readLevel(m, 'flow', findFocus(m, 'handle').id), { file: 'a.py' });
-  assert.match(out, /exec\(fh\.read\(\)\) {2}\[not read: shown as code\]/);
+  assert.match(out, /\n {6}\? exec\(fh\.read\(\)\) {2}\(line 3\)/);
+  assert.match(out, /\? = shown as code: Thunder could not put this step into words\./);
 });
 
 test('--json is exactly the model level OpenThunder reads', () => {

@@ -66,6 +66,9 @@ function fallbackWords(value) {
   if (!parts) return null;
   const said = parts.terms.map((t) => sayValue(t) ?? sayArithmetic(t) ?? (/^\$?[\w$]+(?:\.[\w$]+)*$/.test(t) ? possessiveWords(t) : null));
   if (said.some((x) => x == null)) return false;
+  // `a || 'free'` in JavaScript, Python, Ruby: the fallback is used when a is empty, zero, or false too, not only
+  // when it has no value, so it says so (one "or", as in the code).
+  if (said.length === 2 && !/\?\?/.test(v) && /^(?:javascript|typescript|python|ruby)$/.test(LANG)) return `${said[0]}, falling back to ${said[1]} when that is empty, zero, false, or missing`;
   return said.reduce((acc, x, i) => (i ? `${acc}, or ${x} when that has no value` : x), '');
 }
 function splitFallback(v) {
@@ -225,7 +228,11 @@ function indexedWords(p) {
   if ((m = t.match(/^([\w.]+)\[\s*([^\[\]]+?)\s*\]$/))) return `the ${m[2]} entry in ${m[1].includes('.') ? possessivePlain(m[1]) : words(m[1])}`;
   return possessivePlain(p);
 }
-const possessivePlain = (path) => { const parts = String(path).replace(/^\$/, '').replace(/\[\s*['"]?([\w$]+)['"]?\s*\]/g, '.$1').split(/\.|->/).filter((x) => x && !/^(self|this)$/.test(x)); return parts.length > 1 ? `the ${words(parts[parts.length - 2])}'s ${words(parts[parts.length - 1])}` : words(parts[0] || path); };
+const possessivePlain = (path) => { const parts = String(path).replace(/^\$/, '').replace(/\[\s*['"]?([\w$]+)['"]?\s*\]/g, '.$1').split(/\.|->/).filter((x) => x && !/^(self|this)$/.test(x)); if (parts.length <= 1) return words(parts[0] || path);
+  // (`request.headers.host` is "the host header"; a longer path keeps every owner, `scan.qualityGate.status` is
+  // "the scan's quality gate's status", so no name the code reads is dropped from the words.)
+  if (parts.length <= 3 && /^headers?$/i.test(parts.at(-2)) && (parts.length === 2 || /^(?:req|request|ctx|c)$/.test(parts[0]))) return `the ${words(parts.at(-1))} header`;
+  return `the ${parts.slice(0, -1).map(words).join("'s ")}'s ${words(parts.at(-1))}`; };
 
 /** Enum values read as words: Status.ON_SHELF -> "on shelf", Color.RED -> "red". */
 // (Constants of the number and text classes are not choices: `Integer.TYPE`, `Long.MAX_VALUE` stay as written.)
@@ -346,6 +353,19 @@ function sayCodeConditionInner(cond) {
   // Ruby `x.is_a?(String)` / `kind_of?` / `instance_of?`: "x is a String".
   if ((ty = c.match(/^(!|not\s+)?\(?\s*([\w$.@]+)\.(?:is_a|kind_of|instance_of)\?\s*\(?\s*([A-Z][\w:]*)\s*\)?\s*\)?$/))) return `${possessiveWords(ty[2].replace(/^@/, ''))} is ${ty[1] ? 'not ' : ''}${aWord(ty[3].split('::').pop())}`;
   if ((ty = c.match(/^(not\s+)?isinstance\(\s*([\w.]+)\s*,\s*\(?\s*([\w.]+(?:\s*,\s*[\w.]+)*)\s*\)?\s*\)$/))) { const kinds = ty[3].split(/\s*,\s*/).map((x) => x.split('.').pop()); return `${possessiveWords(ty[2])} is ${ty[1] ? 'not ' : ''}${kinds.length > 1 ? `one of ${kinds.join(', ')}` : aWord(kinds[0])}`; }
+  // Everyday checks on text and lists, said the way a person would (quoted text kept exactly):
+  // `!name?.trim()` -> "name is not filled in" (missing, or only spaces); `!['owner', 'admin'].includes(role)` -> "role is not one of "owner", "admin"";
+  // `url.startsWith('https://x/')` -> "url starts with "https://x/""; `a.toLowerCase().trim() !== b.toLowerCase().trim()`
+  // -> "a is not b (ignoring capitals, extra spaces)". (No "and"/"or" in the extra words: the gate counts them.) A call the code waits for (`await`) asks the same question.
+  c = c.replace(/^(!|not\s+)?await\s+/, '$1');
+  let ev;
+  if ((ev = c.match(/^(!|not\s+)?([\w$]+(?:\??\.[\w$]+)*)\??\.(?:trim|strip)\(\)$/))) return `${possessiveWords(ev[2].replace(/\?\./g, '.'))} is ${ev[1] ? 'not filled in' : 'filled in'}`;
+  if ((ev = c.match(/^(!|not\s+)?\[((?:\s*(?:'[^']*'|"[^"]*")\s*,?)+)\]\.includes\(\s*([\w$.]+)\s*\)$/))) return `${possessiveWords(ev[3])} is ${ev[1] ? 'not ' : ''}one of ${ev[2].split(',').map((x) => x.trim()).filter(Boolean).map((x) => `"${x.slice(1, -1)}"`).join(', ')}`;
+  if ((ev = c.match(/^(!|not\s+)?([\w$]+(?:\??\.[\w$]+)*)\??\.(startsWith|endsWith|startswith|endswith)\(\s*('[^']*'|"[^"]*")\s*\)$/))) return `${possessiveWords(ev[2].replace(/\?\./g, '.'))} ${ev[1] ? 'does not ' : ''}${/^starts/i.test(ev[3]) ? (ev[1] ? 'start' : 'starts') : (ev[1] ? 'end' : 'ends')} with "${ev[4].slice(1, -1)}"`;
+  // `!(await store.getWorkspace(id))`: a look-up used as a yes/no asks whether it found anything.
+  if ((ev = c.match(/^(!|not\s+)?\(?\s*(?:await\s+)?((?:[a-z_$][\w$]*\.)?(?:get|find|load|fetch|lookup|read)[A-Z_]\w*)\(([^()]*)\)\s*\)?$/)) && (!/^\(/.test(c.replace(/^(!|not\s+)/, '')) || /\)\s*\)$/.test(c))) return `${words(ev[2].split('.').pop())} gives back ${ev[1] ? 'no' : 'a'} result`;
+  const folded = (x) => x.match(/^([\w$]+(?:\??\.[\w$]+)*)\??\.(?:toLowerCase|toUpperCase|lower|upper)\(\)(?:\.trim\(\)|\.strip\(\))?$/);
+  if ((ev = c.match(/^(.+?)\s*(===?|!==?)\s*(.+)$/)) && folded(ev[1].trim()) && folded(ev[3].trim())) return `${possessiveWords(folded(ev[1].trim())[1].replace(/\?\./g, '.'))} is ${/^!/.test(ev[2]) ? 'not ' : ''}${possessiveWords(folded(ev[3].trim())[1].replace(/\?\./g, '.'))} (ignoring capitals, extra spaces)`;
   // A bare yes/no property reads as a sentence: `order.refunded` -> "order is refunded", `!user.isAdmin` -> "user is not admin".
   const prop = c.match(/^(not\s+|!)?(?:self\.|this\.)?([A-Za-z_]\w*)\.([A-Za-z_]\w*)(\(\))?$/);
   const plural = (w, call) => !call && !/ /.test(w) && /[^sui]s$/.test(w) && w.length > 3;
@@ -382,7 +402,7 @@ function sayCodeConditionInner(cond) {
   if ((call = c.match(/^(!|not\s+)?(?:(?:self|this)\.)?is_?([A-Z]\w*)\s*\(\s*([\w$.]+)\s*\)$/)) && !/^(?:Empty|Set|Null)$/.test(call[2])) {
     return `${possessiveWords(call[3])} is ${call[1] ? 'not ' : ''}${words(call[2])}`;
   }
-  if ((call = c.match(/^(!|not\s+)?(?:(?:self|this)\.)?((?:is|has|can|should|was|are|does)[A-Z_]\w*)\s*\([^()]*\)$/))) {
+  if ((call = c.match(/^(!|not\s+)?(?:(?:self|this|[a-z_$][\w$]*)\.)?((?:is|has|can|should|was|are|does)[A-Z_]\w*)\s*\([^()]*\)$/))) {
     const w = words(call[2]);
     // "not: " is kept for `unless` (it flips the whole question); a negated call says its own "not".
     if (!call[1]) return w;
@@ -690,6 +710,9 @@ function sayValue(expr) {
   if (/^(?:new\.target|import\.meta)\b/.test(String(expr).trim())) return null;
   if (/^[A-Z][A-Za-z0-9]*\.[A-Z][A-Z0-9_]+$/.test(stripTail(expr))) return plainEnums(stripTail(expr));
   const e = withoutCast(stripTail(expr));
+  // A setting read from the environment: `process.env.HOST` -> "the HOST setting" (as in conditions, requestIdioms).
+  let envName;
+  if ((envName = /^process\s*\.\s*env\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*['"`]([^'"`]+)['"`]\s*\])$/.exec(e))) return `the ${envName[1] || envName[2]} setting`;
   // Rust `Some(v)` / `Ok(v)` hand back v (there is one / it worked); they are not calls.
   let rw;
   if (LANG === 'rust' && (rw = e.match(/^(Some|Ok)\s*\(/)) && closeOf(e, rw[0].length - 1) === e.length - 1) {
@@ -1091,7 +1114,7 @@ function chainOnly(value) {
   return out;
 }
 
-const HTTP_STATUS = { __proto__: null, 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
+export const HTTP_STATUS = { __proto__: null, 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: 'Teapot', 421: 'Misdirected Request', 422: 'Unprocessable Content', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 506: 'Variant Also Negotiates', 507: 'Insufficient Storage', 508: 'Loop Detected', 510: 'Not Extended', 511: 'Network Authentication Required' };
 
 /**
  * An HTTP error response, returned or sent: Fastify `reply.code(400).send(...)`, Express `res.status(404).json(...)`,
@@ -1853,7 +1876,8 @@ function stripTypesOutsideText(text) {
   // A non-null assertion `x!` (never `!=` or `!x`), and parentheses left around a plain name or member.
   s = s.replace(/([\w$\])])!(?![=\w(])/g, '$1').replace(/\(([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\)(?=\.)/g, '$1');
   // Parentheses that only held the value for its type (`= (request.body ?? {});`) are not needed once it is gone.
-  const wrapped = /^(\s*(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*|\s*return\s+)\(([\s\S]*)\)(\s*;?\s*)$/.exec(s);
+  // (A destructured name too: `const { id } = (request.params as { id: string });`.)
+  const wrapped = /^(\s*(?:export\s+)?(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*|\{[^{}]*\}|\[[^[\]]*\])\s*=\s*|\s*return\s+)\(([\s\S]*)\)(\s*;?\s*)$/.exec(s);
   if (wrapped) {
     let depth = 0, whole = true;
     for (let i = 0; i < wrapped[2].length; i++) { const c = wrapped[2][i]; if (c === '(') depth++; else if (c === ')') { if (depth === 0) { whole = false; break; } depth--; } }
@@ -2248,6 +2272,9 @@ function classifyWords(raw, { inner = 0 } = {}) {
       const msg = firstText(expr);
       return { kind: 'fail', says: `Returns an error${msg ? `: "${msg}"` : ''}`, code };
     }
+    // `return False, "Patient is allergic"` (Python, Ruby, Go, Lua, a tuple): a yes/no answer with its reason.
+    const pair = /^\(?\s*(True|False|true|false)\s*,\s*("[^"\n]*"|'[^'\n]*')\s*\)?$/.exec(expr);
+    if (pair) return { kind: 'return', says: `Returns ${/^t/i.test(pair[1]) ? 'yes' : 'no'}, with "${pair[2].slice(1, -1)}"`, code };
     // `return (@cache[:k] ||= {})` gives back what is stored there, set first when there is nothing yet.
     const memo = expr.replace(/^\((.*)\)$/, '$1').match(/^([@$]?[A-Za-z_][\w.@]*(?:\[[^\]]+\][\w.]*)*)\s*(\|\|=|\?\?=)\s*(.+)$/);
     if (memo && balancedText(memo[3])) { const v = sayValue(memo[3].trim()) ?? sayArithmetic(memo[3].trim()); return v ? { kind: 'return', says: `Returns ${targetWords(memo[1])}, first set to ${v} if it has no value yet`, code } : { kind: 'return', says: 'Returns a computed value', code, value: clip(expr, 60) }; }
@@ -2509,7 +2536,7 @@ function classifyWords(raw, { inner = 0 } = {}) {
     if (m[2] === '.=') { const v = valueWords(value); return { kind: 'set', says: v ? `Adds ${v} to the end of ${target}` : `Adds to the end of ${target}`, code }; }
     if (m[2] === '%=' || m[2] === '&&=') return { kind: 'other', says: clip(head, 70), code };
     // A yes/no value: `ok = proxy and scheme != "https"` -> "Works out ok: whether proxy and scheme is not https".
-    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[(?]/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
+    if (m[2] === '=' && fb == null && !/^(?:if|unless|match|when|case)\b/.test(value) && !/[\w$\])>]\s*\(|\?|\bnew\s/.test(value.replace(/^\(|\)$/g, '')) && !valueLogic(value) && /(&&|\|\||\band\b|\bor\b|[!=]==?|(?<![-=])[<>]=?)/.test(topLevel(value.replace(/^\((.*)\)$/, '$1')).replace(/->|=>/g, '.')) && !/=>/.test(value) && !((C_FAMILY.has(LANG) || LANG === 'swift') && /<<|>>/.test(stripQuotedText(value)))) return { kind: 'set', says: `Works out ${target}: whether ${sayCodeCondition(value)}`, code };
     // self.max_books = max_books: the Thing keeps what it was given.
     if (m[2] === '=' && /^[A-Za-z_]\w*$/.test(value) && m[1].split('.').pop() === value && /^(self|this)\./.test(m[1])) {
       // Only an input is "given": a value made in this function is kept, not given (C, C++, Swift check the inputs).
@@ -3115,7 +3142,10 @@ export function stepsFrom(statements) {
         // (The clauses written after this one's own block: `else if (b) { … } else c();`.)
         for (const c of s.clauses || []) attachClause(prev, c);
         intoAlways = kw === 'finally';
-        into = s.children?.length ? null : kw === 'catch' ? prev.handlers?.[prev.handlers.length - 1]?.steps ?? null : kw === 'finally' ? prev.always?.steps ?? null : null;
+        // (A clause whose block opens and closes on its own line, `} catch {}`, `catch (e) { log(e); }`, has
+        // nothing more: the statements after it are not part of it.)
+        const closedHere = /\{[^{}]*\}\s*;?\s*$/.test(t0) && /^(?:\}\s*)?(?:catch|finally|else)\b[^{]*\{/.test(t0);
+        into = s.children?.length || closedHere ? null : kw === 'catch' ? prev.handlers?.[prev.handlers.length - 1]?.steps ?? null : kw === 'finally' ? prev.always?.steps ?? null : null;
         prev.span = { ...prev.span, endLine: Math.max(prev.span.endLine, s.endLine ?? s.line) };
         continue;
       }
