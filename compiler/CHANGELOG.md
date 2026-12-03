@@ -1,6 +1,13 @@
-# Unreleased
+# 2.1.5
 
-**Beginner lessons and a working app you can change, in the package.** Nothing changes for existing programs.
+**`thunder read` speaks plainly, and beginner lessons and a working app are in the package.** Nothing changes for existing programs.
+
+- **`thunder read <file>` reads the whole file in plain words**, brief first: what the file lets people do (each web
+  request or function, with its author's comment), the fixed values it uses, and a yes/no diagram for each action in
+  which every answer is named (`✗ Stops: 403 Forbidden: "Only owners and admins can invite"`). `--steps` shows every
+  step; `thunder read <folder>` gives a table of contents in plain words. A step Thunder can't put into words is shown
+  as code, marked `?`. `--list` keeps the old list and `--json` is unchanged. On 8 real route files, statuses and
+  messages named went from 21% to 92%, and raw-code lines from 499 to 112.
 
 - **Six beginner lessons** (`@skillstech/thunderlang/beginner`): show a message, name a value, choose a path, reuse a
   rule, check an example, and recover from an error. `beginnerJob()` runs an answer with a 1,000-step limit and says
