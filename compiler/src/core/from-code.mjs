@@ -166,7 +166,8 @@ function fieldsIn(lang, src, start, end, ind) {
 
 /**
  * Which functions are methods, and of what. Java, C#, JavaScript: inside a class (not a struct, record, interface,
- * or enum). Go: a receiver (func (a *Account) …). Rust: inside impl Account { } and receiving self. A method keeps
+ * or enum). Go: a receiver (func (a *Account) …). Rust: inside impl Account { } or impl Trait for Account { }, and
+ * receiving self. A method keeps
  * its object as its first input; its fields are read as the object's (this.balance, a bare balance in Java and C#).
  * A field may be set only where the caller sees the change: Java, C#, and JavaScript classes, a Go pointer receiver,
  * and Rust &mut self. Constructors are not methods here (they make the object) and stay not translated.
@@ -215,7 +216,8 @@ function findMethods(lang, src, fns) {
       const sm = /\(\s*(&\s*)?(mut\s+)?self\b/.exec(head);
       if (!sm) continue;
       let i = f.line - 2; while (i >= 0 && !/^\S/.test(src[i] ?? '')) i--;
-      const im = /^impl(?:<[^>]*>)?\s+([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\{/.exec(src[i] ?? '');
+      // impl Account { … } and impl Trait for Account { … }: methods of Account either way.
+      const im = /^impl(?:<[^>]*>)?\s+(?:[A-Za-z_][\w:]*(?:<[^>]*>)?\s+for\s+)?([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*\{/.exec(src[i] ?? '');
       if (!im) continue;
       cls = im[1]; self = 'self'; shared = !!(sm[1] && sm[2]); copyWhy = sm[1] ? `a value it only borrows to read (&self)` : `its own copy of the ${cls} (self, not &mut self)`;
       info = classAt(cls, () => {
@@ -740,7 +742,7 @@ class CPrinter extends FunctionPrinter {
 
   cstep(s, d) {
     const e = s.expr;
-    if (s.kind === 'branch' && e?.kind === 'switch') return this.cswitch(s, d);
+    if (s.kind === 'branch' && e?.kind === 'switch') return this.lang === 'rust' ? this.rustMatch(s, d) : this.cswitch(s, d);
     if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
     if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
     // Rust: the last expression of a block, without a semicolon, is what the function gives back.
@@ -892,6 +894,122 @@ class CPrinter extends FunctionPrinter {
       const step = { kind: 'branch', line: c.line, code: c.code, expr: { kind: 'if', test: testOf(c) }, children: c.children || [], otherwise: chain, elseIf: i > 0 };
       chain = [step];
     }
+    return this.branch(chain[0], d, false);
+  }
+
+  /**
+   * Rust match on whole numbers, text, or yes/no: When / Otherwise when, one arm after another. Read from the source
+   * (the reader keeps only the value matched). Each arm is fixed values (1 | 2, "a", 0..=9) or _ and one value, or a
+   * { } holding one value. Rust checks that the arms cover every value, so the last arm is Core's Otherwise. Taken as
+   * the value the function gives back (its last line, or return match), as the value of let x = match …;, or as a
+   * step whose arms each call something.
+   */
+  rustMatch(s, d) {
+    const code = this.src[s.line - 1] ?? '';
+    const head = /^\s*(?:(return)\s+|let\s+(?:mut\s+)?([a-z_]\w*)\s*(?::\s*([^=]+?))?\s*=\s*)?match\s+(.+?)\s*\{\s*$/.exec(code);
+    if (!head) nt('a match written this way has no Core form here yet');
+    const subject = s.expr.subject;
+    const again = parseExpr(head[4], 'rust');
+    // A method's steps were rewritten (self → the object); the source is compared with the step as it was read.
+    const asRead = (a, b) => { if (a === s) return b; if (!a || typeof a !== 'object' || !b || typeof b !== 'object') return null; for (const key of Object.keys(a)) { if (key === 'expr') continue; const x = a[key], y = b[key]; if (Array.isArray(x) && Array.isArray(y)) { for (let n = 0; n < x.length; n++) { const r = asRead(x[n], y[n]); if (r) return r; } } } return null; };
+    const read = this.fn.readSteps ? asRead({ steps: this.fn.steps }, { steps: this.fn.readSteps }) : s;
+    if (!subject || !again || !read || !sameTree(again, read.expr?.subject)) nt('the value this match looks at was not read whole');
+    if (!this.pure(subject)) nt('a match on a value worked out with a call (Core would work it out once per arm)');
+    const text = this.blockSource(s.line);
+    if (text == null) nt('the end of this match was not found');
+    const after = this.src.slice(s.line - 1).join('\n').slice(text.length);
+    const last = this.fn.steps.at(-1) === s && d === 1;
+    const ret = String(this.ownInfo.get(this.fn.name)?.returnType ?? '()').trim();
+    let mode;
+    if (head[1]) mode = 'give';
+    else if (head[2]) { if (!/^\s*;/.test(after)) nt('let … = match without a ; after it was not read'); mode = 'set'; }
+    else if (last && ret !== '()' && !/^\s*;/.test(after)) mode = 'give';
+    else mode = 'do';
+    // The arms: pattern => value, read with strings and nesting kept whole.
+    const inner = text.slice(text.indexOf('{') + 1, text.lastIndexOf('}'));
+    const arms = [];
+    let i = 0;
+    const lineAt = (k) => s.line + (text.slice(0, text.indexOf('{') + 1) + inner.slice(0, k)).split('\n').length - 1;
+    const scan = (stop) => {
+      let depth = 0, out = '';
+      for (; i < inner.length; i++) {
+        const c = inner[i];
+        if (c === '"') { let j = i + 1; while (j < inner.length && inner[j] !== '"') j += inner[j] === '\\' ? 2 : 1; out += inner.slice(i, j + 1); i = j; continue; }
+        if (c === '/' && inner[i + 1] === '/') { while (i < inner.length && inner[i] !== '\n') i++; continue; }
+        if (depth === 0 && stop(c, i)) return out;
+        if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) depth--;
+        out += c;
+      }
+      return out;
+    };
+    while (i < inner.length) {
+      while (i < inner.length && /\s/.test(inner[i])) i++;
+      if (i >= inner.length) break;
+      const at = i;
+      const pat = scan((c, k) => c === '=' && inner[k + 1] === '>').trim();
+      if (i >= inner.length) nt('an arm of this match was not read');
+      i += 2;
+      while (i < inner.length && /\s/.test(inner[i])) i++;
+      let body;
+      if (inner[i] === '{') {
+        i++;
+        body = scan((c) => c === '}');
+        i++;
+        while (i < inner.length && /\s/.test(inner[i])) i++;
+        if (inner[i] === ',') i++;
+        body = body.trim();
+        if (/;/.test(body.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) nt(`the arm on line ${lineAt(at)} has several steps, which Thunder does not read in a match yet`);
+      } else { body = scan((c) => c === ',').trim(); i++; }
+      arms.push({ pat, body, line: lineAt(at) });
+    }
+    if (!arms.length) nt('this match has no arms Thunder read');
+    // Each pattern as a condition on the value.
+    const k = this.kindOf(subject);
+    const lit = (p) => {
+      const n = /^-?\d+$/.test(p);
+      const t = /^"(?:[^"\\]|\\.)*"$/.test(p);
+      const b = /^(true|false)$/.test(p);
+      const want = n ? ['int', 'untyped'] : t ? ['text'] : b ? ['bool'] : null;
+      if (!want) return null;
+      if (!want.includes(k)) nt(`the pattern ${p} is ${n ? 'a whole number' : t ? 'text' : 'yes/no'}, and Thunder cannot tell that ${this.safeText(subject)} is one`);
+      return parseExpr(p, 'rust');
+    };
+    const test = (arm) => {
+      if (/\bif\b/.test(arm.pat.replace(/"(?:[^"\\]|\\.)*"/g, '""'))) nt(`the arm on line ${arm.line} has a guard (if), which Thunder does not read in a match yet`);
+      const parts = arm.pat.split('|').map((p) => p.trim());
+      const one = (p) => {
+        const r = /^(-?\d+)\s*(\.\.=|\.\.)\s*(-?\d+)$/.exec(p);
+        if (r) {
+          if (!['int', 'untyped'].includes(k)) nt(`the range ${p} needs a whole number, and Thunder cannot tell that ${this.safeText(subject)} is one`);
+          const lo = parseExpr(r[1], 'rust'), hi = parseExpr(r[3], 'rust');
+          return { kind: 'logic', op: '&&', operands: [{ kind: 'compare', op: '>=', left: subject, right: lo }, { kind: 'compare', op: r[2] === '..=' ? '<=' : '<', left: subject, right: hi }] };
+        }
+        const v = lit(p);
+        if (!v) nt(`the pattern ${p} has no Core form here yet (Thunder reads whole numbers, text, yes/no, ranges, and _)`);
+        return { kind: 'compare', op: '==', left: subject, right: v };
+      };
+      if (parts.includes('_')) nt(`_ on line ${arm.line} is not the last arm`);
+      return parts.length === 1 ? one(parts[0]) : { kind: 'logic', op: '||', operands: parts.map(one) };
+    };
+    // Each arm's value as a step.
+    if (mode === 'set') { this.locals.add(head[2]); this.declare(head[2]); if (head[3]) { this.types.set(head[2], kindOfType(this.lang, head[3])); this.raw.set(head[2], head[3].trim()); } }
+    const stepOf = (arm) => {
+      if (mode === 'do' && (arm.body === '' || arm.body === '()')) return [];
+      const v = parseExpr(arm.body, 'rust');
+      if (!v) nt(`the value of the arm on line ${arm.line} was not read`);
+      if (mode === 'give') return [{ kind: 'return', line: arm.line, code: arm.body, expr: { kind: 'return', value: v } }];
+      if (mode === 'set') return [{ kind: 'step', line: arm.line, code: arm.body, expr: { kind: 'assign', op: '=', target: { kind: 'name', name: head[2] }, value: v, ...(head[3] ? { type: head[3].trim() } : {}) } }];
+      if (v.kind !== 'call') nt(`the arm on line ${arm.line} gives a value nothing uses, which Thunder does not read in a match`);
+      return [{ kind: 'step', line: arm.line, code: arm.body, expr: v }];
+    };
+    const lastArm = arms.at(-1);
+    if (lastArm.pat !== '_') test(lastArm); // read, so an arm Core has no form for is refused
+    let chain = stepOf(lastArm);
+    for (let a = arms.length - 2; a >= 0; a--) {
+      const arm = arms[a];
+      chain = [{ kind: 'branch', line: arm.line, code: arm.pat, expr: { kind: 'if', test: test(arm) }, children: stepOf(arm), otherwise: chain, elseIf: a > 0 }];
+    }
+    if (arms.length === 1) return this.blockOrNothing(chain, d);
     return this.branch(chain[0], d, false);
   }
 

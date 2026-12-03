@@ -1171,8 +1171,9 @@ part of the sum, which would run twice.
   `continue`, lambdas other than the small functions of a list (below), and `for…in`.
 - A `switch` where a case could run on into the next. Go, Java, and C# `switch` becomes `When … / Otherwise when …`
   only when the switch has no `break`, `continue`, `goto`, or `fallthrough`, every Java or C# case but the last ends
-  in `return` or `throw`, and each case is a fixed value. Rust `match`, JavaScript `switch`, and pattern cases are
-  refused.
+  in `return` or `throw`, and each case is a fixed value. JavaScript `switch` and pattern cases are refused.
+- A Rust `match` with a guard (`x if x > 5`), a pattern that names a value (`Some(x)`, `Color::Red`), `_` before
+  the last arm, or an arm with several steps.
 - A counting loop whose counter or end changes inside it, or whose counter is used after it.
 
 **Methods.** A method that uses its object's fields becomes a function that receives the object, as for Python. The
@@ -1194,6 +1195,23 @@ A Core function that sets a record's field changes the caller's record, as a Jav
 pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
 could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
 JavaScript, TypeScript, C#, Go, and Rust.
+
+**Rust `match`.** A `match` on a whole number, text, or yes/no becomes `When … / Otherwise when …`, one arm after
+another. Each arm is fixed values (`1 | 2`, `"sat"`, `90..=100`, `80..90`) or `_`, and one value. Rust checks that
+the arms cover every value, so the last arm is `Otherwise`:
+
+```text
+match score {                    When score is at least 90 and score is at most 100:
+    90..=100 => "A",               Give "A"
+    0 => "zero",                 Otherwise when score is 0:
+    _ => "F",                      Give "zero"
+}                                Otherwise:
+                                   Give "F"
+```
+
+It is read where its value is used: the last line of the function, `return match`, `let kind = match … ;`, or a
+step whose arms each call something (`println!`). Methods written in `impl Trait for Type { … }` are read as the
+type's methods, as in `impl Type { … }`.
 
 **Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
 Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's

@@ -221,6 +221,14 @@ test('lists with a small function: where, from, count, any, all, and first, only
   assert.equal(fn(java, 'b').exact, false);
 });
 
+test('Rust: match on fixed values becomes When / Otherwise when; methods in impl Trait for Type are read', () => {
+  const r = codeToCore('pub fn g(n: i32) -> i32 {\n    match n {\n        1 | 2 => 10,\n        3..=5 => 20,\n        _ => 0,\n    }\n}\npub fn h(n: i32) -> i32 {\n    match n {\n        x if x > 1 => 1,\n        _ => 0,\n    }\n}\npub fn k(n: i32) -> i32 {\n    match n {\n        _ => 1,\n        2 => 0,\n    }\n}\npub struct Sq {\n    pub s: i64,\n}\nimpl Shape for Sq {\n    fn side(&self) -> i64 {\n        self.s\n    }\n}\n', 'rust');
+  assert.match(r.core, /When n is 1 or n is 2:\n    Give 10\n  Otherwise when n is at least 3 and n is at most 5:\n    Give 20\n  Otherwise:\n    Give 0/);
+  assert.match(fn(r, 'h').notTranslated[0].why, /guard/);
+  assert.match(fn(r, 'k').notTranslated[0].why, /not the last arm/);
+  assert.equal(fn(r, 'Sq.side').exact, true);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
