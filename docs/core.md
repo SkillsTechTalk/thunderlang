@@ -1082,7 +1082,81 @@ output notes that it reads `xs` as a list.
 **Checked by running.** [core-read-write.md](./core-read-write.md) prints 20 small Python functions as Core,
 compiles each one, and runs it next to the original on sample inputs. It compares the value given back, what was
 printed, and any error. The page also measures how far the reader's English (Thunder Text) is from Core.
-Python is the only source language for `--as-core` so far.
+
+### From other languages: Java, JavaScript, TypeScript, C#, Go, and Rust
+
+```sh
+thunder read Pricing.java --as-core          # the language comes from the extension
+thunder read pricing.txt --as-core --from go # or say it
+```
+
+`--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, and Rust. The reader gives the same meaning tree
+for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
+guess.
+
+**Checks written in front of a line.** Some lines mean the same in Core only for some inputs. Thunder writes a
+check in front of such a line, so any other input stops with a message instead of giving a different answer:
+
+```text
+public static int perItem(int total, int items) {   To perItem:
+    return total / items;                              Receive total and items
+}                                                      When total is less than 0:
+                                                         Stop with "Line 2 of the Java divides whole numbers (dropping the remainder), and Core says that the same way only when total is not negative"
+                                                       When items is at most 0:
+                                                         Stop with "Line 2 of the Java divides whole numbers (dropping the remainder), and Core says that the same way only when items is more than 0"
+                                                       Give (total - (total mod items)) / items
+```
+
+Java, C#, Go, and Rust drop the remainder when they divide whole numbers, rounding toward zero. Their `%` takes the
+sign of the left value. In Core, division is exact and `mod` takes the sign of the divisor. The two agree when the
+left value is not negative and the divisor is more than 0, so that is what the check asks. A check is never moved
+out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side of `a ? b : c`. Those
+places run only sometimes, so such a line is not translated.
+
+**Assumptions are written in the Core** as `# assumes (line N): …` under `Receive`. They are also listed in
+`--json` and on stderr. One kind is not checked when the program runs: whole numbers of a fixed size. Java's `int`
+wraps past 2147483647 and Rust's stops, while Core's whole numbers have no limit. The other assumptions are written
+the same way. Examples: `.length` counts UTF-16 units or bytes where Core counts letters, or a JavaScript value is
+read as a list.
+
+**Refused, with the reason**, among others:
+- Java `==` on Strings: it compares objects, not text (`equals` is translated). Also `==` and `!=` on values Thunder
+  cannot tell are numbers. C#, Go, and Rust `==` on text is translated.
+- JavaScript `==` and `!=`: they convert kinds. Also `=== null` and `undefined`, because Core has one empty value.
+  `== null` is translated as `is nothing`.
+- Printing a Java, C#, or Go decimal (`2.0`, `1e+06`), or a yes/no value in any language (`true` there, `yes` in
+  Core).
+- `Math.round`: halves go up or to even, and Thunder rounds halves away from zero. Also casts that cut or round, and
+  `{:.2}`-style formats.
+- Methods that work on an object: Java and C# methods that are not static, Go receivers, Rust `self`, and JavaScript
+  class methods.
+- Functions that give back several values or a `Result` or `Option`, generics, `async`, `switch`, `try`,
+  `break` and `continue`, lambdas, and `for…in`.
+- A counting loop whose counter or end changes inside it, or whose counter is used after it.
+
+**Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
+`compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet, or
+rustc. Its Core is compiled to Python and to TypeScript, and all three run on the same inputs. The value given back,
+what was printed, and any error are compared. Only functions printed exactly are run. The programs are small ones
+written for this check: pricing, invoices, validation, loops, and the hard cases (negative division, overflow,
+String equality, null, positions from 0). Measured on 2026-12-02:
+
+| Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
+| --- | --- | --- | --- | --- | --- | --- |
+| Java | 21 of 24 | 71 | 65 | 5 | 0 | 1 (overflow) |
+| JavaScript | 19 of 22 | 44 | 39 | 2 | 3 | 0 |
+| TypeScript | 11 of 11 | 26 | 25 | 0 | 1 | 0 |
+| C# | 15 of 15 | 34 | 31 | 3 | 0 | 0 |
+| Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
+| Rust | 18 of 18 | 41 | 37 | 3 | 0 | 1 (overflow) |
+
+The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. The two
+differences come from the unchecked assumption above. `50000 * 50000` wraps in a Java `int` and stops in a Rust
+`i32`, and Core gives `2500000000`. "Stopped by Core's rules" means Core stopped with a message where JavaScript went
+on: `"a" + 1` mixes text and a number, and `items[5]` past the end gives `undefined`. Numbers from binary floats
+match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted.
+
+Kotlin, PHP, Ruby, Swift, and the other languages Thunder reads are not printed as Core yet.
 
 ## Use Thunder Core from your own code
 

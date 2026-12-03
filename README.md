@@ -66,6 +66,8 @@ paths`), each written that language's way; Thunder's rules, like exact money, ap
 library. A program that uses a library is built only for that library's language (TC405, TC408, TC409); Thunder never
 swaps in a different one. Maven, Go modules, and crates are not available from Thunder yet. For everything else, read and change your existing code in Thunder.
 
+Code in Python, Java, JavaScript, TypeScript, C#, Go, or Rust can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-and-rust).
+
 **Thunder is the language** (open source, Apache 2.0). **[OpenThunder™](https://openthunder.dev) is the IDE for
 AI-written code.** Like Python and PyCharm: Thunder stands on its own, and OpenThunder is the IDE built for it.
 
