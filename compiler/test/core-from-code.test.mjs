@@ -238,6 +238,13 @@ test('null and empty checks: C# IsNullOrEmpty, Rust is_none and is_some', () => 
   assert.match(fn(r, 'g').notTranslated[0].why, /cannot tell is an Option/);
 });
 
+test('Go: append to a slice made in the function is Add; the caller slice or a shared one is refused', () => {
+  const g = codeToCore('package p\n\nfunc A(n int) []int {\n\tvar out []int\n\tout = append(out, n)\n\treturn out\n}\n\nfunc B(xs []int) []int {\n\txs = append(xs, 1)\n\treturn xs\n}\n\nfunc C() []int {\n\tout := []int{}\n\tkeep := out\n\tout = append(out, 1)\n\treturn keep\n}\n', 'go');
+  assert.match(g.core, /Set out to an empty list\n  Add n to out/);
+  assert.match(fn(g, 'B').notTranslated[0].why, /not made in this function/);
+  assert.match(fn(g, 'C').notTranslated[0].why, /also held by another name/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

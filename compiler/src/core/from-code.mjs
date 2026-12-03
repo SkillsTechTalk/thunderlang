@@ -767,7 +767,10 @@ class CPrinter extends FunctionPrinter {
       return this.cloop(s, { kind: 'loop', form: 'each', targets: [{ kind: 'name', name: typeof params[0] === 'string' ? params[0] : params[0].name }], iterable: e.callee.object }, d);
     }
     switch (e.kind) {
-      case 'assign': return this.cassign(e, d, s);
+      case 'assign':
+        if (this.lang === 'go' && e.op === '=' && e.target?.kind === 'name' && e.value?.kind === 'call' && isName(e.value.callee, 'append') && this.builtinPath(['append'])) return this.goAppend(e, d);
+        return this.cassign(e, d, s);
+      case 'declare': if (this.lang === 'go') return this.goDeclare(e, d); break;
       case 'unary':
         if ((e.op === '++' || e.op === '--') && isName(e.value)) { this.numeric(e.value, `${e.op} on ${e.value.name}`); this.overflow({ kind: 'binary', op: e.op === '++' ? '+' : '-', left: e.value, right: { kind: 'literal', type: 'number', value: 1, raw: '1' } }); return this.emit(d, `${e.op === '++' ? 'Increase' : 'Decrease'} ${this.named(e.value.name)} by 1`); }
         break;
@@ -1027,6 +1030,83 @@ class CPrinter extends FunctionPrinter {
   }
 
   // ── statements ──
+  /**
+   * Go: var x T with no value gives x its zero value (0, "", false, an empty list). A slice declared this way is nil,
+   * and x == nil asks that, so such a name is kept apart: Core's empty list is not nothing.
+   */
+  goDeclare(e, d) {
+    const names = e.names || [];
+    if (!names.length || !e.type) nt('a var without a type has no Core form here');
+    const t = String(e.type).trim();
+    const k = kindOfType('go', t);
+    const zero = { int: '0', float: '0', text: '""', bool: 'false' }[k] ?? (k === 'list' && /^\[\]/.test(t) ? 'an empty list' : null);
+    if (zero == null) nt(`the zero value of ${t} has no Core form here`);
+    for (const n of names) {
+      if (!/^[A-Za-z_]\w*$/.test(n)) nt('a var Thunder did not read');
+      this.declare(n);
+      this.locals.add(n);
+      this.types.set(n, k); this.raw.set(n, t);
+      if (k === 'int') this.intTypes.add(t);
+      if (k === 'list') {
+        const el = elemOfType('go', t); if (el) this.elems.set(n, el);
+        this.madeHere.add(n); (this.goNil ??= new Set()).add(n);
+        this.assume(`${coreName(n)} starts as a nil slice in Go, read as an empty list (they differ only for == nil, which is refused here, and when written as JSON)`);
+      }
+      this.emit(d, `Set ${this.named(n)} to ${zero}`);
+    }
+  }
+
+  /**
+   * Go: xs = append(xs, v) is Add v to xs, when Core's list and Go's slice cannot differ: xs was made in this function
+   * and no other name, field, or list ever holds it (a slice copied to another name shares its items but not its
+   * length, and append may or may not copy; in Core both names would see the new item).
+   */
+  goAppend(e, d) {
+    const xs = e.target.name;
+    const args = e.value.args || [];
+    if (!isName(args[0], xs)) nt(`append to a slice other than ${xs}, kept in ${xs}, has no Core form`);
+    if (args.length < 2) nt('append with nothing to add has no Core form');
+    if (args.some((a) => a.kind === 'spread' || a.spread) || /\.\.\.\s*\)/.test(this.src[this.line - 1] ?? '')) nt('append(xs, ys...) has no Core form here yet');
+    if (!this.madeHere.has(xs)) nt(`${xs} was not made in this function, so append may change a slice the caller also holds, or not; Core's Add always would`);
+    if (this.kindOf({ kind: 'name', name: xs }) !== 'list') nt(`Thunder cannot tell that ${xs} is a slice`);
+    if (this.goAliases().has(xs)) nt(`${xs} is also held by another name, field, or list here; after append, Go's two slices may differ and Core's one list would not`);
+    for (const v of args.slice(1)) this.emit(d, `Add ${this.value(v)} to ${this.named(xs)}`);
+  }
+
+  /** Names whose slice another name, field, or list also holds somewhere in this function (written as a value). */
+  goAliases() {
+    if (this.aliasCache) return this.aliasCache;
+    const out = new Set();
+    const isAppendSelf = (a) => a?.kind === 'assign' && a.op === '=' && a.target?.kind === 'name' && a.value?.kind === 'call' && isName(a.value.callee, 'append') && isName((a.value.args || [])[0], a.target.name);
+    // Every name inside v, except where it is only read: len(xs), xs[i], and the first input of append to itself.
+    const held = (v) => {
+      if (!v || typeof v !== 'object') return;
+      if (Array.isArray(v)) return v.forEach(held);
+      if (v.kind === 'name') { out.add(v.name); return; }
+      if (v.kind === 'call' && isName(v.callee, 'len')) return;
+      if (v.kind === 'index' && isName(v.object)) { held(v.index ?? v.key); return; }
+      if (v.kind === 'lambda') return held(v.body);
+      for (const x of Object.values(v)) if (x && typeof x === 'object') held(x);
+    };
+    const scan = (x) => {
+      if (!x || typeof x !== 'object') return;
+      if (Array.isArray(x)) return x.forEach(scan);
+      if (x.kind === 'assign') {
+        if (isAppendSelf(x)) { held(x.value.args.slice(1)); return; }
+        // xs := []int{} and xs := make(…) make a new slice; any other value may share one.
+        const fresh = x.value && (x.value.kind === 'array' || (x.value.kind === 'call' && isName(x.value.callee, 'make')));
+        if (!fresh) held(x.value);
+        return;
+      }
+      if (x.kind === 'array' || x.kind === 'object') { held(x.items || x.elements || x.entries); return; }
+      for (const v of Object.values(x)) if (v && typeof v === 'object') scan(v);
+    };
+    const walk = (ss) => { for (const st of ss || []) { scan(st.expr); walk(st.children); walk(st.otherwise); } };
+    walk(this.fn.steps);
+    this.aliasCache = out;
+    return out;
+  }
+
 
   cassign(e, d) {
     const t = e.target;
@@ -1334,6 +1414,7 @@ class CPrinter extends FunctionPrinter {
         if (sh) return { where: 'list', from: 'list', copy: 'list', collect: 'list', stream: 'list', any: 'bool', all: 'bool', none: 'bool', count: 'int', first: this.elemInfo(sh.obj).kind, find: this.elemInfo(sh.obj).kind }[sh.op] ?? null;
         const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
         if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
+        if (this.lang === 'go' && path?.join('.') === 'make' && /^\[\]/.test(e.args?.[0]?.name ?? '')) return 'list';
         if (this.lang === 'ruby' && e.callee?.kind === 'member') return this.rubyKind(e.callee.object, m);
         if (this.lang === 'swift' && /^(uppercased|lowercased)$/.test(m)) return 'text';
         if (this.lang === 'swift' && path?.join('.') === 'Double' && (e.args || []).length === 1 && this.kindOf(e.args[0]) === 'int') return 'float';
@@ -1372,6 +1453,7 @@ class CPrinter extends FunctionPrinter {
     if (e.kind === 'array' || e.kind === 'list') { const ks = (e.items || e.elements || []).map((x) => this.kindOf(x)); return ks.length && ks.every((k) => k === ks[0]) ? ks[0] : (e.type ? elemOfType(this.lang, e.type) : null); }
     if (e.kind === 'call') { const path = calleePath(e.callee); if (path && this.ownTarget(path)) return this.ownInfo.get(path.at(-1))?.returnsElem ?? null; }
     if (e.kind === 'call' && ['where', 'from', 'copy', 'collect', 'stream'].includes(this.listShape(e)?.op)) return this.elemInfo(e).kind;
+    if (e.kind === 'call' && this.lang === 'go' && isName(e.callee, 'make') && e.args?.[0]?.type) return elemOfType('go', e.args[0].name);
     return null;
   }
   /** A value that is already a condition in Core words (… is empty, … is nothing): used as one without "is true". */
@@ -1710,6 +1792,7 @@ class CPrinter extends FunctionPrinter {
     if (isNull(e.right) || isNull(e.left)) {
       const other = isNull(e.right) ? e.left : e.right;
       if (/script$/.test(this.lang) && (op === '===' || op === '!==')) nt('=== null tells null from undefined, and Core has one empty value');
+      if (this.lang === 'go' && isName(other) && this.goNil?.has(other.name)) nt(`${other.name} was declared with var, so it starts as a nil slice; == nil asks that, and Core's empty list is not nothing`);
       if (!['==', '!=', '===', '!=='].includes(op)) nt(`${op} with null has no Core form`);
       return `${paren(this.value(other, item))} ${op.startsWith('!') ? 'is not' : 'is'} nothing`;
     }
@@ -2089,6 +2172,12 @@ class CPrinter extends FunctionPrinter {
         if (k === 'list') return `the count of ${paren(this.value(args[0], item))}`;
         if (k === 'text') { this.assumeUnits(args[0]); return `the length of ${paren(this.value(args[0], item))}`; }
         nt('len of a value Thunder cannot tell is a slice or text');
+      }
+      // make([]int, 0) and make([]int, 0, n): an empty slice (n is only room kept for later).
+      if (path[0] === 'make' && (args.length === 2 || args.length === 3) && args[0]?.type && /^\[\]/.test(args[0].name ?? '')) {
+        if (!(lit(args[1])?.type === 'number' && Number(args[1].value) === 0)) nt('make with a length above 0 fills the slice with zero values, which Core says differently');
+        if (args[2] && !this.pure(args[2])) nt('make with a room worked out by a call');
+        return 'an empty list';
       }
       if ((path[0] === 'max' || path[0] === 'min') && args.length >= 2 && args.every((a) => ['int', 'untyped'].includes(this.kindOf(a)))) return `the ${path[0] === 'max' ? 'largest' : 'smallest'} of [${args.map((a) => this.itemValue(a, item)).join(', ')}]`;
     }

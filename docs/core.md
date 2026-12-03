@@ -1218,6 +1218,12 @@ type's methods, as in `impl Type { … }`.
 stops at the first yes, as C#'s does. Java's `s == null || s.isEmpty()` reads the same way. Rust's `n.is_none()` and
 `n.is_some()` on an `Option` are `n is nothing` and `n is not nothing`.
 
+**Go slices grown with append.** `out = append(out, x)` is `Add x to out` only when `out` was made in the function
+(`[]int{}`, `make([]int, 0)`, or `var out []int`, which starts as an empty list) and no other name, field, or list
+holds it. Go's `append` may or may not copy, so a slice the caller also holds, or a second name for it, would see the
+new item in Core and not always in Go: those are refused. `out == nil` on a slice declared with `var` is refused too,
+because Core's empty list is not nothing.
+
 **Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
 Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's
 field:
