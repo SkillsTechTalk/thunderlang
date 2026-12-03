@@ -57,24 +57,26 @@ thunder read fraud.rs --kind decision --in python
 thunder read grading.py --json
 ```
 
-With a file and no other option, Thunder reads the whole file in plain words, for someone who does not read code:
-first what the file lets people do (each web request, function, or rule on one line, with the author's own comment
-when there is one), then the fixed values it uses (`max daily dose mg = 4000`), then a small yes/no diagram for each
-action. Every answer the code can give is named, with its status and message (`✗ Stops: 403 Forbidden: "Only owners
-and admins can invite"`). A step Thunder cannot put into words is shown as the code it is, marked `?`, never guessed
-at. It is read the same way every time, with no AI.
+With a file and no other option, Thunder reads the whole file in plain words, for someone who does not read code,
+and in fewer lines than the code itself: first what the file lets people do (each web request, function, or rule on
+one line, with the author's own comment when there is one), then the fixed values it uses (`max daily dose mg =
+4000`), then what each one decides. Every answer it can give is one line, with what leads to it, in the order the code
+checks, so the first "If" that holds is what happens. Then what it does along the way. Every answer is named with its
+status and message. A condition or answer Thunder cannot put into words is shown as the code it is, marked `?`, never
+guessed at. It is read the same way every time, with no AI.
 
 ```text
 ── POST /api/workspaces/:id/invite · Invite someone to a workspace  (line 11)
-  ▶ You give it: id (in the address)
-  ◆ If caller is not set:  (line 13)
-      ✗ Stops: 401 Unauthorized  (line 13)
-  ◆ If email is not filled in:  (line 18)
-      ✗ Stops: 400 Bad Request: "email is required"  (line 18)
-  ◆ If caller role is not set or caller role is not one of "owner", "admin":  (line 20)
-      ✗ Stops: 403 Forbidden: "Only owners and admins can invite"  (line 20)
-  ■ Answers 201 Created with invite  (line 22)
+  If caller is not set: stops with 401 Unauthorized
+  If email is not filled in: stops with 400 Bad Request: "email is required"
+  If caller role is not set or caller role is not one of "owner", "admin": stops with 403 Forbidden: "Only owners and admins can invite"
+  If "is email member?" is yes: stops with 409 Conflict: "User is already a member"
+  Otherwise: answers 201 Created with invite
+  Along the way: Gets caller · Checks what was sent against the invite body rules, as body
 ```
+
+`--steps` shows every step instead, as a small yes/no diagram for each action (`▶` start, `◆` a question, `•` a step,
+`✗` stops with an error, `■` the answer); `--level flow --focus "<name>"` shows one.
 
 A folder reads as a table of contents in the same words: the requests it answers (each with its author's comment),
 the errors it can answer with and how many requests can, and what each file can do. Test files are counted, not

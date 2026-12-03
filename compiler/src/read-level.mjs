@@ -166,7 +166,7 @@ export function flowLines(flow) {
       if (b.yes || b.no) { branch('yes', b.yes); branch('no', b.no); }
       if (b.each) walk(b.each, `${pad}    `);
       if (b.body) walk(b.body, `${pad}    `);
-      for (const h of b.handlers || []) { const hn = byId.get(h.id); L.push(`${pad}    ${hn ? hn.text.replace(/\?$/, '') : 'if something goes wrong'} →`); walk(h.blocks, `${pad}        `); }
+      for (const h of b.handlers || []) { const hn = byId.get(h.id); L.push(`${pad}    ${hn ? hn.text.replace(/\?$/, '') : 'if something goes wrong'} →${h.blocks?.length ? '' : ' the error is ignored'}`); walk(h.blocks, `${pad}        `); }
       if (b.always) { L.push(`${pad}    always, at the end →`); walk(b.always.blocks, `${pad}        `); }
     }
   };
@@ -304,3 +304,94 @@ export function renderLevel(r, { sources = {}, file = 'file', model = null } = {
 }
 
 export { LEVELS, readLevel };
+
+/**
+ * A flow as its outcomes, for a person who wants what the code decides rather than every step: each answer or error,
+ * one line each in the order the code reaches them, with the conditions that lead there; then what it does along the
+ * way. Only lines the flow says (the same words flowLines draws); a condition or answer Thunder could not put into
+ * words is shown as code, marked "?". Returns { lines, outcomes, steps, inWords }.
+ */
+export function outcomeLines(flow) {
+  const byId = new Map(flow.nodes.map((n) => [n.id, n]));
+  const out = []; // { conds: [text], says }
+  // (The first outcome of a question's "no" side, right after an outcome of its "yes" side, at the top: "Otherwise".)
+  const sides = new Map(), sideOf = new Map();
+  const along = [];
+  let steps = 0, inWords = 0;
+  const seenEnds = new Set();
+  const unexplained = (n) => n.explained === false || n.does === 'code';
+  const lower = (s) => `${s.charAt(0).toLowerCase()}${s.slice(1)}`;
+  const condOf = (n, side) => {
+    if (unexplained(n)) return `? ${String(n.text).length > 80 ? `${String(n.text).slice(0, 79)}…` : n.text}${side === 'no' ? ' (no)' : ''}`;
+    if (n.holds?.[side]) return passes(n.holds[side]);
+    const q = lower(String(n.text).replace(/\?$/, ''));
+    // (A question asked as a question, "Is email member?", is quoted with its answer.)
+    if (/^(?:is|are|was|were|does|do|did|has|have|had|can|could|should|will|would|may|must)\b/.test(q) || !/\b(?:is|are|was|were|has|have|does|do|can|gives|exists?|matches|contains|starts|ends)\b/.test(q)) return `"${q}?" is ${side}`;
+    // (`fs.existsSync(p)`: "p exists".)
+    const ex = /^fs\.exists ?sync\((.+)\)$/i.exec(q);
+    if (ex) return side === 'yes' ? `${ex[1]} exists` : `${ex[1]} does not exist`;
+    if (side === 'yes') return q;
+    if (/ gives back a result$/.test(q)) return q.replace(/ gives back a result$/, ' gives back no result');
+    return `it is not true that ${q}`;
+  };
+  const checked = new Map();
+  const passes = (said) => String(said).replace(/^the ([\w ]+)'s success is (not )?set$/, (all, name, not) => (checked.has(name) ? `what was sent does ${not ? 'not ' : ''}pass the ${checked.get(name)} rules` : all));
+  const clipCode = (t) => (String(t).length > 100 ? `${String(t).slice(0, 99)}…` : String(t));
+  const answer = (n) => (unexplained(n) ? `? ${clipCode(n.text)}` : `${MARK[n.kind] ?? '■'} ${n.kind === 'stop' ? String(n.text).replace(/^Stop: /, 'Stops: ') : plainAnswer(n.text)}`);
+  const count = (n) => { steps++; if (!unexplained(n)) inWords++; };
+  let inner = false;
+  const walk = (blocks, conds) => {
+    for (let i = 0; i < (blocks || []).length; i++) {
+      const b = blocks[i];
+      const n = byId.get(b.id);
+      if (!n) continue;
+      const next = byId.get(blocks[i + 1]?.id);
+      if (statusOf(n) && next && (next.kind === 'end' || next.kind === 'stop') && !blocks[i + 1].yes && !blocks[i + 1].no) {
+        count(n); out.push({ conds, says: answered(statusOf(n), next) }); seenEnds.add(next.id); i++; continue;
+      }
+      count(n);
+      if (n.kind === 'end' || n.kind === 'stop') { seenEnds.add(n.id); if (!(n.kind === 'end' && n.text === 'Done')) out.push({ conds, says: answer(n) }); continue; }
+      if (n.kind === 'decision' && (b.yes || b.no)) { const y0 = out.length; walk(b.yes, [...conds, condOf(n, 'yes')]); const n0 = out.length; if (n0 > y0) sides.set(n0, n.id); walk(b.no, [...conds, condOf(n, 'no')]); if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
+      if (b.cases) { for (const c of b.cases) walk(c.blocks, [...conds, unexplained(n) ? `? ${n.text}: ${c.label}` : `${lower(String(n.text).replace(/\?$/, ''))}: ${lower(c.label)}`]); continue; }
+      if (b.handlers || b.always) {
+        walk(b.body, conds);
+        for (const h of b.handlers || []) { const hn = byId.get(h.id); walk(h.blocks, [...conds, hn ? lower(hn.text.replace(/\?$/, '')).replace(/^if /, '') : 'something goes wrong']); }
+        if (b.always) walk(b.always.blocks, conds);
+        continue;
+      }
+      // (A callback or a helper defined inside, `list.map((f) => …)`, `function notify(m) {…}`: what it gives back
+      // answers that helper, not the person; the step itself is said along the way.)
+      if (b.body && b.nested) {
+        const mark = (xs) => { for (const x of xs || []) { seenEnds.add(x.id); for (const k of ['yes', 'no', 'body', 'each']) mark(x[k]); for (const c of x.cases || []) mark(c.blocks); for (const h of x.handlers || []) mark(h.blocks); mark(x.always?.blocks); } };
+        mark(b.body);
+        // (Except an error it sends to the person, `.catch(() => reply.status(500).send(…))`: that is an answer.)
+        if (!inner) { const at = out.length, a = along.length; inner = true; walk(b.body, [...conds, unexplained(n) ? `? ${n.text}` : lower(n.text)]); inner = false; along.length = a; out.splice(at, out.length - at, ...out.slice(at).filter((o) => /^✗ |^\? .*\b(?:status|code|sendStatus)\s*\(\s*[45]\d\d/.test(o.says))); }
+        count(n); if (!unexplained(n) && !/^(?:Defines|Works out|Sets)\b/.test(n.text)) along.push(n.text); continue; }
+      if (b.each || b.body) { walk(b.each ?? b.body, [...conds, unexplained(n) ? `? ${n.text}` : lower(n.text)]); continue; }
+      if (n.kind === 'start') continue;
+      const t = unexplained(n) ? `? ${n.text}` : String(n.kind === 'step' && plainFromTree(n) || plainAnswer(plainTakes(plainStep(n.text))));
+      // What it does along the way: steps that act (find, create, save, send, …), not ones that only name a value.
+      const ck = /^Checks what was sent against the ([\w ]+) rules, as ([\w ]+)$/.exec(t);
+      if (ck) checked.set(ck[2], ck[1]);
+      // (A step Thunder could not read that answers or fails, `reply.code(400).send(…)`, `throw …`, is an outcome: shown as code.)
+      if (unexplained(n) && /\b(?:status|sendStatus|send|json|throw|raise|abort|HttpError|HTTPException|redirect|return)\b/.test(String(n.text))) { out.push({ conds, says: `? ${clipCode(n.text)}` }); continue; }
+      // (Logging is for the programmer, not something the code does for a person.)
+      if (/^Calls (?:error|warn|warning|info|debug|log|trace)\b|^Logs\b|^Writes .*\b(?:log|console)\b/.test(t)) continue;
+      if (!unexplained(n) && !/^(?:Sets|Works out|Takes|Declares|Starts with|Defines|Makes a note|Stores the result of)\b/.test(t)) along.push(t.replace(/ \(its steps are in that action\)$/, ''));
+    }
+  };
+  walk(flow.blocks, []);
+  for (const n of flow.nodes) if (n.kind === 'end' && !seenEnds.has(n.id) && n.text !== 'Done' && !(flow.blocks || []).some((b) => b.id === n.id)) { count(n); out.push({ conds: [], says: answer(n) }); }
+  const lines = [];
+  // "If <conditions>: <answer>", "Otherwise: <answer>" after the first; the answer as its own words, minus the mark.
+  const said = (o) => lower(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with '));
+  out.forEach((o, i) => {
+    const no = sides.get(i);
+    const otherwise = !o.conds.length || (no != null && i > 0 && sideOf.get(no) === 0 && o.conds.length === 1 && out[i - 1].conds.length >= 1);
+    const lead = otherwise ? (i ? 'Otherwise: ' : '') : `If ${o.conds.join(', and ')}: `;
+    const line = `${lead}${said(o)}`;
+    lines.push(`  ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
+  });
+  if (along.length) lines.push(`  Along the way: ${along.slice(0, 6).join(' · ')}${along.length > 6 ? ` · and ${along.length - 6} more` : ''}`);
+  return { lines, outcomes: out.length, steps, inWords };
+}

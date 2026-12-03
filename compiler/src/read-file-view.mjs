@@ -4,7 +4,7 @@
 // picture doesn't. No AI: the same code always reads the same way. A step Thunder could not put into words is shown
 // as the code it is, marked "?", never guessed at.
 import { readLevel } from './model.mjs';
-import { flowLines } from './read-level.mjs';
+import { flowLines, outcomeLines } from './read-level.mjs';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const arg = (s) => (/^[\w@%+=:,./-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, `'\\''`)}'`);
@@ -34,7 +34,7 @@ function plainLine(line, values) {
     if (i % 2) return p;
     let t = p;
     for (const [name, v] of values) t = t.replace(new RegExp(`\\b${name}\\b`, 'g'), `${nameWords(name)} (${v})`);
-    if (/^\s*◆/.test(line)) t = t.replace(/ \* /g, ' times ').replace(/ \+ /g, ' plus ').replace(/ - /g, ' minus ').replace(/ \/ /g, ' divided by ');
+    if (/^\s*(?:◆|If )/.test(line)) t = t.replace(/ \* /g, ' times ').replace(/ \+ /g, ' plus ').replace(/ - /g, ' minus ').replace(/ \/ /g, ' divided by ');
     return t;
   }).join('');
 }
@@ -53,7 +53,7 @@ export function readableMembers(model) {
  * The file as plain-words text. `file` is the path the person typed (used in the "Next" commands).
  * Returns { text, counts } where counts says how much of the file was put into words.
  */
-export function renderFileReading(model, { file, name, readAs = null, source = '' }) {
+export function renderFileReading(model, { file, name, readAs = null, source = '', stepByStep = false }) {
   const members = readableMembers(model);
   const routes = members.filter((m) => m.route);
   const others = members.filter((m) => !m.route);
@@ -74,7 +74,11 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   if (values.size) { L.push('', 'Fixed values it uses:'); for (const [n, v] of values) L.push(`  ${nameWords(n)} = ${v}`); }
   const unread = model.members.filter((m) => m.kind === 'not-read' && !members.includes(m));
   if (unread.length) L.push('', `Not read yet: ${unread.map((m) => `${m.label} (line ${m.lines?.[0] ?? '?'})`).join(', ')}. See them with --list.`);
-  L.push('', 'How to read the diagrams:  ▶ start   ◆ a question (yes / no)   • a step   ✗ stops with an error   ■ the answer   ? shown as code: Thunder could not put it into words');
+  // Each action as what it decides: every answer or error with what leads to it, in the order the code checks
+  // (the first that applies is the one that happens), then what it does along the way. With --steps, or for one
+  // action with --level flow, every step as a yes/no diagram.
+  if (!stepByStep) L.push('', 'Each one in the order the code checks: the first "If" that holds is what happens. A line starting with ? is shown as code: Thunder could not put it into words.');
+  else L.push('', 'How to read the diagrams:  ▶ start   ◆ a question (yes / no)   • a step   ✗ stops with an error   ■ the answer   ? shown as code: Thunder could not put it into words');
 
   let steps = 0, inWords = 0;
   for (const m of [...routes, ...others]) {
@@ -82,13 +86,19 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
     try { r = readLevel(model, 'flow', m.id); } catch { r = null; }
     L.push('', `── ${title(m)}${m.doc ? ` · ${m.doc}` : ''}  (line ${m.lines?.[0] ?? '?'})`);
     if (!r?.flow) { L.push('  Thunder cannot draw this one yet. See it as code:', `  thunder read ${arg(file)} --level original --focus ${arg(m.id)}`); continue; }
-    const drawn = flowLines(r.flow);
-    // Counted from what is drawn, so the sentence at the end is about the lines the person sees.
-    for (const l of drawn) { const mark = /^\s*([•◆✗■↻?])\s/.exec(l)?.[1]; if (mark) { steps++; if (mark !== '?') inWords++; } }
-    L.push(...drawn.map((l) => plainLine(l, values)));
+    if (stepByStep) {
+      const drawn = flowLines(r.flow);
+      // Counted from what is drawn, so the sentence at the end is about the lines the person sees.
+      for (const l of drawn) { const mark = /^\s*([•◆✗■↻?])\s/.exec(l)?.[1]; if (mark) { steps++; if (mark !== '?') inWords++; } }
+      L.push(...drawn.map((l) => plainLine(l, values)));
+      continue;
+    }
+    const o = outcomeLines(r.flow);
+    steps += o.steps; inWords += o.inWords;
+    L.push(...(o.lines.length ? o.lines : ['  Nothing it answers or does that Thunder can name: see its steps with --steps.']).map((l) => plainLine(l, values)));
   }
-  L.push('', !steps ? '' : inWords === steps ? `All ${plural(steps, 'step')} put into words.` : `${inWords} of ${plural(steps, 'step')} put into words; the rest (marked ?) are shown as code.`);
-  L.push(`More: thunder read ${arg(file)} --level details --focus "<name>"   ·   data for OpenThunder and other tools: --json`);
+  L.push('', !steps ? '' : inWords === steps ? `All ${plural(steps, 'step')} put into words.` : `${inWords} of ${plural(steps, 'step')} put into words; the rest ${stepByStep ? '(marked ?) are shown as code' : 'are shown as code in the step-by-step diagrams'}.`);
+  L.push(stepByStep ? `One action: thunder read ${arg(file)} --level flow --focus "<name>"   ·   data for OpenThunder and other tools: --json` : `Every step as a yes/no diagram: thunder read ${arg(file)} --steps   ·   data for OpenThunder and other tools: --json`);
   return { text: L.join('\n').replace(/\n{3,}/g, '\n\n'), counts: { members: members.length, steps, inWords } };
 }
 

@@ -529,6 +529,7 @@ function parseArgs(argv) {
     else if (a === '--max-files') args.maxFiles = argv[++i];
     else if (a === '--search') args.search = argv[++i];
     else if (a === '--list') args.list = true;
+    else if (a === '--steps') args.steps = true;
     else if (a === '--level') args.level = argv[++i] ?? '';
     else if (a === '--focus') args.focus = argv[++i];
     else if (a === '--kind') args.kind = (argv[++i] || '').split(',').map((k) => k.trim()).filter(Boolean);
@@ -692,8 +693,9 @@ Write and run programs (Thunder Core, docs/core.md)
                             recursive parts, and holes for the answers you fill in); --write adds it to the file
 
 Read and understand code
-  read <file>                  the file in plain words: what it lets people do, its fixed values, and a yes/no diagram
-                             for each action, with every status and message it can answer (no AI; code it cannot say is marked ?)
+  read <file>                  the file in plain words, shorter than the code: what it lets people do, its fixed values,
+                             and for each action every answer it can give with what leads to it (no AI; code it cannot say is marked ?)
+  read <file> --steps          every step of every action as a yes/no diagram
   read <file|dir> [--list] [--search q] [--kind decision,function,error,test] [--in <lang>] [--from <lang>] [--json]
   read <file> --language-version <version>   read it as this version of its language (otherwise: what the project's files and the code say)
   read <file|dir> --level big-picture|flow|details|text|original [--focus "<action or rule>"] [--json]
@@ -889,7 +891,7 @@ function main() {
   }
   if (cmd === 'read') {
     try {
-      if (!file) throw new Error('Use thunder read <file> (the file in plain words) [--list] [--search q] [--kind decision,function,error,test] [--in <lang>] [--json].');
+      if (!file) throw new Error('Use thunder read <file> (the file in plain words) [--steps] [--list] [--search q] [--kind decision,function,error,test] [--in <lang>] [--json].');
       if (args.level != null) {
         // The five reading levels, from the same model OpenThunder shows (src/read-level.mjs).
         const ids = LEVELS.map((l) => l.id);
@@ -963,7 +965,7 @@ function main() {
           const near = versionsNear(resolve(file).split('\\').join('/'), versionFilesFor(file));
           const version = args.languageVersion || Object.keys(near ?? {}).length ? readCode(source, { language: args.from, file: basename(file), languageVersion: args.languageVersion, versions: near }).version : null;
           const lang = model.members[0]?.language;
-          console.log(paintReading(renderFileReading(model, { file, name: basename(file), readAs: version ? versionSays(version, lang) : null, source }).text));
+          console.log(paintReading(renderFileReading(model, { file, name: basename(file), readAs: version ? versionSays(version, lang) : null, source, stepByStep: !!args.steps }).text));
           return;
         }
       }

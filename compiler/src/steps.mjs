@@ -3142,7 +3142,10 @@ export function stepsFrom(statements) {
         // (The clauses written after this one's own block: `else if (b) { … } else c();`.)
         for (const c of s.clauses || []) attachClause(prev, c);
         intoAlways = kw === 'finally';
-        into = s.children?.length ? null : kw === 'catch' ? prev.handlers?.[prev.handlers.length - 1]?.steps ?? null : kw === 'finally' ? prev.always?.steps ?? null : null;
+        // (A clause whose block opens and closes on its own line, `} catch {}`, `catch (e) { log(e); }`, has
+        // nothing more: the statements after it are not part of it.)
+        const closedHere = /\{[^{}]*\}\s*;?\s*$/.test(t0) && /^(?:\}\s*)?(?:catch|finally|else)\b[^{]*\{/.test(t0);
+        into = s.children?.length || closedHere ? null : kw === 'catch' ? prev.handlers?.[prev.handlers.length - 1]?.steps ?? null : kw === 'finally' ? prev.always?.steps ?? null : null;
         prev.span = { ...prev.span, endLine: Math.max(prev.span.endLine, s.endLine ?? s.line) };
         continue;
       }
