@@ -1,0 +1,108 @@
+// Any language → Thunder Core (core/from-code.mjs): what is printed, what is refused, and the measured round trip
+// (the original run in its own language next to its Core run as Python) over test/fixtures/to-core/.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { codeToCore, coreLanguageForFile } from '../src/core/from-code.mjs';
+import { pythonToCore } from '../src/core/from-python.mjs';
+import { compileCore } from '../src/core/index.mjs';
+import { checkLanguage, summarize } from '../scripts/core-any-language.mjs';
+
+const fn = (r, name) => r.functions.find((f) => f.name === name);
+const java = (body) => `public class T {\n${body}\n}\n`;
+
+test('Python goes through pythonToCore unchanged', () => {
+  const src = 'def total(a, b):\n    return a + b\n';
+  const r = codeToCore(src, 'python');
+  assert.equal(r.core, pythonToCore(src).core);
+  assert.equal(r.language, 'python');
+});
+
+test('languages by file extension', () => {
+  assert.equal(coreLanguageForFile('A.java'), 'java');
+  assert.equal(coreLanguageForFile('a.ts'), 'typescript');
+  assert.equal(coreLanguageForFile('a.mjs'), 'javascript');
+  assert.equal(coreLanguageForFile('A.cs'), 'csharp');
+  assert.equal(coreLanguageForFile('a.go'), 'go');
+  assert.equal(coreLanguageForFile('a.rb'), null);
+  assert.throws(() => codeToCore('x', 'ruby'), /not ruby/);
+});
+
+test('Java: whole-number division is written with a check in front, never as exact division', () => {
+  const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }'), 'java');
+  assert.match(r.core, /When n is less than 0:\n\s+Stop with "Line 3 of the Java divides whole numbers/);
+  assert.match(r.core, /Give \(n - \(n mod 2\)\) \/ 2/);
+  assert.equal(fn(r, 'half').exact, true);
+  assert.ok(compileCore(r.core).ok);
+});
+
+test('Java: decimals divide exactly; == on Strings is refused (it compares objects)', () => {
+  const r = codeToCore(java('  public static double avg(double a, double b) {\n    return (a + b) / 2;\n  }\n  public static boolean same(String a, String b) {\n    return a == b;\n  }\n  public static boolean eq(String a, String b) {\n    return a.equals(b);\n  }'), 'java');
+  assert.match(r.core, /Give \(a_ \+ b\) \/ 2/);
+  assert.equal(fn(r, 'same').exact, false);
+  assert.match(fn(r, 'same').notTranslated[0].why, /same object/);
+  assert.match(r.core, /Give a_ is b/);
+});
+
+test('Java: a method that is not static, positions from 0, text joined with +, overflow written down', () => {
+  const r = codeToCore(java('  int balance;\n  public int get() {\n    return balance;\n  }\n  public static int first(int[] xs, int i) {\n    return xs[i];\n  }\n  public static String label(int n) {\n    return "n=" + n;\n  }\n  public static int times(int a, int b) {\n    return a * b;\n  }'), 'java');
+  assert.equal(fn(r, 'get').exact, false);
+  assert.match(fn(r, 'get').notTranslated[0].why, /not static/);
+  assert.match(r.core, /Give xs at \(i \+ 1\)/);
+  assert.match(r.core, /Give "n=\{n\}"/);
+  assert.match(fn(r, 'times').assumptions.map((a) => a.says).join(), /stays within -2147483648 to 2147483647/);
+});
+
+test('Java: printing a double or a boolean is refused (Java prints 2.0 and true; Core prints 2 and yes)', () => {
+  const r = codeToCore(java('  public static void show(double d, boolean b, int n) {\n    System.out.println(n);\n    System.out.println(d);\n    System.out.println(b);\n  }'), 'java');
+  const why = fn(r, 'show').notTranslated.map((n) => n.why).join(' | ');
+  assert.match(why, /prints decimals its own way/);
+  assert.match(why, /boolean as true/);
+  assert.match(r.core, /say n/);
+});
+
+test('JavaScript: == and === null are refused; % gets its check; a check never moves out of && or else-if', () => {
+  const r = codeToCore('function a(x, y) { return x == y; }\nfunction b(x) {\n  if (x === null) {\n    return 1;\n  }\n  return 2;\n}\nfunction c(x, y) {\n  return x % y;\n}\nfunction d(x, y) {\n  if (y !== 0 && x % y === 1) {\n    return true;\n  }\n  return false;\n}\n', 'javascript');
+  assert.equal(fn(r, 'a').exact, false);
+  assert.equal(fn(r, 'b').exact, false);
+  assert.match(fn(r, 'b').notTranslated[0].why, /null from undefined/);
+  assert.equal(fn(r, 'c').exact, true);
+  assert.match(r.core, /When y is at most 0:/);
+  assert.equal(fn(r, 'd').exact, false);
+  assert.match(fn(r, 'd').notTranslated[0].why, /right side of &&/);
+});
+
+test('Go: a receiver, several results, and range with a position are refused', () => {
+  const r = codeToCore('package p\n\ntype A struct{ n int }\n\nfunc (a A) Get() int {\n\treturn a.n\n}\n\nfunc Div(a int, b int) (int, error) {\n\treturn a / b, nil\n}\n\nfunc Sum(xs []int) int {\n\tt := 0\n\tfor i, x := range xs {\n\t\tt += x * i\n\t}\n\treturn t\n}\n', 'go');
+  assert.match(fn(r, 'Get').notTranslated[0].why, /receiver/);
+  assert.match(fn(r, 'Div').notTranslated[0].why, /several values/);
+  assert.match(fn(r, 'Sum').notTranslated[0].why, /position/);
+  assert.ok(compileCore(r.core).ok);
+});
+
+test('C#: interpolated text and instance methods are refused; == on strings is value equality', () => {
+  const r = codeToCore('public static class P {\n  public static bool Same(string a, string b) {\n    return a == b;\n  }\n  public static void Show(string n) {\n    Console.WriteLine($"hi {n}");\n  }\n}\n', 'csharp');
+  assert.equal(fn(r, 'Same').exact, true);
+  assert.equal(fn(r, 'Show').exact, false);
+});
+
+// ── the measured round trip ──
+const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
+if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
+const TOOLS = { java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
+// Known differences, each under an assumption Thunder writes down and does not check.
+const KNOWN = new Set(['Adversarial.java bigProduct([50000,50000])']);
+
+for (const lang of Object.keys(TOOLS)) {
+  test(`round trip, ${lang}: the original and its Core give the same value, printing, and errors`, { skip: !TOOLS[lang]() && `${lang} toolchain not found`, timeout: 600000 }, () => {
+    const results = checkLanguage(lang);
+    const s = summarize(results);
+    assert.deepEqual(s.notRun, []);
+    assert.ok(s.cases >= 10, `${lang}: only ${s.cases} cases ran`);
+    const unexpected = s.differ.filter((d) => !KNOWN.has(d.split(':')[0]));
+    assert.deepEqual(unexpected, [], `${lang}: different results`);
+    // Every function printed is valid Core.
+    for (const r of results) assert.ok(compileCore(r.printed.core).ok, `${r.file} does not compile as Core`);
+  });
+}

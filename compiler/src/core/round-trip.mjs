@@ -96,7 +96,7 @@ export function sameValue(a, b) {
 }
 
 /** Printed text compared line by line; a line of numbers matches within the same float tolerance. */
-function samePrinted(a, b) {
+export function samePrinted(a, b) {
   const la = a.split('\n'), lb = b.split('\n');
   if (la.length !== lb.length) return { same: false, tolerance: false };
   let tolerance = false;

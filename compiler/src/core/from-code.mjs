@@ -1,0 +1,939 @@
+// Any language → Thunder Core: the reader's meaning tree printed as Core, for languages other than Python.
+// Browser-safe (no Node APIs).
+//
+// The reader (read.mjs) gives the same meaning tree for Java, JavaScript, TypeScript, C# and Go as for Python, so the
+// printer is shared (FunctionPrinter in from-python.mjs). What differs is meaning, and that is what each language's
+// profile below says:
+//   - `/` on two whole numbers drops the remainder in Java, C# and Go; in Core, division is exact.
+//   - `%` takes the sign of the left value in Java, C#, Go and JavaScript; Core's `mod` takes the sign of the divisor.
+//   - `+` with text joins text in Java, C#, Go and JavaScript; Core's `+` stops when the kinds are mixed.
+//   - `==` on objects in Java (and on non-text objects in C#) compares identity, not value.
+//   - whole numbers have a fixed size (Java int wraps past 2147483647); Core's have no limit.
+//   - positions start at 0; Core's start at 1.
+//
+// Never a guess, as for Python. A step Core cannot say with the same meaning becomes
+//     # Not translated (line 7): why
+//     Stop with "Line 7 of the Java was not translated: …"
+// and the function is not exact. Where the meaning is the same only for some inputs, Thunder writes a CHECK in front
+// of the line, so a run with any other input stops with a message instead of giving a different answer:
+//     When amount is less than 0:
+//       Stop with "Line 9 of the Java divides whole numbers, and Core only says that for numbers that are not negative: amount is negative"
+// What cannot be checked (a fixed-size whole number staying in range) is written as `# assumes …` and listed.
+
+import { readCode } from '../read.mjs';
+import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, pythonToCore } from './from-python.mjs';
+
+/** The languages Thunder prints as Core, by the reader's language id. */
+export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go'];
+const LABEL = { java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
+const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go' };
+
+/** The language of a file name, by its extension, when Thunder prints it as Core; otherwise null. */
+export function coreLanguageForFile(file) {
+  const m = /\.([A-Za-z]+)$/.exec(String(file));
+  return m ? EXT[m[1].toLowerCase()] ?? null : null;
+}
+
+// ── kinds ──
+// A value's kind, as far as the source says: 'int' (a fixed-size whole number), 'float' (a binary float, and every
+// JavaScript number), 'decimal' (C# decimal), 'text', 'bool', 'list', 'map', 'object', or null (not known).
+const INT_TYPES = { java: /^(int|long|short|byte|Integer|Long|Short|Byte)$/, csharp: /^(int|long|short|byte|sbyte|uint|ulong|ushort|Int32|Int64)$/, go: /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|byte|rune)$/ };
+const INT_RANGE = { int: '-2147483648 to 2147483647', Integer: '-2147483648 to 2147483647', long: '-9223372036854775808 to 9223372036854775807', Long: '-9223372036854775808 to 9223372036854775807', int64: '-9223372036854775808 to 9223372036854775807', int32: '-2147483648 to 2147483647' };
+function kindOfType(lang, raw) {
+  if (raw == null) return null;
+  const t = String(raw).trim().replace(/^final\s+/, '').replace(/\?$/, '');
+  if (!t) return null;
+  if (lang === 'typescript') {
+    if (t === 'number') return 'float';
+    if (t === 'string') return 'text';
+    if (t === 'boolean') return 'bool';
+    if (/\[\]$|^(Array|ReadonlyArray)</.test(t)) return 'list';
+    return null;
+  }
+  if (INT_TYPES[lang]?.test(t)) return 'int';
+  if (/^(double|float|Double|Float|float64|float32)$/.test(t)) return 'float';
+  if (lang === 'csharp' && /^(decimal|Decimal)$/.test(t)) return 'decimal';
+  if (/^(String|string)$/.test(t)) return 'text';
+  if (/^(boolean|bool|Boolean)$/.test(t)) return 'bool';
+  if (/\[\]$|^\[\]|^(List|ArrayList|IList|IEnumerable|ICollection)</.test(t)) return 'list';
+  if (/^(Map|HashMap|Dictionary|IDictionary)<|^map\[/.test(t)) return 'map';
+  return 'object';
+}
+/** The element kind of a list type: int[] → 'int', List<String> → 'text', []float64 → 'float'. */
+function elemOfType(lang, raw) {
+  const t = String(raw ?? '').trim();
+  const m = /^(.+)\[\]$/.exec(t) || /^\[\](.+)$/.exec(t) || /^(?:List|ArrayList|IList|IEnumerable|ICollection|Array|ReadonlyArray)<(.+)>$/.exec(t);
+  return m ? kindOfType(lang, m[1]) : null;
+}
+
+/** The text between a function's parentheses (its inputs), read from its first line on, and what follows it. */
+function signatureAt(src, line, name) {
+  let text = src.slice(line - 1, line + 30).join('\n');
+  const at = name ? text.search(new RegExp(`\\b${name.replace(/[$]/g, '\\$')}\\s*(?:<[^>]*>)?\\s*(?:=\\s*(?:async\\s*)?)?\\(`)) : -1;
+  let before = '';
+  if (at > 0) { before = text.slice(0, at); text = text.slice(at); }
+  before = before.split('\n').at(-1);
+  const open = text.indexOf('(');
+  if (open < 0) return null;
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if ('([{<'.includes(text[i]) && !(text[i] === '<' && text[i + 1] === '=')) depth++;
+    else if (')]}>'.includes(text[i]) && !(text[i] === '>' && text[i - 1] === '=')) depth--;
+    if (depth === 0) return { head: before + text.slice(0, open), inputs: text.slice(open + 1, i), after: text.slice(i + 1, i + 200) };
+  }
+  return null;
+}
+function splitTop(s) {
+  const parts = []; let cur = '', depth = 0;
+  for (const ch of s) { if ('([{<'.includes(ch)) depth++; if (')]}>'.includes(ch)) depth--; if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch; }
+  if (cur.trim()) parts.push(cur);
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+// ── each language's profile ──
+const PROFILES = {
+  java: {
+    params(sig) {
+      return splitTop(sig.inputs).map((p) => {
+        const m = /^(?:final\s+)?(?:@\w+\s+)*(.+?)\s+([A-Za-z_$][\w$]*)$/.exec(p);
+        if (!m || /\.\.\./.test(p)) return { bad: `the input "${p}" has a form Core does not have (varargs or an annotation)` };
+        return { name: m[2], type: m[1] };
+      });
+    },
+    returns: (sig) => /(?:^|\s)([\w<>[\],? ]+?)\s+\w+\s*$/.exec(sig.head.replace(/\s+/g, ' '))?.[1].split(' ').at(-1),
+    refuse(src, line) {
+      const head = src[line - 1] ?? '';
+      if (!/\bstatic\b/.test(head)) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from Java yet';
+      if (/\bsynchronized\b|\bnative\b|\babstract\b/.test(head)) return 'a synchronized, native or abstract method has no Core form';
+      if (/\bstatic\s+(?:final\s+)?<|\s<\s*[A-Z]\w*\s*(?:extends[^>]*)?>\s+[\w<>[\]]+\s+\w+\s*\(/.test(head)) return 'a generic method has no Core form yet';
+      return null;
+    },
+    numLit: (raw) => (/^\d+$/.test(raw) ? 'int' : /^\d+\.\d+$/.test(raw) ? 'float' : null),
+    printers: { 'System.out.println': 'line' },
+    nullNames: [],
+  },
+  csharp: {
+    params(sig) {
+      return splitTop(sig.inputs).map((p) => {
+        if (/^(ref|out|in|params|this)\s/.test(p)) return { bad: `the input "${p}" (ref, out, in, params, or this) has no Core form` };
+        const m = /^(.+?)\s+([A-Za-z_]\w*)(?:\s*=\s*(.+))?$/.exec(p);
+        if (!m) return { bad: `the input "${p}" was not read` };
+        return { name: m[2], type: m[1], default: m[3] };
+      });
+    },
+    returns: (sig) => /(?:^|\s)([\w<>[\],? ]+?)\s+\w+\s*$/.exec(sig.head.replace(/\s+/g, ' '))?.[1].split(' ').at(-1),
+    refuse(src, line) {
+      const head = src[line - 1] ?? '';
+      if (!/\bstatic\b/.test(head)) return 'a method that is not static works on an object (fields and this), which Thunder does not translate from C# yet';
+      if (/\basync\b/.test(head)) return 'an async method gives back something to wait for, which Core cannot say';
+      if (/\b\w+\s*<[^>(]+>\s*\(/.test(head)) return 'a generic method has no Core form yet';
+      if (/=>/.test(head) && !/\{/.test(head)) return 'a method written with => is not read step by step yet';
+      return null;
+    },
+    numLit: (raw) => (/^\d+$/.test(raw) ? 'int' : /^\d+\.\d+$/.test(raw) ? 'float' : null),
+    printers: { 'Console.WriteLine': 'line' },
+    nullNames: [],
+  },
+  go: {
+    params(sig) {
+      const out = []; let pending = [];
+      for (const p of splitTop(sig.inputs)) {
+        const m = /^([A-Za-z_]\w*)(?:\s+(.+))?$/.exec(p);
+        if (!m) return [{ bad: `the input "${p}" was not read` }];
+        if (m[2]?.startsWith('...')) return [{ bad: 'an input written ...T (any number of values) has no Core form' }];
+        pending.push(m[1]);
+        if (m[2]) { for (const n of pending) out.push({ name: n, type: m[2] }); pending = []; }
+      }
+      if (pending.length) return [{ bad: 'inputs without a type were not read' }];
+      return out;
+    },
+    returns: (sig) => /^\s*([\w[\].]+)\s*\{/.exec(sig.after)?.[1],
+    refuse(src, line, sig) {
+      const head = src[line - 1] ?? '';
+      if (/^\s*func\s*\(/.test(head)) return 'a method with a receiver works on a value of its type, which Thunder does not translate from Go yet';
+      if (/^\s*\(/.test(sig?.after ?? '')) return 'a function that gives back several values (a value and an error, say) has no Core form';
+      if (/^\s*func\s+\w+\s*\[/.test(head)) return 'a generic function has no Core form yet';
+      return null;
+    },
+    numLit: (raw) => (/^\d+$/.test(raw) ? 'int' : /^\d+\.\d+$/.test(raw) ? 'float' : null),
+    printers: { 'fmt.Println': 'spaced' },
+    nullNames: ['nil'],
+  },
+  javascript: {
+    params(sig) {
+      return splitTop(sig.inputs).map((p) => {
+        const m = /^([A-Za-z_$][\w$]*)(?:\s*=\s*(.+))?$/.exec(p);
+        if (!m) return { bad: `the input "${p}" (destructuring or ...rest) has no Core form` };
+        return { name: m[1], type: null, default: m[2] };
+      });
+    },
+    returns: () => null,
+    refuse(src, line, sig, item) {
+      const head = src[line - 1] ?? '';
+      if (/\basync\b/.test(sig?.head ?? head)) return 'an async function gives back something to wait for, which Core cannot say';
+      if (/function\s*\*/.test(head)) return 'a generator function has no Core form';
+      if (/^\s/.test(head) && !/^\s*(export\s+)?(function|const|let|var)\b/.test(head)) return 'a method of a class or an object works on an object (this), which Thunder does not translate from JavaScript yet';
+      if (/=>\s*[^{\s]/.test(head) && !(item.steps || []).length) return 'an arrow function written without { } is not read step by step yet';
+      return null;
+    },
+    numLit: (raw) => (/^\d+(\.\d+)?$/.test(raw) ? 'float' : null),
+    printers: { 'console.log': 'spaced' },
+    nullNames: ['undefined'],
+  },
+};
+PROFILES.typescript = {
+  ...PROFILES.javascript,
+  params(sig) {
+    return splitTop(sig.inputs).map((p) => {
+      const m = /^([A-Za-z_$][\w$]*)(\?)?\s*(?::\s*([^=]+?))?\s*(?:=\s*(.+))?$/.exec(p);
+      if (!m) return { bad: `the input "${p}" (destructuring or ...rest) has no Core form` };
+      if (m[2]) return { bad: `the input ${m[1]}? may be left out (undefined), which Core says differently` };
+      return { name: m[1], type: m[3] ?? null, default: m[4] };
+    });
+  },
+  returns: (sig) => /^\s*:\s*([\w[\]<>]+)/.exec(sig.after)?.[1],
+};
+
+/** The kind of a module value's literal, for `Keep`. */
+const MODULE_CONST = {
+  java: /^\s*(?:(?:public|private|protected)\s+)?static\s+final\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
+  csharp: /^\s*(?:(?:public|private|protected|internal)\s+)?(?:const|static\s+readonly)\s+([\w<>[\]]+)\s+([A-Za-z_]\w*)\s*=\s*(.+?);\s*(?:\/\/.*)?$/,
+  go: /^(?:const|var)\s+([A-Za-z_]\w*)(?:\s+([\w.]+))?\s*=\s*(.+?)\s*(?:\/\/.*)?$/,
+  javascript: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)()\s*=\s*(.+?);?\s*(?:\/\/.*)?$/,
+  typescript: /^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*(\w+))?\s*=\s*(.+?);?\s*(?:\/\/.*)?$/,
+};
+
+/**
+ * Print source in a language Thunder reads as Thunder Core. Python goes to pythonToCore; Java, JavaScript,
+ * TypeScript, C# and Go to the printer here. Gives back the same shape as pythonToCore:
+ * { core, language, functions: [{ name, coreName, line, exact, notTranslated, assumptions, inputs }], module }.
+ */
+export function codeToCore(source, language) {
+  const lang = String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp');
+  if (lang === 'python') return { ...pythonToCore(source), language: 'python' };
+  const profile = PROFILES[lang];
+  if (!profile) throw new Error(`Thunder prints ${CORE_LANGUAGES.map((l) => LABEL[l]).join(', ')} as Core; not ${language}.`);
+  const label = LABEL[lang];
+  const reading = readCode(source, { language: lang, allSteps: true, sayEverything: true });
+  const src = String(source).split('\n');
+  const fns = reading.items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps));
+  // Module values: a fixed literal is kept ("Keep TAX at 0.07"); anything else at the top is not read as Core.
+  const top = new CPrinter({ name: '(module)', steps: [], inputs: [], line: 0 }, new Map(), src, { lang, profile, label });
+  const moduleNames = new Map(); const moduleKinds = new Map(); const kept = [];
+  src.forEach((text, i) => {
+    const m = MODULE_CONST[lang].exec(text);
+    if (!m || /=>|\bfunction\b/.test(m[3])) return;
+    const [name, type, valueText] = lang === 'go' || lang === 'javascript' || lang === 'typescript' ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
+    const v = /^-?\d+(\.\d+)?$/.test(valueText) ? { kind: 'literal', type: 'number', value: Number(valueText), raw: valueText }
+      : /^"(?:[^"\\]|\\[\\"nt])*"$/.test(valueText) || (/^'(?:[^'\\]|\\[\\'nt])*'$/.test(valueText) && /script$/.test(lang)) ? { kind: 'literal', type: 'text', value: JSON.parse(`"${valueText.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"`) }
+      : /^(true|false)$/.test(valueText) ? { kind: 'literal', type: 'bool', value: valueText === 'true' } : null;
+    if (!v) { kept.push(`# Not translated (line ${i + 1}): the value of ${name} is not one fixed number, text, or yes/no`); top.notTranslated.push({ line: i + 1, code: text.trim(), why: `the value of ${name} is not one fixed number, text, or yes/no` }); return; }
+    moduleNames.set(name, name);
+    const k = type ? kindOfType(lang, type) : top.kindOf(v);
+    moduleKinds.set(name, k === 'int' && v.type === 'number' && /\./.test(valueText) ? 'float' : k);
+    if (lang === 'go' && !type && v.type === 'number') moduleKinds.set(name, /\./.test(valueText) ? 'float' : 'untyped');
+    kept.push(`Keep ${coreName(name)} at ${top.value(v)}`);
+  });
+  const out = kept.length ? [...kept, ''] : [];
+  // Function names: one Core name each; a name defined twice (Java/C# overloads) is printed for each, and a call to it
+  // is not translated (which one runs depends on the kinds of the values).
+  const count = new Map(); for (const f of fns) count.set(f.name, (count.get(f.name) ?? 0) + 1);
+  const own = new Map(); const ownInfo = new Map(); const taken = new Set();
+  const valueNames = new Set();
+  for (const f of fns) for (const p of f.inputs || []) valueNames.add(coreName(p.name).toLowerCase());
+  for (const f of fns) {
+    let n = coreName(f.name);
+    if (valueNames.has(n.toLowerCase()) || moduleNames.has(f.name)) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
+    for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
+    taken.add(n.toLowerCase());
+    f.coreName = n;
+    if (count.get(f.name) === 1) own.set(f.name, n);
+    const sig = signatureAt(src, f.line, f.name);
+    f.sig = sig;
+    ownInfo.set(f.name, { returnType: sig ? profile.returns(sig) ?? null : null, returns: sig ? kindOfType(lang, profile.returns(sig)) : null, returnsElem: sig ? elemOfType(lang, profile.returns(sig)) : null });
+  }
+  const printed = fns.map((f) => new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo }).print());
+  const core = finishCore(out, printed, top, label);
+  const functions = printed.map((p) => p.info).sort((a, b) => a.line - b.line);
+  return { core, language: lang, functions, module: { notTranslated: top.notTranslated } };
+}
+
+class CPrinter extends FunctionPrinter {
+  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map() }) {
+    super(fn, own, src, { moduleNames });
+    this.label = label; this.lang = lang; this.profile = profile; this.ownInfo = ownInfo; this.moduleKinds = moduleKinds;
+    this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
+    this.guards = null; this.noGuard = null; this.intTypes = new Set();
+  }
+
+  print() {
+    const f = this.fn;
+    const name = f.coreName ?? coreName(f.name);
+    const sig = f.sig ?? signatureAt(this.src, f.line, f.name);
+    const head = [`To ${name}:`];
+    const code = (this.src[f.line - 1] ?? '').trim();
+    const why = !sig ? 'its inputs were not read' : this.profile.refuse(this.src, f.line, sig, f);
+    if (why) { this.notTranslated.push({ line: f.line, code, why }); return this.refuseWhole(head, name); }
+    const params = this.profile.params(sig);
+    const bad = params.find((p) => p.bad);
+    if (bad) { this.notTranslated.push({ line: f.line, code, why: bad.bad }); return this.refuseWhole(head, name); }
+    this.defaults = new Map();
+    for (const p of params) {
+      this.locals.add(p.name);
+      this.types.set(p.name, kindOfType(this.lang, p.type));
+      if (elemOfType(this.lang, p.type)) this.elems.set(p.name, elemOfType(this.lang, p.type));
+      if (kindOfType(this.lang, p.type) === 'int') this.intTypes.add(String(p.type).trim());
+      if (p.default != null) {
+        const d = /^-?\d+(\.\d+)?$/.test(p.default) ? p.default : /^(true|false)$/.test(p.default) ? p.default : /^"[^"\\{]*"$/.test(p.default) || /^'[^'\\{]*'$/.test(p.default) ? `"${p.default.slice(1, -1)}"` : null;
+        if (d == null) this.notTranslated.push({ line: f.line, code, why: `the default for ${p.name} is not a fixed number, text, or yes/no` });
+        else this.defaults.set(p.name, d);
+      }
+    }
+    try { for (const p of params) this.named(p.name); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code, why: e.message }); return this.refuseWhole(head, name); }
+    // Every name the function sets is one of its own (a module value of the same name is hidden by it).
+    const add = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(add); if (e.kind === 'assign' && e.target?.kind === 'name' && (e.declare || e.op === ':=')) this.locals.add(e.target.name); if (e.kind === 'loop') { for (const t of e.targets || []) if (t.kind === 'name') this.locals.add(t.name); if (e.init?.target?.kind === 'name') this.locals.add(e.init.target.name); } for (const v of Object.values(e)) if (v && typeof v === 'object') add(v); };
+    const w = (ss) => { for (const st of ss || []) { add(st.expr); w(st.children); w(st.otherwise); } };
+    w(f.steps);
+    if (f.stepsMore) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
+    this.block(f.steps, 1);
+    const one = (p) => (this.defaults.has(p) ? `${coreName(p)} (${this.defaults.get(p)} if not given)` : coreName(p));
+    const ps = params.map((p) => p.name);
+    const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
+    const notes = this.assumptions.length ? [] : [];
+    const body = this.lines.length ? this.lines : ['  Give nothing'];
+    return {
+      lines: [...head, ...receive, ...notes, ...body],
+      info: { name: f.name, coreName: name, line: f.line, exact: this.notTranslated.length === 0, notTranslated: this.notTranslated, assumptions: this.assumptions, inputs: params.map((p) => ({ name: p.name, type: p.type ?? null })), returns: this.ownInfo.get(f.name)?.returns ?? null, returnType: this.ownInfo.get(f.name)?.returnType ?? null },
+    };
+  }
+
+  // ── checks written in front of a line ──
+
+  /** A check that must hold for the line to mean the same: printed as When … Stop with, in front of the line. */
+  guard(cond, says) {
+    if (this.noGuard) nt(`${says}, and here the check could not be written in front of the line (${this.noGuard})`);
+    if (!this.guards) nt(says);
+    if (!this.guards.some((g) => g.cond === cond)) this.guards.push({ cond, says });
+  }
+  withoutGuards(why, fn) { const saved = this.noGuard; this.noGuard = this.noGuard ?? why; try { return fn(); } finally { this.noGuard = saved; } }
+  /** Is this value safe to work out twice (no calls, nothing changed)? */
+  pure(e) {
+    if (!e || typeof e !== 'object') return true;
+    if (e.kind === 'call' || e.kind === 'assign' || (e.kind === 'unary' && /\+\+|--/.test(e.op))) return false;
+    return Object.values(e).every((v) => (Array.isArray(v) ? v.every((x) => this.pure(x)) : v && typeof v === 'object' ? this.pure(v) : true));
+  }
+
+  step(s, d) {
+    const mark = this.lines.length;
+    const saved = this.guards; this.guards = [];
+    try { this.cstep(s, d); }
+    finally {
+      const g = this.guards; this.guards = saved;
+      if (g.length) {
+        const lines = g.flatMap((x) => [`${'  '.repeat(d)}When ${x.cond}:`, `${'  '.repeat(d + 1)}Stop with ${coreText(`Line ${s.line} of the ${this.label} ${x.says}`)}`]);
+        this.lines.splice(mark, 0, ...lines);
+      }
+    }
+  }
+
+  cstep(s, d) {
+    const e = s.expr;
+    if (s.kind === 'branch' && e?.kind === 'switch') nt('a switch has no Core form here yet');
+    if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
+    if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
+    switch (e.kind) {
+      case 'assign': return this.cassign(e, d, s);
+      case 'unary':
+        if ((e.op === '++' || e.op === '--') && isName(e.value)) { this.numeric(e.value, `${e.op} on ${e.value.name}`); this.overflow(e.value); return this.emit(d, `${e.op === '++' ? 'Increase' : 'Decrease'} ${this.named(e.value.name)} by 1`); }
+        break;
+      case 'return': {
+        if (e.value?.kind === 'conditional') return this.choose(e.value, d, (v) => `Give ${v}`);
+        if (e.value?.kind === 'sequence' || e.values) nt('giving back several values has no Core form');
+        return this.emit(d, e.value ? `Give ${this.value(e.value)}` : 'Give nothing');
+      }
+      case 'call': {
+        const path = calleePath(e.callee)?.join('.');
+        if (this.lang === 'go' && path === 'panic' && (e.args || []).length === 1) return this.emit(d, `Stop with ${this.stopMessage(e.args[0])}`);
+        return this.ccall(e, d);
+      }
+      case 'loop': return this.cloop(s, e, d);
+      case 'throw': {
+        const v = e.value;
+        if (v?.kind === 'call' && (v.args || []).length === 1) return this.emit(d, `Stop with ${this.stopMessage(v.args[0])}`);
+        if (v?.kind === 'call' && !(v.args || []).length) return this.emit(d, `Stop with ${coreText(v.callee?.name ?? 'an error')}`);
+        nt('this throw is not of the form throw new SomeError("message")');
+        break;
+      }
+      case 'pass': return undefined;
+      default: break;
+    }
+    nt(`Core has no step for a ${this.label} ${e.kind === 'code' ? 'line Thunder did not read' : e.kind}${e.kind === 'try' ? ' (an error handler)' : ''} yet`);
+    return undefined;
+  }
+
+  /** Something that can be set: a field, or a list position / map entry (with this language's positions). */
+  place(t) {
+    if (t.kind === 'index') return this.value(t);
+    if (t.kind === 'member') {
+      if (this.lang === 'java' || this.lang === 'csharp' || this.lang === 'go') nt(`sets the field ${t.property} of an object, which Thunder does not translate from ${this.label} yet`);
+      return `${this.owner(t.object)}'s ${t.property}`;
+    }
+    nt('only a name, a field, or a list position can be set in Core');
+    return '';
+  }
+
+  stopMessage(arg) {
+    const k = this.kindOf(arg);
+    if (k !== 'text') nt('the error message is not text Thunder can read');
+    return this.value(arg);
+  }
+
+  /** `return c ? a : b` and `x = c ? a : b`: one line in the source, a choice in Core. */
+  choose(c, d, line) {
+    this.emit(d, `When ${this.condition(c.test)}:`);
+    const mark = this.lines.length;
+    const saved = this.guards;
+    this.guards = []; this.emit(d + 1, line(this.withoutGuards('it is one side of a choice', () => this.value(c.then)))); this.guards = saved;
+    void mark;
+    this.emit(d, 'Otherwise:');
+    this.guards = []; this.emit(d + 1, line(this.withoutGuards('it is one side of a choice', () => this.value(c.else ?? c.otherwise)))); this.guards = saved;
+  }
+
+  branch(s, d, isElse) {
+    const test = s.expr?.test;
+    if (!test) nt('the condition of this if was not read');
+    let cond = isElse ? this.withoutGuards('the condition of an else-if is worked out only when the conditions above are false', () => this.condition(test, s.line)) : this.condition(test, s.line);
+    if (s.negate) cond = `not ${paren(cond)}`;
+    this.emit(d, `${isElse ? 'Otherwise when' : 'When'} ${cond}:`);
+    this.blockOrNothing(s.children, d + 1);
+    const other = s.otherwise || [];
+    if (other.length === 1 && other[0].elseIf) return this.branch(other[0], d, true);
+    if (other.length) { this.emit(d, 'Otherwise:'); this.blockOrNothing(other, d + 1); }
+    return undefined;
+  }
+
+  // ── statements ──
+
+  cassign(e, d) {
+    const t = e.target;
+    if (isName(t, '_') && this.lang === 'go') return undefined; // _ = x keeps nothing
+    if (e.op === '=' || e.op === ':=') {
+      if (t.kind === 'name') {
+        if (e.value === undefined || e.value === null) {
+          if (e.type) this.types.set(t.name, kindOfType(this.lang, e.type));
+          if (/script$/.test(this.lang) && e.declare) return this.emit(d, `Set ${this.named(t.name)} to nothing`);
+          return undefined; // int x; gives x no value yet: the line that does is translated
+        }
+        if (e.value.kind === 'conditional') return this.choose(e.value, d, (v) => `Set ${this.named(t.name)} to ${v}`);
+        const declared = e.type ? kindOfType(this.lang, e.type) : null;
+        const k = declared ?? this.kindOf(e.value);
+        if (declared === 'int' && this.kindOf(e.value) === 'float') nt('a decimal put into a whole-number variable is cut, which Core cannot say');
+        if (declared === 'float' && this.kindOf(e.value) === 'int' && e.value.kind === 'binary' && e.value.op === '/') nt('whole-number division put into a decimal variable: Thunder writes this only with the division on its own line');
+        const v = this.value(e.value);
+        if (e.declare || e.op === ':=' || !this.types.has(t.name)) {
+          this.types.set(t.name, k === 'untyped' ? 'int' : k ?? null);
+          const el = e.type ? elemOfType(this.lang, e.type) : this.elemOf(e.value);
+          if (el) this.elems.set(t.name, el); else this.elems.delete(t.name);
+          if (e.type && kindOfType(this.lang, e.type) === 'int') this.intTypes.add(String(e.type).trim());
+          if (e.value.kind === 'array' || e.value.kind === 'list' || (e.value.kind === 'call' && /^(new|make)$/.test(e.value.new ? 'new' : calleePath(e.value.callee)?.[0] ?? ''))) this.madeHere.add(t.name);
+        }
+        return this.emit(d, `Set ${this.named(t.name)} to ${v}`);
+      }
+      return this.emit(d, `Set ${this.place(t)} to ${this.value(e.value)}`);
+    }
+    const op = /^([-+*/%])=$/.exec(e.op)?.[1];
+    if (!op) nt(`Core has no ${e.op} yet`);
+    // x op= v means x = x op v (the target is a name or a field, worked out once: it has no calls in it).
+    if (!this.pure(t)) nt(`${e.op} on a place with a call in it has no Core form`);
+    const whole = { kind: 'binary', op, left: t, right: e.value };
+    if (op === '+' && this.kindOf(whole) !== 'text' && t.kind === 'name' && ['int', 'float', 'decimal'].includes(this.types.get(t.name)) && ['int', 'float', 'decimal'].includes(this.kindOf(e.value))) {
+      if (this.types.get(t.name) === 'int' && this.kindOf(e.value) !== 'int') nt('adding a decimal to a whole-number variable cuts the result, which Core cannot say');
+      this.overflow(whole);
+      return this.emit(d, `Increase ${this.named(t.name)} by ${this.value(e.value)}`);
+    }
+    if (t.kind === 'name' && this.types.get(t.name) === 'int' && this.kindOf(e.value) === 'float') nt(`${e.op} with a decimal on a whole-number variable cuts the result, which Core cannot say`);
+    const target = t.kind === 'name' ? this.named(t.name) : this.place(t);
+    return this.emit(d, `Set ${target} to ${this.value(whole)}`);
+  }
+
+  ccall(e, d) {
+    const path = calleePath(e.callee);
+    const p = path?.join('.');
+    const how = this.profile.printers[p];
+    if (how && this.builtinPath(path)) {
+      const args = e.args || [];
+      if (!args.length) nt('printing an empty line has no Core form yet');
+      if (how === 'line' && args.length !== 1) nt(`${p} with several values formats them, which Core cannot say`);
+      if (lit(args[0])?.type === 'text' && args[0].interpolated) nt('interpolated text ($"…") is not read here yet');
+      const shown = args.map((a) => this.shown(a, p));
+      if (shown.length === 1) return this.emit(d, `say ${shown[0].value}`);
+      return this.emit(d, `say "${shown.map((x) => x.inText).join(' ')}"`);
+    }
+    // xs.add(v) (Java, C# List.Add), xs.push(v) (JavaScript): add to the end.
+    if (e.callee?.kind === 'member' && ['add', 'Add', 'push'].includes(e.callee.property) && (e.args || []).length === 1) {
+      const obj = e.callee.object;
+      const k = this.kindOf(obj);
+      if (k !== 'list' && !(k == null && /script$/.test(this.lang))) nt(`${e.callee.property}() on a value Thunder cannot tell is a list`);
+      if (k == null) this.assume(`${this.owner(obj)} is read as a list (${e.callee.property} adds to its end)`);
+      return this.emit(d, `Add ${this.value(e.args[0])} to ${this.owner(obj)}`);
+    }
+    if (path?.length >= 1 && this.ownTarget(path)) return this.emit(d, this.callOwn(path, e.args || []));
+    nt(`calls ${p ?? 'a computed function'}, which Core does not know`);
+    return undefined;
+  }
+
+  /** A printed value: its Core form, and how it goes into text. Core prints yes/no as yes, and decimals without .0. */
+  shown(a, how) {
+    const k = this.kindOf(a);
+    if (k === 'bool') nt(`${how} prints a ${this.label === 'C#' ? 'bool as True' : 'boolean as true'}, and Core prints yes/no as yes`);
+    if (k === 'float' && this.lang !== 'javascript' && this.lang !== 'typescript') nt(`${how} prints decimals its own way (${this.lang === 'go' ? '1e+06' : '2.0'}), which Core prints differently`);
+    if (k === 'decimal') nt(`${how} prints a decimal with its trailing zeros, and Core without`);
+    if (k === 'list' || k === 'map' || k === 'object') nt(`${how} prints a ${k} its own way, which Core prints differently`);
+    if (k == null) {
+      if (!/script$/.test(this.lang)) nt(`Thunder cannot tell what kind of value ${how} prints here, and each kind is printed differently`);
+      this.assume(`${this.value(a)} is text or a number when printed (JavaScript prints true/false and lists its own way)`);
+    }
+    if (k === 'float') this.assume(`a number is printed with its exact decimal digits (JavaScript prints binary floats, so 0.1 + 0.2 shows 0.30000000000000004)`);
+    const v = this.value(a);
+    return { value: v, inText: lit(a)?.type === 'text' ? this.textOf(a.value).slice(1, -1) : `{${v}}` };
+  }
+
+  cloop(s, e, d) {
+    if (s.otherwise?.length) nt('this loop has an else part, which Core cannot say');
+    const code = (s.code || this.src[(s.line ?? 1) - 1] || '');
+    if (e.form === 'while') {
+      if (/^\s*do\b/.test(code)) nt('a do-while loop has no Core form yet');
+      this.emit(d, `Repeat while ${this.withoutGuards('a loop condition is worked out again on every round', () => this.condition(e.test ?? e.condition, s.line))}:`);
+      return this.blockOrNothing(s.children, d + 1);
+    }
+    if (e.form === 'each') {
+      if (/script$/.test(this.lang) && /\bfor\s*\(\s*(?:const|let|var)?\s*[\w$]+\s+in\b/.test(code)) nt('for…in goes through the names of an object\'s fields, which Core says differently');
+      if (/script$/.test(this.lang) && /\bfor\s+await\b/.test(code)) nt('for await waits for each value, which Core cannot say');
+      let targets = e.targets || [];
+      if (this.lang === 'go') {
+        if (targets.length === 2 && isName(targets[0], '_')) targets = [targets[1]];
+        else if (targets.length === 2) nt('a range loop that uses the position (counted from 0) has no Core form here yet');
+        else if (targets.length === 1) nt('a range loop over one name goes through the positions (from 0), which Core says differently');
+        const k = this.kindOf(e.iterable);
+        if (k === 'text') nt('range over text goes through Unicode code points with their byte positions, which Core says differently');
+        if (k === 'map') nt('range over a map goes in an order Go chooses at random, which Core cannot say');
+        if (k !== 'list') nt('Thunder cannot tell what this range loop goes through');
+      }
+      if (targets.length !== 1 || !isName(targets[0])) nt('a loop that unpacks several names has no Core form here');
+      const k = this.kindOf(e.iterable);
+      if (k === 'map') nt('going through a map in this language gives its entries in an order Core does not promise');
+      if (k === 'text' && this.lang !== 'go') nt('going through text letter by letter: Core does it differently for letters outside the basic set');
+      const over = this.value(e.iterable);
+      const el = this.elemOf(e.iterable);
+      this.types.set(targets[0].name, el ?? (e.type ? kindOfType(this.lang, e.type) : null));
+      if (k == null) this.assume(`${over} is read as a list`);
+      this.emit(d, `For each ${this.named(targets[0].name)} in ${over}:`);
+      return this.blockOrNothing(s.children, d + 1);
+    }
+    if (e.form === 'for') return this.countLoop(s, e, d);
+    nt(`Core has no ${e.form} loop`);
+    return undefined;
+  }
+
+  /** for (int i = A; i < B; i++): "For each i from A to B - 1", when nothing in the loop changes i or B. */
+  countLoop(s, e, d) {
+    const init = e.init, test = e.test, up = e.update;
+    const i = init?.target?.kind === 'name' ? init.target.name : null;
+    if (!i || !(init.declare || init.op === ':=')) nt('a counting loop whose counter is not made by the loop has no Core form (the counter is used after the loop)');
+    if (!test || test.kind !== 'compare' || !isName(test.left, i) || !['<', '<='].includes(test.op)) nt('only a loop that counts up while i < n or i <= n has a Core form');
+    const step1 = (up?.kind === 'unary' && up.op === '++' && isName(up.value, i)) || (up?.kind === 'assign' && up.op === '+=' && isName(up.target, i) && lit(up.value)?.type === 'number' && Number(up.value.value) === 1);
+    if (!step1) nt('only a loop that adds 1 each round has a Core form');
+    // A count is worked out again every round in the source, and once in Core: the same while nothing in the loop
+    // changes what it counts (checked below). len(xs), xs.size() and xs.length() are counts.
+    const countCall = (x) => x?.kind === 'call' && ((x.callee?.kind === 'name' && x.callee.name === 'len' && this.lang === 'go' && (x.args || []).length === 1 && isName(x.args[0])) || (x.callee?.kind === 'member' && ['size', 'length'].includes(x.callee.property) && this.lang === 'java' && !(x.args || []).length && isName(x.callee.object)));
+    const endPure = (x) => countCall(x) || (x && typeof x === 'object' && x.kind !== 'call' && Object.values(x).every((v) => (Array.isArray(v) ? v.every(endPure) : v && typeof v === 'object' ? endPure(v) : true)));
+    if (!endPure(test.right)) nt('the end of this loop has a call in it, which runs again every round');
+    // Nothing inside may change the counter or what the end is worked out from.
+    const names = new Set([i]);
+    const ends = new Set();
+    const used = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(used); if (x.kind === 'name') ends.add(x.name); for (const v of Object.values(x)) if (v && typeof v === 'object') used(v); };
+    used(test.right);
+    const changes = [];
+    const scan = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(scan); if (x.kind === 'assign') { let t = x.target; while (t && (t.kind === 'member' || t.kind === 'index')) t = t.object; if (t?.kind === 'name') changes.push(t.name); } if (x.kind === 'unary' && /\+\+|--/.test(x.op) && isName(x.value)) changes.push(x.value.name); if (x.kind === 'call' && x.callee?.kind === 'member') { let t = x.callee.object; while (t && (t.kind === 'member' || t.kind === 'index')) t = t.object; if (t?.kind === 'name' && ends.has(t.name)) changes.push(t.name); } for (const v of Object.values(x)) if (v && typeof v === 'object') scan(v); };
+    const walk = (ss) => { for (const st of ss || []) { scan(st.expr); walk(st.children); walk(st.otherwise); } };
+    walk(s.children);
+    const hit = changes.find((n) => names.has(n) || ends.has(n));
+    if (hit) nt(`the loop changes ${hit}, which decides how many rounds it runs`);
+    const from = this.value(init.value);
+    if (!['int', 'float', 'untyped'].includes(this.kindOf(init.value)) || (this.lang !== 'javascript' && this.lang !== 'typescript' && this.kindOf(init.value) !== 'int' && this.kindOf(init.value) !== 'untyped')) nt('the counter does not start at a whole number Thunder can tell');
+    if (/script$/.test(this.lang) && !(lit(init.value)?.type === 'number' && Number.isInteger(Number(init.value.value)))) nt('the counter does not start at a whole number Thunder can tell');
+    const endKind = this.kindOf(test.right);
+    if (endKind !== 'int' && endKind !== 'untyped' && !(/script$/.test(this.lang) && endKind === 'float' && this.wholeCount(test.right))) nt('the end of this loop is not a whole number Thunder can tell');
+    const end = test.op === '<=' ? this.value(test.right) : this.minusOne(test.right);
+    this.types.set(i, 'int');
+    this.emit(d, `For each ${this.named(i)} from ${from} to ${end}:`);
+    return this.blockOrNothing(s.children, d + 1);
+  }
+  /** A JavaScript count that is whole: a whole literal, or a .length. */
+  wholeCount(x) { return (lit(x)?.type === 'number' && Number.isInteger(Number(x.value))) || (x.kind === 'member' && x.property === 'length'); }
+  minusOne(x) { return lit(x)?.type === 'number' && Number.isInteger(Number(x.value)) ? String(Number(x.value) - 1) : `${paren(this.value(x))} - 1`; }
+
+  // ── values ──
+
+  /** What kind of value this is, as far as the source says (see kindOfType). */
+  kindOf(e) {
+    if (!e) return null;
+    switch (e.kind) {
+      case 'literal':
+        if (e.type === 'number') return this.lang === 'go' && /^\d+$/.test(String(e.raw ?? e.value)) ? 'untyped' : this.profile.numLit(String(e.raw ?? e.value));
+        return { text: 'text', bool: 'bool', null: 'null' }[e.type] ?? null;
+      case 'template': return 'text';
+      case 'name':
+        if (this.locals.has(e.name)) return this.types.get(e.name) ?? null;
+        if (this.moduleKinds.has(e.name)) return this.moduleKinds.get(e.name);
+        if (this.profile.nullNames.includes(e.name)) return 'null';
+        return null;
+      case 'binary': {
+        const a = this.kindOf(e.left), b = this.kindOf(e.right);
+        const num = (k) => ['int', 'float', 'decimal', 'untyped'].includes(k);
+        if (e.op === '+' && (a === 'text' || b === 'text')) return 'text';
+        if (!['+', '-', '*', '/', '%'].includes(e.op)) return null;
+        if (!num(a) || !num(b)) return null;
+        if (a === 'untyped' && b === 'untyped') return 'untyped';
+        if ([a, b].includes('float')) return 'float';
+        if ([a, b].includes('decimal')) return 'decimal';
+        return 'int';
+      }
+      case 'unary': return e.op === '-' ? this.kindOf(e.value ?? e.operand) : e.op === '!' ? 'bool' : null;
+      case 'not': case 'compare': case 'logic': return 'bool';
+      case 'array': case 'list': return 'list';
+      case 'index': return this.elemOf(e.object);
+      case 'member':
+        if (e.property === 'length' && /script$|java/.test(this.lang)) return /script$/.test(this.lang) ? 'float' : 'int';
+        if ((e.property === 'Length' || e.property === 'Count') && this.lang === 'csharp') return 'int';
+        return null;
+      case 'call': {
+        const path = calleePath(e.callee);
+        if (path?.length === 1 && this.ownTarget(path)) return this.ownInfo.get(path[0])?.returns ?? null;
+        if (path?.length === 2 && this.ownTarget(path)) return this.ownInfo.get(path[1])?.returns ?? null;
+        const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
+        if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
+        if (['length', 'size'].includes(m) && this.lang === 'java') return 'int';
+        if (/^(toUpperCase|toLowerCase|trim|ToUpper|ToLower|Trim|ToUpper|ToLower|TrimSpace)$/.test(m)) return 'text';
+        if (/^(equals|startsWith|endsWith|contains|includes|isEmpty|StartsWith|EndsWith|Contains|HasPrefix|HasSuffix)$/.test(m)) return 'bool';
+        if (/^(max|min|abs|Max|Min|Abs)$/.test(m)) { const ks = (e.args || []).map((a) => this.kindOf(a)); return ks.every((k) => k === ks[0]) ? ks[0] : null; }
+        return null;
+      }
+      default: return null;
+    }
+  }
+  elemOf(e) {
+    if (!e) return null;
+    if (e.kind === 'name' && this.locals.has(e.name)) return this.elems.get(e.name) ?? null;
+    if (e.kind === 'array' || e.kind === 'list') { const ks = (e.items || e.elements || []).map((x) => this.kindOf(x)); return ks.length && ks.every((k) => k === ks[0]) ? ks[0] : (e.type ? elemOfType(this.lang, e.type) : null); }
+    if (e.kind === 'call') { const path = calleePath(e.callee); if (path && this.ownTarget(path)) return this.ownInfo.get(path.at(-1))?.returnsElem ?? null; }
+    return null;
+  }
+
+  numeric(e, what) {
+    const k = this.kindOf(e);
+    if (!['int', 'float', 'decimal', 'untyped'].includes(k) && !(k == null && /script$/.test(this.lang))) nt(`Thunder cannot tell that ${what} works on a number`);
+  }
+
+  /** Whole numbers of a fixed size wrap (or stop) past their limit; Core's have none. Written down, not checked. */
+  overflow(e) {
+    if (/script$/.test(this.lang)) return;
+    if (this.kindOf(e) !== 'int' && this.kindOf(e) !== 'untyped') return;
+    if (this.saidOverflow) return;
+    this.saidOverflow = true;
+    const sizes = [...new Set([...this.intTypes].map((t) => (this.lang === 'go' && t === 'int' ? INT_RANGE.int64 : INT_RANGE[t])).filter(Boolean))];
+    const range = sizes.length ? sizes.join(' or ') : 'its whole-number type';
+    this.assume(`whole-number arithmetic stays within ${range} (${this.label} ${this.lang === 'go' || this.lang === 'java' || this.lang === 'csharp' ? 'wraps around' : 'stops'} past that; Core's whole numbers have no limit)`);
+  }
+
+  condition(e, line, item = null) {
+    if (e?.kind === 'unary' && e.op === '!') return `not ${paren(this.condition(e.value ?? e.operand, line, item))}`;
+    const k = this.kindOf(e);
+    if (k === 'bool') {
+      const v = this.value(e, item);
+      return ['compare', 'logic', 'not'].includes(e.kind) || (e.kind === 'unary' && e.op === '!') || lit(e)?.type === 'bool' ? v : `${paren(v)} is true`;
+    }
+    if (!/script$/.test(this.lang)) {
+      if (k == null) return `${paren(this.value(e, item))} is true`; // the language only allows yes/no here
+      nt(`a ${k} used as a condition`);
+    }
+    const v = this.value(e, item);
+    this.assumptions.push({ line: line ?? this.line ?? null, says: `${v} is read as yes/no (${this.label} would also accept other values here); Core stops with an error if it is not yes/no` });
+    return `${paren(v)} is true`;
+  }
+
+  value(e, item = null) {
+    if (!e) nt('a value Thunder did not read');
+    switch (e.kind) {
+      case 'literal':
+        if (e.type === 'number') { const raw = String(e.raw ?? e.value); if (!/^-?\d+(\.\d+)?$/.test(raw)) nt(`the number ${raw} has no Core form`); return raw; }
+        if (e.type === 'text') {
+          if (e.interpolated || e.raw?.startsWith?.('$')) nt('interpolated text ($"…") is not read here yet');
+          if (e.char || /^'.'$/.test(e.raw ?? '') && !/script$/.test(this.lang)) nt('a single character is not text in this language');
+          return this.textOf(e.value);
+        }
+        if (e.type === 'null') {
+          if (/script$/.test(this.lang)) nt('JavaScript has two empty values (null and undefined) and Core has one');
+          return 'nothing';
+        }
+        return super.value(e, item);
+      case 'name':
+        if (this.profile.nullNames.includes(e.name) && !this.locals.has(e.name)) { if (e.name === 'undefined') nt('JavaScript has two empty values (null and undefined) and Core has one'); return 'nothing'; }
+        if (this.own.has(e.name) && !this.locals.has(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
+        return this.named(e.name);
+      case 'unary':
+        if (e.op === '!') return `not ${paren(this.condition(e.value ?? e.operand, null, item))}`;
+        if (e.op === '-') { this.numeric(e.value ?? e.operand, 'minus'); return `-${paren(this.value(e.value ?? e.operand, item))}`; }
+        nt(`Core has no ${e.op} here`);
+        break;
+      case 'not': return `not ${paren(this.condition(e.value ?? e.operand ?? e.expr, null, item))}`;
+      case 'binary': return this.binary(e, item);
+      case 'compare': return this.ccompare(e, item);
+      case 'logic': {
+        const ops = e.operands || [];
+        if (ops.length < 2) nt('a logic expression Thunder did not read');
+        if (!['and', 'or', '&&', '||'].includes(e.op)) nt(`Core has no ${e.op}`);
+        const and = e.op === 'and' || e.op === '&&';
+        return ops.map((x, i) => {
+          const t = i === 0 ? this.condition(x, null, item) : this.withoutGuards(`the right side of ${and ? '&&' : '||'} is worked out only when needed`, () => this.condition(x, null, item));
+          return x.kind === 'logic' && x.op !== e.op ? `(${t})` : t;
+        }).join(and ? ' and ' : ' or ');
+      }
+      case 'conditional': nt('a ? b : c inside a larger value has no Core form yet (Thunder writes it when it is the whole value of a return or a set)'); break;
+      case 'member': {
+        if (e.property === 'length' && (this.lang === 'java' || /script$/.test(this.lang))) {
+          const k = this.kindOf(e.object);
+          if (k === 'list' || (k == null && /script$/.test(this.lang))) { if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list or text (.length is its count)`); return `the count of ${paren(this.owner(e.object, item))}`; }
+          if (k === 'text') { this.assumeUnits(e.object); return `the length of ${paren(this.owner(e.object, item))}`; }
+          nt('.length of a value Thunder cannot tell is a list or text');
+        }
+        if (this.lang === 'csharp' && (e.property === 'Length' || e.property === 'Count')) {
+          const k = this.kindOf(e.object);
+          if (k === 'list') return `the count of ${paren(this.owner(e.object, item))}`;
+          if (k === 'text' && e.property === 'Length') { this.assumeUnits(e.object); return `the length of ${paren(this.owner(e.object, item))}`; }
+          nt(`.${e.property} of a value Thunder cannot tell is a list or text`);
+        }
+        const k = this.kindOf(e.object);
+        if (k === 'text' || k === 'list' || k === 'int' || k === 'float') nt(`.${e.property} of a ${k} has no Core form`);
+        if (this.lang === 'java' || this.lang === 'csharp') nt(`reads the field ${e.property} of an object, which Thunder does not translate from ${this.label} yet`);
+        return super.value(e, item);
+      }
+      case 'index': {
+        const k = this.kindOf(e.object);
+        const key = e.index ?? e.key;
+        if (k === 'text') nt('a letter of text by position: Core counts letters differently for letters outside the basic set');
+        if (k === 'map') return `${this.owner(e.object, item)} at ${paren(this.value(key, item))}`;
+        if (k !== 'list' && !(k == null && /script$/.test(this.lang))) nt('Thunder cannot tell whether this is a list position (counted from 0) or a map key');
+        if (lit(key)?.type === 'text') { if (k === 'list') nt('a text key on a list'); return `${this.owner(e.object, item)} at ${paren(this.value(key, item))}`; }
+        if (k == null) this.assume(`${this.owner(e.object, item)} is read as a list, so position 0 is Core's position 1`);
+        if (lit(key)?.type === 'number' && /^\d+$/.test(String(key.raw ?? key.value))) return `${this.owner(e.object, item)} at ${Number(key.value) + 1}`;
+        const ik = this.kindOf(key);
+        if (!['int', 'untyped'].includes(ik) && !(/script$/.test(this.lang) && ik == null)) nt('a position that is not a whole number Thunder can tell');
+        if (/script$/.test(this.lang)) {
+          if (!this.pure(key)) nt('a position worked out with a call (it would be checked twice)');
+          this.guard(`${paren(this.value(key, item))} is less than 0`, `reads position ${this.value(key, item)} of a list; a position below 0 gives undefined in ${this.label} and stops in Core`);
+        }
+        return `${this.owner(e.object, item)} at (${this.value(key, item)} + 1)`;
+      }
+      case 'call': return this.ccallValue(e, item);
+      case 'array': case 'list': {
+        if (e.new && this.lang === 'java' && !(e.items || e.elements || []).length) nt('a new array of a size is filled with zeros, which Core says differently');
+        return `[${(e.items || e.elements || []).map((x) => this.itemValue(x, item)).join(', ')}]`;
+      }
+      case 'object':
+        if (!/script$/.test(this.lang)) nt('an object written here has no Core form');
+        if ((e.entries || []).length) nt('an object written with fields has no Core form here yet');
+        return 'an empty map';
+      case 'template': {
+        if (!/script$/.test(this.lang)) nt(`${this.label} formatted text has no Core form here yet`);
+        for (const p of e.parts || []) if (typeof p !== 'string') { const x = p.expr ?? p; this.shown(x, 'a template'); }
+        return super.value(e, item);
+      }
+      case 'lambda': nt('a function written as a value (a lambda) has no Core form here'); break;
+      default: break;
+    }
+    nt(`Core has no form for a ${this.label} ${e.kind}`);
+    return '';
+  }
+
+  assumeUnits(obj) {
+    const unit = this.lang === 'go' ? 'bytes' : 'UTF-16 units';
+    this.assume(`${this.value(obj)} holds only letters of the basic set (${this.label} counts ${unit}; Core counts letters)`);
+  }
+
+  binary(e, item) {
+    const a = this.kindOf(e.left), b = this.kindOf(e.right);
+    const whole = (k) => k === 'int' || k === 'untyped';
+    const js = /script$/.test(this.lang);
+    if (e.op === '+' && (a === 'text' || b === 'text')) return this.joinText(e, item);
+    if (!['+', '-', '*', '/', '%'].includes(e.op)) nt(`Core has no ${e.op} operator`);
+    if (!js) for (const [x, k] of [[e.left, a], [e.right, b]]) if (!['int', 'float', 'decimal', 'untyped'].includes(k)) nt(`Thunder cannot tell that ${this.safeText(x)} is a number here`);
+    if ((a === 'decimal') !== (b === 'decimal') && !whole(a) && !whole(b)) nt('C# decimal mixed with double has no single meaning');
+    if (js && e.op === '+' && (a == null || b == null)) this.assume(`${this.safeText(e.left)} + ${this.safeText(e.right)} adds numbers or joins text of the same kind; Core stops if one is text and the other a number (${this.label} would join them)`);
+    const L = paren(this.value(e.left, item)), R = paren(this.value(e.right, item));
+    if (e.op === '/' && whole(a) && whole(b) && !js) {
+      // Whole-number division drops the remainder (toward zero). Core divides exactly; for a ≥ 0 and b > 0 the same
+      // answer is (a - (a mod b)) / b, so Thunder writes that and checks the signs first.
+      this.signs(e, L, R, 'divides whole numbers (dropping the remainder)');
+      this.overflow(e);
+      return `(${L} - (${L} mod ${R})) / ${R}`;
+    }
+    if (e.op === '%') {
+      if ((a === 'float' || b === 'float') && !js) nt('% on decimals has no Core form yet');
+      // The remainder takes the sign of the left value here, and Core's mod the sign of the divisor: the same for a ≥ 0, b > 0.
+      this.signs(e, L, R, 'takes a remainder');
+      return `${L} mod ${R}`;
+    }
+    if (e.op === '/' && (a === 'float' || b === 'float' || js)) {
+      if (!js && whole(a) && whole(b)) nt('division');
+      // Core divides exactly; a binary float rounds. Dividing by zero stops in Core and gives Infinity in Go (float)/JavaScript.
+      this.zero(e.right, R);
+    }
+    this.overflow(e);
+    return `${L} ${e.op} ${R}`;
+  }
+  /** A check in front of the line that left ≥ 0 and right > 0 (written only where the source does not already say so). */
+  signs(e, L, R, what) {
+    const nonNeg = (x) => lit(x)?.type === 'number';
+    const positive = (x) => lit(x)?.type === 'number' && Number(x.value) > 0;
+    if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what}, and the value has a call in it, so Thunder cannot check its sign first`); this.guard(`${L} is less than 0`, `${what}, and Core says that the same way only when ${this.safeText(e.left)} is not negative`); }
+    if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what}, and the divisor has a call in it, so Thunder cannot check its sign first`); this.guard(`${R} is at most 0`, `${what}, and Core says that the same way only when ${this.safeText(e.right)} is more than 0`); }
+  }
+  zero(x, R) {
+    if (lit(x)?.type === 'number' && Number(x.value) !== 0) return;
+    if (/script$/.test(this.lang) && this.wholeCount(x)) return;
+    if (this.lang === 'java' || this.lang === 'csharp') return; // a double divided by zero gives Infinity there: guard below
+    if (!this.pure(x)) nt('divides by a value with a call in it, which Thunder cannot check for zero first');
+    this.guard(`${R} is 0`, `divides by ${this.safeText(x)}, which gives Infinity or NaN at 0 there; Core stops`);
+  }
+  safeText(x) { try { return this.value(x); } catch { return 'this value'; } }
+
+  /** "Total: " + n: text joined in the source, one Core text with holes. Every other side must print as Core prints it. */
+  joinText(e, item) {
+    const parts = [];
+    const flat = (x) => {
+      if (x.kind === 'binary' && x.op === '+' && this.kindOf(x) === 'text') { flat(x.left); flat(x.right); return; }
+      parts.push(x);
+    };
+    flat(e);
+    return `"${parts.map((p) => (lit(p)?.type === 'text' && !p.interpolated ? this.textOf(p.value).slice(1, -1) : (this.kindOf(p) === 'text' ? `{${this.value(p, item)}}` : this.shown(p, 'joining text').inText))).join('')}"`;
+  }
+
+  ccompare(e, item) {
+    if (e.chain || e.comparators) nt('a chained comparison has no Core form');
+    const op = e.op;
+    const a = this.kindOf(e.left), b = this.kindOf(e.right);
+    const isNull = (x) => lit(x)?.type === 'null' || (x?.kind === 'name' && this.profile.nullNames.includes(x.name) && !this.locals.has(x.name));
+    if (isNull(e.right) || isNull(e.left)) {
+      const other = isNull(e.right) ? e.left : e.right;
+      if (/script$/.test(this.lang) && (op === '===' || op === '!==')) nt('=== null tells null from undefined, and Core has one empty value');
+      if (!['==', '!=', '===', '!=='].includes(op)) nt(`${op} with null has no Core form`);
+      return `${paren(this.value(other, item))} ${op.startsWith('!') ? 'is not' : 'is'} nothing`;
+    }
+    const words = { '==': 'is', '!=': 'is not', '===': 'is', '!==': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than' }[op];
+    if (!words) nt(`Core has no ${op} comparison`);
+    if (/script$/.test(this.lang) && (op === '==' || op === '!=')) {
+      if (!(a && a === b && ['float', 'text', 'bool'].includes(a))) nt(`${op} converts values of different kinds before comparing; Thunder writes === only`);
+    }
+    if (!/script$/.test(this.lang) && (op === '==' || op === '!=')) {
+      const prim = (k) => ['int', 'float', 'decimal', 'untyped', 'bool'].includes(k);
+      const text = (k) => k === 'text';
+      if (this.lang === 'java' && (text(a) || text(b))) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
+      if (!((prim(a) && prim(b)) || (text(a) && text(b) && this.lang !== 'java'))) nt(`${op} on values Thunder cannot tell are numbers${this.lang === 'java' ? '' : ' or text'} (on objects it asks whether they are the same object)`);
+      if ((a === 'float' || b === 'float')) this.assume('a binary float is compared as its exact decimal (0.1 + 0.2 == 0.3 is false there and true in Core)');
+    }
+    if (['<', '>', '<=', '>='].includes(op)) {
+      const ok = (k) => ['int', 'float', 'decimal', 'untyped'].includes(k);
+      if (!(ok(a) && ok(b)) && !(/script$/.test(this.lang) && (a == null || b == null || ok(a) || ok(b)) && a !== 'text' && b !== 'text')) nt(`${op} on values Thunder cannot tell are numbers`);
+      if ((a == null || b == null) && /script$/.test(this.lang)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are numbers when compared with ${op}`);
+    }
+    return `${paren(this.value(e.left, item))} ${words} ${paren(this.value(e.right, item))}`;
+  }
+
+  /** Does this name still mean the language's own (System, Math, console, fmt), here? */
+  builtinPath(path) { return !this.locals.has(path[0]) && !this.own.has(path[0]); }
+
+  /** total(a) or Pricing.total(a) (Java/C#: the class written in this file) → the Core function. */
+  ownTarget(path) {
+    if (path.length === 1) return this.own.has(path[0]) && !this.locals.has(path[0]) ? path[0] : null;
+    if (path.length === 2 && (this.lang === 'java' || this.lang === 'csharp') && this.own.has(path[1]) && this.src.some((l) => new RegExp(`\\bclass\\s+${path[0]}\\b`).test(l))) return path[1];
+    return null;
+  }
+  callOwn(path, args, item = null) {
+    const f = this.ownTarget(path);
+    const name = this.own.get(f);
+    if (!args.length) return name;
+    const vs = args.map((a) => paren(this.value(a, item)));
+    return `${name} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}`;
+  }
+
+  ccallValue(e, item) {
+    const path = calleePath(e.callee);
+    const args = e.args || [];
+    if (args.some((a) => a.kind === 'spread' || a.kind === 'named')) nt('a call with ...spread or name: value inputs has no Core form yet');
+    if (path && this.ownTarget(path)) return this.callOwn(path, args, item);
+    const p = path?.join('.');
+    const k0 = args[0] ? this.kindOf(args[0]) : null;
+    const nums = args.every((a) => ['int', 'float', 'decimal', 'untyped'].includes(this.kindOf(a)) || (this.kindOf(a) == null && /script$/.test(this.lang)));
+    const MATH = { java: 'Math', csharp: 'Math', javascript: 'Math', typescript: 'Math' }[this.lang];
+    if (path?.length === 2 && path[0] === MATH && this.builtinPath(path)) {
+      const fn = path[1].toLowerCase();
+      if ((fn === 'max' || fn === 'min') && args.length === 2 && nums) return `the ${fn === 'max' ? 'largest' : 'smallest'} of [${args.map((a) => this.itemValue(a, item)).join(', ')}]`;
+      if (fn === 'abs' && args.length === 1 && nums) return `the absolute value of ${paren(this.value(args[0], item))}`;
+      if (fn === 'round') nt(`${p} rounds halves up (toward the larger number: -2.5 gives -2) or to even, and Thunder rounds halves away from zero`);
+      nt(`calls ${p}, which Core does not know`);
+    }
+    if (this.lang === 'go' && path?.length === 1 && this.builtinPath(path)) {
+      if (path[0] === 'len' && args.length === 1) {
+        const k = k0;
+        if (k === 'list') return `the count of ${paren(this.value(args[0], item))}`;
+        if (k === 'text') { this.assumeUnits(args[0]); return `the length of ${paren(this.value(args[0], item))}`; }
+        nt('len of a value Thunder cannot tell is a slice or text');
+      }
+      if ((path[0] === 'max' || path[0] === 'min') && args.length >= 2 && args.every((a) => ['int', 'untyped'].includes(this.kindOf(a)))) return `the ${path[0] === 'max' ? 'largest' : 'smallest'} of [${args.map((a) => this.itemValue(a, item)).join(', ')}]`;
+    }
+    if (this.lang === 'go' && path?.length === 2 && path[0] === 'strings' && this.builtinPath(path)) {
+      const s = args[0];
+      if (this.kindOf(s) !== 'text') nt(`strings.${path[1]} on a value Thunder cannot tell is text`);
+      const S = () => paren(this.value(s, item));
+      if (path[1] === 'ToUpper' && args.length === 1) return `the uppercase of ${S()}`;
+      if (path[1] === 'ToLower' && args.length === 1) return `the lowercase of ${S()}`;
+      if (path[1] === 'HasPrefix' && args.length === 2) return `${S()} starts with ${paren(this.value(args[1], item))}`;
+      if (path[1] === 'HasSuffix' && args.length === 2) return `${S()} ends with ${paren(this.value(args[1], item))}`;
+      if (path[1] === 'Contains' && args.length === 2) return `${S()} contains ${paren(this.value(args[1], item))}`;
+      nt(`calls strings.${path[1]}, which Core does not know`);
+    }
+    if (e.callee?.kind === 'member' && !(path && this.ownTarget(path))) {
+      const m = e.callee.property;
+      const obj = e.callee.object;
+      const k = this.kindOf(obj);
+      const O = () => paren(this.owner(obj, item));
+      const A = (i) => paren(this.value(args[i], item));
+      if (k === 'text') {
+        if (/^(toUpperCase|ToUpper)$/.test(m) && !args.length) { this.assume(`uppercase follows the same rules (${this.label}'s ${m} can change the number of letters, as ß → SS; Core may not)`); return `the uppercase of ${O()}`; }
+        if (/^(toLowerCase|ToLower)$/.test(m) && !args.length) return `the lowercase of ${O()}`;
+        if (/^(trim|Trim)$/.test(m) && !args.length) { this.assume(`${this.label}'s ${m}() and Core's trimmed remove the same spaces at either end (they differ only for unusual space characters)`); return `the trimmed of ${O()}`; }
+        if (/^(equals|Equals)$/.test(m) && args.length === 1) { if (this.kindOf(args[0]) !== 'text') nt('equals with a value Thunder cannot tell is text'); return `${O()} is ${A(0)}`; }
+        if (/^(startsWith|StartsWith)$/.test(m) && args.length === 1) return `${O()} starts with ${A(0)}`;
+        if (/^(endsWith|EndsWith)$/.test(m) && args.length === 1) return `${O()} ends with ${A(0)}`;
+        if (/^(contains|Contains|includes)$/.test(m) && args.length === 1) { if (this.kindOf(args[0]) !== 'text') nt(`${m} with a value Thunder cannot tell is text`); return `${O()} contains ${A(0)}`; }
+        if (m === 'isEmpty' && !args.length) return `${O()} is empty`;
+        if (m === 'length' && !args.length && this.lang === 'java') { this.assumeUnits(obj); return `the length of ${O()}`; }
+      }
+      if (k === 'list' || (k == null && /script$/.test(this.lang))) {
+        if (m === 'size' && !args.length && this.lang === 'java' && k === 'list') return `the count of ${O()}`;
+        if (m === 'get' && args.length === 1 && this.lang === 'java' && k === 'list') {
+          if (!['int', 'untyped'].includes(this.kindOf(args[0]))) nt('get() with a position Thunder cannot tell is a whole number');
+          return lit(args[0])?.type === 'number' ? `${this.owner(obj, item)} at ${Number(args[0].value) + 1}` : `${this.owner(obj, item)} at (${this.value(args[0], item)} + 1)`;
+        }
+        if (m === 'isEmpty' && !args.length && k === 'list') return `${O()} is empty`;
+        if (m === 'includes' && args.length === 1 && /script$/.test(this.lang)) { if (k == null) this.assume(`${this.owner(obj, item)} is read as a list (includes asks whether an item is in it)`); return `${A(0)} is in ${O()}`; }
+        if (m === 'join' && args.length === 1 && /script$/.test(this.lang) && this.kindOf(args[0]) === 'text') { this.assume(`every item of ${this.owner(obj, item)} is text (JavaScript's join turns other values into text; Core stops)`); return `${O()} joined with ${A(0)}`; }
+      }
+    }
+    nt(`calls ${p ?? (e.callee?.kind === 'member' ? `.${e.callee.property}()` : 'a computed function')}, which Core does not know`);
+    return '';
+  }
+}
+
+export { NotTranslated };

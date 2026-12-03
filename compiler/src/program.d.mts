@@ -36,6 +36,16 @@ export function toRust(program: unknown, info: unknown, options?: { source?: str
 export function toReact(program: unknown, info: unknown, options?: { source?: string }): string;
 export function hasScreens(info: unknown): boolean;
 export function pythonToCore(source: string): { core: string; functions: Array<{ name: string; exact: boolean }>; [k: string]: unknown };
+/** Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md). */
+export function codeToCore(source: string, language: string): {
+  core: string;
+  language: string;
+  functions: Array<{ name: string; coreName: string | null; line: number; exact: boolean; notTranslated: Array<{ line: number | null; code: string; why: string }>; assumptions: Array<{ line: number | null; says: string }>; [k: string]: unknown }>;
+  module: { notTranslated: Array<{ line: number | null; code: string; why: string }> };
+};
+/** The language of a file name when Thunder prints it as Core ('java', 'go', …), or null. */
+export function coreLanguageForFile(file: string): string | null;
+export const CORE_LANGUAGES: string[];
 export { examplesOf, EXAMPLES_SCHEMA, type ThunderExample, type ThunderExamples } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA, type ThunderTemplate, type ThunderTemplateField, type ThunderTemplateMissing } from './template.mjs';
 export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';

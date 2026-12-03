@@ -17,8 +17,8 @@ import { parseExpr } from '../meaning.mjs';
 import { RESERVED } from './parser.mjs';
 import { compileCore } from './index.mjs';
 
-class NotTranslated extends Error {}
-const nt = (why) => { throw new NotTranslated(why); };
+export class NotTranslated extends Error {}
+export const nt = (why) => { throw new NotTranslated(why); };
 
 // Statement words Core reads at the start of a line: a name equal to one is kept as its Python spelling.
 const STATEMENT_START = new Set(['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'for', 'repeat', 'to', 'receive', 'expect', 'never', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'round', 'read', 'each', 'until', 'while', 'otherwise', 'has', 'have', 'fails', 'this', 'error']);
@@ -49,13 +49,13 @@ export const coreText = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g
 
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const BOOLISH = new Set(['compare', 'logic', 'not']);
-const isBoolish = (e) => !!e && (BOOLISH.has(e.kind) || (e.kind === 'literal' && e.type === 'bool') || (e.kind === 'unary' && e.op === 'not'));
-const isName = (e, n) => e?.kind === 'name' && (n === undefined || e.name === n);
-const lit = (e) => (e?.kind === 'literal' ? e : null);
+export const isBoolish = (e) => !!e && (BOOLISH.has(e.kind) || (e.kind === 'literal' && e.type === 'bool') || (e.kind === 'unary' && e.op === 'not'));
+export const isName = (e, n) => e?.kind === 'name' && (n === undefined || e.name === n);
+export const lit = (e) => (e?.kind === 'literal' ? e : null);
 // A value needs no parentheses when it is one thing: a number, a text, a name (words), or a field chain (o's a's b).
 const ATOM = /^(-?\d[\d.]*|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*(?: [A-Za-z_]\w*)*(?:'s [A-Za-z_]\w*)*|\((?:[^()]|\([^()]*\))*\)|\[(?:[^[\]"]|"(?:[^"\\]|\\.)*")*\])$/;
 // (A run of words is one name only when none of them belongs to Thunder: "price of item with tax" is not a name.)
-const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase()))) ? s : `(${s})`);
+export const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase()))) ? s : `(${s})`);
 
 /**
  * Print Python source as Thunder Core.
@@ -182,8 +182,25 @@ export function pythonToCore(source) {
   // The printed Core must compile, whatever the Python looked like. A function that does not (a name set only by a
   // line that was not translated, say) keeps what was printed as comments, so a reader still sees it, and its body
   // becomes one Stop line; it is reported as not translated, never as exact.
+  let core = finishCore(out, printed, top, 'Python');
+  if (nested.length) {
+    core += `${core.endsWith('\n') || !core ? '' : '\n'}\n# Not translated: ${nested.length} inner function${nested.length === 1 ? '' : 's'} or method${nested.length === 1 ? '' : 's'} of a nested class (Core has no inner functions yet):\n`
+      + nested.map((f) => `#   line ${f.line}: ${f.name}`).join('\n') + '\n';
+  }
+  for (const p of printed) functions.push(p.info);
+  for (const f of nested) functions.push({ name: f.name, coreName: null, line: f.line, exact: false, notTranslated: [{ line: f.line, code: (srcLines[f.line - 1] ?? '').trim(), why: 'a function inside another function, or a method of a nested class (Core has no inner functions yet)' }], assumptions: [] });
+  functions.sort((a, b) => a.line - b.line);
+  return { core, functions, module: { notTranslated: top.notTranslated } };
+}
+
+
+/**
+ * The printed Core must compile, whatever the source looked like: the shared last step of every language's printer.
+ * `out` is the lines before the functions, `printed` each function's { lines, info }. Gives back the Core text.
+ */
+export function finishCore(out, printed, top, label = 'Python') {
   const assemble = () => [...out, ...printed.flatMap((p) => [...p.lines, ''])].join('\n').replace(/\n+$/, '\n');
-  for (let round = 0; round <= printed.length + kept.length; round++) {
+  for (let round = 0; round <= printed.length + out.length; round++) {
     const text = assemble();
     const c = compileCore(text);
     if (c.ok || !c.diagnostics.length) break;
@@ -205,7 +222,7 @@ export function pythonToCore(source) {
     const receive = rest[0]?.startsWith('  Receive ') && d.line !== at + 1 ? [rest.shift()] : [];
     owner.info.exact = false;
     owner.info.notTranslated.push({ line: null, code: owner.info.name, why: `the printed Core did not compile (${d.message}), so the function is shown as comments` });
-    owner.lines = [header, ...receive, ...rest.map((l) => `  # ${l.trimStart().startsWith('#') ? l.trim().replace(/^#\s*/, '') : l.slice(2)}`), `  Stop with ${coreText(`${owner.info.name} was not translated from Python: the printed Core did not compile`)}`];
+    owner.lines = [header, ...receive, ...rest.map((l) => `  # ${l.trimStart().startsWith('#') ? l.trim().replace(/^#\s*/, '') : l.slice(2)}`), `  Stop with ${coreText(`${owner.info.name} was not translated from ${label}: the printed Core did not compile`)}`];
     owner.commented = true;
   }
   let core = assemble();
@@ -215,18 +232,12 @@ export function pythonToCore(source) {
     core = [`# Thunder could not print this file as Core that compiles (${why}). What it printed is below, as comments.`, ...core.split('\n').map((l) => (l ? `# ${l}` : l))].join('\n');
     for (const p of printed) if (p.info.exact) { p.info.exact = false; p.info.notTranslated.push({ line: null, code: p.info.name, why: 'the file as a whole did not compile as Core, so it is shown as comments' }); }
   }
-  if (nested.length) {
-    core += `${core.endsWith('\n') || !core ? '' : '\n'}\n# Not translated: ${nested.length} inner function${nested.length === 1 ? '' : 's'} or method${nested.length === 1 ? '' : 's'} of a nested class (Core has no inner functions yet):\n`
-      + nested.map((f) => `#   line ${f.line}: ${f.name}`).join('\n') + '\n';
-  }
-  for (const p of printed) functions.push(p.info);
-  for (const f of nested) functions.push({ name: f.name, coreName: null, line: f.line, exact: false, notTranslated: [{ line: f.line, code: (srcLines[f.line - 1] ?? '').trim(), why: 'a function inside another function, or a method of a nested class (Core has no inner functions yet)' }], assumptions: [] });
-  functions.sort((a, b) => a.line - b.line);
-  return { core, functions, module: { notTranslated: top.notTranslated } };
+  return core;
 }
 
-class FunctionPrinter {
+export class FunctionPrinter {
   constructor(fn, own, srcLines, { moduleNames = new Map(), locals = new Set(), classMethods = null, moduleUses = null, unread = new Set() } = {}) {
+    this.label = 'Python';
     this.fn = fn; this.moduleUses = moduleUses; this.unread = unread; this.used = new Map(); this.own = own; this.src = srcLines; this.moduleNames = moduleNames; this.locals = locals; this.classMethods = classMethods;
     // json.loads / json.dumps mean the standard library's only when the file imports it under that name.
     this.importsJson = srcLines.some((l) => /^import\s+json\s*$/.test(l));
@@ -297,7 +308,7 @@ class FunctionPrinter {
   refuseWhole(headLines, name) {
     const n = this.notTranslated[0];
     return {
-      lines: [...headLines, `  # Not translated (line ${n.line}): ${n.why}`, `  Stop with ${coreText(`${this.fn.name} was not translated from Python: ${n.why}`)}`],
+      lines: [...headLines, `  # Not translated (line ${n.line}): ${n.why}`, `  Stop with ${coreText(`${this.fn.name} was not translated from ${this.label}: ${n.why}`)}`],
       info: { name: this.fn.name, coreName: name, line: this.fn.line, exact: false, notTranslated: this.notTranslated, assumptions: [] },
     };
   }
@@ -315,7 +326,7 @@ class FunctionPrinter {
         const code = (s.code || this.src[(s.line ?? 1) - 1] || '').trim();
         this.notTranslated.push({ line: s.line ?? null, code, why: e.message });
         this.emit(depth, `# Not translated (line ${s.line}): ${e.message}`);
-        this.emit(depth, `Stop with ${coreText(`Line ${s.line} of the Python was not translated: ${code}`)}`);
+        this.emit(depth, `Stop with ${coreText(`Line ${s.line} of the ${this.label} was not translated: ${code}`)}`);
       }
     }
   }
@@ -808,7 +819,7 @@ function moduleBindings(src) {
   };
 }
 
-function calleePath(e) {
+export function calleePath(e) {
   if (!e) return null;
   if (e.kind === 'name') return [e.name];
   if (e.kind === 'member') { const o = calleePath(e.object); return o ? [...o, e.property] : null; }

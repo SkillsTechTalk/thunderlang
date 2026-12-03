@@ -1,0 +1,376 @@
+// Round trip for any language, checked by running. Node only.
+//
+// The ORIGINAL program runs in its own language (java, node, go, dotnet), and the Core printed from it is compiled to
+// Python and run there; both get the same inputs. Three things are compared, as for Python (round-trip.mjs): the value
+// given back, what was printed, and whether it stopped with an error. "Same" is claimed only when all three match.
+// Errors match when both stopped; the two messages are kept, and whether they are the same words is reported apart
+// (Java says "/ by zero", Core "You divided by zero").
+
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir, homedir } from 'node:os';
+import { compileCore, PYTHON_RUNTIME } from './index.mjs';
+import { findPython } from './project.mjs';
+import { findJava } from './java-run.mjs';
+import { sameValue, samePrinted } from './round-trip.mjs';
+
+const CORE_HARNESS = String.raw`
+import io, json, sys, contextlib, importlib
+from decimal import Decimal
+from types import SimpleNamespace as O
+plan = json.load(open(sys.argv[1]))
+core = importlib.import_module("from_core")
+def norm(v):
+    if isinstance(v, bool) or v is None or isinstance(v, str): return v
+    if isinstance(v, (int, float, Decimal)): return {"number": str(v), "float": isinstance(v, float)}
+    if type(v).__name__ == "Money": return {"number": str(v.amount), "float": False}
+    if isinstance(v, (list, tuple)): return [norm(x) for x in v]
+    if isinstance(v, dict): return {"map": [[norm(k), norm(x)] for k, x in v.items()]}
+    return {"other": repr(v)}
+def make(v):
+    if isinstance(v, dict) and set(v.keys()) == {"$float"}: return float(v["$float"])
+    if isinstance(v, dict): return O(**{k: make(x) for k, x in v.items()})
+    if isinstance(v, list): return [make(x) for x in v]
+    return v
+results = []
+for call in plan["calls"]:
+    fn = getattr(core, call["core"])
+    rs = []
+    for case in call["inputs"]:
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                value = fn(*[make(a) for a in case])
+            rs.append({"value": norm(value), "printed": out.getvalue(), "error": None})
+        except Exception as e:
+            rs.append({"value": None, "printed": out.getvalue(), "error": str(e)})
+    results.append(rs)
+print(json.dumps(results))
+`;
+
+/** The Python function compiled from "To <coreName>:". */
+function pythonNameOf(core, compiledPython, coreName) {
+  const line = core.split('\n').findIndex((l) => l === `To ${coreName}:`) + 1;
+  return line ? new RegExp(`^def (\\w+)\\(.*# thunder:${line}$`, 'm').exec(compiledPython)?.[1] : undefined;
+}
+
+function runCore(core, calls) {
+  const py = findPython();
+  if (py.error) return { error: `Python 3.10+ is needed to run the Core: ${py.error}` };
+  const compiled = compileCore(core, { file: 'from_code.thunder' });
+  if (compiled.diagnostics.length) return { error: `The Core does not compile: ${compiled.diagnostics[0].message}` };
+  const names = calls.map((c) => pythonNameOf(core, compiled.python, c.coreName));
+  if (names.some((n) => !n)) return { error: `The compiled Core has no function for ${calls[names.findIndex((n) => !n)].coreName}` };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-core-'));
+  try {
+    writeFileSync(join(dir, 'from_core.py'), compiled.python);
+    writeFileSync(join(dir, 'thunder_runtime.py'), PYTHON_RUNTIME);
+    writeFileSync(join(dir, 'harness.py'), CORE_HARNESS);
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify({ calls: calls.map((c, i) => ({ core: names[i], inputs: c.inputs })) }));
+    const r = spawnSync(py.cmd, ['harness.py', 'plan.json'], { cwd: dir, encoding: 'utf8', timeout: 60000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+    if (r.status !== 0) return { error: `The Core did not run: ${(r.stderr || r.error?.message || '').trim().split('\n').at(-1)}` };
+    return { results: JSON.parse(r.stdout) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ── the original, run in its own language ──
+// Each driver prints one JSON array per call: [{ value, printed, error }] with values written as the Python harness
+// writes them ({ number, float } for numbers).
+
+/** A JSON input value as a literal of the language, for an input of the given type. */
+function literal(lang, v, type) {
+  const t = String(type ?? '').trim();
+  if (v && typeof v === 'object' && !Array.isArray(v) && '$float' in v) v = Number(v.$float);
+  if (Array.isArray(v)) {
+    const el = /^(.+)\[\]$/.exec(t)?.[1] ?? /^\[\](.+)$/.exec(t)?.[1] ?? /^(?:List|ArrayList|IList)<(.+)>$/.exec(t)?.[1];
+    const items = v.map((x) => literal(lang, x, el)).join(', ');
+    if (lang === 'java') return /^(List|ArrayList)</.test(t) ? `new java.util.ArrayList<>(java.util.List.of(${items}))` : `new ${el}[]{${items}}`;
+    if (lang === 'csharp') return /^(List|IList)</.test(t) ? `new System.Collections.Generic.List<${el}>{${items}}` : `new ${el}[]{${items}}`;
+    if (lang === 'go') return `[]${el}{${items}}`;
+    return `[${items}]`;
+  }
+  if (typeof v === 'string') return JSON.stringify(v);
+  if (typeof v === 'boolean') return String(v);
+  if (v === null) return lang === 'go' ? 'nil' : 'null';
+  if (typeof v === 'number') {
+    if (/^(double|float64|Double)$/.test(t)) return Number.isInteger(v) ? `${v}.0` : String(v);
+    if (/^(long|Long)$/.test(t) && lang === 'java') return `${v}L`;
+    if (/^decimal$/.test(t)) return `${v}m`;
+    return String(v);
+  }
+  if (typeof v === 'object' && /script$/.test(lang)) return JSON.stringify(v);
+  throw new Error(`an input of this kind cannot be written in ${lang}: ${JSON.stringify(v)}`);
+}
+
+const JAVA_JSON = String.raw`
+  static String q(String s) { StringBuilder b = new StringBuilder("\""); for (char c : s.toCharArray()) { if (c == '"' || c == '\\') b.append('\\').append(c); else if (c == '\n') b.append("\\n"); else if (c < 32) b.append(String.format("\\u%04x", (int) c)); else b.append(c); } return b.append('"').toString(); }
+  static String j(Object v) {
+    if (v == null) return "null";
+    if (v instanceof String) return q((String) v);
+    if (v instanceof Boolean) return v.toString();
+    if (v instanceof Double || v instanceof Float) return "{\"number\":" + q(v.toString()) + ",\"float\":true}";
+    if (v instanceof Number) return "{\"number\":" + q(v.toString()) + ",\"float\":false}";
+    if (v instanceof java.util.List) { StringBuilder b = new StringBuilder("["); for (Object x : (java.util.List<?>) v) { if (b.length() > 1) b.append(','); b.append(j(x)); } return b.append(']').toString(); }
+    if (v.getClass().isArray()) { StringBuilder b = new StringBuilder("["); int n = java.lang.reflect.Array.getLength(v); for (int i = 0; i < n; i++) { if (i > 0) b.append(','); b.append(j(java.lang.reflect.Array.get(v, i))); } return b.append(']').toString(); }
+    return "{\"other\":" + q(v.toString()) + "}";
+  }`;
+
+function javaDriver(source, calls) {
+  const cls = /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
+  const body = calls.map((c, ci) => c.inputs.map((args) => {
+    const call = `${cls}.${c.name}(${args.map((a, i) => literal('java', a, c.params[i]?.type)).join(', ')})`;
+    return `    { java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(); System.setOut(new java.io.PrintStream(buf, true, "UTF-8")); String val = "null"; String err = null;
+      try { ${c.returns === 'void' ? `${call};` : `val = j(${call});`} } catch (Throwable t) { err = String.valueOf(t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage()); }
+      System.setOut(real); if (!first[${ci}]) parts[${ci}].append(','); first[${ci}] = false; parts[${ci}].append("{\\"value\\":" + val + ",\\"printed\\":" + q(buf.toString("UTF-8")) + ",\\"error\\":" + (err == null ? "null" : q(err)) + "}"); }`;
+  }).join('\n')).join('\n');
+  return { files: { [`${cls}.java`]: source, 'ThunderDriver.java': `public class ThunderDriver {${JAVA_JSON}
+  public static void main(String[] a) throws Exception {
+    java.io.PrintStream real = System.out;
+    StringBuilder[] parts = new StringBuilder[${calls.length}]; boolean[] first = new boolean[${calls.length}];
+    for (int i = 0; i < parts.length; i++) { parts[i] = new StringBuilder("["); first[i] = true; }
+${body}
+    StringBuilder all = new StringBuilder("[");
+    for (int i = 0; i < parts.length; i++) { if (i > 0) all.append(','); all.append(parts[i]).append(']'); }
+    real.println(all.append(']'));
+  }
+}
+` } };
+}
+
+function runJava(source, calls) {
+  let jdk = findJava();
+  if (jdk.error) for (const home of ['/opt/homebrew/opt/openjdk@17', '/opt/homebrew/opt/openjdk']) { if (existsSync(join(home, 'bin', 'javac'))) { jdk = findJava({ env: { THUNDER_JAVA_HOME: home } }); if (!jdk.error) break; } }
+  if (jdk.error) return { error: jdk.error };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-java-'));
+  try {
+    const { files } = javaDriver(source, calls);
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+    const c = spawnSync(jdk.javac, ['-nowarn', '-encoding', 'UTF-8', '-d', 'out', ...Object.keys(files)], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+    if (c.status !== 0) return { error: `javac: ${(c.stderr || '').trim().split('\n').slice(0, 3).join(' ')}` };
+    const r = spawnSync(jdk.java, ['-cp', 'out', 'ThunderDriver'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+    if (r.status !== 0) return { error: `java: ${(r.stderr || '').trim().split('\n')[0]}` };
+    return { results: JSON.parse(r.stdout) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+const JS_DRIVER = (file, calls) => `
+import { format } from 'node:util';
+import * as m from './${file}';
+const norm = (v) => v === undefined || v === null ? null : typeof v === 'number' ? { number: String(v), float: true } : Array.isArray(v) ? v.map(norm) : typeof v === 'object' ? { other: JSON.stringify(v) } : v;
+const make = (v) => v && typeof v === 'object' && !Array.isArray(v) && '$float' in v ? Number(v.$float) : Array.isArray(v) ? v.map(make) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, make(x)])) : v;
+const calls = ${JSON.stringify(calls.map((c) => ({ name: c.name, inputs: c.inputs })))};
+const real = console.log; let out = '';
+console.log = (...a) => { out += format(...a) + '\\n'; };
+const all = [];
+for (const c of calls) {
+  const rs = [];
+  for (const args of c.inputs) {
+    out = '';
+    try { const v = m[c.name](...args.map(make)); rs.push({ value: norm(v), printed: out, error: null }); }
+    catch (e) { rs.push({ value: null, printed: out, error: String(e?.message ?? e) }); }
+  }
+  all.push(rs);
+}
+real(JSON.stringify(all));
+`;
+
+/** A Node new enough to run TypeScript by removing its types (22.6 or newer). */
+function nodeFor(lang) {
+  if (lang !== 'typescript') return { cmd: process.execPath, args: [] };
+  const major = Number(process.versions.node.split('.')[0]);
+  if (major >= 23) return { cmd: process.execPath, args: [] };
+  if (major === 22) return { cmd: process.execPath, args: ['--experimental-strip-types', '--no-warnings'] };
+  const nvm = join(homedir(), '.nvm', 'versions', 'node');
+  const found = existsSync(nvm) ? readdirSync(nvm).filter((v) => Number(/^v(\d+)/.exec(v)?.[1]) >= 23).sort().at(-1) : null;
+  if (found) return { cmd: join(nvm, found, 'bin', 'node'), args: [] };
+  return { error: 'Running TypeScript needs Node 22.6 or newer (it removes the types); none was found' };
+}
+
+function runScript(lang, source, calls) {
+  const node = nodeFor(lang);
+  if (node.error) return { error: node.error };
+  const file = lang === 'typescript' ? 'original.mts' : 'original.mjs';
+  const exported = (n) => new RegExp(`export\\s+(?:async\\s+)?(?:function\\s*\\*?|const|let|var)\\s+${n}\\b|export\\s*\\{[^}]*\\b${n}\\b`).test(source);
+  const missing = [...new Set(calls.map((c) => c.name))].filter((n) => !exported(n));
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-js-'));
+  try {
+    writeFileSync(join(dir, file), `${source}\n${missing.length ? `export { ${missing.join(', ')} };\n` : ''}`);
+    writeFileSync(join(dir, 'driver.mjs'), JS_DRIVER(file, calls));
+    const r = spawnSync(node.cmd, [...node.args, 'driver.mjs'], { cwd: dir, encoding: 'utf8', timeout: 60000 });
+    if (r.status !== 0) return { error: `node: ${(r.stderr || '').trim().split('\n').find((l) => /Error/.test(l)) ?? (r.stderr || '').trim().split('\n')[0]}` };
+    return { results: JSON.parse(r.stdout) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function runGo(source, calls) {
+  const go = spawnSync('go', ['version'], { encoding: 'utf8' });
+  if (go.status !== 0) return { error: 'Running Go needs the go command, and it was not found' };
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-go-'));
+  try {
+    const src = source.replace(/^package\s+\w+/m, 'package main').replace(/^func\s+main\s*\(\s*\)/m, 'func originalMain()');
+    const imports = ['"encoding/json"', '"fmt"', '"os"', '"io"', '"reflect"'];
+    const body = calls.map((c) => `\tfunc() { rs := []map[string]any{}
+${c.inputs.map((args) => `\t\trs = append(rs, capture(func() any { ${c.returns ? 'return ' : ''}${c.name}(${args.map((a, i) => literal('go', a, c.params[i]?.type)).join(', ')})${c.returns ? '' : '; return nil'} }))`).join('\n')}
+\t\tall = append(all, rs) }()`).join('\n');
+    const driver = `package main
+
+import (
+${imports.map((i) => `\t${i}`).join('\n')}
+)
+
+var _ = fmt.Sprint
+
+func norm(v any) any {
+\tif v == nil { return nil }
+\trv := reflect.ValueOf(v)
+\tswitch rv.Kind() {
+\tcase reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+\t\treturn map[string]any{"number": fmt.Sprint(v), "float": false}
+\tcase reflect.Float32, reflect.Float64:
+\t\treturn map[string]any{"number": fmt.Sprint(v), "float": true}
+\tcase reflect.String, reflect.Bool:
+\t\treturn v
+\tcase reflect.Slice, reflect.Array:
+\t\tout := []any{}
+\t\tfor i := 0; i < rv.Len(); i++ { out = append(out, norm(rv.Index(i).Interface())) }
+\t\treturn out
+\t}
+\treturn map[string]any{"other": fmt.Sprint(v)}
+}
+
+func capture(f func() any) (res map[string]any) {
+\tr, w, _ := os.Pipe()
+\treal := os.Stdout
+\tos.Stdout = w
+\tdone := make(chan string)
+\tgo func() { b, _ := io.ReadAll(r); done <- string(b) }()
+\tres = map[string]any{"value": nil, "error": nil}
+\tfunc() {
+\t\tdefer func() { if p := recover(); p != nil { res["error"] = fmt.Sprint(p) } }()
+\t\tres["value"] = norm(f())
+\t}()
+\tw.Close()
+\tos.Stdout = real
+\tres["printed"] = <-done
+\treturn
+}
+
+func main() {
+\tall := [][]map[string]any{}
+${body}
+\tb, _ := json.Marshal(all)
+\tfmt.Fprintln(os.Stdout, string(b))
+}
+`;
+    writeFileSync(join(dir, 'original.go'), src);
+    writeFileSync(join(dir, 'driver_main.go'), driver);
+    writeFileSync(join(dir, 'go.mod'), 'module roundtrip\n\ngo 1.21\n');
+    const r = spawnSync('go', ['run', '.'], { cwd: dir, encoding: 'utf8', timeout: 180000, env: { ...process.env, GOFLAGS: '-mod=mod' } });
+    if (r.status !== 0) return { error: `go: ${(r.stderr || '').trim().split('\n').slice(0, 2).join(' ')}` };
+    return { results: JSON.parse(r.stdout.trim().split('\n').at(-1)) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+function runCSharp(source, calls) {
+  const dotnet = spawnSync(process.env.THUNDER_DOTNET || 'dotnet', ['--version'], { encoding: 'utf8' });
+  if (dotnet.status !== 0) return { error: 'Running C# needs the .NET SDK (dotnet), and it was not found' };
+  const major = Number(dotnet.stdout.trim().split('.')[0]);
+  const cls = /\bclass\s+([A-Za-z_]\w*)/.exec(source)?.[1];
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-cs-'));
+  try {
+    const body = calls.map((c) => `    { var rs = new List<object>();
+${c.inputs.map((args) => { const call = `${cls}.${c.name}(${args.map((a, i) => literal('csharp', a, c.params[i]?.type)).join(', ')})`; return `      rs.Add(Capture(() => { ${c.returns === 'void' ? `${call}; return null;` : `return ${call};`} }));`; }).join('\n')}
+      all.Add(rs); }`).join('\n');
+    const driver = `using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
+
+public static class ThunderDriver {
+  static object Norm(object v) {
+    if (v == null) return null;
+    if (v is string || v is bool) return v;
+    if (v is double d) return new Dictionary<string, object> { ["number"] = d.ToString("R", CultureInfo.InvariantCulture), ["float"] = true };
+    if (v is float f) return new Dictionary<string, object> { ["number"] = f.ToString("R", CultureInfo.InvariantCulture), ["float"] = true };
+    if (v is decimal m) return new Dictionary<string, object> { ["number"] = m.ToString(CultureInfo.InvariantCulture), ["float"] = false };
+    if (v is int || v is long || v is short || v is byte) return new Dictionary<string, object> { ["number"] = Convert.ToString(v, CultureInfo.InvariantCulture), ["float"] = false };
+    if (v is IEnumerable e) { var l = new List<object>(); foreach (var x in e) l.Add(Norm(x)); return l; }
+    return new Dictionary<string, object> { ["other"] = v.ToString() };
+  }
+  static object Capture(Func<object> f) {
+    var real = Console.Out; var sw = new System.IO.StringWriter(); sw.NewLine = "\\n"; Console.SetOut(sw);
+    object val = null; string err = null;
+    try { val = Norm(f()); } catch (Exception e) { err = e.Message; }
+    Console.SetOut(real);
+    return new Dictionary<string, object> { ["value"] = val, ["printed"] = sw.ToString(), ["error"] = err };
+  }
+  public static void Main() {
+    CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture; CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+    var all = new List<object>();
+${body}
+    Console.WriteLine(JsonSerializer.Serialize(all));
+  }
+}
+`;
+    writeFileSync(join(dir, 'Original.cs'), /^\s*using\s+System\s*;/m.test(source) ? source : `using System;\nusing System.Collections.Generic;\n${source}`);
+    writeFileSync(join(dir, 'Driver.cs'), driver);
+    writeFileSync(join(dir, 'RoundTrip.csproj'), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net${major}.0</TargetFramework><Nullable>disable</Nullable><ImplicitUsings>disable</ImplicitUsings><StartupObject>ThunderDriver</StartupObject><TreatWarningsAsErrors>false</TreatWarningsAsErrors><NoWarn>CS8632;CS0219;CS0168</NoWarn></PropertyGroup></Project>`);
+    const r = spawnSync(process.env.THUNDER_DOTNET || 'dotnet', ['run', '-nologo', '-v', 'q'], { cwd: dir, encoding: 'utf8', timeout: 300000, env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' } });
+    if (r.status !== 0) return { error: `dotnet: ${((r.stdout || '') + (r.stderr || '')).trim().split('\n').filter((l) => /error/.test(l)).slice(0, 2).join(' ') || 'failed'}` };
+    return { results: JSON.parse(r.stdout.trim().split('\n').at(-1)) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Printed text compared word by word: a number matches within the float tolerance (2.0 printed as 2 does not). */
+function samePrintedWords(a, b) {
+  const whole = samePrinted(a, b);
+  if (whole.same) return whole;
+  const wa = a.split(/( |\n)/), wb = b.split(/( |\n)/);
+  if (wa.length !== wb.length) return whole;
+  let tolerance = false;
+  for (let i = 0; i < wa.length; i++) {
+    if (wa[i] === wb[i]) continue;
+    const p = Number(wa[i]), q = Number(wb[i]);
+    if (/^-?\d+\.\d+(e[-+]?\d+)?$/i.test(wa[i]) && Number.isFinite(q) && Math.abs(p - q) <= 1e-9 * Math.max(1, Math.abs(p), Math.abs(q))) { tolerance = true; continue; }
+    return whole;
+  }
+  return { same: true, tolerance };
+}
+
+const RUNNERS = { java: runJava, javascript: (s, c) => runScript('javascript', s, c), typescript: (s, c) => runScript('typescript', s, c), go: runGo, csharp: runCSharp };
+export const ROUND_TRIP_LANGUAGES = Object.keys(RUNNERS);
+
+/**
+ * Run the original program and its Core on the same inputs.
+ * { language, source, core, calls: [{ name, coreName, params: [{ name, type }], returns, inputs: [[arg, …], …] }] }
+ * Inputs are JSON values; { "$float": "2.5" } is a binary float where a language tells them apart.
+ * Gives back { ran, error?, calls: [{ name, cases: [{ input, same, tolerance, sameMessage, why?, native, core }] }] }.
+ */
+export function verifyCodeRoundTrip({ language, source, core, calls }) {
+  const run = RUNNERS[language];
+  if (!run) return { ran: false, error: `Thunder does not run ${language} programs to check them`, calls: [] };
+  const native = run(source, calls);
+  if (native.error) return { ran: false, error: native.error, calls: [] };
+  const thunder = runCore(core, calls);
+  if (thunder.error) return { ran: false, error: thunder.error, calls: [] };
+  return {
+    ran: true,
+    calls: calls.map((c, ci) => ({
+      name: c.name,
+      cases: c.inputs.map((input, k) => {
+        const a = native.results[ci][k], b = thunder.results[ci][k];
+        const v = sameValue(a.value, b.value);
+        const p = samePrintedWords(a.printed, b.printed);
+        const err = (a.error == null) === (b.error == null);
+        const same = v.same && p.same && err;
+        // Core stopped at a check Thunder wrote in front of a line ("Line 9 of the Java divides whole numbers …"):
+        // not a different answer, a refusal at run time for an input outside what Core says the same way.
+        const atCheck = !same && a.error == null && b.error != null && /^Line \d+ of the /.test(b.error) && !/was not translated/.test(b.error);
+        const why = same ? undefined : !err ? `errors differ (${language}: ${a.error ?? 'none'}; Core: ${b.error ?? 'none'})` : !v.same ? 'the values given back differ' : 'what was printed differs';
+        return { input: JSON.stringify(input), same, stoppedAtCheck: atCheck, tolerance: v.tolerance || p.tolerance, sameMessage: a.error == null || a.error === b.error, ...(why ? { why } : {}), native: a, core: b };
+      }),
+    })),
+  };
+}
