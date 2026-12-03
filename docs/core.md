@@ -1083,14 +1083,14 @@ output notes that it reads `xs` as a list.
 compiles each one, and runs it next to the original on sample inputs. It compares the value given back, what was
 printed, and any error. The page also measures how far the reader's English (Thunder Text) is from Core.
 
-### From other languages: Java, JavaScript, TypeScript, C#, Go, and Rust
+### From other languages: Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift
 
 ```sh
 thunder read Pricing.java --as-core          # the language comes from the extension
 thunder read pricing.txt --as-core --from go # or say it
 ```
 
-`--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, and Rust. The reader gives the same meaning tree
+`--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift. The reader gives the same meaning tree
 for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
 guess.
 
@@ -1109,10 +1109,12 @@ public static int perItem(int total, int items) {   To perItem:
 
 Java, C#, Go, and Rust drop the remainder when they divide whole numbers, rounding toward zero. Their `%` takes the
 sign of the left value. In Core, division is exact and `mod` takes the sign of the divisor. The two agree when the
-left value is not negative and the divisor is more than 0, so that is what the check asks.
+left value is not negative and the divisor is more than 0, so that is what the check asks. Ruby rounds whole-number
+division down, which Core says exactly as `(a - (a mod b)) / b` for every sign, so no check is needed; when Thunder
+cannot tell that both sides are whole numbers, a Ruby `/` is not translated. Ruby's `%` is Core's `mod`.
 
 Whole numbers of a fixed size are checked the same way. Java's `int` wraps around past 2147483647 and Rust's `i32`
-stops there, while Core's whole numbers have no limit. When Thunder knows the type, `a * b` gets a check in front
+and Swift's `Int` stop there, while Core's whole numbers have no limit. When Thunder knows the type, `a * b` gets a check in front
 that stops where the answer would not fit:
 
 ```text
@@ -1138,15 +1140,17 @@ part of the sum, which would run twice.
   Core).
 - `Math.round`: halves go up or to even, and Thunder rounds halves away from zero. Also casts that cut or round, and
   `{:.2}`-style formats.
-- Methods that work on an object: Java and C# methods that are not static, Go receivers, Rust `self`, and JavaScript
-  class methods.
+- Methods that work on an object: Java and C# methods that are not static, Go receivers, Rust `self`, JavaScript
+  class methods, Ruby methods inside a class or module, and Swift functions inside a type.
+- Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
+  have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
 - Functions that give back several values or a `Result` or `Option`, generics, `async`, `switch`, `try`,
   `break` and `continue`, lambdas, and `for…in`.
 - A counting loop whose counter or end changes inside it, or whose counter is used after it.
 
 **Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
-`compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet, or
-rustc. Its Core is compiled to Python and to TypeScript, and all three run on the same inputs. The value given back,
+`compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet,
+rustc, ruby, or swiftc. Its Core is compiled to Python and to TypeScript, and all three run on the same inputs. The value given back,
 what was printed, and any error are compared. Only functions printed exactly are run. The programs are small ones
 written for this check: pricing, invoices, validation, loops, and the hard cases (negative division, overflow,
 String equality, null, positions from 0). Measured on 2026-12-02:
@@ -1159,6 +1163,8 @@ String equality, null, positions from 0). Measured on 2026-12-02:
 | C# | 15 of 15 | 34 | 31 | 3 | 0 | 0 |
 | Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
 | Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
+| Ruby | 10 of 12 | 22 | 22 | 0 | 0 | 0 |
+| Swift | 12 of 12 | 26 | 24 | 2 | 0 | 0 |
 
 The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. No input gave
 a different answer. `50000 * 50000` in a Java `int` stopped at its check, where Java wraps it around to
@@ -1166,7 +1172,12 @@ a different answer. `50000 * 50000` in a Java `int` stopped at its check, where 
 on: `"a" + 1` mixes text and a number, and `items[5]` past the end gives `undefined`. Numbers from binary floats
 match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted.
 
-Kotlin, PHP, Ruby, Swift, and the other languages Thunder reads are not printed as Core yet.
+These are small programs written in the style Core can say. Real code converts far less often. Run over the
+gallery sources and the Thunder runtimes, few functions printed exactly, mostly because they are methods on objects,
+call libraries Core does not know, or return `Result` or `Option`. Each of those is marked "not translated" with its
+reason, never guessed.
+
+Kotlin, PHP, and the other languages Thunder reads are not printed as Core yet.
 
 ## Use Thunder Core from your own code
 

@@ -701,7 +701,7 @@ Read and understand code
                              read at one depth, from the same model OpenThunder shows: the big picture, one action's flow,
                              its exact details, its Thunder Text, or the original lines
   read <dir> --access           which web routes limit a record chosen by the request to the caller (TypeScript/JavaScript)
-  read <file.py> --as-core      the same code as Thunder Core you can edit and run (Python for now); lines it cannot say exactly are marked
+  read <file> --as-core         the same code as Thunder Core you can edit and run (Python, Java, JS, TS, C#, Go, Rust, Ruby, Swift); lines it cannot say exactly are marked
        for a folder also: [--answer <Outcome>] [--input <name>] [--lang go,rust] [--path <prefix>] [--limit n]
        --promote <decision> [--out <file>]   turn a recovered decision into a contract with starter examples
                              read code you don't know: its decision rules as ThunderLang + plain English,
