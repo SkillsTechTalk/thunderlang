@@ -145,8 +145,12 @@ test('Swift: \\(…) in text is read as holes, also when joined with +; for-in l
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
 const TOOLS = { swift: () => has('swiftc', ['--version']), ruby: () => has('ruby', ['--version']), rust: () => has('rustc', ['--version']), java: () => has(process.env.THUNDER_JAVA_HOME ? `${process.env.THUNDER_JAVA_HOME}/bin/javac` : 'javac', ['-version']), javascript: () => true, typescript: () => true, go: () => has('go', ['version']), csharp: () => has('dotnet', ['--version']) };
-// Known differences, each under an assumption Thunder writes down and does not check (none at present).
-const KNOWN = new Set([]);
+// Known differences, each under an assumption Thunder writes down in the Core and does not check: Swift compares
+// and counts text as people see letters, so é written as e + ´ equals é and is one letter there; Core counts characters.
+const KNOWN = new Set([
+  `adversarial.swift same(${JSON.stringify(['e\u0301', '\u00e9'])})`,
+  `adversarial.swift letters(${JSON.stringify(['e\u0301'])})`,
+]);
 
 for (const lang of Object.keys(TOOLS)) {
   test(`round trip, ${lang}: the original and its Core give the same value, printing, and errors`, { skip: !TOOLS[lang]() && `${lang} toolchain not found`, timeout: 600000 }, () => {

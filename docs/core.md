@@ -1136,8 +1136,8 @@ part of the sum, which would run twice.
   cannot tell are numbers. C#, Go, and Rust `==` on text is translated.
 - JavaScript `==` and `!=`: they convert kinds. Also `=== null` and `undefined`, because Core has one empty value.
   `== null` is translated as `is nothing`.
-- Printing a Java, C#, or Go decimal (`2.0`, `1e+06`), or a yes/no value in any language (`true` there, `yes` in
-  Core).
+- Printing a Java, C#, Go, or Swift decimal (`2.0`, `1e+06`), or a yes/no value in any language (`true` there, `yes`
+  in Core). In Ruby, printing a value whose kind Thunder cannot tell is refused, because a decimal input prints `3.0`.
 - `Math.round`: halves go up or to even, and Thunder rounds halves away from zero. Also casts that cut or round, and
   `{:.2}`-style formats.
 - Methods that work on an object: Java and C# methods that are not static, Go receivers, Rust `self`, JavaScript
@@ -1163,14 +1163,17 @@ String equality, null, positions from 0). Measured on 2026-12-02:
 | C# | 15 of 15 | 34 | 31 | 3 | 0 | 0 |
 | Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
 | Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
-| Ruby | 10 of 12 | 22 | 22 | 0 | 0 | 0 |
-| Swift | 12 of 12 | 26 | 24 | 2 | 0 | 0 |
+| Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |
+| Swift | 19 of 21 | 40 | 32 | 6 | 0 | 2 |
 
-The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. No input gave
-a different answer. `50000 * 50000` in a Java `int` stopped at its check, where Java wraps it around to
+The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. Two Swift inputs
+gave a different answer, both under an assumption written in the Core: Swift compares and counts text as people see
+letters, so `é` written as `e` + `´` equals `é` and is one letter, while Core counts characters. Every other input gave
+the same answer or stopped with a message. `50000 * 50000` in a Java `int` stopped at its check, where Java wraps it around to
 `-1794967296`. In a Rust `i32` both stopped. "Stopped by Core's rules" means Core stopped with a message where JavaScript went
 on: `"a" + 1` mixes text and a number, and `items[5]` past the end gives `undefined`. Numbers from binary floats
-match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted.
+match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted. `3.0` printed against `3` is a
+difference, not a match.
 
 These are small programs written in the style Core can say. Real code converts far less often. Run over the
 gallery sources and the Thunder runtimes, few functions printed exactly, mostly because they are methods on objects,

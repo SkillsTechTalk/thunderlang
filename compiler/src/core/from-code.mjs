@@ -768,6 +768,7 @@ class CPrinter extends FunctionPrinter {
     if (k === 'list' || k === 'map' || k === 'object') nt(`${how} prints a ${k} its own way, which Core prints differently`);
     if (k == null) {
       if (!this.dyn) nt(`Thunder cannot tell what kind of value ${how} prints here, and each kind is printed differently`);
+      if (this.lang === 'ruby') nt(`Thunder cannot tell what kind of value ${how} prints here (Ruby prints 3.0 where Core prints 3, and true, nil and lists its own way)`);
       this.assume(this.lang === 'ruby' ? `${this.value(a)} is text or a whole number when printed (Ruby prints true, nil, lists and 3.0 its own way)` : `${this.value(a)} is text or a number when printed (JavaScript prints true/false and lists its own way)`);
     }
     if (k === 'null') nt(`${how} prints nothing its own way`);
@@ -1265,6 +1266,7 @@ class CPrinter extends FunctionPrinter {
       if (boxed(e.left) && boxed(e.right)) nt('== on two boxed numbers (Integer, Long, …) in Java asks whether they are the same object, which depends on the value (-128 to 127 are shared)');
       if (this.lang === 'java' && (text(a) || text(b))) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
       if (!((prim(a) && prim(b)) || (text(a) && text(b) && this.lang !== 'java'))) nt(`${op} on values Thunder cannot tell are numbers${this.lang === 'java' ? '' : ' or text'} (on objects it asks whether they are the same object)`);
+      if (this.lang === 'swift' && text(a) && text(b)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are compared letter by letter (Swift's == also counts é and e + ´ as the same text; Core does not)`);
       if ((a === 'float' || b === 'float')) this.assume('a binary float is compared as its exact decimal (0.1 + 0.2 == 0.3 is false there and true in Core)');
     }
     if (['<', '>', '<=', '>='].includes(op)) {

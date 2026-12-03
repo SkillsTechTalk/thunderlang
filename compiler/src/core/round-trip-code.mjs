@@ -30,7 +30,7 @@ def norm(v):
     if isinstance(v, dict): return {"map": [[norm(k), norm(x)] for k, x in v.items()]}
     return {"other": repr(v)}
 def make(v):
-    if isinstance(v, dict) and set(v.keys()) == {"$float"}: return float(v["$float"])
+    if isinstance(v, dict) and set(v.keys()) == {"$float"}: return Decimal(str(v["$float"]))  # Core holds decimals, never binary floats
     if isinstance(v, dict): return O(**{k: make(x) for k, x in v.items()})
     if isinstance(v, list): return [make(x) for x in v]
     return v
@@ -375,15 +375,17 @@ ${body}
 
 /** Printed text compared word by word: a number matches within the float tolerance (2.0 printed as 2 does not). */
 function samePrintedWords(a, b) {
-  const whole = samePrinted(a, b);
-  if (whole.same) return whole;
+  if (a === b) return { same: true, tolerance: false };
+  const whole = { same: false, tolerance: false };
   const wa = a.split(/( |\n)/), wb = b.split(/( |\n)/);
   if (wa.length !== wb.length) return whole;
   let tolerance = false;
   for (let i = 0; i < wa.length; i++) {
     if (wa[i] === wb[i]) continue;
     const p = Number(wa[i]), q = Number(wb[i]);
-    if (/^-?\d+\.\d+(e[-+]?\d+)?$/i.test(wa[i]) && Number.isFinite(q) && Math.abs(p - q) <= 1e-9 * Math.max(1, Math.abs(p), Math.abs(q))) { tolerance = true; continue; }
+    // Float noise only (0.30000000000000004 against 0.3): both words written as decimals. 3.0 against 3 is a
+    // printing difference, not noise, and is not forgiven.
+    if (/^-?\d+\.\d+(e[-+]?\d+)?$/i.test(wa[i]) && /[.e]/i.test(wb[i]) && Number.isFinite(q) && Math.abs(p - q) <= 1e-9 * Math.max(1, Math.abs(p), Math.abs(q))) { tolerance = true; continue; }
     return whole;
   }
   return { same: true, tolerance };
