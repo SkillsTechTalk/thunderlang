@@ -609,6 +609,16 @@ extension Array: ThunderJ where Element: ThunderJ { func tj() -> String { "[" + 
 let thunderArgs = CommandLine.arguments
 switch (Int(thunderArgs[1])!, Int(thunderArgs[2])!) {
 ${calls.map((call, ci) => call.inputs.map((args, k) => {
+    if (call.object) {
+      // A method: a struct made with its memberwise init (fields in the order written), the method called on it, and
+      // its fields compared after the call.
+      const o = call.object;
+      const made = `var o = ${o.cls}(${o.fields.map(([f, t]) => `${f}: ${literal('swift', args[0][f] ?? null, t)}`).join(', ')})`;
+      const m = `o.${o.method}(${args.slice(1).map((x, i) => { const p = call.params[i + 1] ?? {}; return `${p.label ? `${p.label}: ` : ''}${literal('swift', x, p.type)}`; }).join(', ')})`;
+      const fields = o.keys.map((f) => `\\(o.${f}.tj())`).join(',');
+      const v = /^(Void|\(\))$/.test(String(call.returns ?? 'Void')) ? `${m}; let vj = "null"` : `let v = ${m}; let vj = v.tj()`;
+      return `case (${ci}, ${k}): ${made}; ${v}; print("\\u{1}{\\"value\\":[\\(vj)${fields ? `,${fields}` : ''}],\\"error\\":null}", terminator: "")`;
+    }
     const call0 = `${call.name}(${args.map((x, i) => { const p = call.params[i] ?? {}; return `${p.label ? `${p.label}: ` : ''}${literal('swift', x, p.type)}`; }).join(', ')})`;
     return /^(Void|\(\))$/.test(String(call.returns ?? 'Void')) ? `case (${ci}, ${k}): ${call0}; print("\\u{1}{\\"value\\":null,\\"error\\":null}", terminator: "")` : `case (${ci}, ${k}): let v = ${call0}; print("\\u{1}{\\"value\\":\\(v.tj()),\\"error\\":null}", terminator: "")`;
   }).join('\n')).join('\n')}

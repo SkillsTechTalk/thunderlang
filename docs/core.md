@@ -1164,7 +1164,8 @@ part of the sum, which would run twice.
   `{:.2}`-style formats.
 - Methods whose object Thunder cannot say: constructors, getters and setters, a field the class does not declare
   (or JavaScript does not set), a set on a Go value receiver or Rust `self`/`&self` (the caller's value would not
-  change; in Core it would), C# structs, Ruby methods inside a class or module, and Swift functions inside a type.
+  change; in Core it would), C# structs, Ruby methods inside a class or module, and Swift functions inside an enum, an
+  extension, or a protocol.
 - Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
   have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
 - Functions that give back several values or a `Result` or `Option`, generics, `async`, `try`, `break` and
@@ -1197,7 +1198,8 @@ public final class Account {                         An Account has:
 A Core function that sets a record's field changes the caller's record, as a Java, C#, or JavaScript object, a Go
 pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
 could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
-JavaScript, TypeScript, C#, Go, and Rust.
+JavaScript, TypeScript, C#, Go, Rust, and Swift. A Swift struct method changes its object only when it is `mutating`
+(the caller's value changes, as a Core record does), and a method that copies `self` and then changes it is refused.
 
 **Rust `match`.** A `match` on a whole number, text, or yes/no becomes `When … / Otherwise when …`, one arm after
 another. Each arm is fixed values (`1 | 2`, `"sat"`, `90..=100`, `80..90`) or `_`, and one value. Rust checks that

@@ -230,10 +230,38 @@ function findMethods(lang, src, fns) {
         const inner = src.slice(at + 1, end).find((l) => l.trim());
         return { cls, ...fieldsIn('rust', src, at + 1, end, inner ? indentOf(inner) : 4), methods: new Set(), sealed: true };
       });
+    } else if (lang === 'swift') {
+      // Swift: a func inside struct or class. A struct method changes its object only when it is mutating (the
+      // caller's value then changes, as a Core record does); a class's objects are shared, as Core's records are.
+      if (!/^\s/.test(head) || /\b(static|class)\s+func\b/.test(head)) continue;
+      const ind = indentOf(head);
+      let i = f.line - 2;
+      for (; i >= 0; i--) { const l = src[i]; if (l.trim() && indentOf(l) < ind && !/^\s*[})\]]/.test(l) && !/^\s*(\/\/|@)/.test(l)) break; }
+      const tm = /^\s*(?:(?:public|private|internal|fileprivate|final|open)\s+)*(struct|class|enum|extension|protocol|actor)\s+([A-Za-z_]\w*)/.exec(src[i] ?? '');
+      if (!tm || !['struct', 'class'].includes(tm[1])) continue;
+      cls = tm[2]; self = 'self';
+      const isStruct = tm[1] === 'struct';
+      shared = !isStruct || /\bmutating\b/.test(head);
+      copyWhy = `a copy of the ${cls} (a struct method that is not mutating)`;
+      const cind = indentOf(src[i]);
+      let end = i + 1; while (end < src.length && !(src[end].trim() && indentOf(src[end]) <= cind && /^\s*}/.test(src[end]))) end++;
+      info = classAt(cls, () => {
+        const fields = new Map(), statics = new Set();
+        for (let k = i + 1; k < end; k++) {
+          const l = src[k];
+          if (!l.trim() || indentOf(l) !== ind) continue;
+          // A stored property with its type; one worked out when read, or with code that runs when it is set ({ … }),
+          // lazy, weak, or static is not a stored field here.
+          const fm = /^\s*(?:(?:public|private|internal|fileprivate|open|private\(set\))\s+)*(var|let)\s+([A-Za-z_]\w*)\s*:\s*([^={]+?)\s*(?:=[^{]*)?$/.exec(l);
+          if (/\b(static|class|lazy|weak|unowned)\s+(var|let)\b/.test(l)) { const sm = /\b(?:var|let)\s+([A-Za-z_]\w*)/.exec(l); if (sm) statics.add(sm[1]); continue; }
+          if (fm) fields.set(fm[2], fm[3].trim());
+        }
+        return { cls, fields, statics, methods: new Set(), sealed: isStruct || /\bfinal\b/.test(src[i]), struct: isStruct };
+      });
     } else continue;
     if (!info.fields) continue;
     const lower = cls[0].toLowerCase() + cls.slice(1);
-    f.method = { cls, name: f.name, self, selfName: lower, shared, copyWhy, fields: info.fields, statics: info.statics, info, overridable: !info.sealed && !/\b(private|final)\b/.test(head) && (lang !== 'csharp' || /\b(virtual|override|abstract)\b/.test(head)) };
+    f.method = { cls, name: f.name, self, selfName: lower, shared, copyWhy, fields: info.fields, statics: info.statics, info, overridable: !info.sealed && !/\b(private|final)\b/.test(head) && (lang !== 'csharp' || /\b(virtual|override|abstract)\b/.test(head)), struct: !!info.struct };
     info.methods.add(f.name);
     // C#: a property written with => (decimal Total => …;) is read without parentheses.
     if (lang === 'csharp' && new RegExp(`^[^(]*\\b${f.name}\\s*=>`).test(head)) (info.props ??= new Set()).add(f.name);
@@ -243,13 +271,13 @@ function findMethods(lang, src, fns) {
     const m = f.method;
     const names = new Set((f.inputs || []).map((p) => p.name));
     const sets = new Set();
-    const bare0 = lang === 'java' || lang === 'csharp';
+    const bare0 = lang === 'java' || lang === 'csharp' || lang === 'swift';
     // Names made in the method (Java and C# declare them: int x = …; a bare balance = … sets the field).
     const walk = (v) => { if (!v || typeof v !== 'object') return; if (Array.isArray(v)) return v.forEach(walk); if (v.kind === 'assign' && v.target?.kind === 'name' && (!bare0 || v.declare || v.type)) sets.add(v.target.name); if (v.kind === 'loop') for (const t of v.targets || []) if (t?.kind === 'name') sets.add(t.name); for (const x of Object.values(v)) if (x && typeof x === 'object') walk(x); };
     walk(f.steps);
     // The object's own name in Core must not be one the method already uses.
     for (let k = 0; names.has(m.selfName) || sets.has(m.selfName) || m.info.fields.has(m.selfName); k++) m.selfName = `${m.selfName}_${k ? k : 'object'}`.replace(/_object_\d+$/, `_object${k}`);
-    const bare = lang === 'java' || lang === 'csharp';
+    const bare = lang === 'java' || lang === 'csharp' || lang === 'swift';
     const selfE = () => ({ kind: 'name', name: m.selfName });
     const isSelf = (x) => x?.kind === 'name' && x.name === m.self;
     const rw = (v) => {
@@ -417,10 +445,10 @@ PROFILES.swift = {
     });
   },
   returns: (sig) => /^\s*->\s*([^{]+?)\s*\{/.exec(sig.after)?.[1] ?? 'Void',
-  refuse(src, line, sig) {
+  refuse(src, line, sig, item) {
     const head = src[line - 1] ?? '';
-    if (/^\s/.test(head)) return 'a function inside a type (struct, class, enum, extension) works on a value of that type, which Thunder does not translate from Swift yet';
-    if (/\b(mutating|static|override)\b/.test(head)) return 'a method has no Core form yet';
+    if (/^\s/.test(head) && !item?.method) return 'a function inside a type (an enum, an extension, a protocol, or a static func) works on a value of that type, which Thunder does not translate from Swift yet';
+    if (/\b(static|override)\b/.test(head) || (/\bmutating\b/.test(head) && !item?.method)) return 'a method has no Core form yet';
     if (/\bfunc\s+\w+\s*</.test(head)) return 'a generic function has no Core form yet';
     if (/\b(throws|rethrows|async)\b/.test(sig?.after ?? head)) return 'a function that throws or waits has no Core form yet';
     const ret = /^\s*->\s*([^{]+?)\s*\{/.exec(sig?.after ?? '')?.[1]?.trim() ?? '';
@@ -826,7 +854,8 @@ class CPrinter extends FunctionPrinter {
     // field, or list holds.
     if (this.lang === 'swift') {
       let root = t; while (root && (root.kind === 'index' || root.kind === 'member')) root = root.object;
-      if (!isName(root) || !this.madeHere.has(root.name) || this.aliases().has(root.name)) nt(`changes ${isName(root) ? root.name : 'a value'}, which in Swift is a copy (arrays and structs are values) and in Core would be shared with ${isName(root) && this.madeHere.has(root.name) ? 'the other name that holds it' : 'where it came from'}`);
+      const ownObject = isName(root) && this.method && root.name === this.selfName && !this.aliases().has(root.name);
+      if (!ownObject && (!isName(root) || !this.madeHere.has(root.name) || this.aliases().has(root.name))) nt(`changes ${isName(root) ? root.name : 'a value'}, which in Swift is a copy (arrays and structs are values) and in Core would be shared with ${isName(root) && (this.madeHere.has(root.name) || root.name === this.selfName) ? 'the other name that holds it' : 'where it came from'}`);
     }
     if (t.kind === 'index') return this.value(t);
     if (t.kind === 'member') {
@@ -1217,8 +1246,11 @@ class CPrinter extends FunctionPrinter {
       if (text.startsWith('\\(', i)) {
         let depth = 1, j = i + 2;
         for (; j < text.length && depth; j++) { if (text[j] === '(') depth++; else if (text[j] === ')') depth--; }
-        const ex = parseExpr(text.slice(i + 2, j - 1), 'swift');
+        let ex = parseExpr(text.slice(i + 2, j - 1), 'swift');
         if (!ex) nt('a part of this text Thunder did not read');
+        // In a method, a field's bare name (or self.name) inside \(…) is the object's field.
+        if (this.method && isName(ex) && !this.locals.has(ex.name) && this.fields?.has(ex.name)) ex = { kind: 'member', object: { kind: 'name', name: this.selfName }, property: ex.name };
+        if (this.method && ex.kind === 'member' && isName(ex.object, 'self')) ex = { ...ex, object: { kind: 'name', name: this.selfName } };
         out += this.kindOf(ex) === 'text' ? `{${this.value(ex, item)}}` : this.shown(ex, 'text with \\(…)').inText;
         i = j - 1; continue;
       }

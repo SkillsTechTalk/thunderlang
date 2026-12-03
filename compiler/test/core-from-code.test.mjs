@@ -258,6 +258,14 @@ test('Swift: a change to a copied array is refused (arrays are values there, sha
   assert.equal(fn(r, 'h').exact, true);
 });
 
+test('Swift: methods of a struct or class; a struct method changes its object only when mutating', () => {
+  const r = codeToCore('struct Box {\n    var n: Int\n\n    func peek() -> Int {\n        return n\n    }\n\n    mutating func bump() {\n        n += 1\n    }\n\n    mutating func keep() -> Int {\n        let old = self\n        n = 0\n        return old.n\n    }\n}\n', 'swift');
+  assert.match(r.core, /A Box has:\n  n is whole number/);
+  assert.equal(fn(r, 'Box.peek').exact, true);
+  assert.equal(fn(r, 'Box.bump').exact, true);
+  assert.match(fn(r, 'Box.keep').notTranslated[0].why, /copy/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
