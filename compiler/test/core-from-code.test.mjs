@@ -252,6 +252,12 @@ test('C#: properties written with => are functions; one read by name inside the 
   assert.equal(fn(cs, 'L.Big').exact, true);
 });
 
+test('Swift: a change to a copied array is refused (arrays are values there, shared in Core)', () => {
+  const r = codeToCore('func g(_ xs: [Int]) -> Int {\n    var ys = xs\n    ys[0] = 9\n    return xs[0]\n}\n\nfunc h(_ n: Int) -> Int {\n    var ys = [0]\n    ys[0] = n\n    return ys[0]\n}\n', 'swift');
+  assert.match(fn(r, 'g').notTranslated[0].why, /a copy/);
+  assert.equal(fn(r, 'h').exact, true);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

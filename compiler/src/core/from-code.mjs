@@ -821,6 +821,13 @@ class CPrinter extends FunctionPrinter {
 
   /** Something that can be set: a field, or a list position / map entry (with this language's positions). */
   place(t) {
+    // Swift arrays and structs are values: var ys = xs makes a copy, so a change to ys is not seen through xs. Core's
+    // lists and records are shared, so a change is printed only to a value made in this function that no other name,
+    // field, or list holds.
+    if (this.lang === 'swift') {
+      let root = t; while (root && (root.kind === 'index' || root.kind === 'member')) root = root.object;
+      if (!isName(root) || !this.madeHere.has(root.name) || this.aliases().has(root.name)) nt(`changes ${isName(root) ? root.name : 'a value'}, which in Swift is a copy (arrays and structs are values) and in Core would be shared with ${isName(root) && this.madeHere.has(root.name) ? 'the other name that holds it' : 'where it came from'}`);
+    }
     if (t.kind === 'index') return this.value(t);
     if (t.kind === 'member') {
       const own = this.fields && isName(t.object, this.selfName);
@@ -1047,7 +1054,7 @@ class CPrinter extends FunctionPrinter {
     if (!names.length || !e.type) nt('a var without a type has no Core form here');
     const t = String(e.type).trim();
     const k = kindOfType('go', t);
-    const zero = { int: '0', float: '0', text: '""', bool: 'false' }[k] ?? (k === 'list' && /^\[\]/.test(t) ? 'an empty list' : null);
+    const zero = { int: '0', float: '0.0', text: '""', bool: 'false' }[k] ?? (k === 'list' && /^\[\]/.test(t) ? 'an empty list' : null);
     if (zero == null) nt(`the zero value of ${t} has no Core form here`);
     for (const n of names) {
       if (!/^[A-Za-z_]\w*$/.test(n)) nt('a var Thunder did not read');
@@ -1077,12 +1084,12 @@ class CPrinter extends FunctionPrinter {
     if (args.some((a) => a.kind === 'spread' || a.spread) || /\.\.\.\s*\)/.test(this.src[this.line - 1] ?? '')) nt('append(xs, ys...) has no Core form here yet');
     if (!this.madeHere.has(xs)) nt(`${xs} was not made in this function, so append may change a slice the caller also holds, or not; Core's Add always would`);
     if (this.kindOf({ kind: 'name', name: xs }) !== 'list') nt(`Thunder cannot tell that ${xs} is a slice`);
-    if (this.goAliases().has(xs)) nt(`${xs} is also held by another name, field, or list here; after append, Go's two slices may differ and Core's one list would not`);
+    if (this.aliases().has(xs)) nt(`${xs} is also held by another name, field, or list here; after append, Go's two slices may differ and Core's one list would not`);
     for (const v of args.slice(1)) this.emit(d, `Add ${this.value(v)} to ${this.named(xs)}`);
   }
 
-  /** Names whose slice another name, field, or list also holds somewhere in this function (written as a value). */
-  goAliases() {
+  /** Names whose list (Go: slice) another name, field, or list also holds somewhere in this function (written as a value). */
+  aliases() {
     if (this.aliasCache) return this.aliasCache;
     const out = new Set();
     const isAppendSelf = (a) => a?.kind === 'assign' && a.op === '=' && a.target?.kind === 'name' && a.value?.kind === 'call' && isName(a.value.callee, 'append') && isName((a.value.args || [])[0], a.target.name);

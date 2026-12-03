@@ -7,6 +7,7 @@
 // check shout: [["straße"]]
 // check smallest: [[3, 9], [-1, -5]]
 // check flag: [[true]]
+// check fresh: [[7]]
 func divide(_ a: Int, _ b: Int) -> Int {
     return a / b
 }
@@ -41,4 +42,18 @@ func smallest(_ a: Int, _ b: Int) -> Int {
 
 func flag(_ b: Bool) {
     print(b)
+}
+
+// A list made here and changed here: the same in Swift and Core.
+func fresh(_ n: Int) -> Int {
+    var ys = [0, 0]
+    ys[1] = n
+    return ys[1]
+}
+
+// Refused: ys is a copy of xs in Swift (arrays are values), and in Core both names would hold one list.
+func copied(_ xs: [Int]) -> Int {
+    var ys = xs
+    ys[0] = 9
+    return xs[0]
 }

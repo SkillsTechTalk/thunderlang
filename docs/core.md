@@ -1175,6 +1175,9 @@ part of the sum, which would run twice.
 - A Rust `match` with a guard (`x if x > 5`), a pattern that names a value (`Some(x)`, `Color::Red`), `_` before
   the last arm, or an arm with several steps.
 - A counting loop whose counter or end changes inside it, or whose counter is used after it.
+- A Swift change to an array or struct that came from another name (`var ys = xs; ys[0] = 9`). Swift copies them,
+  and Core's lists and records are shared, so `xs` would change too. A change to one made in the function, that no
+  other name holds, is translated.
 
 **Methods.** A method that uses its object's fields becomes a function that receives the object, as for Python. The
 class or struct is written once as a record when every field has a kind Core has:
