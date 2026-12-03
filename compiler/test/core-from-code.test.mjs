@@ -229,6 +229,15 @@ test('Rust: match on fixed values becomes When / Otherwise when; methods in impl
   assert.equal(fn(r, 'Sq.side').exact, true);
 });
 
+test('null and empty checks: C# IsNullOrEmpty, Rust is_none and is_some', () => {
+  const cs = codeToCore('public static class C\n{\n    public static bool M(string s)\n    {\n        return string.IsNullOrEmpty(s);\n    }\n    public static bool N(int x)\n    {\n        return string.IsNullOrEmpty(x);\n    }\n}\n', 'csharp');
+  assert.match(cs.core, /Give \(s is nothing or s is empty\)/);
+  assert.equal(fn(cs, 'N').exact, false);
+  const r = codeToCore('pub fn f(n: Option<i32>) -> bool {\n    n.is_none()\n}\npub fn g(n: i32) -> bool {\n    n.is_none()\n}\n', 'rust');
+  assert.match(r.core, /Give n is nothing/);
+  assert.match(fn(r, 'g').notTranslated[0].why, /cannot tell is an Option/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

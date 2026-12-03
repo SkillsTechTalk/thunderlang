@@ -1213,6 +1213,11 @@ It is read where its value is used: the last line of the function, `return match
 step whose arms each call something (`println!`). Methods written in `impl Trait for Type { … }` are read as the
 type's methods, as in `impl Type { … }`.
 
+**Null and empty checks.** C#'s `string.IsNullOrEmpty(s)` is `(s is nothing or s is empty)`, and
+`IsNullOrWhiteSpace` checks `the trimmed of s` (with an assumption about which characters are spaces). Core's `or`
+stops at the first yes, as C#'s does. Java's `s == null || s.isEmpty()` reads the same way. Rust's `n.is_none()` and
+`n.is_some()` on an `Option` are `n is nothing` and `n is not nothing`.
+
 **Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
 Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's
 field:

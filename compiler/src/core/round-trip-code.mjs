@@ -175,6 +175,8 @@ function literal(lang, v, type) {
     const kv = Object.entries(v).map(([k, x]) => `"${k}", ${literal(lang, x, types[k])}`).join(', ');
     return lang === 'java' ? `ThunderDriver.make(${t}.class${kv ? `, ${kv}` : ''})` : `ThunderDriver.Make<${t}>(${kv})`;
   }
+  // Rust Option<T>: None for null, Some(value) otherwise.
+  if (lang === 'rust' && /^Option\s*<(.+)>$/.test(t)) { const inner = /^Option\s*<(.+)>$/.exec(t)[1]; return v === null ? 'None' : `Some(${literal(lang, v, inner)})`; }
   if (Array.isArray(v) && lang === 'rust') {
     const r = t.replace(/^&(?:'\w+\s+)?/, '');
     const el = /^\[(.+)\]$/.exec(r)?.[1] ?? /^Vec<(.+)>$/.exec(r)?.[1];
@@ -487,6 +489,7 @@ impl ThunderJ for () { fn tj(&self) -> String { "null".to_string() } }
 fn thunder_q(s: &str) -> String { let mut o = String::from("\\""); for c in s.chars() { match c { '"' => o.push_str("\\\\\\""), '\\\\' => o.push_str("\\\\\\\\"), '\\n' => o.push_str("\\\\n"), c if (c as u32) < 32 => o.push_str(&format!("\\\\u{:04x}", c as u32)), c => o.push(c) } } o.push('"'); o }
 impl ThunderJ for String { fn tj(&self) -> String { thunder_q(self) } }
 impl ThunderJ for &str { fn tj(&self) -> String { thunder_q(self) } }
+impl<T: ThunderJ> ThunderJ for Option<T> { fn tj(&self) -> String { match self { Some(x) => x.tj(), None => "null".to_string() } } }
 impl<T: ThunderJ> ThunderJ for Vec<T> { fn tj(&self) -> String { format!("[{}]", self.iter().map(|x| x.tj()).collect::<Vec<_>>().join(",")) } }
 fn thunder_run<F: FnOnce() -> String + std::panic::UnwindSafe>(f: F) {
   std::panic::set_hook(Box::new(|_| {}));

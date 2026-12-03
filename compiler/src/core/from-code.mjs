@@ -1327,6 +1327,8 @@ class CPrinter extends FunctionPrinter {
         const path = calleePath(e.callee);
         if (path?.length === 1 && this.ownTarget(path)) return this.ownInfo.get(path[0])?.returns ?? null;
         if (path?.length === 2 && this.ownTarget(path)) return this.ownInfo.get(path[1])?.returns ?? null;
+        if (this.lang === 'csharp' && path?.length === 2 && /^(string|String)$/.test(path[0]) && /^IsNullOr(Empty|WhiteSpace)$/.test(path[1])) return 'bool';
+        if (this.lang === 'rust' && e.callee?.kind === 'member' && /^is_(none|some)$/.test(e.callee.property)) return 'bool';
         if (this.itemAccessor(e)) { const t = this.itemCtx.elem.fields?.get(e.callee.property); return t ? kindOfType(this.lang, t) : null; }
         const sh = this.listShape(e);
         if (sh) return { where: 'list', from: 'list', copy: 'list', collect: 'list', stream: 'list', any: 'bool', all: 'bool', none: 'bool', count: 'int', first: this.elemInfo(sh.obj).kind, find: this.elemInfo(sh.obj).kind }[sh.op] ?? null;
@@ -1370,6 +1372,14 @@ class CPrinter extends FunctionPrinter {
     if (e.kind === 'array' || e.kind === 'list') { const ks = (e.items || e.elements || []).map((x) => this.kindOf(x)); return ks.length && ks.every((k) => k === ks[0]) ? ks[0] : (e.type ? elemOfType(this.lang, e.type) : null); }
     if (e.kind === 'call') { const path = calleePath(e.callee); if (path && this.ownTarget(path)) return this.ownInfo.get(path.at(-1))?.returnsElem ?? null; }
     if (e.kind === 'call' && ['where', 'from', 'copy', 'collect', 'stream'].includes(this.listShape(e)?.op)) return this.elemInfo(e).kind;
+    return null;
+  }
+  /** A value that is already a condition in Core words (… is empty, … is nothing): used as one without "is true". */
+  checkValue(e, text) { (this.checks ??= new WeakSet()).add(e); return text; }
+  /** The type a name or one of the object's fields was written with, if any. */
+  rawTypeOf(e) {
+    if (isName(e) && this.locals.has(e.name)) return this.raw.get(e.name) ?? null;
+    if (e?.kind === 'member' && this.fields && isName(e.object, this.selfName)) return this.fields.get(e.property) ?? null;
     return null;
   }
   /** Inside where (Java): item.price() of a record of this file reads its field. */
@@ -1474,6 +1484,7 @@ class CPrinter extends FunctionPrinter {
     const k = this.kindOf(e);
     if (k === 'bool') {
       const v = this.value(e, item);
+      if (this.checks?.has(e)) return v;
       return ['compare', 'logic', 'not'].includes(e.kind) || (e.kind === 'unary' && e.op === '!') || lit(e)?.type === 'bool' ? v : `${paren(v)} is true`;
     }
     if (!this.dyn) {
@@ -2011,9 +2022,9 @@ class CPrinter extends FunctionPrinter {
     const cond = () => this.withItem(sh.lambda, elem, () => this.condition(sh.lambda.body, this.line));
     const some = sh.lambda ? `${paren(b.text)} where ${cond()}` : b.text;
     switch (sh.op) {
-      case 'any': return `not (${paren(some)} is empty)`;
-      case 'all': return `${paren(`${paren(b.text)} where not (${cond()})`)} is empty`;
-      case 'none': return `${paren(some)} is empty`;
+      case 'any': return this.checkValue(e, `not (${paren(some)} is empty)`);
+      case 'all': return this.checkValue(e, `${paren(`${paren(b.text)} where not (${cond()})`)} is empty`);
+      case 'none': return this.checkValue(e, `${paren(some)} is empty`);
       case 'count': return `the count of ${paren(some)}`;
       case 'first': return `the first of ${paren(some)}`; // C# First stops on an empty list, as Core does
       case 'find': {
@@ -2054,6 +2065,23 @@ class CPrinter extends FunctionPrinter {
       }
       if (fn === 'round') nt(`${p} rounds halves up (toward the larger number: -2.5 gives -2) or to even, and Thunder rounds halves away from zero`);
       nt(`calls ${p}, which Core does not know`);
+    }
+    // C# string.IsNullOrEmpty(s): nothing, or empty text. Core's or stops at the first yes, as C# does.
+    if (this.lang === 'csharp' && path?.length === 2 && /^(string|String)$/.test(path[0]) && /^IsNullOr(Empty|WhiteSpace)$/.test(path[1]) && args.length === 1 && this.builtinPath(path)) {
+      if (this.kindOf(args[0]) !== 'text') nt(`${p} on a value Thunder cannot tell is text`);
+      if (!this.pure(args[0])) nt(`${p} on a value worked out with a call (Core would work it out twice)`);
+      const S = paren(this.value(args[0], item));
+      if (path[1] === 'IsNullOrWhiteSpace') {
+        this.assume(`C#'s white space and Core's trimmed are the same spaces (they differ only for unusual space characters)`);
+        return this.checkValue(e, `(${S} is nothing or (the trimmed of ${S}) is empty)`);
+      }
+      return this.checkValue(e, `(${S} is nothing or ${S} is empty)`);
+    }
+    // Rust: an Option's is_none() and is_some() are Core's is nothing and is not nothing.
+    if (this.lang === 'rust' && e.callee?.kind === 'member' && /^is_(none|some)$/.test(e.callee.property) && !args.length) {
+      const obj = e.callee.object;
+      if (!/^Option\s*</.test(this.rawTypeOf(obj) ?? '')) nt(`${e.callee.property}() on a value Thunder cannot tell is an Option`);
+      return this.checkValue(e, `${paren(this.owner(obj, item))} is ${e.callee.property === 'is_none' ? '' : 'not '}nothing`);
     }
     if (this.lang === 'go' && path?.length === 1 && this.builtinPath(path)) {
       if (path[0] === 'len' && args.length === 1) {
