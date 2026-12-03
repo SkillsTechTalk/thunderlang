@@ -38,7 +38,8 @@ export default [
     "colors": [
       "action",
       "name",
-      "value"
+      "value",
+      "math"
     ]
   },
   {

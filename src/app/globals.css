@@ -89,6 +89,9 @@
     @apply text-[#93C5FD];
   }
   .tok-id {
+    @apply text-[#93C5FD];
+  }
+  .tok-math {
     @apply text-[#FCD34D];
   }
   .tok-num {

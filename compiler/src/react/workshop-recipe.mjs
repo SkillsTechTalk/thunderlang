@@ -19,8 +19,9 @@ export function DesignRecipe({ source, commit, edit, execute, fullEditor, onWrit
   useEffect(() => {
     if (!writing || step !== 5) return;
     let live = true; setChecking(true); setTests(null);
-    execute({ op: 'test', source }).then(r => { if (live) { setTests(r); setChecking(false); } }, e => { if (live) { setTests({ ok: false, error: e.message }); setChecking(false); } });
-    return () => { live = false; };
+    const run = execute({ op: 'test', source });
+    run.then(r => { if (live) { setTests(r); setChecking(false); } }, e => { if (live) { setTests({ ok: false, error: e.message }); setChecking(false); } });
+    return () => { live = false; try { run.cancel?.(); } catch { /* finished */ } };
   }, [writing, step, source, execute, run]);
   const apply = (fn, message) => { try { commit(fn()); setNotice(message); return true; } catch (e) { setNotice(e.message); return false; } };
   const examples = info?.examples ?? [];

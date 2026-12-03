@@ -2,7 +2,8 @@
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Text, TextInput, TouchableOpacity, View, Platform } from "react-native";
-import { BEGINNER_LESSONS, BEGINNER_VERSION, CODE_MEANINGS, TOKEN_COLORS, tokenizeLine, beginnerJob, restoreBeginner } from "../beginner.mjs";
+import { BEGINNER_COPY as copy, BEGINNER_LESSONS, BEGINNER_VERSION, CODE_MEANINGS, TOKEN_COLORS, tokenizeLine, beginnerJob, restoreBeginner } from "../beginner.mjs";
+const meaningColors = Object.fromEntries(CODE_MEANINGS.map((m) => [m.id, m.color]));
 const defaultTheme = {
   text: "#eef3fb",
   muted: "#c0ccdc",
@@ -14,15 +15,20 @@ const defaultTheme = {
   primaryText: "#0b1423",
   editor: "#080d16",
   editorText: "#eef3fb",
-  warning: "#f5c78e"
+  warning: "#f5c78e",
+  tokens: meaningColors
+};
+const colorOf = (t, cls) => {
+  const m = CODE_MEANINGS.find((x) => cls && x.classes.includes(cls));
+  return m ? t.tokens[m.id] ?? m.color : cls ? TOKEN_COLORS[cls] : void 0;
 };
 const TutorialTheme = createContext(defaultTheme);
 const mono = Platform.OS === "ios" ? "Menlo" : "monospace";
 function Code({ source }) {
-  const { editorText: ink } = useContext(TutorialTheme);
+  const theme = useContext(TutorialTheme), ink = theme.editorText;
   return /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: ink, fontFamily: mono, fontSize: 14, lineHeight: 23 }, children: source.split("\n").map((line, i) => /* @__PURE__ */ jsxs(Text, { children: [
     i > 0 ? "\n" : "",
-    tokenizeLine(line).map((t, j) => /* @__PURE__ */ jsx(Text, { style: { color: t.cls ? TOKEN_COLORS[t.cls] ?? ink : ink }, children: t.text }, j))
+    tokenizeLine(line).map((t, j) => /* @__PURE__ */ jsx(Text, { style: { color: colorOf(theme, t.cls) ?? ink }, children: t.text }, j))
   ] }, i)) });
 }
 function Button({ label, onPress, primary = false, disabled = false }) {
@@ -30,7 +36,7 @@ function Button({ label, onPress, primary = false, disabled = false }) {
   return /* @__PURE__ */ jsx(TouchableOpacity, { accessibilityRole: "button", accessibilityState: { disabled }, disabled, onPress, style: { minHeight: 48, justifyContent: "center", alignItems: "center", padding: 12, borderWidth: 1, borderColor: primary ? t.primary : t.border, borderRadius: 8, backgroundColor: primary ? t.primary : t.control, opacity: disabled ? 0.6 : 1 }, children: /* @__PURE__ */ jsx(Text, { style: { color: primary ? t.primaryText : t.text, fontSize: 15, fontWeight: "600" }, children: label }) });
 }
 function NativeBeginnerTutorial({ theme, ...props }) {
-  return /* @__PURE__ */ jsx(TutorialTheme.Provider, { value: { ...defaultTheme, ...theme }, children: /* @__PURE__ */ jsx(TutorialContent, { ...props }) });
+  return /* @__PURE__ */ jsx(TutorialTheme.Provider, { value: { ...defaultTheme, ...theme, tokens: { ...meaningColors, ...theme?.tokens } }, children: /* @__PURE__ */ jsx(TutorialContent, { ...props }) });
 }
 function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenApp }) {
   const t = useContext(TutorialTheme), { text: ink, muted, accent: blue } = t;
@@ -63,23 +69,27 @@ function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenAp
       if (alive.current) setSaved("Storage is unavailable. Copy your code before leaving.");
     });
   }, [state, ready]);
+  const typing = useRef(false);
   function clear() {
     run.current++;
     setResult(null);
     setBusy(false);
   }
-  function edit(value) {
+  function edit(value, replace = false) {
     clear();
-    setUndo(source);
+    if (replace || !typing.current) setUndo(source);
+    typing.current = !replace;
     setState((s) => ({ ...s, drafts: { ...s.drafts, [lesson.id]: value } }));
   }
   function select(id) {
     clear();
+    typing.current = false;
     setUndo(null);
     setHint(false);
     setState((s) => ({ ...s, lessonId: id }));
   }
   function check() {
+    typing.current = false;
     const request = ++run.current;
     setBusy(true);
     setResult(null);
@@ -88,22 +98,20 @@ function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenAp
       try {
         setResult(beginnerJob({ lessonId: lesson.id, source }));
       } catch {
-        setResult({ ok: false, complete: false, problem: { line: null, code: null, message: "The program could not run.", hint: "Your code is kept. Try a smaller change and run again." } });
+        setResult({ ok: false, complete: false, problem: { line: null, code: null, message: copy.stopped, hint: copy.stoppedHint } });
       } finally {
         setBusy(false);
       }
     }, 30);
   }
   return /* @__PURE__ */ jsxs(View, { style: { gap: 16 }, children: [
-    /* @__PURE__ */ jsx(Text, { style: { color: blue, fontSize: 12, fontWeight: "700" }, children: "NO CODING EXPERIENCE NEEDED" }),
-    /* @__PURE__ */ jsx(Text, { accessibilityRole: "header", style: { color: ink, fontSize: 29, fontWeight: "700" }, children: "Small steps. Real code." }),
-    /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 23 }, children: "Read it. Change one thing. Run it. See why." }),
+    /* @__PURE__ */ jsx(Text, { style: { color: blue, fontSize: 12, fontWeight: "700" }, children: copy.eyebrow.toUpperCase() }),
+    /* @__PURE__ */ jsx(Text, { accessibilityRole: "header", style: { color: ink, fontSize: 29, fontWeight: "700" }, children: copy.title }),
+    /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 23 }, children: copy.intro }),
+    /* @__PURE__ */ jsx(Text, { style: { color: muted, fontSize: 12 }, children: copy.count }),
     /* @__PURE__ */ jsx(View, { style: { gap: 8, flexDirection: "row", flexWrap: "wrap" }, children: BEGINNER_LESSONS.map((l, i) => /* @__PURE__ */ jsx(TouchableOpacity, { accessibilityRole: "button", accessibilityLabel: `Lesson ${i + 1}: ${l.title}`, accessibilityState: { selected: l.id === lesson.id }, onPress: () => select(l.id), style: { minHeight: 44, minWidth: 44, borderRadius: 8, justifyContent: "center", alignItems: "center", borderWidth: 1, borderColor: l.id === lesson.id ? blue : t.border, backgroundColor: l.id === lesson.id ? t.selected : t.control }, children: /* @__PURE__ */ jsx(Text, { style: { color: ink, fontWeight: l.id === lesson.id ? "700" : "400" }, children: i + 1 }) }, l.id)) }),
-    /* @__PURE__ */ jsxs(Text, { accessibilityRole: "header", style: { color: ink, fontSize: 23, fontWeight: "600" }, children: [
-      index + 1,
-      ". ",
-      lesson.title
-    ] }),
+    /* @__PURE__ */ jsx(Text, { style: { color: blue, fontSize: 12, fontWeight: "700" }, children: copy.lessonOf(index + 1).toUpperCase() }),
+    /* @__PURE__ */ jsx(Text, { accessibilityRole: "header", style: { color: ink, fontSize: 23, fontWeight: "600" }, children: lesson.title }),
     /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: lesson.idea }),
     /* @__PURE__ */ jsx(View, { style: { borderLeftWidth: 2, borderLeftColor: blue, paddingLeft: 12, gap: 6 }, children: lesson.picture.map((s, i) => /* @__PURE__ */ jsxs(Text, { style: { color: ink }, children: [
       i + 1,
@@ -112,15 +120,16 @@ function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenAp
     ] }, s)) }),
     /* @__PURE__ */ jsx(Text, { style: { color: ink, fontWeight: "600", lineHeight: 24 }, children: lesson.task }),
     /* @__PURE__ */ jsx(View, { style: { flexDirection: "row", flexWrap: "wrap", gap: 10, backgroundColor: t.editor, padding: 12, borderRadius: 8 }, children: CODE_MEANINGS.filter((m) => lesson.colors.includes(m.id)).map((m) => /* @__PURE__ */ jsxs(Text, { style: { color: t.editorText }, children: [
-      /* @__PURE__ */ jsx(Text, { style: { color: m.color, fontFamily: mono }, children: m.example }),
+      /* @__PURE__ */ jsx(Text, { style: { color: t.tokens[m.id] ?? m.color, fontFamily: mono }, children: m.example }),
       " \xB7 ",
       m.label
     ] }, m.id)) }),
+    lesson.id === "rule" && /* @__PURE__ */ jsx(Text, { style: { color: muted, fontSize: 12, lineHeight: 20 }, children: copy.recipe }),
     /* @__PURE__ */ jsx(Button, { label: legend ? "Hide color meanings" : "What the colors mean", onPress: () => setLegend(!legend) }),
     legend && /* @__PURE__ */ jsxs(View, { style: { gap: 10, backgroundColor: t.editor, padding: 12, borderRadius: 8 }, children: [
       /* @__PURE__ */ jsx(Text, { style: { color: t.editorText }, children: "Color tells you a word\u2019s job, not whether the code is correct." }),
       CODE_MEANINGS.map((m) => /* @__PURE__ */ jsxs(Text, { style: { color: t.editorText, lineHeight: 22 }, children: [
-        /* @__PURE__ */ jsx(Text, { style: { color: m.color }, children: m.label }),
+        /* @__PURE__ */ jsx(Text, { style: { color: t.tokens[m.id] ?? m.color }, children: m.label }),
         ": ",
         m.meaning
       ] }, m.id))
@@ -139,28 +148,36 @@ function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenAp
         /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: result.feedback }),
         result.tests && !result.tests.passed && /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: muted }, children: result.tests.output })
       ] }),
-      result?.problem && /* @__PURE__ */ jsxs(Fragment, { children: [
-        /* @__PURE__ */ jsx(Text, { style: { color: t.warning, fontWeight: "700" }, children: result.problem.line ? `Check line ${result.problem.line}` : "The program stopped" }),
-        /* @__PURE__ */ jsx(Text, { style: { color: ink }, children: result.problem.message }),
-        result.problem.excerpt ? /* @__PURE__ */ jsx(View, { style: { backgroundColor: t.editor, padding: 12, borderRadius: 8 }, children: /* @__PURE__ */ jsx(Code, { source: result.problem.excerpt }) }) : null,
-        /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: result.problem.hint })
-      ] })
+      result && !result.ok && (() => {
+        const p = result.problem ?? { line: null, code: null, message: copy.stopped, hint: copy.stoppedHint };
+        return /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(Text, { style: { color: t.warning, fontWeight: "700" }, children: p.line ? `Check line ${p.line}` : "The program stopped" }),
+          /* @__PURE__ */ jsx(Text, { style: { color: ink }, children: p.message }),
+          p.excerpt ? /* @__PURE__ */ jsx(View, { style: { backgroundColor: t.editor, padding: 12, borderRadius: 8 }, children: /* @__PURE__ */ jsx(Code, { source: p.excerpt }) }) : null,
+          /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: p.hint }),
+          p.code ? /* @__PURE__ */ jsxs(Text, { style: { color: muted, fontSize: 12 }, children: [
+            "Compiler details: ",
+            p.code
+          ] }) : null
+        ] });
+      })()
     ] }),
-    result?.complete && (index < 5 ? /* @__PURE__ */ jsx(Button, { primary: true, label: `Next: ${BEGINNER_LESSONS[index + 1].title}`, onPress: () => select(BEGINNER_LESSONS[index + 1].id) }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-      /* @__PURE__ */ jsx(Text, { style: { color: muted }, children: "Try these ideas in the working app workshop. It opens in your browser." }),
-      /* @__PURE__ */ jsx(Button, { primary: true, label: "Open the working app workshop", onPress: () => {
-        onOpenApp().catch(() => setSaved("Could not open the browser. Try again when connected."));
+    result?.complete && (index < BEGINNER_LESSONS.length - 1 ? /* @__PURE__ */ jsx(Button, { primary: true, label: `Next: ${BEGINNER_LESSONS[index + 1].title}`, onPress: () => select(BEGINNER_LESSONS[index + 1].id) }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsx(Text, { style: { color: muted }, children: copy.finished }),
+      /* @__PURE__ */ jsx(Button, { primary: true, label: copy.openApp, onPress: () => {
+        onOpenApp().catch(() => setSaved("Could not open the app workshop. Try again when connected."));
       } })
     ] })),
     /* @__PURE__ */ jsx(Button, { label: hint ? "Hide hint" : "Show a hint", onPress: () => setHint(!hint) }),
     hint && /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 23 }, children: lesson.hint }),
-    /* @__PURE__ */ jsx(Button, { label: "Start this lesson again", onPress: () => edit(lesson.source) }),
+    /* @__PURE__ */ jsx(Button, { label: "Start this lesson again", onPress: () => edit(lesson.source, true) }),
     undo !== null && /* @__PURE__ */ jsx(Button, { label: "Undo edit", onPress: () => {
-      edit(undo);
+      edit(undo, true);
+      typing.current = false;
       setUndo(null);
     } }),
     /* @__PURE__ */ jsx(Text, { accessibilityLiveRegion: "polite", style: { color: muted, fontSize: 12 }, children: saved }),
-    /* @__PURE__ */ jsx(Text, { style: { color: muted, fontSize: 12 }, children: "Examples run on this device. These checks cover the lesson, not programming mastery." })
+    /* @__PURE__ */ jsx(Text, { style: { color: muted, fontSize: 12 }, children: copy.footer })
   ] });
 }
 export {

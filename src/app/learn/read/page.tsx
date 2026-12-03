@@ -167,7 +167,7 @@ function CourseLink({ lead }: { lead: string }) {
         href={LEARN_COURSE_URL}
         className="font-semibold text-gold-200 hover:text-gold-100"
       >
-        Take the full ThunderLang course on Skills Tech Talk ↗
+        Practice on SkillsTech ↗
       </a>
     </p>
   );

@@ -72,3 +72,27 @@ test('comments and line movement cannot manufacture a behavioral change', () => 
   const review = reviewWorkshop(SUPPLY_PLANNER, '# a note\n' + SUPPLY_PLANNER);
   assert.equal(review.cases.filter(c => c.changed).length, 0);
 });
+test('typing into an app box is one interaction; partial numbers are not recorded', async () => {
+  const { recordAction, compactActions } = await import('../src/workshop.mjs');
+  const T = value => ({ kind: 'type', label: 'In stock', nth: 1, value });
+  let actions = [];
+  for (const v of ['', '-', '1', '12']) actions = recordAction(actions, T(v), { numeric: true });
+  assert.deepEqual(actions, [T('12')]);
+  actions = recordAction(actions, { kind: 'press', label: 'Add supply', nth: 1 });
+  actions = recordAction(actions, T('7'), { numeric: true });
+  assert.equal(actions.length, 3);
+  const r = workshopJob({ source: SUPPLY_PLANNER, actions });
+  assert.equal(r.ok, true); assert.deepEqual(r.failures, []);
+  // A session saved before this change: its keystrokes become the last value typed.
+  const old = ['', '1', '-', '-3', '3'].map(T);
+  assert.deepEqual(compactActions(old), [T('3')]);
+  const restored = restoreWorkshop(JSON.stringify({ version: 1, source: SUPPLY_PLANNER, before: SUPPLY_PLANNER, actions: old }));
+  assert.deepEqual(restored.actions, [T('3')]);
+  assert.deepEqual(workshopJob({ source: SUPPLY_PLANNER, actions: restored.actions }).failures, []);
+});
+test('a review needs a comparison version', () => {
+  assert.equal(workshopJob({ op: 'review', source: SUPPLY_PLANNER }).ok, false);
+  assert.equal(workshopJob({ op: 'review', source: SUPPLY_PLANNER, before: 5 }).ok, false);
+  assert.match(workshopJob({ op: 'review', source: SUPPLY_PLANNER, before: 'x'.repeat(100001) }).error, /100,000/);
+  assert.equal(workshopJob({ op: 'review', source: SUPPLY_PLANNER, before: SUPPLY_PLANNER }).ok, true);
+});

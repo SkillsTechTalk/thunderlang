@@ -1,3 +1,21 @@
+# Unreleased
+
+**Beginner lessons and a working app you can change, in the package.** Nothing changes for existing programs.
+
+- **Six beginner lessons** (`@skillstech/thunderlang/beginner`): show a message, name a value, choose a path, reuse a
+  rule, check an example, and recover from an error. `beginnerJob()` runs an answer with a 1,000-step limit and says
+  whether the lesson's task is done; a refusal names the line and the word that is outside the lessons.
+  React (`/react/beginner`) and React Native (`/react-native/beginner`, optional `react-native` peer) show them the same
+  way.
+- **The supply-planner workshop** (`/workshop`, `/react/workshop`, `/react/workshop.css`, `/workshop-worker`): run the
+  app's screen, follow one call step by step, add tests with a design recipe, and compare a change on boundary cases.
+  Each run is in its own worker with a time limit, and a newer run stops the older one.
+- **One color legend** (`/code-meaning`): action, name, value, calculation, text, decision, kind, and note, shared by
+  the lessons, the editor, and the docs. `yes` and `no` are both values; `less than` is colored like `<`.
+- **The engine can stop after a number of steps** (`runInProcess` and `testInProcess` take `steps`), with the message
+  "Stopped after reaching the execution limit".
+- **Error messages no longer end in a space** after the `[TC…]` code is removed.
+
 # 2.1.4
 
 **Reading is faster, and adding to a list says what is added.** Nothing else changes for programs.

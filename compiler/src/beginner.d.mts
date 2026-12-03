@@ -5,6 +5,7 @@ export interface BeginnerResult { ok: boolean; complete: boolean; output?: strin
 export interface BeginnerDraft { version: number; lessonId: string; drafts: Record<string, string> }
 export const BEGINNER_LESSONS: BeginnerLesson[];
 export const BEGINNER_VERSION: number;
+export const BEGINNER_COPY: { eyebrow: string; title: string; intro: string; count: string; lessonOf(n: number): string; recipe: string; finished: string; openApp: string; footer: string; stopped: string; stoppedHint: string };
 export const CODE_MEANINGS: CodeMeaning[];
 export const TOKEN_COLORS: Record<string, string>;
 export function meaningOf(cls?: string): CodeMeaning | undefined;

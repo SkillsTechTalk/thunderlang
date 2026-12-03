@@ -7,7 +7,7 @@ thunder run main.thunder
 thunder test main.thunder
 ```
 
-Open the app workshop at `/playground` on thunderlang.dev or **Learn > Build an app** in OpenThunder. Both run this same source. Change the reserve, try a case, inspect its executed steps, and review before/after examples. Download the program and review to attach to a pull request.
+Open the app workshop at `/playground` on thunderlang.dev. It runs this same source (a test checks that the two are identical). Change the reserve, try a case, inspect its executed steps, and review before/after examples. Download the program and review to attach to a pull request.
 
 The workshop saves app interactions in your browser, with session import/export and undo. The standalone CLI source starts with sample data; it does not contain the browser session's data. To compare committed versions in a repository:
 

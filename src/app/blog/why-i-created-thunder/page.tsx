@@ -284,7 +284,7 @@ export default function WhyICreatedThunder() {
         <p className="mt-10 text-center text-2xl font-semibold text-white">Thunder. <span className="text-gradient-gold">Programming, made human.</span></p>
 
         <div className="mt-12 flex flex-wrap justify-center gap-3 border-t border-white/8 pt-8">
-          <CTAButtons primary={{ href: "/learn", label: "Learn to read Thunder" }} secondary={{ href: "/language", label: "The Thunder language" }} />
+          <CTAButtons primary={{ href: "/learn/read", label: "Learn to read Thunder" }} secondary={{ href: "/language", label: "The Thunder language" }} />
           <a href={OPENTHUNDER_URL} className="btn-ghost">OpenThunder ↗</a>
         </div>
       </article>

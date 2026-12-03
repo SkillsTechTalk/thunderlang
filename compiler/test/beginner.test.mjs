@@ -40,3 +40,37 @@ test('color roles preserve source and identify names, values, text and kinds', (
   assert.equal(tokenizeLine('Say "Ready"').find(t => t.text === '"Ready"').cls, 'tok-str');
   assert.ok(CODE_MEANINGS.every(m => m.label && m.meaning));
 });
+test('lessons accept the full Expect form, minus signs, and and/or/not', () => {
+  const rule = 'To packs needed:\n  Receive people as whole number\n  Give back people / 2\n';
+  assert.equal(beginnerJob({ lessonId: 'test', source: `${rule}\nTest "two":\n  Expect packs needed with 2 to be 1\n` }).complete, true);
+  assert.equal(beginnerJob({ lessonId: 'test', source: `${rule}\nTest "two":\n  Expect packs needed with 2 to be 9\n` }).complete, false);
+  const neg = beginnerJob({ lessonId: 'keep', source: 'Keep boxes at -5\nSay boxes * 4' });
+  assert.equal(neg.ok, true); assert.equal(neg.output, '-20');
+  for (const cond of ['stock < 30 and stock > 0', 'stock < 30 or not (stock > 0)']) {
+    assert.equal(beginnerJob({ lessonId: 'when', source: `Keep stock at 40\nWhen ${cond}:\n  Say "Order"\nOtherwise:\n  Say "Enough"\n` }).complete, true, cond);
+  }
+});
+test('a refusal names the line and the word outside the lessons', () => {
+  const loop = beginnerJob({ lessonId: 'keep', source: 'Keep boxes at 5\nRepeat 3 times:\n  Say boxes' });
+  assert.equal(loop.problem.line, 2); assert.match(loop.problem.message, /^Line 2: “Repeat”/); assert.equal(loop.problem.excerpt, 'Repeat 3 times:');
+  assert.match(beginnerJob({ lessonId: 'keep', source: 'Use os as os' }).problem.message, /“Use”/);
+  assert.match(beginnerJob({ lessonId: 'keep', source: 'Keep boxes at 5\nSay boxes * 1000000' }).problem.message, /“1000000” is too large/);
+  assert.match(beginnerJob({ lessonId: 'keep', source: 'Keep boxes at "word"\nSay boxes' }).problem.message, /^Line 1: “Keep”/);
+});
+test('an answer in brackets counts', () => {
+  const rule = 'To packs needed:\n  Receive people as whole number\n  Give back people / 2\n';
+  assert.equal(beginnerJob({ lessonId: 'rule', source: `${rule}Say (packs needed with 10)\n` }).complete, true);
+  assert.equal(beginnerJob({ lessonId: 'say', source: 'Say ("Ready")' }).complete, true);
+});
+test('messages do not end in a space after the code is removed', () => {
+  assert.equal(friendlyProblem('lesson.thunder, line 2: You divided by zero.  [TC501]').message, 'You divided by zero.');
+});
+test('yes and no share a color; word comparisons color like symbols; arithmetic has a legend entry', () => {
+  const cls = (line, word) => tokenizeLine(line).find(t => t.text === word).cls;
+  assert.equal(cls('Set done to no', 'no'), cls('Set done to yes', 'yes'));
+  const meaning = c => CODE_MEANINGS.find(m => m.classes.includes(c))?.id;
+  assert.equal(meaning(cls('When stock is less than 30:', 'less')), meaning(cls('When stock < 30:', '<')));
+  for (const [line, word] of [['Say boxes * 4', '*'], ['  Give back people / 2', '/'], ['When stock is less than 30:', 'than'], ['Set done to no', 'no']]) {
+    assert.ok(CODE_MEANINGS.some(m => m.classes.includes(cls(line, word))), `${word} has a legend entry`);
+  }
+});

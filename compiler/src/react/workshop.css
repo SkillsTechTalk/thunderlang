@@ -57,11 +57,11 @@
 .tws .tok-key { color: #c4b5fd; font-weight: 600; }
 .tws .tok-key-soft { color: #b8a2fb; }
 .tws .tok-logic, .tws .tok-op { color: #f9a8d4; }
-.tws .tok-fn, .tws .tok-field { color: #93c5fd; }
+.tws .tok-fn, .tws .tok-field, .tws .tok-id, .tws .tok-interp { color: #93c5fd; }
 .tws .tok-type { color: #67e8f9; }
 .tws .tok-num { color: #fdba74; }
 .tws .tok-str { color: #bef264; }
-.tws .tok-interp, .tws .tok-id { color: #fcd34d; }
+.tws .tok-math { color: #fcd34d; }
 .tws .tok-comment { color: #9aaac0; font-style: italic; }
 .tws .tok-punc { color: #b4c1d3; }
 .tws-source { margin: 10px 0; }
@@ -108,4 +108,10 @@
   .tws-lesson-nav { display: none; }
   .tws-lesson-select { display: grid; gap: 6px; font-size: 13px; margin-bottom: 20px; }
   .tws-lesson-select select { min-height: 48px; padding: 10px; width: 100%; color: #eef3fb; background: #111c2d; border: 1px solid #50627e; border-radius: 8px; font: inherit; }
+}
+
+/* Touch screens: iOS zooms into a field under 16px and does not zoom back. The colored layer behind the editor
+   must use the same size as the text box above it, or the caret and the colors drift apart. */
+@media (pointer: coarse) {
+  .tws input, .tws select, .tws textarea, .tws-editor pre, .tws-editor textarea { font-size: 16px; }
 }

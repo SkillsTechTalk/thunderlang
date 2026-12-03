@@ -57,7 +57,7 @@ Passing contract examples does not mean your application passes. Follow the
 to call an independent refund service, introduce an application-only bug, and
 see the exact failing input and result.
 
-The [full Playground](/playground), [language reference](/docs/spec), and
+The [mission playground](/playground/missions), [language reference](/docs/spec), and
 [existing examples](/examples) remain available. The simpler notation currently
 covers decisions and named or table examples; it does not replace the full language.
 

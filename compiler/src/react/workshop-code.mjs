@@ -11,9 +11,9 @@ export function ColorKey() {
     h('p', null, 'Color tells you a word’s job, not whether the code is correct.'),
     h('dl', null, ...CODE_MEANINGS.map(m => h('div', { key: m.id }, h('dt', null, h('code', { style: { color: m.color } }, m.example), ' · ', m.label), h('dd', null, m.meaning)))));
 }
-export function Problem({ problem, source }) {
+export function Problem({ problem, source, role = 'alert' }) {
   const p = friendlyProblem(problem, source);
-  return h('div', { role: 'alert', className: 'tws-problem' },
+  return h('div', { role, className: 'tws-problem' },
     h('strong', null, p.line ? `Check line ${p.line}` : 'The program stopped'),
     h('p', null, p.message), p.excerpt && h('pre', { className: 'tws-source' }, h(Code, { source: p.excerpt })),
     h('p', null, p.hint), p.code && h('details', null, h('summary', null, 'Compiler details'), h('code', null, p.code)));

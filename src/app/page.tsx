@@ -284,7 +284,7 @@ export default function HomePage() {
               href={LEARN_COURSE_URL}
               className="tap mt-4 inline-block text-gold-200"
             >
-              Explore the learning course ↗
+              Practice on SkillsTech ↗
             </a>
           </div>
         </div>

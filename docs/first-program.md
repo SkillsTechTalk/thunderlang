@@ -18,11 +18,12 @@ Change `3` to `5`: predict the answer, then run it. The result is **20**.
 
 The editor and the tutorial share a legend:
 
-- Purple: actions and connecting keywords.
-- Blue: names, including values and reusable rules.
-- Peach: numbers and yes/no values.
+- Purple: actions and connecting keywords, such as `Say`, `Keep`, and `at`.
+- Blue: names, including values, reusable rules, and IDs.
+- Peach: values: numbers, and `yes` or `no`.
+- Yellow: calculations: `+`, `-`, `*`, and `/`.
 - Lime: quoted text.
-- Pink: comparisons and logical conditions.
+- Pink: decisions: comparisons such as `<` and `less than`, and the condition words `and`, `or`, and `not`.
 - Cyan: kinds of values, such as `whole number`.
 - Gray: notes for people, starting with `#`.
 

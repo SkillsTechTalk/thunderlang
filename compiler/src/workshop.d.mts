@@ -9,3 +9,6 @@ export function reviewWorkshop(before: string, after: string, values?: string[])
 export function reviewMarkdown(review: any): string;
 export function restoreWorkshop(raw: string | null): any;
 export function callTrace(source: string, values: string[]): any;
+export function isNumberText(value: unknown): boolean;
+export function recordAction<A extends { kind: string; label: string; nth: number; value?: string }>(actions: A[], action: A, options?: { numeric?: boolean }): A[];
+export function compactActions<A extends { kind: string; label: string; nth: number; value?: string }>(actions: A[]): A[];

@@ -1,6 +1,6 @@
 // A shared task-oriented workspace. Hosts supply a worker runner; the same compiler executes every result.
-import { createElement as h, useEffect, useId, useState } from 'react';
-import { SUPPLY_PLANNER, changeReserve, reserveOf, restoreWorkshop, reviewMarkdown } from '../workshop.mjs';
+import { createElement as h, useEffect, useId, useRef, useState } from 'react';
+import { SUPPLY_PLANNER, changeReserve, reserveOf, restoreWorkshop, reviewMarkdown, recordAction, isNumberText } from '../workshop.mjs';
 import { Code, CodeEditor, ColorKey, Problem } from './workshop-code.mjs';
 import { DesignRecipe } from './workshop-recipe.mjs';
 const e = h;
@@ -9,14 +9,28 @@ const answer = a => a.ok ? `${a.value} units` : `Stopped: ${a.error}`;
 const button = (label, onClick, props = {}) => e('button', { type: 'button', onClick, ...props }, label);
 const download = (name, text) => e('a', { download: name, href: `data:text/plain;charset=utf-8,${encodeURIComponent(text)}` }, `Download ${name}`);
 
+// Typing stays in the box; the app receives the value when the box loses focus or Enter is pressed, so one edit is
+// one interaction. A number box only sends a complete number.
 function AppField({ node, change }) {
+  const id = useId();
+  const numeric = node.k === 'numberbox';
   const [value, setValue] = useState(String(node.value));
-  useEffect(() => { setValue(String(node.value)); }, [node.value]);
+  const [note, setNote] = useState('');
+  useEffect(() => { setValue(String(node.value)); setNote(''); }, [node.value]);
+  const send = () => {
+    if (value === String(node.value)) { setNote(''); return; }
+    if (numeric && !isNumberText(value)) { setNote('Enter a number, such as 12. The app still has its previous value.'); return; }
+    setNote('');
+    change(value);
+  };
   return e('label', { className: 'tws-field' }, node.label, e('input', {
-    value, inputMode: node.k === 'numberbox' ? 'numeric' : undefined,
-    onChange: ev => { setValue(ev.target.value); change(ev.target.value); }
-  }));
+    value, inputMode: numeric ? 'decimal' : undefined, 'aria-describedby': note ? `${id}-note` : undefined,
+    onChange: ev => setValue(ev.target.value),
+    onBlur: send,
+    onKeyDown: ev => { if (ev.key === 'Enter') { ev.preventDefault(); send(); } }
+  }), note && e('span', { id: `${id}-note`, className: 'tws-small', role: 'status' }, note));
 }
+const cancelRun = run => { try { run?.cancel?.(); } catch { /* already finished */ } };
 
 export function AppWorkshop({ execute, storageKey = 'thunder-supply-workshop-v1' }) {
   const id = useId();
@@ -45,25 +59,31 @@ export function AppWorkshop({ execute, storageKey = 'thunder-supply-workshop-v1'
     catch { setSaved('Could not save in this browser. Download your session to keep it.'); }
   }, [draft, loaded, storageKey]);
   useEffect(() => {
-    let live = true;
+    let live = true, run = null;
     setBusy(true);
-    const t = setTimeout(() => execute({ source: draft.source, values, actions: draft.actions }).then(r => { if (live) { setResult(r); setBusy(false); } }, err => { if (live) { setResult({ ok: false, error: err.message }); setBusy(false); } }), 180);
-    return () => { live = false; clearTimeout(t); };
+    const t = setTimeout(() => { run = execute({ source: draft.source, values, actions: draft.actions }); run.then(r => { if (live) { setResult(r); setBusy(false); } }, err => { if (live) { setResult({ ok: false, error: err.message }); setBusy(false); } }); }, 180);
+    // A newer version replaces this run: stop its worker, not only ignore its answer.
+    return () => { live = false; clearTimeout(t); cancelRun(run); };
   }, [draft.source, draft.actions, values, execute]);
   useEffect(() => { setReview(null); setReviewing(false); }, [draft.source, draft.before, values]);
-  const commit = next => { setUndo(draft); setDraft(next); setNotice(''); };
-  const edit = source => { if (!undo) setUndo(draft); setDraft(d => ({ ...d, source })); setNotice('Updated. Your app data is kept.'); };
+  // Undo returns to the version before the latest change. Typing in the program is one change until another
+  // kind of change (or an undo) ends it, so undo does not step back one keystroke at a time.
+  const typing = useRef(false);
+  const commit = next => { typing.current = false; setUndo(draft); setDraft(next); setNotice(''); };
+  const edit = source => { if (!typing.current) { typing.current = true; setUndo(draft); } setDraft(d => ({ ...d, source })); setNotice('Updated. Your app data is kept.'); };
   const compare = () => { setTab('review'); setNotice(''); };
   useEffect(() => {
     if (tab !== 'review') return;
-    let live = true;
+    let live = true, run = null;
     setReviewing(true);
-    execute({ op: 'review', source: draft.source, before: draft.before, values }).then(r => { if (live) { setReview(r); setReviewing(false); } }, err => { if (live) { setReview({ ok: false, error: err.message }); setReviewing(false); } });
-    return () => { live = false; };
+    // Wait for typing to pause; a review runs every example twice and the tests.
+    const t = setTimeout(() => { run = execute({ op: 'review', source: draft.source, before: draft.before, values }); run.then(r => { if (live) { setReview(r); setReviewing(false); } }, err => { if (live) { setReview({ ok: false, error: err.message }); setReviewing(false); } }); }, 300);
+    return () => { live = false; clearTimeout(t); cancelRun(run); };
   }, [tab, draft.source, draft.before, values, execute]);
   const action = a => {
     if (draft.actions.length >= 500) { setNotice('Download your session before restarting the sample data: this session has reached 500 interactions.'); return; }
-    commit({ ...draft, actions: [...draft.actions, a] });
+    const actions = recordAction(draft.actions, a);
+    if (actions !== draft.actions) commit({ ...draft, actions });
   };
   // Every control is counted exactly as in screenApp; no second implementation of business behavior.
   const counts = new Map();
@@ -81,7 +101,8 @@ export function AppWorkshop({ execute, storageKey = 'thunder-supply-workshop-v1'
         if (n.k === 'button') return button(n.label, () => action({ kind: 'press', label: n.label, nth }), { key, disabled: busy || n.off });
         return e(AppField, { key, node: n, change: value => action({ kind: 'type', label: n.label, nth, value }) });
       }
-      case 'problem': case 'failed': return e(Problem, { key, problem: n.text, source: draft.source });
+      // Part of the running app's screen: announced politely, not as an interrupting alert on every re-run.
+      case 'problem': case 'failed': return e(Problem, { key, problem: n.text, source: draft.source, role: 'status' });
       default: return null;
     }
   };
@@ -104,7 +125,7 @@ export function AppWorkshop({ execute, storageKey = 'thunder-supply-workshop-v1'
         reserveOf(draft.source) === null && e('p', null, 'The rule was customized. Edit it in the full program.'),
         button(editor ? 'Hide full program' : 'Edit full program', () => setEditor(!editor), { 'aria-expanded': editor }),
         editor && e(CodeEditor, { value: draft.source, onChange: edit }),
-        undo && button('Undo last change', () => { setDraft(undo); setReserve(String(reserveOf(undo.source) ?? 10)); setUndo(null); }),
+        undo && button('Undo last change', () => { typing.current = false; setDraft(undo); setReserve(String(reserveOf(undo.source) ?? 10)); setUndo(null); }),
         e('p', { role: 'status', className: 'tws-notice' }, notice)),
       e('section', { className: 'tws-result' },
         e('div', { className: 'tws-tabs', 'aria-label': 'Explore the app' },

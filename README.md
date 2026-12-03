@@ -27,8 +27,9 @@ precise words. Run them, inspect the result, and check your changes with example
 - [Read existing code](https://thunderlang.dev/read): words and pictures, with source evidence and accuracy limits.
 
 These browser tools need no installation or account. The tutorial and app workshop save drafts locally in your
-browser. A shared compiler and color legend keep the language consistent across ThunderLang, OpenThunder, and
-SkillsTech; their application releases are independent.
+browser. They are also published in the compiler package (`@skillstech/thunderlang/beginner`,
+`@skillstech/thunderlang/react/beginner`, `@skillstech/thunderlang/react/workshop`, and
+`@skillstech/thunderlang/react-native/beginner`), so another app can show the same lessons and workshop.
 
 
 > **Humans should not have to learn a new programming language every time they want to use a different technology.**

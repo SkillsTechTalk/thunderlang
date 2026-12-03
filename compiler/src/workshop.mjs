@@ -58,8 +58,22 @@ export function reviewWorkshop(before, after, values = ['20', '30']) {
   });
   return { ok: true, before, after, cases, beforeTests: testProgram(before), afterTests: testProgram(after), limits: WORKSHOP_LIMITS };
 }
+// A number box's text is recorded only once it is a whole number written out (not "", "-", or "1."), and typing
+// into the same box again replaces the last value instead of adding an interaction per keystroke.
+export const isNumberText = v => /^-?\d+(\.\d+)?$/.test(String(v ?? '').trim());
+export function recordAction(actions, a, { numeric = false } = {}) {
+  if (a.kind === 'type') {
+    if (numeric && !isNumberText(a.value)) return actions;
+    const last = actions[actions.length - 1];
+    if (last?.kind === 'type' && last.label === a.label && last.nth === a.nth) return [...actions.slice(0, -1), a];
+  }
+  return [...actions, a];
+}
+/** Saved sessions from before recordAction: consecutive typing into one box becomes its last value. */
+export const compactActions = actions => actions.reduce((acc, a) => recordAction(acc, a), []);
 export function workshopJob(job) {
   if (typeof job.source !== 'string' || job.source.length > 100000) return { ok: false, error: 'The program must be less than 100,000 characters.' };
+  if (job.op === 'review' && (typeof job.before !== 'string' || job.before.length > 100000)) return { ok: false, error: 'The comparison version is missing or longer than 100,000 characters. Use the current program as the comparison and try again.' };
   if ((job.actions?.length ?? 0) > 500) return { ok: false, error: 'This example has reached 500 interactions. Download your session, then restart the sample data.' };
   if (job.op === 'review') return reviewWorkshop(job.before, job.source, job.values);
   const problems = problemsOf(job.source);
@@ -89,6 +103,6 @@ export function restoreWorkshop(raw) {
     const x = JSON.parse(raw);
     if (x.version !== 1 || typeof x.source !== 'string' || typeof x.before !== 'string' || x.source.length > 100000 || x.before.length > 100000) return null;
     if (!Array.isArray(x.actions) || x.actions.length > 500 || !x.actions.every(a => a && ['press','type'].includes(a.kind) && typeof a.label === 'string' && a.label.length < 200 && Number.isInteger(a.nth) && a.nth > 0 && a.nth <= 500 && (a.kind !== 'type' || typeof a.value === 'string' && a.value.length <= 10000))) return null;
-    return { version: 1, source: x.source, before: x.before, actions: x.actions };
+    return { version: 1, source: x.source, before: x.before, actions: compactActions(x.actions) };
   } catch { return null; }
 }

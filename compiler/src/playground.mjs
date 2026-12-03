@@ -53,7 +53,7 @@ export function tryCall(source, fn, values) {
     return { ok: false, error: `That value is not one Thunder can read: ${d?.message ?? "check how it is written"}`, hint: "Numbers as 100 or 2.5, money as $5, text in quotes, yes or no, lists as [1, 2]." };
   }
   const out = runInProcess({ entry: r, cwd: "." });
-  if (out.status !== 0) return { ok: false, error: (out.stderr || "It stopped.").trim().replace(/^main\.thunder, line \d+(?: \(reached from line \d+\))?: /, "").replace(/ \[TC\d+\]$/, "") };
+  if (out.status !== 0) return { ok: false, error: (out.stderr || "It stopped.").trim().replace(/^main\.thunder, line \d+(?: \(reached from line \d+\))?: /, "").replace(/\s*\[TC\d+\]$/, "").trim() };
   return { ok: true, value: out.stdout.trimEnd() };
 }
 

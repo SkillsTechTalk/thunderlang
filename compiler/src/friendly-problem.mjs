@@ -14,6 +14,6 @@ export function friendlyProblem(problem, source = '') {
   const raw = typeof problem === 'string' ? problem.trim() : problem?.message ?? 'The program could not run.';
   const code = problem?.code ?? raw.match(/\[(TC\d+)\]/)?.[1] ?? null;
   const line = problem?.line ?? (Number(raw.match(/(?:, |^)line (\d+)/i)?.[1]) || null);
-  const message = raw.replace(/^[^\n]*?\.thunder, line \d+(?: \(reached from line \d+\))?: /, '').replace(/ \[TC\d+\]/g, '');
+  const message = raw.replace(/^[^\n]*?\.thunder, line \d+(?: \(reached from line \d+\))?: /, '').replace(/\s*\[TC\d+\]/g, '').trim();
   return { line, code, message, hint: hints[code] ?? problem?.hint ?? 'Check this line and the line above it, then run again. Your code is kept.', excerpt: line ? source.split('\n')[line - 1] ?? '' : '', technical: raw };
 }

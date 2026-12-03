@@ -17,8 +17,9 @@ diagnostic codes, and a compatibility promise. `thunder --version` prints the la
 says each meaning when one text has two ([how](https://thunderlang.dev/docs/language-versions)). What it writes runs on the
 oldest version it names and on the newest release.
 
-**Learn ThunderLang:** the [10-minute tutorial](https://thunderlang.dev/learn), then the
-[full course on Skills Tech Talk](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
+**Learn ThunderLang:** [six beginner lessons](https://thunderlang.dev/learn/start), the
+[reading lessons](https://thunderlang.dev/learn/read), then
+[practice on SkillsTech](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
 The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`): 12 lessons on reading code, and
 7 on writing and running Thunder programs, each naming the programming concept it teaches. Every quiz answer is
 worked out by the compiler, and for the writing lessons by running the program.
@@ -153,6 +154,25 @@ gains a Node-only or engine-specific dependency (`node:` builtin, `TextEncoder`,
 so it keeps bundling everywhere. The `.` entry is this same surface plus the Node-only helpers
 (the CLI, LSP, filesystem lift/drift). See
 [One compiler, five consumers](https://thunderlang.dev/docs/single-compiler).
+
+### Beginner lessons and the app workshop
+
+The browser tutorial and the supply-planner workshop on thunderlang.dev ship in this package, so another app can show
+them. Each entry has TypeScript types.
+
+| Entry | What it is |
+| --- | --- |
+| `@skillstech/thunderlang/beginner` | The six lessons as data, `beginnerJob()` to run and check an answer, `restoreBeginner()` for saved drafts. No React. |
+| `@skillstech/thunderlang/react/beginner` | `<BeginnerTutorial execute={…} />` for React on the web. |
+| `@skillstech/thunderlang/react-native/beginner` | `<NativeBeginnerTutorial storage={…} onOpenApp={…} />`; needs the optional `react-native` peer. |
+| `@skillstech/thunderlang/workshop` | The supply planner and `workshopJob()`: run its screen, trace a call, test, and compare two versions. |
+| `@skillstech/thunderlang/workshop-worker` | `createWorkshopExecutor(makeWorker, timeout)`: runs each job in a fresh Web Worker with a time limit; `cancel()` stops it. |
+| `@skillstech/thunderlang/react/workshop` | `<AppWorkshop execute={…} />` for React on the web. |
+| `@skillstech/thunderlang/react/workshop.css` | Styles for both React components. |
+| `@skillstech/thunderlang/code-meaning` | The color legend (`CODE_MEANINGS`) and the tokenizer that the lessons, editors, and docs share. |
+
+Lessons run a small part of Thunder with a step limit, so they are safe on a phone's main thread. The workshop runs
+the full language; run it in a worker.
 
 ## The Intent Graph (`intent-graph-v1`)
 
