@@ -1144,8 +1144,12 @@ part of the sum, which would run twice.
   class methods, Ruby methods inside a class or module, and Swift functions inside a type.
 - Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
   have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
-- Functions that give back several values or a `Result` or `Option`, generics, `async`, `switch`, `try`,
-  `break` and `continue`, lambdas, and `for…in`.
+- Functions that give back several values or a `Result` or `Option`, generics, `async`, `try`, `break` and
+  `continue`, lambdas, and `for…in`.
+- A `switch` where a case could run on into the next. Go, Java, and C# `switch` becomes `When … / Otherwise when …`
+  only when the switch has no `break`, `continue`, `goto`, or `fallthrough`, every Java or C# case but the last ends
+  in `return` or `throw`, and each case is a fixed value. Rust `match`, JavaScript `switch`, and pattern cases are
+  refused.
 - A counting loop whose counter or end changes inside it, or whose counter is used after it.
 
 **Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
@@ -1157,11 +1161,11 @@ String equality, null, positions from 0). Measured on 2026-12-02:
 
 | Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
 | --- | --- | --- | --- | --- | --- | --- |
-| Java | 21 of 24 | 71 | 65 | 6 | 0 | 0 |
+| Java | 23 of 27 | 79 | 73 | 6 | 0 | 0 |
 | JavaScript | 19 of 22 | 44 | 39 | 2 | 3 | 0 |
 | TypeScript | 11 of 11 | 26 | 25 | 0 | 1 | 0 |
-| C# | 19 of 20 | 41 | 36 | 5 | 0 | 0 |
-| Go | 14 of 14 | 35 | 32 | 3 | 0 | 0 |
+| C# | 21 of 22 | 49 | 44 | 5 | 0 | 0 |
+| Go | 18 of 18 | 49 | 46 | 3 | 0 | 0 |
 | Rust | 18 of 18 | 41 | 38 | 3 | 0 | 0 |
 | Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |
 | Swift | 19 of 21 | 40 | 32 | 6 | 0 | 2 |

@@ -367,6 +367,9 @@ export function codeToCore(source, language) {
   const own = new Map(); const ownInfo = new Map(); const taken = new Set();
   const valueNames = new Set();
   for (const f of fns) for (const p of f.inputs || []) valueNames.add(coreName(p.name).toLowerCase());
+  // Names given values inside functions too: Core names ignore case, so a local fee and a function Fee would clash.
+  const locals = (v) => { if (!v || typeof v !== 'object') return; if (Array.isArray(v)) return v.forEach(locals); if (v.kind === 'assign' && v.target?.kind === 'name') valueNames.add(coreName(v.target.name).toLowerCase()); if (v.kind === 'loop') for (const t of v.targets || []) if (t?.kind === 'name') valueNames.add(coreName(t.name).toLowerCase()); for (const x of Object.values(v)) if (x && typeof x === 'object') locals(x); };
+  for (const f of fns) locals(f.steps);
   for (const f of fns) {
     let n = coreName(lang === 'ruby' ? f.name.replace(/[?!=]$/, '') : f.name);
     if (valueNames.has(n.toLowerCase()) || moduleNames.has(f.name)) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
@@ -524,7 +527,7 @@ class CPrinter extends FunctionPrinter {
 
   cstep(s, d) {
     const e = s.expr;
-    if (s.kind === 'branch' && e?.kind === 'switch') nt('a switch has no Core form here yet');
+    if (s.kind === 'branch' && e?.kind === 'switch') return this.cswitch(s, d);
     if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
     if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
     // Rust: the last expression of a block, without a semicolon, is what the function gives back.
@@ -616,6 +619,63 @@ class CPrinter extends FunctionPrinter {
     void mark;
     this.emit(d, 'Otherwise:');
     this.guards = []; this.emit(d + 1, line(this.withoutGuards('it is one side of a choice', () => this.value(c.else ?? c.otherwise)))); this.guards = saved;
+  }
+
+  /** The source text of the block that starts on this line, from its { to the matching }; null if not found. */
+  blockSource(line) {
+    const text = this.src.slice(line - 1).join('\n');
+    let depth = 0, started = false, quote = null;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quote) { if (c === '\\') i++; else if (c === quote) quote = null; continue; }
+      if (c === '"' || c === '`' || (c === "'" && this.lang !== 'go')) { quote = c; continue; }
+      if (c === '/' && text[i + 1] === '/') { const n = text.indexOf('\n', i); if (n < 0) return null; i = n; continue; }
+      if (c === '{') { depth++; started = true; } else if (c === '}') { depth--; if (started && depth === 0) return text.slice(0, i + 1); }
+    }
+    return null;
+  }
+
+  /**
+   * switch in Go, Java, and C#: When / Otherwise when, one case after another. Taken only when no case runs on into
+   * the next: the switch has no break, continue, goto, or fallthrough (the reader does not keep break, so a Java case
+   * without one could not be told apart), and every Java or C# case but the last ends in return or throw. Each case
+   * is a fixed value, compared with the rules for ==; a value worked out with a call is not repeated per case.
+   */
+  cswitch(s, d) {
+    const e = s.expr;
+    if (!['go', 'java', 'csharp'].includes(this.lang)) nt('a switch has no Core form here yet');
+    const text = this.blockSource(s.line);
+    if (text == null) nt('the end of this switch was not found');
+    const bare = text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`/g, '""');
+    if (/\b(break|continue|goto|fallthrough)\b/.test(bare)) nt('a switch with break, continue, goto, or fallthrough has no Core form here yet');
+    if (/\bcase\b[^:\n]*\b(when|var)\b|->|=>/.test(bare)) nt('a switch on patterns (when, var, ->, =>) has no Core form here yet');
+    const cases = s.children || [];
+    if (!cases.length || cases.some((c) => c.expr?.kind !== 'case')) nt('a part of this switch was not read');
+    const ends = (c) => { const l = (c.children || []).at(-1); return !!l && (l.kind === 'return' || l.kind === 'fail' || l.expr?.kind === 'return' || l.expr?.kind === 'throw'); };
+    if (this.lang !== 'go') cases.slice(0, -1).forEach((c) => { if (!ends(c)) nt(`case on line ${c.line} does not end in return or throw, so where it goes next was not read`); });
+    const subject = e.subject;
+    if (subject && !this.pure(subject)) nt('a switch on a value worked out with a call (Core would work it out once per case)');
+    const flat = (ps) => ps.flatMap((p) => (p?.kind === 'array' && p.form === 'tuple' ? p.items : [p]));
+    const testOf = (c) => {
+      const ps = flat(c.expr.patterns || []);
+      if (!ps.length) nt('a case without a value was not read');
+      const one = (p) => {
+        if (!subject) return p;
+        if (!['literal'].includes(p?.kind) && !(p?.kind === 'unary' && p.value?.kind === 'literal')) nt('a case that is not a fixed value has no Core form here yet');
+        return { kind: 'compare', op: '==', left: subject, right: p, fromSwitch: true };
+      };
+      return ps.length === 1 ? one(ps[0]) : { kind: 'logic', op: 'or', operands: ps.map(one) };
+    };
+    const plain = cases.filter((c) => !c.expr.default);
+    const dflt = cases.find((c) => c.expr.default);
+    if (!plain.length) return this.blockOrNothing(dflt?.children || [], d);
+    let chain = dflt && (dflt.children || []).length ? dflt.children : [];
+    for (let i = plain.length - 1; i >= 0; i--) {
+      const c = plain[i];
+      const step = { kind: 'branch', line: c.line, code: c.code, expr: { kind: 'if', test: testOf(c) }, children: c.children || [], otherwise: chain, elseIf: i > 0 };
+      chain = [step];
+    }
+    return this.branch(chain[0], d, false);
   }
 
   branch(s, d, isElse) {
@@ -1281,8 +1341,9 @@ class CPrinter extends FunctionPrinter {
       const text = (k) => k === 'text';
       const boxed = (x) => this.lang === 'java' && ((x?.kind === 'name' && /^(Integer|Long|Short|Byte|Double|Float|Boolean|Character)$/.test(this.raw.get(x.name) ?? '')) || (x?.kind === 'call' && x.callee?.kind === 'member' && x.callee.property === 'get'));
       if (boxed(e.left) && boxed(e.right)) nt('== on two boxed numbers (Integer, Long, …) in Java asks whether they are the same object, which depends on the value (-128 to 127 are shared)');
-      if (this.lang === 'java' && (text(a) || text(b))) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
-      if (!((prim(a) && prim(b)) || (text(a) && text(b) && this.lang !== 'java'))) nt(`${op} on values Thunder cannot tell are numbers${this.lang === 'java' ? '' : ' or text'} (on objects it asks whether they are the same object)`);
+      if (this.lang === 'java' && (text(a) || text(b)) && !e.fromSwitch) nt('== on two Strings in Java asks whether they are the same object, not the same text (equals asks that)');
+      if (this.lang === 'java' && e.fromSwitch && (text(a) || text(b))) this.assume(`${this.safeText(e.left)} is not null (a Java switch on a null String stops; Core goes on to the next case)`);
+      if (!((prim(a) && prim(b)) || (text(a) && text(b) && (this.lang !== 'java' || e.fromSwitch)))) nt(`${op} on values Thunder cannot tell are numbers${this.lang === 'java' ? '' : ' or text'} (on objects it asks whether they are the same object)`);
       if (this.lang === 'swift' && text(a) && text(b)) this.assume(`${this.safeText(e.left)} and ${this.safeText(e.right)} are compared letter by letter (Swift's == also counts é and e + ´ as the same text; Core does not)`);
       if ((a === 'float' || b === 'float')) this.assume('a binary float is compared as its exact decimal (0.1 + 0.2 == 0.3 is false there and true in Core)');
     }

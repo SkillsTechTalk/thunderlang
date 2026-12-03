@@ -155,6 +155,17 @@ test('a callback written inside a function is not printed as a function of its o
   assert.doesNotMatch(r.core, /could not print this file/);
 });
 
+test('switch: Go, Java, and C# cases become When / Otherwise when; a case that could run on into the next is refused', () => {
+  const go = codeToCore('package main\n\nfunc Label(n int) string {\n\tswitch n {\n\tcase 1:\n\t\treturn "one"\n\tcase 2, 3:\n\t\treturn "few"\n\tdefault:\n\t\treturn "many"\n\t}\n}\n', 'go');
+  assert.match(go.core, /When n is 1:\n    Give "one"\n  Otherwise when n is 2 or n is 3:\n    Give "few"\n  Otherwise:\n    Give "many"/);
+  const java = codeToCore('public class S {\n    public static int f(int n) {\n        int r = 0;\n        switch (n) {\n            case 1:\n                r = 10;\n            case 2:\n                r = r + 1;\n                break;\n        }\n        return r;\n    }\n}\n', 'java');
+  assert.equal(fn(java, 'f').exact, false);
+  assert.match(fn(java, 'f').notTranslated[0].why, /break/);
+  const text = codeToCore('public class S {\n    public static int t(String s) {\n        switch (s) {\n            case "a":\n                return 1;\n            default:\n                return 0;\n        }\n    }\n}\n', 'java');
+  assert.equal(fn(text, 't').exact, true);
+  assert.ok(fn(text, 't').assumptions.some((a) => /not null/.test(a.says)));
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';
