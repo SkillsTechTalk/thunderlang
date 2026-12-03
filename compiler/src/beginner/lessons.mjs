@@ -1,4 +1,5 @@
-[
+// The six beginner lessons: data only. A module, not JSON, so every supported Node (18+) and every bundler loads it.
+export default [
   {
     "id": "say",
     "title": "Show a message",
@@ -123,4 +124,4 @@
       "text"
     ]
   }
-]
+];

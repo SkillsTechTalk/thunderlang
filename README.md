@@ -28,7 +28,7 @@ precise words. Run them, inspect the result, and check your changes with example
 
 These browser tools need no installation or account. The tutorial and app workshop save drafts locally in your
 browser. A shared compiler and color legend keep the language consistent across ThunderLang, OpenThunder, and
-Skills Tech Talk; their application releases are independent.
+SkillsTech; their application releases are independent.
 
 
 > **Humans should not have to learn a new programming language every time they want to use a different technology.**

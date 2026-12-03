@@ -69,14 +69,14 @@ test('thunder build / run / test --target typescript, and target = "typescript" 
     cpSync(EXAMPLES, dir, { recursive: true, filter: (p) => !p.includes('generated') && !p.endsWith('csv-summary.thunder') });
     const b = thunder(['build', '--target', 'typescript'], dir);
     assert.equal(b.status, 0, b.stderr);
-    assert.match(b.stdout, /^thunder build: 5 files -> generated\/typescript\/ \(TypeScript\)\n/);
+    assert.match(b.stdout, /^thunder build: 6 files -> generated\/typescript\/ \(TypeScript\)\n/);
     for (const f of ['hello.ts', 'run_tests.ts', 'thunder_runtime.mjs', 'thunder_runtime.d.mts', 'tsconfig.json', 'package.json']) assert.ok(existsSync(join(dir, 'generated', 'typescript', f)), f);
     const run = thunder(['run', '--target', 'typescript'], dir);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, 'Hello, world!\nNice to meet you, Ada.\n');
     const t = thunder(['test', '--target', 'typescript'], dir);
     assert.equal(t.status, 0, t.stderr);
-    assert.match(t.stdout, /14 tests: 14 passed, 0 failed\n$/);
+    assert.match(t.stdout, /17 tests: 17 passed, 0 failed\n$/);
     writeFileSync(join(dir, 'thunder.toml'), readFileSync(join(dir, 'thunder.toml'), 'utf8').replace('target = "python"', 'target = "typescript"').replace('output = "generated/python"', 'output = "out/ts"'));
     const viaToml = thunder(['run'], dir);
     assert.equal(viaToml.stdout, 'Hello, world!\nNice to meet you, Ada.\n');

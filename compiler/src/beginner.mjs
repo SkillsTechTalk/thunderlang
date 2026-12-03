@@ -1,4 +1,4 @@
-import lessons from './beginner/lessons.json' with { type: 'json' };
+import lessons from './beginner/lessons.mjs';
 import { compileCore, parseCore } from './core/index.mjs';
 import { runInProcess, testInProcess } from './core/engine-core.mjs';
 import { friendlyProblem } from './friendly-problem.mjs';
