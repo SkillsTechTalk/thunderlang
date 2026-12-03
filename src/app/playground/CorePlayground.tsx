@@ -4,10 +4,11 @@
 // own values, run its tests, and step through how it ran. Everything runs on the Thunder engine in this browser.
 
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { friendlyProblem } from "../../../compiler/src/friendly-problem.mjs";
 import { ThunderEditor } from "@/components/ThunderEditor";
 import { problemsOf, functionsOf, encodeProgram, decodeProgram } from "./core-playground.mjs";
 
-export type PlaygroundExample = { id: string; label: string; source: string };
+export type PlaygroundExample = { id: string; label: string; source: string; calls: Record<string, string[]> };
 
 type Tab = "prints" | "try" | "tests" | "steps";
 const TABS: { key: Tab; label: string }[] = [
@@ -61,11 +62,11 @@ function useJob<T>(job: Record<string, unknown> | null, ms = 1500): { result: T 
   const [state, setState] = useState<{ result: T | null; stopped: boolean; busy: boolean }>({ result: null, stopped: false, busy: false });
   const key = job ? JSON.stringify(job) : "";
   useEffect(() => {
-    if (!job) return;
+    if (!job) { setState({ result: null, stopped: false, busy: false }); return; }
     let live = true;
     const id = nextId++;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setState((s) => ({ ...s, busy: true }));
+    setState({ result: null, stopped: false, busy: true });
     const w = sharedWorker();
     // The time limit starts (and starts again, if the job is sent to a new worker) when the job is sent.
     const arm = () => { clearTimeout(timer); timer = setTimeout(() => { if (shared?.pending.has(id)) { stopJob(id); if (live) setState({ result: null, stopped: true, busy: false }); } }, ms); };
@@ -86,7 +87,7 @@ const STOPPED = "Stopped after a moment: this keeps running (a Repeat that never
 export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) {
   const [exampleId, setExampleId] = useState(examples[0]?.id ?? "");
   const [source, setSource] = useState(examples[0]?.source ?? "");
-  const [tab, setTab] = useState<Tab>("prints");
+  const [tab, setTab] = useState<Tab>(Object.keys(examples[0]?.calls ?? {}).length ? "try" : "prints");
   const [copied, setCopied] = useState<"" | "done" | "failed">("");
 
   // A shared link (#code=…) opens that program.
@@ -94,15 +95,21 @@ export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) 
     const open = () => {
       const m = /#code=([\w-]+)/.exec(window.location.hash);
       const shared = m ? decodeProgram(m[1]) : null;
-      if (shared) { setSource(shared); setExampleId(""); }
+      if (shared) { setSource(shared); setExampleId(""); setTab("prints"); }
     };
+    const wanted = new URLSearchParams(window.location.search).get("example");
+    const selected = examples.find(example => example.id === wanted);
+    if (selected) {
+      setSource(selected.source); setExampleId(selected.id);
+      setTab(Object.keys(selected.calls).length ? "try" : "prints");
+    }
     open();
     window.addEventListener("hashchange", open);
     return () => window.removeEventListener("hashchange", open);
-  }, []);
+  }, [examples]);
 
   const program = useDeferredValue(source);
-  const problems = useMemo(() => problemsOf(program) as Problem[], [program]);
+  const problems = useMemo(() => problemsOf(program).map(p => friendlyProblem(p, program)) as Problem[], [program]);
   const ok = problems.length === 0;
   const fns = useMemo(() => (ok ? (functionsOf(program) as FnInfo[]) : []), [program, ok]);
 
@@ -111,6 +118,7 @@ export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) 
     if (!ex) return;
     setExampleId(id);
     setSource(ex.source);
+    setTab(Object.keys(ex.calls).length ? "try" : "prints");
   };
 
   const share = async () => {
@@ -167,7 +175,7 @@ export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) 
           {!ok ? (
             <p className={`${panel} p-4 text-sm text-haze-300`}>Fix the problem on the left and this shows what the program does. The last thing you typed is kept.</p>
           ) : tab === "prints" ? <Prints source={program} />
-            : tab === "try" ? <TryIt source={program} fns={fns} />
+            : tab === "try" ? <TryIt key={exampleId} source={program} fns={fns} defaults={examples.find((e) => e.id === exampleId)?.calls ?? {}} />
             : tab === "tests" ? <Tests source={program} />
             : <Steps source={program} />}
         </div>
@@ -189,10 +197,10 @@ function Prints({ source }: { source: string }) {
   );
 }
 
-function TryIt({ source, fns }: { source: string; fns: FnInfo[] }) {
+function TryIt({ source, fns, defaults }: { source: string; fns: FnInfo[]; defaults: Record<string, string[]> }) {
   const [fnName, setFnName] = useState(fns[0]?.name ?? "");
   const fn = fns.find((f) => f.name === fnName) ?? fns[0];
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fns.flatMap((f) => f.inputs.map((inp, i) => [`${f.name}/${inp.name}`, defaults[f.name]?.[i] ?? ""]))));
   const vals = fn ? fn.inputs.map((i) => values[`${fn.name}/${i.name}`] ?? "") : [];
   const ready = !!fn && vals.every((v) => v.trim());
   const { result, stopped, busy } = useJob<{ ok: boolean; value?: string; error?: string; hint?: string }>(ready && fn ? { op: "try", source, fn: fn.name, values: vals } : null);

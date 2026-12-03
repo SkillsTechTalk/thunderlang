@@ -697,7 +697,7 @@ export function PlaygroundClient() {
           </button>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-400/[0.06] px-2.5 py-1 text-[12px] sm:text-[11px] font-medium text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Compiled without AI
+            No AI required
           </span>
           <button
             type="button"

@@ -1,17 +1,13 @@
 "use client";
 
 import Editor from "@monaco-editor/react";
-import { THUNDER_KEYWORDS, THUNDER_LOGIC } from "@/lib/thunder-tokens";
+import { tokenizeLine, TOKEN_COLORS } from "../../compiler/src/code-meaning.mjs";
 
 /**
  * Monaco editor for ThunderLang. Syntax highlighting + a dark theme, and inline
  * IntelliSense (completions + hover) that call the compiler through /api/assist.
  * The compiler is the single source of truth; this component only renders it.
  */
-
-// Same vocabulary and palette as the site-wide highlighter (src/lib/thunder-tokens.ts).
-const KEYWORDS = [...THUNDER_KEYWORDS];
-const LOGIC = [...THUNDER_LOGIC];
 
 let registered = false;
 
@@ -21,43 +17,23 @@ function registerIntent(monaco: any) {
 
   monaco.languages.register({ id: "intent" });
 
-  monaco.languages.setMonarchTokensProvider("intent", {
-    keywords: KEYWORDS,
-    logic: LOGIC,
-    tokenizer: {
-      root: [
-        [/^\s*(#|\/\/).*$/, "comment"],
-        [/"(?:[^"\\]|\\.)*"?/, "string"],
-        [/[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+/, "id"],
-        [/->|=>|>=|<=|==|!=|[<>=]/, "operator"],
-        [/-?\d+(?:\.\d+)?/, "number"],
-        [/\b(true|false)\b/, "number"],
-        [/^\s*[a-zA-Z_]\w*/, { cases: { "@keywords": "keyword", "@logic": "logic", "@default": "identifier" } }],
-        [/[a-zA-Z_]\w*(?=\s*:)/, "field"],
-        [/[A-Z][A-Za-z0-9_]*/, "type"],
-        [/[a-zA-Z_]\w*/, { cases: { "@keywords": "keyword.soft", "@logic": "logic", "@default": "identifier" } }],
-        [/[(),.:]/, "delimiter"],
-      ],
+  const state = { clone() { return this; }, equals() { return true; } };
+  monaco.languages.setTokensProvider("intent", {
+    getInitialState: () => state,
+    tokenize(line: string) {
+      let offset = 0;
+      const tokens = tokenizeLine(line).map(token => {
+        const startIndex = offset; offset += token.text.length;
+        return {startIndex, scopes: `${token.cls || 'plain'}.thunder`};
+      });
+      return {tokens, endState: state};
     },
   });
 
   monaco.editor.defineTheme("intent-dark", {
     base: "vs-dark",
     inherit: true,
-    rules: [
-      { token: "comment", foreground: "6B778D", fontStyle: "italic" },
-      { token: "keyword", foreground: "C4B5FD", fontStyle: "bold" },
-      { token: "keyword.soft", foreground: "A78BFA" },
-      { token: "logic", foreground: "F9A8D4", fontStyle: "bold" },
-      { token: "operator", foreground: "F472B6" },
-      { token: "type", foreground: "67E8F9" },
-      { token: "field", foreground: "93C5FD" },
-      { token: "id", foreground: "FCD34D" },
-      { token: "number", foreground: "FDBA74" },
-      { token: "string", foreground: "BEF264" },
-      { token: "identifier", foreground: "C7D1E2" },
-      { token: "delimiter", foreground: "6B778D" },
-    ],
+    rules: Object.entries(TOKEN_COLORS).map(([token, color]) => ({token:`${token}.thunder`,foreground:color.slice(1)})),
     colors: {
       "editor.background": "#080B14",
       "editorLineNumber.foreground": "#3A4459",

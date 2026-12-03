@@ -11,7 +11,7 @@ them, compiles them to Python, and runs them. The generated Python is ordinary c
                                        a failure names the Thunder line ◀┘ (TC5xx)
 ```
 
-**Status (v0).** There are six compilation targets: **Python 3.10+** (the default), **TypeScript**, **C#**, **Java**,
+**Status: Thunder language 2.** There are six compilation targets: **Python 3.10+** (the default), **TypeScript**, **C#**, **Java**,
 **Go**, and **Rust** (see "Compile to …" below for each), plus the **Thunder engine**, which runs a program directly.
 Every Core test program gives the same output, errors included, on all of them; a target is listed only once it does.
 The rules below in "What a value means" are the rules every future target must keep.

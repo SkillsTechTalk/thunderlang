@@ -21,16 +21,11 @@ export function Footer() {
         <div className="col-span-2 max-w-sm sm:col-span-1">
           <Logo />
           <p className="mt-4 text-sm leading-relaxed text-haze-300">
-            {siteConfig.tagline}. The Thunder™ programming language (also called ThunderLang™) is open source; OpenThunder is the IDE for AI-written code. An early but serious project by{" "}
-            {siteConfig.builtBy}.
+            {siteConfig.tagline}. Learn, write, and understand code with an open-source compiler. Built by {siteConfig.builtBy}.
           </p>
           <p className="mt-4 text-xs text-haze-400">
             Thunder language 2 is stable, and some pages describe plans. The compiler is real and
             deterministic; <Link href="/roadmap" className="underline decoration-white/30 underline-offset-2 hover:text-haze-200">see what works today</Link>.
-          </p>
-          <p className="mt-4 text-xs text-haze-500">
-            ThunderLang was previously introduced as IntentLang. Same language and
-            vision, under a stronger, more distinctive brand.
           </p>
         </div>
 
@@ -48,12 +43,12 @@ export function Footer() {
         <div className="container-x flex flex-col items-center justify-between gap-3 py-6 text-xs text-haze-400 sm:flex-row">
           <p>
             © {new Date().getFullYear()} {siteConfig.builtBy}. ThunderLang™ is a
-            Skills Tech Talk project. Thunder™ and ThunderLang™ are trademarks of Skills Tech Talk, LLC.
+            SkillsTech project. Thunder™ and ThunderLang™ are trademarks of Skills Tech Talk, LLC.
           </p>
           <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
             <AnalyticsChoices />
             <a href="https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md" target="_blank" rel="noreferrer noopener" className="tap inline-flex min-h-[44px] items-center gap-1 underline decoration-white/30 underline-offset-2 hover:text-haze-200 sm:min-h-0">Version {compiler.version}<span aria-label="(opens another site)"> ↗</span></a>
-            <span>AI writes the code. Humans understand the logic.</span>
+            <span>Read it. Change it. Check it.</span>
           </p>
         </div>
       </div>

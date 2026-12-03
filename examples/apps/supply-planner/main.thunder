@@ -1,0 +1,51 @@
+# Purpose: Suggest units when stock is below its minimum.
+# Produces: whole number of units, or a reason to stop.
+Keep reserve at 10
+
+To suggested order:
+  Receive stock as whole number and minimum as whole number
+  When stock is less than 0 or minimum is less than 0:
+    Stop with "Stock and minimum must be zero or more."
+  When reserve is less than 0:
+    Stop with "Reserve must be zero or more."
+  When stock is less than minimum:
+    Give minimum + reserve - stock
+  Give 0
+
+A Supply has:
+  Name is text
+  Stock is whole number
+  Minimum is whole number
+  Never allow a negative stock
+  Never allow a negative minimum
+
+Screen Supplies:
+  Remember supplies as a list of Supply, starting at [a Supply with name "Gloves" and stock 20 and minimum 30, a Supply with name "Masks" and stock 40 and minimum 30]
+  Remember name as text, starting at "Aprons"
+  Remember stock starting at 5
+  Remember minimum starting at 10
+  Show a heading "Supply planner"
+  Show "Suggested orders only. Nothing is purchased or sent."
+  Show a text box "Supply name" for name
+  Show a number box "In stock" for stock
+  Show a number box "Minimum stock" for minimum
+  Show a button "Add supply" (off when name is empty):
+    When pressed:
+      Add a Supply with name name and stock stock and minimum minimum to supplies
+      Set name to ""
+  Show a list with each supply in supplies:
+    Show a row:
+      Show "{supply's name}: {supply's stock} in stock; minimum {supply's minimum}"
+      Show "Suggested order: {suggested order with supply's stock and supply's minimum} units"
+      Show a button "Remove supply":
+        When pressed:
+          Remove supply from supplies
+
+Test "no order at the minimum":
+  Expect suggested order with 30 and 30 to be 0
+
+Test "an order restores the minimum plus reserve":
+  Expect suggested order with 20 and 30 to be 10 + reserve
+
+Test "negative stock is refused":
+  Expect suggested order with -1 and 30 to fail with "Stock and minimum must be zero or more."

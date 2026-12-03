@@ -70,7 +70,7 @@ function HowTo() {
       <div className="rounded-2xl border border-dashed border-white/20 p-5">
         <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">Study your own app on your phone <Chip dashed>Coming soon</Chip></p>
         <p className="mt-2 text-sm leading-relaxed text-haze-300">
-          OpenThunder will turn your own app into lessons and questions you can study on your phone in Skills Tech Talk.
+          OpenThunder will turn your own app into lessons and questions you can study on your phone in SkillsTech.
           Questions written by AI will be labeled as AI and checked against your code.
         </p>
       </div>

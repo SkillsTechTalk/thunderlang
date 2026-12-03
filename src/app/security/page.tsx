@@ -24,13 +24,13 @@ export default function SecurityPage() {
               <li>The CLI and compiler run offline, with no AI and no network access required.</li>
               <li>Decision evaluation uses a safe, no-<span className="font-mono">eval</span> expression engine.</li>
               <li>The compiler itself flags security risks in your intent (secrets on the event bus, unauthenticated sensitive output, unverified global invariants).</li>
-              <li>Pre-1.0: not yet independently audited. We do not claim &quot;enterprise-grade&quot; or &quot;fully secure.&quot;</li>
+              <li>Not yet independently audited. We do not claim &quot;enterprise-grade&quot; or &quot;fully secure.&quot;</li>
             </ul>
           </Card>
           <Card>
             <h3 className="text-base font-semibold text-white">Report a vulnerability</h3>
             <p className="mt-2 text-sm leading-relaxed text-haze-300">
-              If you find a security issue, please report it privately , do not open a public issue.
+              If you find a security issue, please report it privately; do not open a public issue.
               Email{" "}
               <a href="mailto:support@johav.com" className="text-gold-300 hover:text-gold-200">
                 support@johav.com
@@ -44,9 +44,10 @@ export default function SecurityPage() {
           <h3 className="text-base font-semibold text-white">Scope</h3>
           <p className="mt-2 text-sm leading-relaxed text-haze-300">
             In scope: the <span className="font-mono">@skillstech/thunderlang</span> package, this
-            website, and the Playground compile endpoint. The deterministic core has no data store,
-            so the attack surface is small by design. The hosted ecosystem products (Studio, Engine)
-            are separate and will publish their own policies as they ship.
+            website, and the hosted compile, run, and assist endpoints. The browser tutorial and app
+            workshop run code in workers with execution limits. Local CLI programs can access the
+            files, libraries, and network features they use; review unfamiliar code before running it.
+            OpenThunder and Skills Tech Talk are separate applications.
           </p>
         </Card>
       </Section>

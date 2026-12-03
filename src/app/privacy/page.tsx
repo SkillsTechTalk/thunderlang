@@ -4,18 +4,26 @@ import { pageMeta } from "@/lib/seo";
 export const metadata = pageMeta({
   title: "Privacy",
   description:
-    "How ThunderLang handles your data: the CLI runs entirely on your machine, the Playground compiles statelessly with no AI, and waitlist emails are private and deletable.",
+    "How ThunderLang handles local tutorial drafts, browser execution, server-based mission tools, analytics choices, and team pilot requests.",
   path: "/privacy",
 });
 
 const points: { title: string; body: string }[] = [
   {
-    title: "The CLI runs entirely on your machine",
-    body: "The compiler, scanner, runtime, and proof generation are local and deterministic. Nothing is sent anywhere. There is no telemetry and no account is required.",
+    title: "The compiler runs on your machine",
+    body: "Parsing, compilation, and local checks run on your computer without an AI service. The compiler has no telemetry or account requirement. Network features you invoke, such as fetching a GitHub repository or running a program that calls an HTTP endpoint, contact the requested destination.",
   },
   {
-    title: "The Playground compiles statelessly",
-    body: "When you press compile, your intent source is sent to our server, compiled in memory, and the result is returned. It is not stored, logged, or used to train anything. Refreshing the page discards it.",
+    title: "Tutorials and the working app stay in your browser",
+    body: "The beginner tutorial, working app workshop, and small-program playground execute locally in a browser worker. The tutorial and workshop save drafts in this browser’s local storage; they do not sync them to an account. Clearing site data removes those drafts. Export or copy work you want to keep. The small-program playground keeps edits in memory unless you copy a share link.",
+  },
+  {
+    title: "Share links contain the program",
+    body: "When you copy a small-program share link, its fragment contains your source. Anyone you give the link to can read that program. Do not include secrets or private data in a link you share.",
+  },
+  {
+    title: "Advanced mission tools use the server",
+    body: "The advanced mission playground sends source and inputs to the site’s compile or run endpoint. The editor also sends source for completion and hover help. Those endpoints process it in memory; they do not save it as a project or train a model. Use local compiler tools for work you do not want to send to the site.",
   },
   {
     title: "No AI in the deterministic core",
@@ -57,8 +65,7 @@ export default function PrivacyPage() {
           <a href="mailto:support@johav.com" className="text-gold-300 hover:text-gold-200">
             support@johav.com
           </a>
-          . This is a pre-1.0 project; this page is a plain-language summary, not a substitute for
-          a formal legal agreement, which we will publish as the hosted products mature.
+          . This page describes ThunderLang.dev. OpenThunder and Skills Tech Talk have separate services and privacy information.
         </p>
       </Section>
     </>

@@ -671,18 +671,20 @@ function notCompiled(results) {
 }
 
 /** The same, on the calling thread (its stack allows only a few hundred nested calls). */
-export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null } = {}) {
+export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null, steps = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const eng = new Engine({ cwd, deeper, readText, store, http });
+  eng.budget = steps;
   let stderr = '', status = 0;
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
   } catch (e) {
-    if (e instanceof Return) { /* a Give outside a function ends the program */ }
+    if (e instanceof OutOfSteps) { stderr = 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n'; status = 1; }
+    else if (e instanceof Return) { /* a Give outside a function ends the program */ }
     else if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
     else { stderr = `${eng.describeError(asPyErr(e))}\n`; status = 1; }
   }
@@ -764,12 +766,13 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
 }
 
 /** The same, on the calling thread. */
-export function testInProcess({ results, cwd, deeper = false, readText = null, http = null } = {}) {
+export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null } = {}) {
   const broken = notCompiled(results);
   if (broken) return broken;
   const uses = pythonModulesUsed(results);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const eng = new Engine({ cwd, deeper, readText, http });
+  eng.budget = steps;
   const mods = [];
   const srcMods = [];
   for (const r of results) {
@@ -785,6 +788,7 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
         passed++;
         eng.out.push(`PASS  ${t.title} (${mod.file}, line ${t.line})\n`);
       } catch (e) {
+        if (e instanceof OutOfSteps) return { status: 1, stdout: eng.out.join(''), stderr: 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n' };
         if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
         failed++;
         eng.out.push(`FAIL  ${t.title} (${mod.file}, line ${t.line})\n`, `      ${eng.describeError(asPyErr(e))}\n`);

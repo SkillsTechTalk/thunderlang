@@ -17,6 +17,7 @@ const EXAMPLES_DIR = path.join(process.cwd(), "examples");
 
 // Curated reading order + friendly labels for the docs index.
 const DOC_ORDER = [
+  "first-program",
   "manifesto",
   "language",
   "intent-oriented-programming",
@@ -97,10 +98,11 @@ const DOC_ORDER = [
 ];
 
 const DOC_LABELS: Record<string, string> = {
+  "first-program": "Your first program: colors, errors, and next steps",
   manifesto: "Manifesto",
   "intent-oriented-programming": "Intent-oriented programming",
   "language-principles": "Language principles",
-  "getting-started": "Getting started",
+  "getting-started": "Getting started with mission contracts",
   "thunder-vocabulary": "Thunder, ThunderLang, and Thundered code",
   "thunder-repo-results": "Thundering real repositories: results",
   "language-audit": "Language audit: reading real open-source code in every language",
@@ -123,7 +125,7 @@ const DOC_LABELS: Record<string, string> = {
   "reading-kit": "The drawing kit: one reading, drawn the same everywhere",
   "trace": "Thunder Trace: how your repositories depend on each other",
   "why": "Thunder Why: what an AI agent did, in plain words",
-  "core": "Thunder Core: write a program and run it",
+  "core": "Program reference (Thunder Core)",
   "language": "The Thunder language: one map",
   "screens": "Design note: Thunder screens",
   "core-read-write": "Reading and writing: how close the reader is to Core",
@@ -135,9 +137,9 @@ const DOC_LABELS: Record<string, string> = {
   "runtime-enforcement": "Runtime enforcement",
   "intent-scanner": "Intent Scanner and Fable",
   "syntax-overview": "Syntax overview",
-  spec: "The Thunder Programming Language: specification V1",
+  spec: "Visual reading specification (V1)",
   "spec-v0-2": "Mission specification draft v0.2 (legacy)",
-  tutorial: "Tutorial",
+  tutorial: "Mission contract tutorial",
   "ai-age-best-practices": "AI-age best practices",
   "mission-atlas": "Mission Atlas",
   "atlas-review": "Atlas review for AI changes",
@@ -175,6 +177,7 @@ const DOC_LABELS: Record<string, string> = {
 };
 
 const DOC_BLURBS: Record<string, string> = {
+  "first-program": "A small program, what the colors mean, and how to recover from an error.",
   manifesto: "Why Thunder exists: the human programming language for the AI era, and what works today.",
   "intent-oriented-programming": "The paradigm above OOP and FP: build around meaning, prove the code still honors it.",
   "language-principles": "The ten design rules the language holds itself to.",
@@ -186,14 +189,14 @@ const DOC_BLURBS: Record<string, string> = {
   "passport": "An evidence record for a feature or a change: behavior, links, effects, each claim with its basis and limits, and what turns stale.",
   "trace": "Which repositories call which, and what a change can affect in the others, each answer cited to a file and line.",
   "why": "Read an AI agent's run record and see what it was asked, what it changed, and why it stopped, in plain words.",
-  "core": "Write a program in plain words, check it, compile it to Python, and run it. The language reference.",
+  "core": "Values, decisions, functions, tests, and the features supported by each compilation target.",
   "language": "Thunder Text, Thunder Core, and missions: how the three fit together and how a .thunder file's kind is decided.",
   "screens": "Why screens have their shape, how React and the Thunder engine stay the same, and what is not built yet.",
   "core-read-write": "How much of what the reader prints already compiles as Thunder Core, and the list of what is left.",
   "reading-kit": "@skillstech/thunderlang/react: Thing and Data cards and the Big Picture, from one layout, styled with CSS variables.",
   "access-flow": "Does every path that sends back a record chosen by the request limit it to the caller? Three honest verdicts, each step linked to its line.",
   "reading-code": "See what code in TypeScript, Python, Go, Rust, C#, or Java decides, in plain English and in a language you know.",
-  "spec-2": "The grammar, meaning, diagnostic codes, and compatibility promise of Thunder language 2, frozen for every 2.x release.",
+  "spec-2": "The grammar, meaning, diagnostic codes, and compatibility promise for Thunder language 2 programs.",
   "meaning": "Decimals, division, rounding, text, nothing, changing values, errors, large numbers, and effects: the same on every target, each rule tied to its tests.",
   "evidence-words": "Proven, Tested, Partially checked, Unverified, Violated: what each means, and where Thunder uses it.",
   "review-in-thunder": "See what a pull request changed in meaning, in plain sentences, and keep it as one pull request comment.",
@@ -220,7 +223,7 @@ const DOC_BLURBS: Record<string, string> = {
   "intent-graph": "One intent for Product, UX, and engineering (intent-graph-v1).",
   "schema-stability": "The committed stability contract for intent-graph-v1: what is guaranteed, how it versions, how consumers depend on it.",
   "intent-runtime": "Run decisions and simulate lifecycles deterministically, with no AI and no generated code.",
-  "intent-tests": "Declare cases and scenarios inside a .thunder file and run them with intent test.",
+  "intent-tests": "Declare cases and scenarios inside a .thunder file and run them with thunder test.",
   "outcome-contracts": "Bind an outcome to a target and check whether the result met the commitment.",
   "style-intent": "Declare brand and visual language against a canonical, lockable token space.",
   governance: "Governed exceptions: waive a blocker on the record, with an owner and an expiry.",
@@ -274,8 +277,8 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   },
   {
     title: "Write and run programs",
-    blurb: "Thunder Core: programs you write in Thunder and run as Python.",
-    slugs: ["core", "screens", "core-read-write"],
+    blurb: "Executable programs, their screens, and target support.",
+    slugs: ["first-program", "core", "screens", "core-read-write"],
   },
   {
     title: "Understand the language",

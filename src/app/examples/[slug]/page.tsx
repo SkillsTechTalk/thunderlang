@@ -20,7 +20,7 @@ export function generateMetadata({
     return pageMeta({ title: "Examples", description: "", path: "/examples" });
   return pageMeta({
     title: ex.title,
-    description: `${ex.filename}: a draft ThunderLang example.`,
+    description: `${ex.filename}: a Thunder mission contract example.`,
     path: `/examples/${params.slug}`,
   });
 }
@@ -54,7 +54,8 @@ export default function ExampleFilePage({
 
         <div className="mt-6">
           <DraftNote>
-            Draft syntax. This file is illustrative and does not run yet.
+            This is a mission contract, not a Thunder Core program. {all.find(e => e.slug === params.slug)?.runnable ? 'It includes tests you can run with thunder test.' : 'It describes requirements; declaring them does not prove they hold.'}{" "}
+            <Link href="/playground/missions" className="underline">Open the mission compiler →</Link>
           </DraftNote>
         </div>
 

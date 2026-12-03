@@ -13,10 +13,24 @@
 
 # Thunder™: The Human Programming Language
 
-**One language. Every ecosystem.**
+**Code you can read. Changes you can explain.**
 
-**Thunder™ (also called ThunderLang™) is the human-native programming language.** Write software in a language you
-understand. Build with AI. Compile to the ecosystem you choose. Think Go and Golang: one language, two names.
+**Thunder™ (also called ThunderLang™) is an open-source programming language.** Write small programs in plain,
+precise words. Run them, inspect the result, and check your changes with examples.
+
+## Start here
+
+- [Learn to code from scratch](https://thunderlang.dev/learn/start): six free, executable lessons.
+- [Build and review a working app](https://thunderlang.dev/playground): change the supply planner, run its screen,
+  inspect decisions, test boundary cases, and compare behavior before and after.
+- [Run small programs](https://thunderlang.dev/playground/programs): editable examples, output, tests, and execution steps.
+- [Read existing code](https://thunderlang.dev/read): words and pictures, with source evidence and accuracy limits.
+
+These browser tools need no installation or account. The tutorial and app workshop save drafts locally in your
+browser. They are also published in the compiler package (`@skillstech/thunderlang/beginner`,
+`@skillstech/thunderlang/react/beginner`, `@skillstech/thunderlang/react/workshop`, and
+`@skillstech/thunderlang/react-native/beginner`), so another app can show the same lessons and workshop.
+
 
 > **Humans should not have to learn a new programming language every time they want to use a different technology.**
 > Our north star: read anything, write once, run anywhere. ([The Thunder Manifesto](./docs/manifesto.md))

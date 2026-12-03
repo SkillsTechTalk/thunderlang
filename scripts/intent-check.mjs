@@ -22,7 +22,8 @@ const REPO = resolve(HERE, '..');
 const CLI = join(REPO, 'compiler', 'src', 'cli.mjs');
 // '.thunder' is the compiler's default output directory (generated drafts/artifacts),
 // not authored source, so it is skipped. Authored intents (Foo.thunder) live elsewhere.
-const SKIP = new Set(['node_modules', '.git', '.next', '.vercel', 'dist', 'build', 'coverage', '.thunder']);
+// Agent worktrees are separate checkouts, not examples authored in this repository.
+const SKIP = new Set(['.claude', '.codex', '.worktrees', 'node_modules', '.git', '.next', '.vercel', 'dist', 'build', 'coverage', '.thunder']);
 
 function findIntents(root, acc = []) {
   let entries;

@@ -63,14 +63,14 @@ test('thunder build / run / test --target rust (cargo), and target = "rust" in t
     cpSync(EXAMPLES, dir, { recursive: true, filter: (p) => !p.includes('generated') && !p.endsWith('csv-summary.thunder') });
     const b = thunder(['build', '--target', 'rust'], dir);
     assert.equal(b.status, 0, b.stderr);
-    assert.match(b.stdout, /^thunder build: 5 files -> generated\/rust\/ \(Rust\)\n/);
+    assert.match(b.stdout, /^thunder build: 6 files -> generated\/rust\/ \(Rust\)\n/);
     for (const f of ['m_hello.rs', 'main.rs', 'thunder_runtime.rs', 'Cargo.toml']) assert.ok(existsSync(join(dir, 'generated', 'rust', f)), f);
     const run = thunder(['run', '--target', 'rust'], dir);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, 'Hello, world!\nNice to meet you, Ada.\n');
     const t = thunder(['test', '--target', 'rust'], dir);
     assert.equal(t.status, 0, t.stderr);
-    assert.match(t.stdout, /14 tests: 14 passed, 0 failed\n$/);
+    assert.match(t.stdout, /17 tests: 17 passed, 0 failed\n$/);
     writeFileSync(join(dir, 'thunder.toml'), readFileSync(join(dir, 'thunder.toml'), 'utf8').replace('target = "python"', 'target = "rust"').replace('output = "generated/python"', 'output = "out/rs"'));
     const viaToml = thunder(['run'], dir);
     assert.equal(viaToml.status, 0, viaToml.stderr);

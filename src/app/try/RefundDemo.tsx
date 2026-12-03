@@ -111,7 +111,7 @@ export function RefundDemo({ initialSource }: { initialSource: string }) {
       <div className="mt-4 flex flex-wrap gap-3">
         <button type="button" className={button} onClick={() => download(source, "RefundReview.thunder-human")}>Download edited source</button>
         <button type="button" className={button} disabled={dirty || !!error} onClick={() => download(report.canonicalSource, "RefundReview.thunder")}>Download compiled contract</button>
-        <Link className={button} href="/playground">Open full Playground</Link>
+        <Link className={button} href="/playground/missions">Open the mission playground</Link>
       </div>
     </details>
   </div>;

@@ -67,14 +67,14 @@ test('thunder build / run / test --target csharp, and target = "csharp" in thund
     cpSync(EXAMPLES, dir, { recursive: true, filter: (p) => !p.includes('generated') && !p.endsWith('csv-summary.thunder') });
     const b = thunder(['build', '--target', 'csharp'], dir);
     assert.equal(b.status, 0, b.stderr);
-    assert.match(b.stdout, /^thunder build: 5 files -> generated\/csharp\/ \(C#\)\n/);
+    assert.match(b.stdout, /^thunder build: 6 files -> generated\/csharp\/ \(C#\)\n/);
     for (const f of ['hello.cs', 'ThunderRuntime.cs', 'Program.cs', 'ThunderProgram.csproj']) assert.ok(existsSync(join(dir, 'generated', 'csharp', f)), f);
     const run = thunder(['run', '--target', 'csharp'], dir);
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout, 'Hello, world!\nNice to meet you, Ada.\n');
     const t = thunder(['test', '--target', 'csharp'], dir);
     assert.equal(t.status, 0, t.stderr);
-    assert.match(t.stdout, /14 tests: 14 passed, 0 failed\n$/);
+    assert.match(t.stdout, /17 tests: 17 passed, 0 failed\n$/);
     writeFileSync(join(dir, 'thunder.toml'), readFileSync(join(dir, 'thunder.toml'), 'utf8').replace('target = "python"', 'target = "csharp"').replace('output = "generated/python"', 'output = "out/cs"'));
     const viaToml = thunder(['run'], dir);
     assert.equal(viaToml.stdout, 'Hello, world!\nNice to meet you, Ada.\n');

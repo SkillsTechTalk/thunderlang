@@ -287,7 +287,9 @@ test('S2-14: every declared export exists, every export is declared, and the dec
   let ts;
   try { ts = require('typescript'); } catch { t.skip('typescript is not installed here'); return; }
   const root = join(HERE, '..');
-  for (const [key, v] of Object.entries(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).exports)) {
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const OPTIONAL_PEERS = new Set(Object.keys(pkg.peerDependenciesMeta ?? {}).filter((p) => pkg.peerDependenciesMeta[p].optional));
+  for (const [key, v] of Object.entries(pkg.exports)) {
     if (!v.types || key === './react') continue; // ./react needs the app's own React
     const types = join(root, v.types);
     const program = ts.createProgram([types], { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, strict: true, noEmit: true, skipLibCheck: false, types: [] });
@@ -295,7 +297,14 @@ test('S2-14: every declared export exists, every export is declared, and the dec
     const checker = program.getTypeChecker();
     const declared = checker.getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(types)))
       .filter((s) => (s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s).flags & ts.SymbolFlags.Value).map((s) => s.name).sort();
-    assert.deepEqual(declared, Object.keys(await import(join(root, v.import))).sort(), key);
+    let mod;
+    try { mod = await import(join(root, v.import)); } catch (e) {
+      // An entry for an optional peer (react-native) loads only in an app that has it; its declarations were still checked.
+      const peer = /Cannot find package '([^']+)'/.exec(e.message)?.[1];
+      if (e.code === 'ERR_MODULE_NOT_FOUND' && peer && OPTIONAL_PEERS.has(peer)) { t.diagnostic(`${key}: ${peer} is not installed here, so its exports were not loaded`); continue; }
+      throw e;
+    }
+    assert.deepEqual(declared, Object.keys(mod).sort(), key);
   }
 });
 
