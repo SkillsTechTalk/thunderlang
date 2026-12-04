@@ -21,7 +21,7 @@ const fn = (src) => { const r = pythonToCore(src); return { ...r, f: r.functions
 
 test('a Python function prints as Core that compiles, from its meaning (not its English)', () => {
   const r = fn('def calculate_discount(total, member):\n    if member and total >= 100:\n        return total * 0.2\n    return 0\n');
-  assert.equal(r.core, 'To calculate discount with total and member:\n  Give total * 0.2 when member is true and total is at least 100\n  Give 0\n');
+  assert.equal(r.core, 'To calculate discount with total and member:\n  Give total * 0.2 when member and total is at least 100\n  Give 0\n');
   assert.equal(r.compiles, true);
   assert.equal(r.f.exact, true);
   assert.deepEqual(r.f.assumptions.map((a) => a.line), [2]);
@@ -49,9 +49,9 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
     'To report with orders and n:',
     '  Set total to 0',
     '  For each o in orders:',
-    "    When o's paid is true:",
+    "    When o's paid:",
     "      Increase total by o's price",
-    "    Otherwise when o's refunded is true:",
+    "    Otherwise when o's refunded:",
     "      Decrease total by o's price",
     '    Otherwise:',
     "      say \"unpaid: {o's id}\"",
@@ -115,8 +115,17 @@ test('a tuple on the right of "in" is a list of choices', () => {
   assert.equal(fn("def f(x):\n    return x in ('a', 'b')\n").core, 'To f with x:\n  Give x is in ["a", "b"]\n');
 });
 
+test('a yes/no named is_member reads as member, unless the function already has a member', () => {
+  const r = fn('def price(cost, is_member):\n    if is_member:\n        return cost * 0.9\n    return cost\n');
+  assert.equal(r.core, 'To price with cost and member:\n  Give cost * 0.9 when member\n  Give cost\n');
+  assert.equal(r.compiles, true);
+  assert.equal(fn('def f(xs):\n    is_empty = len(xs) == 0\n    if is_empty:\n        return 1\n    return 2\n').core, 'To f with xs:\n  Set empty to (the count of xs) is 0\n  Give 1 when empty\n  Give 2\n');
+  const both = fn('def price(member, is_member):\n    if is_member:\n        return member\n    return 0\n');
+  assert.match(both.core, /^To price with member and is_member:/);
+});
+
 test('a list kept with a condition becomes "where"; sorted with a key becomes "sorted by"', () => {
-  assert.equal(fn('def paid_orders(orders):\n    return [o for o in orders if o.paid]\n').core, 'To paid orders with orders:\n  Give orders where paid is true\n');
+  assert.equal(fn('def paid_orders(orders):\n    return [o for o in orders if o.paid]\n').core, 'To paid orders with orders:\n  Give orders where paid\n');
   assert.equal(fn('def dear(items):\n    return sorted(items, key=lambda i: i.price, reverse=True)\n').core, 'To dear with items:\n  Give items sorted by price descending\n');
 });
 
@@ -144,7 +153,7 @@ test('round trip catches a Core that means something else', { skip }, () => {
 });
 
 test('Core is strict about yes/no and exact with Python floats (the two rules a round trip relies on)', { skip }, () => {
-  const core = 'To check:\n  Receive x\n  When x is true:\n    Give 1\n  Give 0\n\nTo above:\n  Receive x\n  Give x is more than 0.1\n';
+  const core = 'To check:\n  Receive x\n  When x is true:\n    Give 1\n  Give 0\n\nTo above:\n  Receive x\n  Give x is more than 0.1\n\nTo bare:\n  Receive x\n  Give 1 when x\n  Give 0\n';
   const r = compileCore(core, { file: 'm.thunder' });
   assert.deepEqual(r.diagnostics, []);
   const dir = mkdtempSync(join(tmpdir(), 'thunder-strict-'));
@@ -154,6 +163,8 @@ test('Core is strict about yes/no and exact with Python floats (the two rules a 
     const run = (expr) => spawnSync(PY.cmd, ['-c', `import m\ntry:\n    print(${expr})\nexcept Exception as e:\n    print("error:", e)`], { cwd: dir, encoding: 'utf8' }).stdout.trim();
     assert.equal(run('m.check(True)'), '1');
     assert.match(run('m.check(1)'), /^error: This needs a yes\/no value, but it is the number 1/);
+    assert.equal(run('m.bare(True)'), '1'); // `when x` checks x is yes/no just as `when x is true` does
+    assert.match(run('m.bare(1)'), /^error: This needs a yes\/no value, but it is the number 1/);
     assert.equal(run('m.above(0.1)'), 'False'); // a float 0.1 is the exact 0.1, not 0.1000000000000000055
     assert.equal(run('m.above(0.30000000000000004)'), 'True');
   } finally { rmSync(dir, { recursive: true, force: true }); }

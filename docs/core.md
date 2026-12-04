@@ -454,7 +454,7 @@ every target.
 7. **Nothing is not zero, not empty, and not false.** Using `nothing` where a value is needed is an error.
    The checker reports it when it can tell in advance (TC305). Otherwise the program reports it while
    running (TC502).
-8. **Yes/no is explicit.** Write `member is true`. Each language treats other values as true or false
+8. **Yes/no is checked.** `When member` needs `member` to be yes/no (`member is true` means the same). Each language treats other values as true or false
    differently, so Thunder does not. When a value's kind is not known in advance (an input, a value from Python),
    a condition, `and`, `or`, `not`, or a comparison with `true`/`false` checks it while running: `1` or `"yes"` stops
    with "This needs a yes/no value, but it is the number 1", never quietly counted as true or false.
@@ -1104,8 +1104,8 @@ picks the method when it runs, so a subclass could replace it. A static method i
 `__init__` is printed as `<Class> set up`. A `self.other()` that this class does not define (it may come from a
 parent class) is not translated.
 
-**Assumptions are written down, never hidden.** Python `if member:` is printed as `member is true`. The compiled
-Core checks that `member` really is yes/no when it runs (rule 6 above). `xs[0]` is printed as `xs at 1`, and the
+**Assumptions are written down, never hidden.** Python `if member:` is printed as `When member`, and `is_member` as
+`member`. The compiled Core checks that `member` really is yes/no when it runs (rule 8 above). `xs[0]` is printed as `xs at 1`, and the
 output notes that it reads `xs` as a list.
 
 **The output always compiles.** A function whose printed Core would not compile is shown as comments under one

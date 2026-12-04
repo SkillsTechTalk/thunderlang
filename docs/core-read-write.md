@@ -27,7 +27,7 @@ Not translated, and why (each is a meaning Core cannot say yet, so Thunder refus
 - `safe_divide`, line 2: Core has no step for a Python try (an error handler that names its error kinds) yet.
 
 Assumptions written next to the Core (kept only for some inputs, never hidden): a Python value used as a
-condition (`if member:`) is printed as `member is true`, and the compiled Core stops with an error if the value is
+condition (`if member:`) is printed as `When member`, and the compiled Core stops with an error if the value is
 not yes/no, where Python would quietly treat 1, "x", or a non-empty list as true.
 
 ## Methods
@@ -204,7 +204,7 @@ Other differences that are not single lines:
 
 - **The title line.** The reader prints `Calculate discount` and `You give it: total, member`; Core writes `To calculate discount:` and `Receive total and member`.
 - **Yes/no function names.** Python `is_adult` reads as "Is adult?". "is" is a Thunder word, so Core v0 cannot use it in a name (the Core versions say `check adult`). Next: a `To decide whether <name>:` form that makes a yes/no function, matching the reader's question title.
-- **Truthiness.** Python `if member:` reads as "Member?"; Core asks for `member is true`, because "truthy" differs between languages. The reader should print the explicit comparison when it knows the value is yes/no.
+- **Truthiness.** Python `if member:` reads as "Member?"; Core prints `When member` and checks while running that member is yes/no, because "truthy" differs between languages.
 - **Possessives.** The reader prints `o price`; Core writes `o's price` (the reader already uses 's in some places).
 - **Line numbers.** `(line N)` is a link to the original code; Core files have their own lines. Thunder Text keeps them as trailing comments (`# line 4`) once the reader prints Core.
 
@@ -249,7 +249,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```text
 To calculate discount with total and member:
-  Give total * 0.2 when member is true and total is at least 100
+  Give total * 0.2 when member and total is at least 100
   Give 0
 ```
 
@@ -343,7 +343,7 @@ Printed as Core by `thunder read --as-core` (exact):
 To total paid with orders:
   Set total to 0
   For each o in orders:
-    Increase total by o's price when o's paid is true
+    Increase total by o's price when o's paid
   Give total
 ```
 
@@ -937,7 +937,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```text
 To paid orders with orders:
-  Give orders where paid is true
+  Give orders where paid
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->

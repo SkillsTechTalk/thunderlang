@@ -25,10 +25,15 @@ export const nt = (why) => { throw new NotTranslated(String(why).replace(/\s*\n\
 const STATEMENT_START = new Set(['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'for', 'repeat', 'to', 'receive', 'expect', 'never', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'round', 'read', 'each', 'until', 'while', 'otherwise', 'has', 'have', 'fails', 'this', 'error']);
 
 /** A Python identifier as a Core name: snake_case becomes words ("tax_rate" → "tax rate") unless a word belongs to Thunder. */
-export function coreName(id) {
+export function coreName(id, local = false) {
   const words = String(id).split('_').filter(Boolean);
   const ok = words.length > 0 && !String(id).startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase()) && !STATEMENT_START.has(w.toLowerCase()));
   if (ok) return words.join(' ');
+  // (`is_member` is "member": "is" is a Thunder word, and a yes/no reads as its name: `When member`.)
+  // (Not when the function also has a name the shorter one would be: `member` and `is_member` stay two names.)
+  const asked = local && /^is_([a-z][a-z0-9_]*)$/i.exec(String(id));
+  if (asked && local instanceof Set && local.has(asked[1])) return coreName(id);
+  if (asked) { const rest = coreName(asked[1]); if (!/_/.test(rest)) return rest; }
   // A whole name that is a Thunder word ("a", "to", "say") gets an underscore, so it can never be read as that word.
   const lower = String(id).toLowerCase();
   return RESERVED.has(lower) || STATEMENT_START.has(lower) ? `${id}_` : id;
@@ -252,7 +257,7 @@ export class FunctionPrinter {
     const name = f.coreName ?? this.own.get(f.name) ?? coreName(f.name);
     const params = (f.inputs || []).map((p) => p.name);
     for (const p of params) { try { this.named(p); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: e.message }); return this.refuseWhole([`To ${name}:`], name); } }
-    const one = (p) => (this.defaults?.has(p) ? `${coreName(p)} (${this.defaults.get(p)} if not given)` : coreName(p));
+    const one = (p) => (this.defaults?.has(p) ? `${coreName(p, this.locals ?? true)} (${this.defaults.get(p)} if not given)` : coreName(p, this.locals ?? true));
     const head = (n, ps) => [`To ${n}:`, ...(ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [])];
     if (/^\s*async\s/.test(this.src[f.line - 1] ?? '')) this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: 'an async function gives back something to wait for, which Core cannot say' });
     if (f.stepsMore || (f.totalSteps != null && f.steps.length === 0 && f.totalSteps > 0)) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
@@ -471,7 +476,7 @@ export class FunctionPrinter {
   named(id) {
     const ofModule = !this.locals.has(id) && this.moduleNames.has(id);
     if (ofModule && this.unread.has(id)) nt(`uses ${id}, a module value that was not translated`);
-    const name = coreName(ofModule ? this.moduleNames.get(id) : id);
+    const name = ofModule ? coreName(this.moduleNames.get(id)) : coreName(id, this.locals.has(id) && this.locals);
     const key = name.toLowerCase();
     const first = this.used.get(key);
     if (first !== undefined && first !== id) nt(`${first} and ${id} are two names in Python and one name in Core, which ignores how a name is written`);
@@ -502,6 +507,9 @@ export class FunctionPrinter {
     if (e?.kind === 'unary' && e.op === 'not') return `not ${paren(this.condition(e.value ?? e.operand, line, item))}`;
     const v = this.value(e, item);
     this.assumptions.push({ line: line ?? this.line ?? null, says: `${v} is read as yes/no (Python would also accept other values here); Core stops with an error if it is not yes/no` });
+    // (A name or a field is the condition itself, `When express`: Core checks it is yes/no there just as it would for
+    // `express is true`, on every target. Anything longer keeps "is true", so how it groups stays plain.)
+    if (e?.kind === 'name' || (e?.kind === 'member' && e.object?.kind === 'name')) return v;
     return `${paren(v)} is true`;
   }
 
