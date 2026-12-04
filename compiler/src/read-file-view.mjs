@@ -34,7 +34,7 @@ function plainLine(line, values) {
     if (i % 2) return p;
     let t = p;
     for (const [name, v] of values) t = t.replace(new RegExp(`\\b${name}\\b`, 'g'), `${nameWords(name)} (${v})`);
-    if (/^\s*(?:◆|If )/.test(line)) t = t.replace(/ \* /g, ' times ').replace(/ \+ /g, ' plus ').replace(/ - /g, ' minus ').replace(/ \/ /g, ' divided by ');
+    if (/^\s*(?:◆|If |Otherwise, if )/.test(line)) t = t.replace(/ \* /g, ' times ').replace(/ \+ /g, ' plus ').replace(/ - /g, ' minus ').replace(/ \/ /g, ' divided by ');
     return t;
   }).join('');
 }

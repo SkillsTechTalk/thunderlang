@@ -1,5 +1,18 @@
 # Unreleased
 
+**Everyday Python and JavaScript read shorter than the code.** 28 everyday functions (grades, totals, searches,
+averages, withdrawals, fizzbuzz) are now a test: each reading must say what it does, show no code, and be no longer
+than the code (one exception, fizzbuzz in Python, where `n % 15 == 0` is shorter than "n is a multiple of 15").
+27 of 28 pass; before, 9 showed lines of code. New in words: arithmetic given back ("balance minus amount") in every
+language except where `+` may join text (JavaScript, PHP) or `/` rounds down (Ruby); Python's `sum`, `max`, `min`,
+`any`, and `all` over a list or generator ("the sum of price times qty over items", "whether any invoice's days late
+is more than 30"); averages ("the average of nums"); word counts, with JavaScript's catch ("the number of words in
+text (1 for empty text)"); and a search by hand (`for u in users: if u.id == id: return u`) as "the first item in
+users whose id is user id, otherwise nothing". Every answer after the first says "Otherwise, if" (no legend needed),
+answer lines drop "gives back", general error types (`ValueError`, `Error`) leave only their message, `n % 3 == 0`
+reads "n is a multiple of 3", and a function that builds its answer step by step says those steps ("Sets cost to
+weight times 2, plus 5", "If express is set: doubles cost") instead of "Gives back cost".
+
 **Shorter readings: Thunder is never meant to be longer than the code.** `thunder read` says an else-if chain as
 "If … / Otherwise, if … / Otherwise", never "If it is not true that …, and …"; a yes/no answer as one line ("Gives
 back whether age is at least 18"); a list question with its test ("the first item in users whose id is id", "the

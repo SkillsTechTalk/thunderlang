@@ -92,7 +92,7 @@ test('Python comprehensions and any/all read as what they produce', () => {
 });
 
 test('steps that only restate syntax are marked and do not count as readable', () => {
-  const r = readCode('def helper(x):\n    y = foo.process(x)\n    return x + 1\n', { language: 'python' });
+  const r = readCode('def helper(x):\n    y = foo.process(x)\n    return x ^ 1\n', { language: 'python' });
   const h = byName(r, 'helper');
   assert.ok(h.steps.every((s) => s.restates), JSON.stringify(h.steps.map((s) => s.says)));
   assert.equal(h.stepsReadable, 0);

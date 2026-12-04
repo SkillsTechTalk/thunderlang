@@ -771,6 +771,13 @@ function sayValue(expr) {
  * order's total minus discount". `+` only with a number (two names joined by `+` may be text put together).
  */
 function sayArithmetic(expr) {
+  // (`5 + weight * 2`: the part done first is said first, "weight times 2, plus 5", so the words cannot be read the other way.)
+  const mix = String(expr).trim().match(/^([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)\s*([-+])\s*([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)\s*([*/])\s*([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)$/)
+    || null;
+  if (mix) {
+    const inner = sayArithmetic(`${mix[3]} ${mix[4]} ${mix[5]}`), side = /^\d/.test(mix[1]) ? mix[1] : possessiveWords(mix[1]);
+    if (inner && (mix[2] === '-' || /^\d/.test(mix[1]))) return mix[2] === '+' ? `${inner}, plus ${side}` : `${side} minus ${inner}`;
+  }
   const ar = String(expr).trim().match(/^([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)\s*([-+*/])\s*([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)$/);
   if (!ar || (ar[2] === '+' && !/^\d/.test(ar[1]) && !/^\d/.test(ar[3]))) return null;
   const side = (x) => (/^\d/.test(x) ? x : possessiveWords(x));
@@ -781,9 +788,9 @@ function sayArithmetic(expr) {
 const PY_SUMMARY = [
   { re: /^any$/, say: (src, cond) => `whether any item in ${src}${cond ? ` where ${cond}` : ''} matches` },
   { re: /^all$/, say: (src, cond) => `whether every item in ${src}${cond ? ` where ${cond}` : ''} matches` },
-  { re: /^sum$/, say: (src) => `a total over ${src}` },
-  { re: /^min$/, say: (src) => `the smallest in ${src}` },
-  { re: /^max$/, say: (src) => `the largest in ${src}` },
+  { re: /^sum$/, say: (src) => `the sum of ${src}` },
+  { re: /^min$/, say: (src) => `the smallest of ${src}` },
+  { re: /^max$/, say: (src) => `the largest of ${src}` },
   { re: /^(?:sorted)$/, say: (src) => `${src}, sorted` },
 ];
 const lastSeg = (x) => words(String(x).trim().replace(/\(\)$/, '').split('.').pop());
@@ -803,8 +810,15 @@ function sayPython(value) {
   }
   if ((m = e.match(/^\{\s*(.+?)\s*:\s*.+?\s+for\s+[\w, ()]+?\s+in\s+(.+?)(?:\s+if\s+.+?)?\s*\}$/))) return `a lookup by ${lastSeg(m[1])} built from ${lastSeg(m[2])}`;
   if ((m = e.match(/^len\(\s*([\w.]+)\s*\)$/))) return `how many ${lastSeg(m[1])}`;
+  if ((m = e.match(/^len\(\s*([\w.]+)\.split\(\s*\)\s*\)$/))) return `the number of words in ${lastSeg(m[1])}`;
   if ((m = e.match(/^(\w+)\(\s*(.+?)\s+for\s+([\w, ()]+?)\s+in\s+(.+?)(?:\s+if\s+(.+?))?\s*\)$/))) {
     const hit = PY_SUMMARY.find((k) => k.re.test(m[1]));
+    // (`any(i.late > 30 for i in xs)`, `sum(i.price * i.qty for i in items)`: the test or the value said.)
+    if (hit && !m[5] && /^\w+$/.test(m[3].trim())) {
+      const one = m[3].trim();
+      if (/^(?:any|all)$/.test(m[1])) { const t = itemTest(`(${one} => ${m[2]})`); if (t) return eachSays(m[1] === 'any' ? 'any' : 'every', lastSeg(m[4]), t); }
+      if (m[1] === 'sum') { const v = sayArithmetic(m[2].replace(new RegExp(`\\b${one}\\.`, 'g'), '')); const f = new RegExp(`^${one}\\.(\\w+)$`).exec(m[2].trim()); if (v || f) return `the sum of ${v ?? words(f[1])} over ${lastSeg(m[4])}`; }
+    }
     if (hit) {
       const vars = m[3].replace(/[()]/g, '').split(/\s*,\s*/);
       const condSaid = m[5] ? sayCodeCondition(m[5].replace(new RegExp(`\\b(?:${vars.join('|')})\\.`, 'g'), '')) : null;
@@ -1106,8 +1120,8 @@ function sayChain(value, whole = null) {
     const t = last === TOTAL ? null : testOf(hits[0]);
     if (t && last === KEEPS) return /^that are (?!not )\w+$/.test(t) ? `the ${t.slice(9)} items in ${name}` : `the items in ${name} ${t}`;
     if (t && last === FIND) return `the first item in ${name} ${t}`;
-    if (t && last === ANY) return `whether any item in ${name} is one ${t}`;
-    if (t && last === EVERY) return `whether every item in ${name} is one ${t}`;
+    if (t && last === ANY) return eachSays('any', name, t);
+    if (t && last === EVERY) return eachSays('every', name, t);
     if (last === TOTAL) { const f = sumField(text.slice(hits[0].open, closeOf(text, hits[0].open) + 1)); if (f) return `the sum of ${f} over ${name}`; }
     return last.say(name);
   }
@@ -1142,8 +1156,35 @@ function itemTest(args) {
 }
 /** `((s, x) => s + x.price, 0)` -> "price"; else null. */
 function sumField(args) {
-  const m = /^\(\s*\(\s*([A-Za-z_$]\w*)\s*,\s*([A-Za-z_$]\w*)\s*\)\s*=>\s*\1\s*\+\s*\2\.([A-Za-z_]\w*)\s*,\s*0\s*\)$/.exec(String(args));
-  return m ? words(m[3]) : null;
+  const m = /^\(\s*\(\s*([A-Za-z_$]\w*)\s*,\s*([A-Za-z_$]\w*)\s*\)\s*=>\s*\1\s*\+\s*(.+?)\s*,\s*0\s*\)$/.exec(String(args));
+  if (!m) return null;
+  const f = new RegExp(`^${m[2]}\\.([A-Za-z_]\\w*)$`).exec(m[3]);
+  if (f) return words(f[1]);
+  // (`(s, i) => s + i.price * i.qty`: "price times qty"; only names of the item, never the running total.)
+  if (new RegExp(`\\b${m[1]}\\b`).test(m[3])) return null;
+  return sayArithmetic(m[3].replace(new RegExp(`\\b${m[2]}\\.`, 'g'), ''));
+}
+/** "any"/"every" with an item test, said about one item: "whether any invoice's days late is more than 30". */
+function eachSays(q, name, t) {
+  const one = /^people$/.test(name) ? 'person' : /[^s]s$/.test(name) && !/ /.test(name) ? name.slice(0, -1) : null;
+  if (!one) return `whether ${q} item in ${name} is one ${t}`;
+  let m;
+  if ((m = /^whose (.+)$/.exec(t))) return `whether ${q} ${one}'s ${m[1]}`;
+  if ((m = /^that are (not )?(.+)$/.exec(t))) return `whether ${q} ${one} is ${m[1] ?? ''}${m[2]}`;
+  if ((m = /^that (do not )?have (.+)$/.exec(t))) return `whether ${q} ${one} ${m[1] ? 'does not have' : 'has'} ${m[2]}`;
+  return `whether ${q} item in ${name} is one ${t}`;
+}
+/** `sum(xs) / len(xs)`, `xs.reduce((a, b) => a + b, 0) / xs.length`: "the average of xs". */
+function sayAverage(expr) {
+  const e = String(expr).trim().replace(/;$/, '');
+  // (JavaScript's `t.trim().split(/\s+/).length` counts words, except that empty text gives 1: said, not hidden.)
+  const w = /^([\w.]+)\.trim\(\)\.split\(\s*\/\\s\+\/\s*\)\.length$/.exec(e);
+  if (w) return `the number of words in ${lastSeg(w[1])} (1 for empty text)`;
+  let m = /^sum\(\s*([\w.]+)\s*\)\s*\/\s*len\(\s*([\w.]+)\s*\)$/.exec(e);
+  if (m && m[1] === m[2]) return `the average of ${lastSeg(m[1])}`;
+  m = /^([\w.]+)\.reduce\(\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*=>\s*\2\s*\+\s*\3\s*,\s*0\s*\)\s*\/\s*([\w.]+)\.length$/.exec(e);
+  if (m && m[1] === m[4]) return `the average of ${lastSeg(m[1])}`;
+  return null;
 }
 /** The value with the inside of every bracket group and every text blanked (same length). */
 function chainOnly(value) {
@@ -2344,7 +2385,10 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'return', says: keys.length ? `Returns ${listWords(keys.map(words))}` : 'Returns an object', code, ...(keys.length ? { keys } : {}) };
     }
     if (/^\(?\s*</.test(expr)) return { kind: 'return', says: 'Returns what to show on screen', code };
-    const v = sayValue(expr) || sayWhether(expr) || (C_FAMILY.has(LANG) || LANG === 'swift' ? sayArithmetic(expr) : null);
+    // (Arithmetic given back, "Returns balance minus amount": not Ruby's `/` (whole numbers round down), and not a
+    // `+` in JavaScript or PHP, where a text on either side joins instead of adding.)
+    const arith = (LANG === 'ruby' && /\//.test(expr)) || (/^(?:javascript|typescript|php)$/.test(LANG) && /\+/.test(expr)) ? null : sayArithmetic(expr);
+    const v = sayValue(expr) || sayWhether(expr) || sayAverage(expr) || arith;
     // (Only when its parts are named: a count says less than the code.)
     const all = v ? null : builtFrom(expr, { named: true });
     const built = all === 'unsaid' ? null : all;

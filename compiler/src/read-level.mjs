@@ -317,6 +317,9 @@ export function outcomeLines(flow) {
   // (The first outcome of a question's "no" side, right after an outcome of its "yes" side, at the top: "Otherwise".)
   const sides = new Map(), sideOf = new Map();
   const along = [];
+  // (Every step that makes or changes a value, with what leads to it: a small function that builds its answer is said
+  // as those steps, "Sets cost to …", "If express is set: multiplies cost by 2", then "Gives back cost".)
+  const made = [];
   let steps = 0, inWords = 0;
   const seenEnds = new Set();
   const unexplained = (n) => n.explained === false || n.does === 'code';
@@ -366,7 +369,9 @@ export function outcomeLines(flow) {
         // "no" side says nothing the order does not: the first "If" that holds is what happens. Marked, then said "Otherwise".)
         const no = condOf(n, 'no');
         const said = n0 > y0 && alwaysAnswers(b.yes) ? Object.assign(new String(no), { known: true }) : no;
-        walk(b.no, [...conds, said]); if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
+        walk(b.no, [...conds, said]);
+        // (`if (x) return a; …rest`: the rest runs only when x does not hold, as an "else" would: said "Otherwise".)
+        if (!(b.no || []).length && said !== no && i < blocks.length - 1) { sideOf.set(n.id, conds.length); walk(blocks.slice(i + 1), [...conds, said]); return; } if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
       if (b.cases) { for (const c of b.cases) walk(c.blocks, [...conds, unexplained(n) ? `? ${n.text}: ${c.label}` : `${lower(String(n.text).replace(/\?$/, ''))}: ${lower(c.label)}`]); continue; }
       if (b.handlers || b.always) {
         walk(b.body, conds);
@@ -392,7 +397,9 @@ export function outcomeLines(flow) {
       if (unexplained(n) && /\b(?:status|sendStatus|send|json|throw|raise|abort|HttpError|HTTPException|redirect|return)\b/.test(String(n.text))) { out.push({ conds, says: `? ${clipCode(n.text)}` }); continue; }
       // (Logging is for the programmer, not something the code does for a person.)
       if (/^Calls (?:error|warn|warning|info|debug|log|trace)\b|^Logs\b|^Writes .*\b(?:log|console)\b/.test(t)) continue;
-      if (!unexplained(n) && !/^(?:Sets|Works out|Takes|Declares|Starts with|Defines|Makes a note|Stores the result of)\b/.test(t)) along.push(t.replace(/ \(its steps are in that action\)$/, ''));
+      if (!unexplained(n) && !/^(?:Sets|Works out|Takes|Declares|Starts with|Defines|Makes a note|Stores the result of)\b/.test(t)) { along.push(t.replace(/ \(its steps are in that action\)$/, '')); made.push({ t, conds }); }
+      else if (!unexplained(n) && /^(?:Sets|Works out)\b/.test(t)) made.push({ t, conds });
+      else if (unexplained(n)) made.push({ t: null, conds });
     }
   };
   walk(flow.blocks, []);
@@ -401,21 +408,46 @@ export function outcomeLines(flow) {
   // (A word written in capitals, "A", "OK", "USD", keeps them: it is what the code gives back.)
   const keepCase = (t) => (/^[A-Z][A-Z0-9_]*$|^["'`]/.test(t.replace(/^[■✗] /, '')) ? t : lower(t));
   // "If <conditions>: <answer>", "Otherwise: <answer>" after the first; the answer as its own words, minus the mark.
-  const said = (o) => keepCase(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with '));
+  const said = (o) => keepCase(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with ')
+    // (A general error's type says nothing a person needs: its message does. "Stops with "insufficient funds"".)
+    .replace(/^Stops with (?:Error|Exception|ValueError|RuntimeError|TypeError|RangeError|ArgumentException|ArgumentError|IllegalArgumentException|IllegalStateException|InvalidOperationException|StandardError): (?=")/, 'Stops with '));
+  // (After "If …:" the answer alone: "If score is at least 90: "A"", not "…: gives back "A"".)
+  const answerOnly = (t) => t.replace(/^(?:gives back|returns) (?!whether\b)/i, '');
+  const plainCond = (c) => String(c).replace(/\b([\w.']+(?: [\w']+)?) % (\d+) is (not )?0\b/g, (all, x, k, not) => `${x} is ${not ? 'not ' : ''}a multiple of ${k}`).replace(/\bthe ([a-z])'s\b/g, "$1's");
+  // (A search by hand, `for u in users: if u.id == id: return u` then `return None`, is one line: "Gives back the
+  // first item in users whose id is user id, otherwise nothing".)
+  if (out.length === 2 && out[0].conds.length === 2 && out[1].conds.length <= 1) {
+    const loop = /^for each (\w+) in (.+)$/.exec(String(out[0].conds[0]));
+    const test = loop && new RegExp(`^(?:the )?${loop[1]}'s (.+)$`).exec(String(out[0].conds[1]));
+    if (loop && test && said(out[0]).replace(/^gives back /, '') === loop[1] && /^(?:gives back )?nothing$/.test(said(out[1]))) out.splice(0, 2, { conds: [], says: `Gives back the first item in ${loop[2]} whose ${test[1]}, otherwise nothing` });
+  }
   // (A yes/no answer, "If age is at least 18: yes, Otherwise: no", is one line: "Gives back whether age is at least 18".)
   if (out.length === 2 && out[0].conds.length === 1 && !String(out[0].conds[0]).startsWith('?') && (!out[1].conds.length || (out[1].conds.length === 1 && (out[1].conds[0].known || String(out[1].conds[0]) === `it is not true that ${out[0].conds[0]}`)))) {
     const a = said(out[0]), b = said(out[1]);
     if ((a === 'yes' && b === 'no') || (a === 'true' && b === 'false')) out.splice(0, 2, { conds: [], says: `Gives back whether ${out[0].conds[0]}` });
     else if ((a === 'no' && b === 'yes') || (a === 'false' && b === 'true')) out.splice(0, 2, { conds: [], says: `Gives back whether it is not true that ${out[0].conds[0]}` });
   }
+  let lastPlain = false;
   out.forEach((o, i) => {
     const no = sides.get(i);
     const otherwise = !o.conds.length || (no != null && i > 0 && sideOf.get(no) === 0 && o.conds.length === 1 && out[i - 1].conds.length >= 1);
-    const rest = o.conds.filter((c) => !c.known);
-    const lead = otherwise ? (i ? 'Otherwise: ' : '') : i && rest.length < o.conds.length ? (rest.length ? `Otherwise, if ${rest.join(', and ')}: ` : 'Otherwise: ') : `If ${o.conds.join(', and ')}: `;
-    const line = `${lead}${said(o)}`;
+    const rest = o.conds.filter((c) => !c.known).map(plainCond);
+    // (The lines are read in order and the first that holds is what happens, so an "If" right after another answer
+    // with a condition is said "Otherwise, if", the way a person would say it.)
+    const afterIf = i > 0 && out[i - 1].conds.length > 0 && !lastPlain;
+    const lead = otherwise ? (i ? 'Otherwise: ' : '') : i && rest.length < o.conds.length ? (rest.length ? `Otherwise, if ${rest.join(', and ')}: ` : 'Otherwise: ') : `${afterIf ? 'Otherwise, if' : 'If'} ${o.conds.map(plainCond).join(', and ')}: `;
+    lastPlain = otherwise;
+    const line = `${lead}${lead ? answerOnly(said(o)) : said(o)}`;
     lines.push(`  ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
   });
+  // (One answer, a name the steps built: said as those steps in order, each with its "If", instead of "Gives back cost".)
+  const built = out.length === 1 && !out[0].conds.length && /^■ Gives back ([\w ]+)$/.exec(out[0].says)?.[1];
+  if (built && made.length && made.length <= 6 && made.every((m) => m.t) && made.some((m) => new RegExp(`^(?:Sets ${built} to|Works out ${built}:)`).test(m.t))) {
+    lines.length = 0;
+    for (const m of made) { const c = m.conds.map(plainCond); const t = m.t.replace(/^Works out ([\w ]+): /, 'Sets $1 to ').replace(/^Sets ([\w ]+) to \1 times 2$/, 'Doubles $1').replace(/^Multiplies ([\w ]+) by 2$/, 'Doubles $1').replace(/^Sets ([\w ]+) to \1 times (\S+)$/, 'Multiplies $1 by $2').replace(/^Sets ([\w ]+) to \1 plus (\S+)$/, 'Adds $2 to $1'); lines.push(`  ${c.length ? `If ${c.join(', and ')}: ${lower(t)}` : t}`); }
+    lines.push(`  Gives back ${built}`);
+    return { lines, outcomes: out.length, steps, inWords };
+  }
   if (along.length) lines.push(`  Along the way: ${along.slice(0, 6).join(' · ')}${along.length > 6 ? ` · and ${along.length - 6} more` : ''}`);
   return { lines, outcomes: out.length, steps, inWords };
 }

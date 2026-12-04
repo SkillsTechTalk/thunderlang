@@ -60,7 +60,9 @@ test('the default reading starts with what the file lets people do, in the autho
   assert.match(r.stdout, /^workspace-routes\.ts · What it does \(read from the code by Thunder, no AI\)\n/);
   assert.match(r.stdout, /It answers 2 requests from the web:\n {2}POST \/api\/workspaces\/:id\/invite +Invite someone to a workspace\n {2}PATCH \/api\/workspaces\/:id +Change the workspace's Slack address\n/);
   assert.match(r.stdout, /It also has 2 helpers:\n {2}Get caller/);
-  assert.match(r.stdout, /In the order the code checks: the first "If" that holds wins\./);
+  // (Each answer after the first starts "Otherwise", so the order needs no legend.)
+  assert.match(r.stdout, /\n  Otherwise, if /);
+  assert.doesNotMatch(r.stdout, /the first "If" that holds wins/);
 });
 
 test('every answer the code can give is named: each status with its message, never "Gives back error"', () => {
@@ -196,9 +198,9 @@ test('a nurse-sized Python check reads as yes/no answers with their reasons, the
   const f = join(dir, 'dose.py');
   writeFileSync(f, 'MAX_DAILY_MG = 4000\n\ndef can_give_dose(patient, dose_mg, given_today_mg):\n    if patient.allergies and "paracetamol" in patient.allergies:\n        return False, "Patient is allergic"\n    if patient.weight_kg < 50 and dose_mg > 500:\n        return False, "Dose too high for weight"\n    if given_today_mg + dose_mg > MAX_DAILY_MG:\n        return False, "Over the daily limit"\n    return True, "OK to give"\n');
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
-  assert.match(out, /\n {2}If patient has allergies and "paracetamol" is in the patient's allergies: gives back no, with "Patient is allergic"\n/);
-  assert.match(out, /\n {2}If given today mg plus dose mg is more than max daily mg \(4000\): gives back no, with "Over the daily limit"\n/);
-  assert.match(out, /\n {2}Otherwise: gives back yes, with "OK to give"\n/);
+  assert.match(out, /\n {2}If patient has allergies and "paracetamol" is in the patient's allergies: no, with "Patient is allergic"\n/);
+  assert.match(out, /\n {2}Otherwise, if given today mg plus dose mg is more than max daily mg \(4000\): no, with "Over the daily limit"\n/);
+  assert.match(out, /\n {2}Otherwise: yes, with "OK to give"\n/);
   assert.match(out, /All 7 steps put into words\./);
   assert.doesNotMatch(out, /decision\(s\)|not read|computed|\? return/);
   // Each answer once: an answer drawn as code is not repeated at the end.
@@ -224,8 +226,8 @@ test('a longer path keeps every owner, and a request header is "the X header"', 
 test('the default is brief: each answer with what leads to it, in order, then what it does along the way', () => {
   const out = read().stdout;
   assert.match(out, /\n {2}If caller is not set: stops with 401 Unauthorized\n/);
-  assert.match(out, /\n {2}If what was sent does not pass the invite body rules: stops with 400 Bad Request: "Invalid request body"\n/);
-  assert.match(out, /\n {2}If "is email member\?" is yes: stops with 409 Conflict: "User is already a member"\n {2}Otherwise: answers 201 Created with invite\n {2}Along the way: Gets caller/);
+  assert.match(out, /\n {2}Otherwise, if what was sent does not pass the invite body rules: stops with 400 Bad Request: "Invalid request body"\n/);
+  assert.match(out, /\n {2}Otherwise, if "is email member\?" is yes: stops with 409 Conflict: "User is already a member"\n {2}Otherwise: answers 201 Created with invite\n {2}Along the way: Gets caller/);
   assert.match(out, /If get workspace gives back no result: stops with 404 Not Found: "Workspace not found"/);
   // Shorter than the code it reads.
   assert.ok(out.split('\n').filter((l) => l.trim()).length < ROUTES.split('\n').filter((l) => l.trim()).length, 'shorter than the code');
@@ -236,7 +238,7 @@ test('a helper or callback defined inside an action answers that helper, not the
   const f = join(dir, 'inner.ts');
   writeFileSync(f, "export function r(app: any) {\n  app.post('/x', async (req, reply) => {\n    try {\n      if (!lock()) return reply.status(409).send({ error: 'Busy' });\n      const files = list.map((f) => { return { p: f }; });\n      function notify(m) { if (!m) return; send(m); }\n      return { started: true };\n    } catch (e) {\n      return reply.status(500).send({ error: 'Failed' });\n    }\n  });\n}\n");
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
-  assert.match(out, /── POST \/x {2}\(line 2\)\n {2}If "lock\(\)\?" is no: stops with 409 Conflict: "Busy"\n {2}Otherwise: gives back started\n {2}If anything goes wrong: stops with 500 Internal Server Error: "Failed"\n/);
+  assert.match(out, /── POST \/x {2}\(line 2\)\n {2}If "lock\(\)\?" is no: stops with 409 Conflict: "Busy"\n {2}Otherwise: started\n {2}If anything goes wrong: stops with 500 Internal Server Error: "Failed"\n/);
   assert.doesNotMatch(out.split('── POST /x')[1].split('\n\n')[0], /gives back p\b|stops here/);
 });
 
@@ -252,7 +254,7 @@ test('"Otherwise" only for the other side of the question just answered', () => 
   const f = join(dir, 'pick.py');
   writeFileSync(f, 'def pick(a, b):\n    if a > 5:\n        return 1\n    if b > 2:\n        x = 3\n    else:\n        return 2\n    return x\n');
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
-  assert.match(out, /\n {2}If a is more than 5: gives back 1\n {2}If b is not more than 2: gives back 2\n {2}Otherwise: gives back x\n/);
+  assert.match(out, /\n {2}If a is more than 5: 1\n {2}Otherwise, if b is not more than 2: 2\n {2}Otherwise: x\n/);
 });
 
 // ── Never longer than the code ────────────────────────────────────────────────────────────────────────────────
@@ -307,4 +309,20 @@ test('across the language fixtures, the plain reading is no longer than the code
   }
   // Measured 2026-12-04: 21,213 letters of reading for 22,923 of code (it was 33,257 before). Only ever down.
   assert.ok(words <= code, `the readings (${words} letters) are longer than the code (${code})`);
+});
+
+test('everyday Python and JavaScript: each reading is shorter than its code, says what it does, and shows no code', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'brevity');
+  // (fizzbuzz.py: `n % 15 == 0` is shorter than "n is a multiple of 15"; symbols beat words only on bare arithmetic.)
+  const longer = new Set(['fizzbuzz.py']);
+  for (const lang of readdirSync(root)) for (const name of readdirSync(join(root, lang))) {
+    const f = join(root, lang, name);
+    const out = readOut(f).stdout.trimEnd().split('\n');
+    const body = out.slice(1, -2).filter((l) => !/^── /.test(l)).join('\n');
+    assert.doesNotMatch(body, /^\s*\? |: \? /m, `${name} shows code:\n${body}`);
+    assert.doesNotMatch(body, /it is not true that|gives back a computed value|that matches\b/i, `${name}:\n${body}`);
+    // (An answer that is only a name the function built, "Gives back cost", says nothing: the steps are said.)
+    assert.doesNotMatch(body.trim(), /^Gives back \w+$/, `${name}:\n${body}`);
+    if (!longer.has(name)) assert.ok(letters(body) <= letters(readFileSync(f, 'utf8')), `${name} reads longer than its code:\n${body}`);
+  }
 });

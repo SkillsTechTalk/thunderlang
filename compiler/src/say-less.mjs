@@ -70,6 +70,16 @@ const DEBUG = typeof process !== 'undefined' && !!process.env?.SAYLESS_DEBUG;
 // Which check said no (for measuring the pass; not part of the reading).
 let lastTag = null;
 const M = (tag) => { lastTag = tag; return WHY.meaning; };
+// (Python's summaries said by what they give: `max(xs)` "the largest of xs", `len(t.split())` "the number of words in t".)
+const SUMMARY_SAID = (core, says) => {
+  const name = core?.callee?.kind === 'name' ? core.callee.name : null;
+  const arg = core?.args?.length === 1 ? core.args[0] : null;
+  if (!name || !arg) return false;
+  if (name === 'max') return / the largest of /.test(` ${says} `) && arg.kind === 'name';
+  if (name === 'min') return / the smallest of /.test(` ${says} `) && arg.kind === 'name';
+  if (name === 'len') return / the number of words in /.test(` ${says} `) && arg.kind === 'call' && arg.callee?.property === 'split' && !(arg.args || []).length;
+  return false;
+};
 
 // ── Words ────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1133,11 +1143,14 @@ function valueKept(v, says, code, lang) {
   if (/^(?:Returns|Gives back) a new /.test(says)) return newThing(v, says) || coreOf(v)?.kind === 'call' || coreOf(v)?.kind === 'object' || coreOf(v)?.kind === 'array' ? null : M('L467');
   if (castCount(v) && !/\bas\b|\bconverted\b|\bturned\b/.test(said)) return M('L468');
   if (!orderingKept(v, says)) return M('L469');
+  // (An average said as one, "the average of nums": only for exactly `sum(xs) / len(xs)` or the reduce form, over one list.)
+  if (/^(?:Returns|Gives back) the number of words in [\w ]+ \(1 for empty text\)$/.test(says) && /^\s*return\s+\w+\.trim\(\)\.split\(\/\\s\+\/\)\.length\s*;?\s*$/.test(code)) return null;
+  if (/^(?:Returns|Gives back) the average of [\w ]+$/.test(says) && /^\s*return\s+(?:sum\((\w+)\)\s*\/\s*len\(\1\)|(\w+)\.reduce\(\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*=>\s*\3\s*\+\s*\4\s*,\s*0\s*\)\s*\/\s*\2\.length)\s*;?\s*$/.test(code)) return null;
   // A plain value (a name, a member, a literal, an operator over them): every name in it is in the words.
   const core = coreOf(v);
   if (core && /^(?:name|member|literal|binary|compare|logic|not|unary|index)$/.test(core.kind) && !namesKept(core, says)) return M('L472');
   // A returned call (`return warning("…" + x)`) is named by the words; its arguments are not what is given back.
-  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|the items|the first|the sum of|a copy|what)\b/.test(says)) {
+  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|the items|the first|the sum of|a copy|what)\b/.test(says) && !SUMMARY_SAID(core, says)) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);
