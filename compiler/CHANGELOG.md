@@ -1,5 +1,9 @@
 # Unreleased
 
+**Python yes/no reads plainly in Core.** `if express:` prints as `Set cost to cost * 2 when express`, not `when
+express is true` (Core still checks that express is yes/no while it runs, as before, on every target), and an input
+or local named `is_member` prints as `member`, unless the function already has a `member`.
+
 **Shorter Thunder Core, written the way a person would (experimental).** `To grade with score:` names the inputs on
 the `To` line, the way a call gives them, instead of a `Receive` line. One line can carry its own condition: `Give "A"
 when score is at least 90`, `Stop with "insufficient funds" when amount is more than balance`, `Set cost to cost × 2
