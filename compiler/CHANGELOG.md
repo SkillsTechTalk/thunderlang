@@ -1,4 +1,4 @@
-# Unreleased
+# 2.1.6
 
 **Everyday Python and JavaScript read shorter than the code.** 28 everyday functions (grades, totals, searches,
 averages, withdrawals, fizzbuzz) are now a test: each reading must say what it does, show no code, and be no longer
