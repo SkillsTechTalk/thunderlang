@@ -1097,10 +1097,53 @@ function sayChain(value, whole = null) {
   if (end < 0 || !CHAIN_END.test(text.slice(end + 1))) return null;
   const name = words(src.split('.').pop().replace(/^#/, ''));
   const last = hits[hits.length - 1].c;
-  if (hits.length === 1) return last.say(name);
-  const KEEPS = CHAIN[2], MAKES = CHAIN[0];
+  const KEEPS = CHAIN[2], MAKES = CHAIN[0], FIND = CHAIN[3], ANY = CHAIN[4], EVERY = CHAIN[5], TOTAL = CHAIN[6];
+  // (Said with its test when the small function is one plain question about the item: "the items in orders whose
+  // total is more than 10", "the first item in users whose id is wanted", "the sum of price over …".)
+  const testOf = (h) => itemTest(text.slice(h.open, closeOf(text, h.open) + 1));
+  const kept = (h) => { const t = testOf(h); return !t ? null : /^that are (?!not )\w+$/.test(t) ? `the ${t.slice(9)} items in ${name}` : `the items in ${name} ${t}`; };
+  if (hits.length === 1) {
+    const t = last === TOTAL ? null : testOf(hits[0]);
+    if (t && last === KEEPS) return /^that are (?!not )\w+$/.test(t) ? `the ${t.slice(9)} items in ${name}` : `the items in ${name} ${t}`;
+    if (t && last === FIND) return `the first item in ${name} ${t}`;
+    if (t && last === ANY) return `whether any item in ${name} is one ${t}`;
+    if (t && last === EVERY) return `whether every item in ${name} is one ${t}`;
+    if (last === TOTAL) { const f = sumField(text.slice(hits[0].open, closeOf(text, hits[0].open) + 1)); if (f) return `the sum of ${f} over ${name}`; }
+    return last.say(name);
+  }
+  if (hits.length === 2 && hits[0].c === KEEPS && last === TOTAL) {
+    const k = kept(hits[0]), f = sumField(text.slice(hits[1].open, closeOf(text, hits[1].open) + 1));
+    if (k && f) return `the sum of ${f} over ${k}`;
+  }
+  if (hits.length === 2 && hits[0].c === KEEPS && last === FIND) { const k = testOf(hits[0]), t = testOf(hits[1]); if (k && t) return `the first item in ${name} ${k}, ${t}`; }
   if (hits.slice(0, -1).every((h) => h.c === KEEPS) && (last === MAKES || last === KEEPS)) return last === MAKES ? `one for each item in ${name} that matches` : last.say(name);
   return null;
+}
+const ITEM_OPS = { '===': 'is', '==': 'is', '!==': 'is not', '!=': 'is not', '>': 'is more than', '>=': 'is at least', '<': 'is less than', '<=': 'is at most' };
+/**
+ * The test of a small function on one item, as words, when it is one plain question about the item:
+ * `(x => x.price > 10)` -> "whose price is more than 10"; `(u => u.active)` -> "that are active". Else null.
+ */
+function itemTest(args) {
+  const m = /^\(\s*(?:\(\s*([A-Za-z_$]\w*)\s*(?::[^)]*)?\)|([A-Za-z_$]\w*))\s*(?:=>|->)\s*(.+?)\s*\)$/s.exec(String(args))
+    || /^\(\s*\|\s*&?([A-Za-z_]\w*)\s*\|\s*()(.+?)\s*\)$/s.exec(String(args));
+  if (!m) return null;
+  const p = m[1] || m[2], body = m[3];
+  const field = (t) => { const f = new RegExp(`^${p}\\.([A-Za-z_]\\w*)$`).exec(t.trim()); return f ? f[1] : null; };
+  const plain = (t) => /^(?:-?\d+(?:\.\d+)?|"[^"]{0,40}"|'[^']{0,40}'|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)$/.test(t.trim()) && !new RegExp(`^${p}\\b`).test(t.trim());
+  const f0 = field(body);
+  if (f0) { const w = words(f0); return /^is /.test(w) ? `that are ${w.slice(3)}` : /^has /.test(w) ? `that have ${w.slice(4)}` : `that are ${w}`; }
+  const neg = /^!\s*(.+)$/.exec(body);
+  if (neg && field(neg[1])) { const w = words(field(neg[1])); return /^is /.test(w) ? `that are not ${w.slice(3)}` : /^has /.test(w) ? `that do not have ${w.slice(4)}` : `that are not ${w}`; }
+  const c = /^(.+?)\s*(===|!==|==|!=|>=|<=|>|<)\s*(.+)$/.exec(body);
+  if (!c || !field(c[1]) || !plain(c[3])) return null;
+  const v = /^["']/.test(c[3].trim()) ? `"${c[3].trim().slice(1, -1)}"` : /^-?\d/.test(c[3].trim()) ? c[3].trim() : words(c[3].trim().split('.').pop());
+  return `whose ${words(field(c[1]))} ${ITEM_OPS[c[2]]} ${v}`;
+}
+/** `((s, x) => s + x.price, 0)` -> "price"; else null. */
+function sumField(args) {
+  const m = /^\(\s*\(\s*([A-Za-z_$]\w*)\s*,\s*([A-Za-z_$]\w*)\s*\)\s*=>\s*\1\s*\+\s*\2\.([A-Za-z_]\w*)\s*,\s*0\s*\)$/.exec(String(args));
+  return m ? words(m[3]) : null;
 }
 /** The value with the inside of every bracket group and every text blanked (same length). */
 function chainOnly(value) {

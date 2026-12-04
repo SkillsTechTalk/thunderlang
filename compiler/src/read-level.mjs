@@ -334,6 +334,15 @@ export function outcomeLines(flow) {
     if (/ gives back a result$/.test(q)) return q.replace(/ gives back a result$/, ' gives back no result');
     return `it is not true that ${q}`;
   };
+  // (Every way through these steps ends in an answer or an error that is listed: not "Done", not a loop's way out.)
+  const alwaysAnswers = (blocks) => {
+    const last = (blocks || [])[blocks?.length - 1];
+    const n = last && byId.get(last.id);
+    if (!n) return false;
+    if (n.kind === 'stop' || (n.kind === 'end' && n.text !== 'Done')) return true;
+    if (n.kind === 'decision' && last.yes && last.no) return alwaysAnswers(last.yes) && alwaysAnswers(last.no);
+    return false;
+  };
   const checked = new Map();
   const passes = (said) => String(said).replace(/^the ([\w ]+)'s success is (not )?set$/, (all, name, not) => (checked.has(name) ? `what was sent does ${not ? 'not ' : ''}pass the ${checked.get(name)} rules` : all));
   const clipCode = (t) => (String(t).length > 100 ? `${String(t).slice(0, 99)}…` : String(t));
@@ -351,7 +360,13 @@ export function outcomeLines(flow) {
       }
       count(n);
       if (n.kind === 'end' || n.kind === 'stop') { seenEnds.add(n.id); if (!(n.kind === 'end' && n.text === 'Done')) out.push({ conds, says: answer(n) }); continue; }
-      if (n.kind === 'decision' && (b.yes || b.no)) { const y0 = out.length; walk(b.yes, [...conds, condOf(n, 'yes')]); const n0 = out.length; if (n0 > y0) sides.set(n0, n.id); walk(b.no, [...conds, condOf(n, 'no')]); if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
+      if (n.kind === 'decision' && (b.yes || b.no)) {
+        const y0 = out.length; walk(b.yes, [...conds, condOf(n, 'yes')]); const n0 = out.length; if (n0 > y0) sides.set(n0, n.id);
+        // (When every way through the "yes" side ends in an answer already listed, "it is not true that …" on the
+        // "no" side says nothing the order does not: the first "If" that holds is what happens. Marked, then said "Otherwise".)
+        const no = condOf(n, 'no');
+        const said = n0 > y0 && alwaysAnswers(b.yes) ? Object.assign(new String(no), { known: true }) : no;
+        walk(b.no, [...conds, said]); if (out.length === n0 && sides.get(n0) === n.id) sides.delete(n0); sideOf.set(n.id, conds.length); continue; }
       if (b.cases) { for (const c of b.cases) walk(c.blocks, [...conds, unexplained(n) ? `? ${n.text}: ${c.label}` : `${lower(String(n.text).replace(/\?$/, ''))}: ${lower(c.label)}`]); continue; }
       if (b.handlers || b.always) {
         walk(b.body, conds);
@@ -383,12 +398,21 @@ export function outcomeLines(flow) {
   walk(flow.blocks, []);
   for (const n of flow.nodes) if (n.kind === 'end' && !seenEnds.has(n.id) && n.text !== 'Done' && !(flow.blocks || []).some((b) => b.id === n.id)) { count(n); out.push({ conds: [], says: answer(n) }); }
   const lines = [];
+  // (A word written in capitals, "A", "OK", "USD", keeps them: it is what the code gives back.)
+  const keepCase = (t) => (/^[A-Z][A-Z0-9_]*$|^["'`]/.test(t.replace(/^[■✗] /, '')) ? t : lower(t));
   // "If <conditions>: <answer>", "Otherwise: <answer>" after the first; the answer as its own words, minus the mark.
-  const said = (o) => lower(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with '));
+  const said = (o) => keepCase(o.says.replace(/^[■✗] /, '').replace(/^Stops: /, 'Stops with '));
+  // (A yes/no answer, "If age is at least 18: yes, Otherwise: no", is one line: "Gives back whether age is at least 18".)
+  if (out.length === 2 && out[0].conds.length === 1 && !String(out[0].conds[0]).startsWith('?') && (!out[1].conds.length || (out[1].conds.length === 1 && (out[1].conds[0].known || String(out[1].conds[0]) === `it is not true that ${out[0].conds[0]}`)))) {
+    const a = said(out[0]), b = said(out[1]);
+    if ((a === 'yes' && b === 'no') || (a === 'true' && b === 'false')) out.splice(0, 2, { conds: [], says: `Gives back whether ${out[0].conds[0]}` });
+    else if ((a === 'no' && b === 'yes') || (a === 'false' && b === 'true')) out.splice(0, 2, { conds: [], says: `Gives back whether it is not true that ${out[0].conds[0]}` });
+  }
   out.forEach((o, i) => {
     const no = sides.get(i);
     const otherwise = !o.conds.length || (no != null && i > 0 && sideOf.get(no) === 0 && o.conds.length === 1 && out[i - 1].conds.length >= 1);
-    const lead = otherwise ? (i ? 'Otherwise: ' : '') : `If ${o.conds.join(', and ')}: `;
+    const rest = o.conds.filter((c) => !c.known);
+    const lead = otherwise ? (i ? 'Otherwise: ' : '') : i && rest.length < o.conds.length ? (rest.length ? `Otherwise, if ${rest.join(', and ')}: ` : 'Otherwise: ') : `If ${o.conds.join(', and ')}: `;
     const line = `${lead}${said(o)}`;
     lines.push(`  ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
   });

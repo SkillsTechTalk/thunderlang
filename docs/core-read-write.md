@@ -160,7 +160,7 @@ To Cart_is_empty:
 To Cart_len:
   Receive self
   # Not translated (line 17): __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say
-  Stop with "__len__ was not translated from Python: __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say"
+  Stop with "__len__ was not translated from Python (line 17)"
 ```
 
 - `__len__` not translated: __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say.

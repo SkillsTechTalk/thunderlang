@@ -57,7 +57,8 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   const members = readableMembers(model);
   const routes = members.filter((m) => m.route);
   const others = members.filter((m) => !m.route);
-  const L = [`${name} · What it does`, 'Read from the code by Thunder, the same way every time (no AI). Check anything important against the code.', ...(readAs ? [`Read as ${readAs}.`] : []), ''];
+  // (Short on purpose: the reading must never be longer than the code it explains.)
+  const L = [`${name} · What it does (read from the code by Thunder, no AI)`, ...(readAs ? [`Read as ${readAs}.`] : []), ''];
   if (!members.length) {
     L.push('Thunder found nothing in this file that runs: no functions, rules or requests.');
     return { text: L.join('\n'), counts: { members: 0, steps: 0, inWords: 0 } };
@@ -65,7 +66,8 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   const width = Math.min(48, Math.max(...members.map((m) => title(m).length)));
   const line = (m) => `  ${title(m).padEnd(width)}  ${m.doc ?? ''}`.trimEnd();
   if (routes.length) { L.push(`It answers ${plural(routes.length, 'request')} from the web:`); for (const m of routes) L.push(line(m)); }
-  if (others.length) {
+  // (Names alone repeat the headings below: listed only when one has its author's comment.)
+  if (others.length && (routes.length || others.some((m) => m.doc))) {
     if (routes.length) L.push('');
     L.push(routes.length ? `It also has ${plural(others.length, 'helper')}:` : `It can do ${plural(others.length, 'thing')}:`);
     for (const m of others) L.push(line(m));
@@ -77,7 +79,8 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
   // Each action as what it decides: every answer or error with what leads to it, in the order the code checks
   // (the first that applies is the one that happens), then what it does along the way. With --steps, or for one
   // action with --level flow, every step as a yes/no diagram.
-  if (!stepByStep) L.push('', 'Each one in the order the code checks: the first "If" that holds is what happens. A line starting with ? is shown as code: Thunder could not put it into words.');
+  const legendAt = L.length;
+  if (!stepByStep) L.push('', 'In the order the code checks: the first "If" that holds wins.');
   else L.push('', 'How to read the diagrams:  ▶ start   ◆ a question (yes / no)   • a step   ✗ stops with an error   ■ the answer   ? shown as code: Thunder could not put it into words');
 
   let steps = 0, inWords = 0;
@@ -97,8 +100,16 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
     steps += o.steps; inWords += o.inWords;
     L.push(...(o.lines.length ? o.lines : ['  Nothing it answers or does that Thunder can name: see its steps with --steps.']).map((l) => plainLine(l, values)));
   }
-  L.push('', !steps ? '' : inWords === steps ? `All ${plural(steps, 'step')} put into words.` : `${inWords} of ${plural(steps, 'step')} put into words; the rest ${stepByStep ? '(marked ?) are shown as code' : 'are shown as code in the step-by-step diagrams'}.`);
-  L.push(stepByStep ? `One action: thunder read ${arg(file)} --level flow --focus "<name>"   ·   data for OpenThunder and other tools: --json` : `Every step as a yes/no diagram: thunder read ${arg(file)} --steps   ·   data for OpenThunder and other tools: --json`);
+  if (!stepByStep) {
+    // (Said only when it is needed: two "If" lines in one action, where the order decides; "Otherwise" says it already.)
+    const sections = L.slice(legendAt + 2).join('\n').split(/\n── /);
+    const order = sections.some((t) => (t.match(/^  If /gm) || []).length >= 2);
+    const code = L.slice(legendAt).some((l) => /^\s*(?:\? |If \? |.*: \? )/.test(l));
+    const says = [order ? 'In the order the code checks: the first "If" that holds wins.' : '', code ? 'A line with ? is code Thunder could not put into words.' : ''].filter(Boolean).join(' ');
+    if (says) L[legendAt + 1] = says; else L.splice(legendAt, 2);
+  }
+  L.push('', !steps ? '' : inWords === steps ? `All ${plural(steps, 'step')} put into words.` : `${inWords} of ${plural(steps, 'step')} put into words; the rest ${stepByStep ? '(marked ?) are shown as code' : 'are shown as code'}.`);
+  L.push(stepByStep ? `One action: --level flow --focus "<name>" · data: --json` : `Every step as a diagram: --steps · data: --json`);
   return { text: L.join('\n').replace(/\n{3,}/g, '\n\n'), counts: { members: members.length, steps, inWords } };
 }
 

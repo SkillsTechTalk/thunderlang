@@ -61,7 +61,10 @@ With a file and no other option, Thunder reads the whole file in plain words, fo
 and in fewer lines than the code itself: first what the file lets people do (each web request, function, or rule on
 one line, with the author's own comment when there is one), then the fixed values it uses (`max daily dose mg =
 4000`), then what each one decides. Every answer it can give is one line, with what leads to it, in the order the code
-checks, so the first "If" that holds is what happens. Then what it does along the way. Every answer is named with its
+checks: after an "If" that answers, the next line starts "Otherwise", so the first that holds is what happens. A
+yes/no answer is one line ("Gives back whether age is at least 18"), and a list question says its test ("the first
+item in users whose id is id"). The reading is never meant to be longer than the code, and a test holds it to that.
+Then what it does along the way. Every answer is named with its
 status and message. A condition or answer Thunder cannot put into words is shown as the code it is, marked `?`, never
 guessed at. It is read the same way every time, with no AI.
 

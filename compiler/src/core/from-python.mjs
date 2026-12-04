@@ -308,7 +308,7 @@ export class FunctionPrinter {
   refuseWhole(headLines, name) {
     const n = this.notTranslated[0];
     return {
-      lines: [...headLines, `  # Not translated (line ${n.line}): ${n.why}`, `  Stop with ${coreText(`${this.fn.name} was not translated from ${this.label}: ${n.why}`)}`],
+      lines: [...headLines, `  # Not translated (line ${n.line}): ${n.why}`, `  Stop with ${coreText(`${this.fn.name} was not translated from ${this.label} (line ${n.line})`)}`],
       info: { name: this.fn.name, coreName: name, line: this.fn.line, exact: false, notTranslated: this.notTranslated, assumptions: [] },
     };
   }

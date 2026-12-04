@@ -517,6 +517,8 @@ function namesKept(tree, said) {
         if (c?.kind === 'name' && name === 'sorted' && / sorted /.test(sw)) return ok(n.args);
         if (c?.kind === 'name' && name === 'reversed' && / reverse order /.test(sw)) return ok(n.args);
         if (name === 'index' && c?.kind === 'member' && / position of /.test(sw)) return ok(c.object) && ok(n.args);
+        // A sum said as one: "the sum of price over items" (`items.reduce((s, i) => s + i.price, 0)`).
+        if (name && /^(?:reduce|Aggregate|fold|inject|sum|Sum)$/.test(name) && / sum of /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         // Questions about a collection said in words: "any item in xs matches", "every …", "the first … that matches".
         if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts?|ends?|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         if (name && /^(?:len|length|size|count|nrow|NROW|Count|sizeof|strlen|wcslen|mb_strlen|nchar|str_length|lengths|Length)$/.test(name) && howMany) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
@@ -1135,7 +1137,7 @@ function valueKept(v, says, code, lang) {
   const core = coreOf(v);
   if (core && /^(?:name|member|literal|binary|compare|logic|not|unary|index)$/.test(core.kind) && !namesKept(core, says)) return M('L472');
   // A returned call (`return warning("…" + x)`) is named by the words; its arguments are not what is given back.
-  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|the items|the first|a copy|what)\b/.test(says)) {
+  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|the items|the first|the sum of|a copy|what)\b/.test(says)) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);

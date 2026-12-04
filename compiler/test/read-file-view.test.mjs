@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -57,10 +57,10 @@ const read = (...args) => spawnSync(process.execPath, [CLI, 'read', file, ...arg
 test('the default reading starts with what the file lets people do, in the author\'s own words', () => {
   const r = read();
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /^workspace-routes\.ts · What it does\nRead from the code by Thunder, the same way every time \(no AI\)\./);
+  assert.match(r.stdout, /^workspace-routes\.ts · What it does \(read from the code by Thunder, no AI\)\n/);
   assert.match(r.stdout, /It answers 2 requests from the web:\n {2}POST \/api\/workspaces\/:id\/invite +Invite someone to a workspace\n {2}PATCH \/api\/workspaces\/:id +Change the workspace's Slack address\n/);
   assert.match(r.stdout, /It also has 2 helpers:\n {2}Get caller/);
-  assert.match(r.stdout, /Each one in the order the code checks: the first "If" that holds is what happens\./);
+  assert.match(r.stdout, /In the order the code checks: the first "If" that holds wins\./);
 });
 
 test('every answer the code can give is named: each status with its message, never "Gives back error"', () => {
@@ -92,7 +92,7 @@ test('no reader jargon, and code only where it is marked as code', () => {
   const out = read().stdout;
   assert.doesNotMatch(out, /not read|computed, not a fixed value|statement does work|decision\(s\)|other function\(s\)/);
   for (const l of out.split('\n')) if (/;\s*$|=>|===|!==|\?\./.test(l)) assert.match(l, /^\s*\? /, `code shown without its mark: ${l}`);
-  assert.match(out, /\n(?:All \d+ steps put into words\.|\d+ of \d+ steps put into words; the rest are shown as code in the step-by-step diagrams\.)\n/);
+  assert.match(out, /\n(?:All \d+ steps put into words\.|\d+ of \d+ steps put into words; the rest are shown as code\.)\n/);
 });
 
 test('--list keeps the item list, and --json keeps the data other tools read', () => {
@@ -229,7 +229,7 @@ test('the default is brief: each answer with what leads to it, in order, then wh
   assert.match(out, /If get workspace gives back no result: stops with 404 Not Found: "Workspace not found"/);
   // Shorter than the code it reads.
   assert.ok(out.split('\n').filter((l) => l.trim()).length < ROUTES.split('\n').filter((l) => l.trim()).length, 'shorter than the code');
-  assert.match(out, /Every step as a yes\/no diagram: thunder read .* --steps/);
+  assert.match(out, /Every step as a diagram: --steps · data: --json/);
 });
 
 test('a helper or callback defined inside an action answers that helper, not the person', () => {
@@ -253,4 +253,58 @@ test('"Otherwise" only for the other side of the question just answered', () => 
   writeFileSync(f, 'def pick(a, b):\n    if a > 5:\n        return 1\n    if b > 2:\n        x = 3\n    else:\n        return 2\n    return x\n');
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
   assert.match(out, /\n {2}If a is more than 5: gives back 1\n {2}If b is not more than 2: gives back 2\n {2}Otherwise: gives back x\n/);
+});
+
+// ── Never longer than the code ────────────────────────────────────────────────────────────────────────────────
+// Thunder text must be easier and shorter than the code it explains, or a person is better off reading the code.
+
+const readOut = (file, ...more) => spawnSync(process.execPath, [CLI, 'read', file, ...more], { encoding: 'utf8' });
+const letters = (t) => String(t).replace(/\s+/g, '').length;
+
+test('everyday JavaScript reads shorter than the code: else-if chains, yes/no answers, list questions and sums', () => {
+  const f = join(dir, 'everyday.js');
+  const code = `function total(items) {
+  return items.filter(i => i.active).reduce((s, i) => s + i.price, 0);
+}
+function findUser(users, id) {
+  return users.find(u => u.id === id);
+}
+function grade(score) {
+  if (score >= 90) return "A";
+  if (score >= 80) return "B";
+  return "C";
+}
+function isAdult(age) { return age >= 18; }
+`;
+  writeFileSync(f, code);
+  const r = readOut(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Gives back the sum of price over the active items in items\n/);
+  assert.match(r.stdout, /Gives back the first item in users whose id is id\n/);
+  // (An "if" that returns is followed by "Otherwise": never "If it is not true that …, and …".)
+  assert.match(r.stdout, /  If score is at least 90: A\n  Otherwise, if score is at least 80: B\n  Otherwise: C\n/);
+  assert.match(r.stdout, /  Gives back whether age is at least 18\n/);
+  assert.doesNotMatch(r.stdout, /it is not true that|\? /);
+  // The reading, minus its first line and the two-line footer, is shorter than the code.
+  assert.ok(letters(r.stdout.trimEnd().split('\n').slice(1, -2).join('\n')) < letters(code), r.stdout);
+  // Core says each assumption once, short: one line per function, counted (not repeated) on stderr.
+  const c = readOut(f, '--as-core');
+  assert.match(c.stdout, /  # assumes: score is a number\n/);
+  assert.doesNotMatch(c.stdout, /# assumes \(line/);
+  assert.match(c.stderr, /\d+ assumptions, marked # assumes \(reasons: --json\)\./);
+  assert.doesNotMatch(c.stderr, /assumes: total, line/);
+});
+
+test('across the language fixtures, the plain reading is no longer than the code it reads', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'to-core');
+  let code = 0, words = 0;
+  for (const lang of readdirSync(root)) for (const name of readdirSync(join(root, lang))) {
+    const f = join(root, lang, name);
+    // (The fixtures' "check" comments are for the round trip, not code a person reads.)
+    code += letters(readFileSync(f, 'utf8').split('\n').filter((l) => !/^\s*(?:\/\/|#|\/\*|\*)/.test(l)).join('\n'));
+    const out = readOut(f).stdout.split('\n');
+    words += letters(out.slice(1, -3).join('\n'));
+  }
+  // Measured 2026-12-04: 21,213 letters of reading for 22,923 of code (it was 33,257 before). Only ever down.
+  assert.ok(words <= code, `the readings (${words} letters) are longer than the code (${code})`);
 });
