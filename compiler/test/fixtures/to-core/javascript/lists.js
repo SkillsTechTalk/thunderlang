@@ -77,3 +77,8 @@ export function total(items) {
 export function weird(items) {
   return items.reduce((sum, x) => sum + sum * x.price, 0);
 }
+
+// Refused: a name from elsewhere (not a value of this file) would be read as each item's field inside where.
+export function overOutside(items) {
+  return items.filter((x) => x.price > outsideLimit);
+}

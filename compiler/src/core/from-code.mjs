@@ -1652,6 +1652,8 @@ class CPrinter extends FunctionPrinter {
         return super.value(e, item);
       case 'name':
         if (this.itemCtx && e.name === this.itemCtx.name) return this.itemSelf();
+        // Inside where, a name Core does not know as a value here would be read as each item's field.
+        if (this.itemCtx && !this.locals.has(e.name) && !this.moduleNames.has(e.name) && !this.profile.nullNames.includes(e.name)) nt(`uses ${e.name}, which is not a value written in this function or file, and inside where Core would read it as each item's field`);
         if (this.profile.nullNames.includes(e.name) && !this.locals.has(e.name)) { if (e.name === 'undefined') nt('JavaScript has two empty values (null and undefined) and Core has one'); return 'nothing'; }
         if (this.own.has(e.name) && !this.locals.has(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
         return this.named(e.name);
