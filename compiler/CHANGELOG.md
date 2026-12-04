@@ -1,3 +1,27 @@
+# Unreleased
+
+**Shorter Thunder Core, written the way a person would (experimental).** `To grade with score:` names the inputs on
+the `To` line, the way a call gives them, instead of a `Receive` line. One line can carry its own condition: `Give "A"
+when score is at least 90`, `Stop with "insufficient funds" when amount is more than balance`, `Set cost to cost × 2
+when express`, and `Give "F" otherwise` belongs to the line above it. `×` and `÷` are `*` and `/`. A line is read this
+way only when it does not read as written, so every program keeps its meaning. `thunder read --as-core` prints these
+forms; running each original and its Core on the same 551 inputs still gives identical results in all eight languages.
+
+**Readings that read like a table.** Short answers come first, lined up, with what leads to each beside it:
+
+```text
+── Grade
+  A   when score is at least 90
+  B   when score is at least 80
+  F   otherwise
+```
+
+A single answer is said alone ("The sum of price times qty over items"), with no "Gives back". New in words: `x.map((u)
+=> u.name)` as "each user's name" (it said "one for each item"), `email.includes("@")` and Python's `"@" in email` as
+"email contains "@"", `Math.max(...nums)` as "the largest of nums" (it said "the result of max"), `nums.length === 0`
+as "nums is empty", a returned choice (`member ? price * 0.8 : price`) as two answers, and a yes/no name (`is_member`)
+as "member".
+
 # 2.1.6
 
 **Everyday Python and JavaScript read shorter than the code.** 28 everyday functions (grades, totals, searches,

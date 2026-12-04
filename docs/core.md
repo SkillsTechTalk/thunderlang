@@ -138,6 +138,30 @@ A long condition can continue on the next line. Indent it further and start it w
 ```
 `Give` returns a value. `Give back` means the same. Call a function with `<name> with <value> and <value>`.
 
+**The short way (experimental).** A function can name its inputs on its `To` line, the way a call gives them, and a
+`When` that holds one line can be that one line:
+
+```thunder
+To grade with score:
+  Give "A" when score is at least 90
+  Give "B" when score is at least 80
+  Give "F" otherwise
+
+To withdraw with balance and amount:
+  Stop with "amount must be positive" when amount is at most 0
+  Stop with "insufficient funds" when amount is more than balance
+  Give balance - amount
+
+To ship with weight and express:
+  Set cost to 5 + weight × 2
+  Set cost to cost × 2 when express
+  Give cost
+```
+
+Each line is read in order, so `Give "B" when …` is only reached when the line above it did not give. `… otherwise`
+belongs to the line just above it. `×` and `÷` are `*` and `/`. These forms mean exactly what the blocks they stand for
+mean, in every target; `thunder read --as-core` prints them. The same `grade` in Python takes 8 lines.
+
 ### Records and rules
 
 ```thunder

@@ -12,6 +12,7 @@
 // Assumptions that keep the meaning only for some inputs are written next to the line (`# assumes …`), never hidden:
 // a Python value used as a condition is read as yes/no, and Core checks that it is when the program runs.
 
+import { beautifyCore } from './beautify.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { RESERVED } from './parser.mjs';
@@ -199,6 +200,7 @@ export function pythonToCore(source) {
  * `out` is the lines before the functions, `printed` each function's { lines, info }. Gives back the Core text.
  */
 export function finishCore(out, printed, top, label = 'Python') {
+  for (const p of printed) p.lines = beautifyCore(p.lines);
   const assemble = () => [...out, ...printed.flatMap((p) => [...p.lines, ''])].join('\n').replace(/\n+$/, '\n');
   for (let round = 0; round <= printed.length + out.length; round++) {
     const text = assemble();

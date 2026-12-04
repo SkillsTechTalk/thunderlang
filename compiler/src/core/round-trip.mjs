@@ -122,7 +122,7 @@ export function verifyRoundTrip({ python, core, name, inputs, coreFunction = nul
   // The compiled function: the def whose "# thunder:N" marks the "To <coreFunction>:" line (else by its name).
   let coreName;
   if (coreFunction) {
-    const line = core.split('\n').findIndex((l) => l === `To ${coreFunction}:`) + 1;
+    const line = core.split('\n').findIndex((l) => l === `To ${coreFunction}:` || l.startsWith(`To ${coreFunction} with `)) + 1;
     coreName = line ? new RegExp(`^def (\\w+)\\(.*# thunder:${line}$`, 'm').exec(compiled.python)?.[1] : undefined;
   } else {
     // The function with the Python function's name; a Core file with one function has only that one to call.

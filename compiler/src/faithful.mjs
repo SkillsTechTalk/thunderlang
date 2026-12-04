@@ -136,7 +136,7 @@ export function wordCounts(said) {
   // (`None` written as a value is Python's empty value, not a negation.)
   const neg = (s.match(/\b(?:[Nn]ot|[Nn]o|[Nn]on|[Nn]ever|[Cc]annot|none)\b|n't\b/g) || []).length;
   const logic = (s.match(/\band\b|\bor\b/g) || []).length;
-  const compare = (s.match(/\b(?:is|are|was|has|have|does|than|at least|at most|in|instanceof|equals?|matches|set|empty|null|undefined|nil|true|false)\b|[<>=]/g) || []).length;
+  const compare = (s.match(/\b(?:is|are|was|has|have|does|than|at least|at most|in|instanceof|equals?|matches|contains?|set|empty|null|undefined|nil|true|false)\b|[<>=]/g) || []).length;
   return { neg, logic, compare };
 }
 

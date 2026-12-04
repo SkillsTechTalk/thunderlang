@@ -50,7 +50,7 @@ test('F224, F250: what is done with a value after its TypeScript type stays', ()
 test('F017: a method called inside a callback is not a step of the outer chain', () => {
   const one = (stmt) => said(js(stmt), 'javascript')[0];
   assert.doesNotMatch(one('return items.map((x) => x.tags.some((t) => t.ok));'), /whether any/);
-  assert.equal(one('return items.map((x) => x.tags);'), 'Returns one for each item in items');
+  assert.equal(one('return items.map((x) => x.tags);'), "Returns each item's tags");
   assert.equal(one('const r = items.map((x) => x.tags.filter((t) => t.ok));'), 'Works out r: one for each item in items');
   assert.equal(one('return items.filter((x) => x.tags.some((t) => t.ok));'), 'Returns the items in items that match');
   // Mapping only what a filter kept is not "one for each item".

@@ -21,6 +21,9 @@
       "include": "#core-keyword"
     },
     {
+      "include": "#core-one-line"
+    },
+    {
       "include": "#block-keyword"
     },
     {
@@ -191,6 +194,15 @@
           "name": "constant.language.thunder"
         }
       ]
+    },
+    "core-one-line": {
+      "comment": "One-line forms: Give \"A\" when …, Give \"F\" otherwise (words in text are left alone by the string rule first).",
+      "match": "(?<=\\S)\\s+(when|otherwise)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.control.thunder"
+        }
+      }
     }
   }
 }

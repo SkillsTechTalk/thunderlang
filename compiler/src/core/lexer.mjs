@@ -66,6 +66,8 @@ export function tokenizeLine(text, line, colOffset = 0) {
       }
       continue;
     }
+    // (× and ÷, as a person writes them, are * and /.)
+    if (c === '×' || c === '÷') { toks.push({ t: 'sym', text: c === '×' ? '*' : '/', col, line }); i++; continue; }
     const sym = SYMS.find((s) => text.startsWith(s, i));
     if (sym) { toks.push({ t: 'sym', text: sym === '<>' ? '!=' : sym, col, line }); i += sym.length; continue; }
     throw new CoreError(diag('TC105', line, `I can't read the character "${c}" (column ${col}).`, 'Text goes inside double quotes: "like this".'));
