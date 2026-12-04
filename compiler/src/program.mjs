@@ -12,6 +12,7 @@ export { toGo, goNamespaces } from './core/target-go.mjs';
 export { toRust } from './core/target-rust.mjs';
 export { toReact, hasScreens } from './core/target-react.mjs';
 export { pythonToCore } from './core/from-python.mjs';
+export { codeToCore, coreLanguageForFile, CORE_LANGUAGES } from './core/from-code.mjs';
 export { examplesOf, EXAMPLES_SCHEMA } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA } from './template.mjs';
 export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';

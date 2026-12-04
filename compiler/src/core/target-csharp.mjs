@@ -479,7 +479,7 @@ class Gen {
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide' }[e.op]
+        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.intMod' : 'T.modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'null';
       }

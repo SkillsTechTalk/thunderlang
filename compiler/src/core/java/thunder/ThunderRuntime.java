@@ -576,6 +576,18 @@ public class ThunderRuntime {
     throw TypeErr("unsupported operand type(s) for %: '" + typeName(a) + "' and '" + typeName(b) + "'");
   }
 
+  /** a / b without the remainder (toward zero) and a / b rounded down (floor): whole numbers only. */
+  static void wholeParts(Object a, Object b, String words) {
+    for (Object v : new Object[] { a, b }) if (!(v instanceof BigInteger)) throw KindMismatch("\"" + words + "\" divides whole numbers, but this is " + describe(v) + ".");
+    if (((BigInteger) b).signum() == 0) throw DividedByZero("You divided by zero.");
+  }
+  public static Object intDiv(Object a, Object b) { wholeParts(a, b, "without the remainder"); return ((BigInteger) a).divide((BigInteger) b); }
+  public static Object floorDiv(Object a, Object b) {
+    wholeParts(a, b, "rounded down");
+    BigInteger[] qr = ((BigInteger) a).divideAndRemainder((BigInteger) b);
+    return qr[1].signum() != 0 && (qr[1].signum() < 0) != (((BigInteger) b).signum() < 0) ? qr[0].subtract(BigInteger.ONE) : qr[0];
+  }
+
   /** divide(a, b) in thunder_runtime.py: always exact. */
   public static Object divide(Object a, Object b) {
     if (a instanceof Money) {

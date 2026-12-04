@@ -677,6 +677,19 @@ namespace Thunder
             if (!r.IsZero && (r.Sign < 0) != (y.Sign < 0)) r += y;
             return r;
         }
+        // a / b without the remainder (toward zero) and a / b rounded down (floor): whole numbers only.
+        static void wholeParts(object a, object b, string words)
+        {
+            foreach (var v in new[] { a, b }) if (!(v is BigInteger)) throw KindMismatch("\"" + words + "\" divides whole numbers, but this is " + describe(v) + ".");
+            if (((BigInteger)b).IsZero) throw DividedByZero("You divided by zero.");
+        }
+        public static object intDiv(object a, object b) { wholeParts(a, b, "without the remainder"); return BigInteger.Divide((BigInteger)a, (BigInteger)b); }
+        public static object floorDiv(object a, object b)
+        {
+            wholeParts(a, b, "rounded down");
+            var q = BigInteger.DivRem((BigInteger)a, (BigInteger)b, out var r);
+            return !r.IsZero && (r.Sign < 0) != (((BigInteger)b).Sign < 0) ? q - 1 : q;
+        }
         public static object divide(object a, object b)
         {
             if (a is Money ma)

@@ -370,6 +370,12 @@ Kinds can be named where needed: `number`, `whole number`, `text`, `yes/no`, `mo
 ### Expressions
 
 - Arithmetic: `+ - * /` and `mod`, or in words: `plus`, `minus`, `times`, `divided by`.
+- Whole-number division, said after the division: `a / b without the remainder` (toward zero, as Java's or C#'s `int`
+  division: `-7 / 2` is `-3`) and `a / b rounded down` (as Python's `//`: `-7 / 2` is `-4`). Both work on whole numbers
+  and give a whole number. A decimal, money, or text is refused before running when Thunder can tell (TC305), and
+  stops with `"rounded down" divides whole numbers, but this is the number 2.5.` (TC506) when it can't. Dividing by
+  zero stops with "You divided by zero." (TC501). The words belong to the `/` just before them:
+  `10 / 4 without the remainder * 2` is `4`.
 - Comparisons: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `is between 1 and 10`,
   `is in`, `contains`, `does not contain`, `is empty`, `is positive`, `is negative`, `is zero`, `is nothing`.
 - Logic: `and`, `or`, `not`.
@@ -410,7 +416,9 @@ equals contains between joined split replacing starts ends`. A yes/no function t
 The short version. [What Thunder means](./meaning.md) has every rule, topic by topic, with the tests that check it on
 every target.
 
-1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`.
+1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`. To divide whole numbers and keep a
+   whole number, say how: `7 / 2 without the remainder` is `3` and `-7 / 2 without the remainder` is `-3` (the
+   fraction is dropped, toward zero); `-7 / 2 rounded down` is `-4` (rounded down, toward the smaller number).
 2. **Money is exact.** Money adds to money and multiplies or divides by plain numbers. `$5 + 1` is an error
    (write `$1`). `$2 * $3` is an error. An average of money keeps every digit; round it to show cents.
 3. **Rounding** is half away from zero: `round 2.5` is `3`, `round -2.5` is `-3`, and `round $2.345 to 2 places` is
@@ -1047,7 +1055,7 @@ A function with such a line is **not safe to edit**. `--as-core` says so on stde
 `exact: false` with each line and its reason. Today it refuses these, among others:
 - `split(sep, maxsplit)`, `replace(a, b, count)`, `startswith((…))` with a tuple, and `max(…, key=…)`.
 - `round()`: it rounds halves to even.
-- `//`: floor division.
+- `//` on a value that is not a whole number (it gives a decimal in Python).
 - `try`/`except` that names its error kinds.
 - List positions it cannot tell from map keys.
 - Bytes.
@@ -1082,7 +1090,221 @@ output notes that it reads `xs` as a list.
 **Checked by running.** [core-read-write.md](./core-read-write.md) prints 20 small Python functions as Core,
 compiles each one, and runs it next to the original on sample inputs. It compares the value given back, what was
 printed, and any error. The page also measures how far the reader's English (Thunder Text) is from Core.
-Python is the only source language for `--as-core` so far.
+
+### From other languages: Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift
+
+```sh
+thunder read Pricing.java --as-core          # the language comes from the extension
+thunder read pricing.txt --as-core --from go # or say it
+```
+
+`--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift. The reader gives the same meaning tree
+for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
+guess.
+
+**Checks written in front of a line.** Some lines mean the same in Core only for some inputs. Thunder writes a
+check in front of such a line, so any other input stops with a message instead of giving a different answer:
+
+```text
+public static int leftOver(int total, int items) {   To leftOver:
+    return total % items;                               Receive total as whole number and items as whole number
+}                                                       When total is negative or items is at most 0:
+                                                          Stop with "Line 2 of the Java takes a remainder with %, which has the sign of the left value (Core's mod has the sign of the divisor); Core gives the same answer only when total is not negative and items is more than 0"
+                                                        Give total mod items
+```
+
+Java, C#, Go, and Rust `%` takes the sign of the left value, and Core's `mod` takes the sign of the divisor. The two
+agree when the left value is not negative and the divisor is more than 0, so that is what the check asks.
+
+Whole-number division needs no sign check: Core says it in words. Java's, C#'s, Go's, and Rust's `total / items`
+on whole numbers is `total / items without the remainder` (toward zero, for every sign). Python's `//` and Ruby's
+whole-number `/` are `a / b rounded down`. Python's `//` also rounds decimals down and keeps them decimals, so Thunder
+writes `# assumes` both sides are whole numbers, and Core stops if one is not. When Thunder cannot tell that both sides
+of a Ruby `/` are whole numbers, it is not translated. JavaScript's `Math.trunc(a / b)` and `Math.floor(a / b)` are
+read the same way, with the assumption that `a` and `b` are whole numbers. Ruby's `%` is Core's `mod`.
+
+Whole numbers of a fixed size are checked the same way. Java's `int` wraps around past 2147483647 and Rust's `i32`
+and Swift's `Int` stop there, while Core's whole numbers have no limit. When Thunder knows the type, `a * b` gets a check in front
+that stops where the answer would not fit (a whole-number division gets one too unless the divisor is a number other
+than -1, because only the smallest value divided by -1 does not fit):
+
+```text
+Keep smallest int at -2147483648
+Keep largest int at 2147483647
+
+To area:
+  Receive width as whole number and height as whole number
+  When width * height is not between smallest int and largest int:
+    Stop with "Line 2 of the Java works out width * height, which does not fit in an int (Java would wrap it around)"
+  Give width * height
+```
+
+The limits are kept once at the top of the file, and every check on one line is one `When` with one message.
+Inputs keep the kind their language gave them (`as whole number`, `as text`, `as list of whole number`), and Core
+checks those kinds. Core has no word for whole-number division yet, so `(total - total mod items) / items` is
+written out.
+
+A check is never moved out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side
+of `a ? b : c`. Those places run only sometimes, so a division there is not translated.
+
+**Assumptions are written in the Core** as `# assumes (line N): …` under `Receive`. They are also listed in
+`--json` and on stderr. They are not checked when the program runs. Examples: `.length` counts UTF-16 units or
+bytes where Core counts letters, or a JavaScript value is read as a list. A fixed-size whole number is an assumption
+only where its check cannot be written: its type is not known (Rust works it out from later lines), or a call is
+part of the sum, which would run twice.
+
+**Refused, with the reason**, among others:
+- Java `==` on Strings: it compares objects, not text (`equals` is translated). Also `==` and `!=` on values Thunder
+  cannot tell are numbers. C#, Go, and Rust `==` on text is translated.
+- JavaScript `==` and `!=`: they convert kinds. Also `=== null` and `undefined`, because Core has one empty value.
+  `== null` is translated as `is nothing`.
+- Printing a Java, C#, Go, or Swift decimal (`2.0`, `1e+06`), or a yes/no value in any language (`true` there, `yes`
+  in Core). In Ruby, printing a value whose kind Thunder cannot tell is refused, because a decimal input prints `3.0`.
+- `Math.round`: halves go up or to even, and Thunder rounds halves away from zero. Also casts that cut or round, and
+  `{:.2}`-style formats.
+- Methods whose object Thunder cannot say: constructors, getters and setters, a field the class does not declare
+  (or JavaScript does not set), a set on a Go value receiver or Rust `self`/`&self` (the caller's value would not
+  change; in Core it would), C# structs, Ruby methods inside a class or module, and Swift functions inside an enum, an
+  extension, or a protocol.
+- Ruby: a method whose last line gives back a value Thunder cannot say, and any method after a dot that Core does not
+  have (in Ruby every name after a dot is a method). Swift: functions that throw, optionals, and `inout`.
+- Functions that give back several values or a `Result` or `Option`, generics, `async`, `try`, `break` and
+  `continue`, lambdas other than the small functions of a list (below), and `for…in`.
+- A `switch` where a case could run on into the next. Go, Java, and C# `switch` becomes `When … / Otherwise when …`
+  only when the switch has no `break`, `continue`, `goto`, or `fallthrough`, every Java or C# case but the last ends
+  in `return` or `throw`, and each case is a fixed value. JavaScript `switch` and pattern cases are refused.
+- A Rust `match` with a guard (`x if x > 5`), a pattern that names a value (`Some(x)`, `Color::Red`), `_` before
+  the last arm, or an arm with several steps.
+- A counting loop whose counter or end changes inside it, or whose counter is used after it.
+- A Swift change to an array or struct that came from another name (`var ys = xs; ys[0] = 9`). Swift copies them,
+  and Core's lists and records are shared, so `xs` would change too. A change to one made in the function, that no
+  other name holds, is translated.
+
+**Methods.** A method that uses its object's fields becomes a function that receives the object, as for Python. The
+class or struct is written once as a record when every field has a kind Core has:
+
+```text
+public final class Account {                         An Account has:
+    private int balance;                               balance is whole number
+    private final String owner;                        owner is text
+
+    public void deposit(int amount) {                To Account deposit:
+        balance = balance + amount;                    Receive account as Account and amount as whole number
+    }                                                  When account's balance + amount is not between smallest int and largest int:
+}                                                        Stop with "Line 28 of the Java works out account's balance + amount, which does not fit in an int (Java would wrap it around)"
+                                                       Set account's balance to account's balance + amount
+```
+
+A Core function that sets a record's field changes the caller's record, as a Java, C#, or JavaScript object, a Go
+pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
+could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
+JavaScript, TypeScript, C#, Go, Rust, and Swift. A Swift struct method changes its object only when it is `mutating`
+(the caller's value changes, as a Core record does), and a method that copies `self` (or a field) and then changes
+it, itself or by calling another of its methods, is refused. C# `decimal` sums and `+ - *` carry an assumption: C# stops
+past about 7.9 × 10^28 and rounds past 28 digits, and Core's decimals do neither.
+
+**Rust `match`.** A `match` on a whole number, text, or yes/no becomes `When … / Otherwise when …`, one arm after
+another. Each arm is fixed values (`1 | 2`, `"sat"`, `90..=100`, `80..90`) or `_`, and one value. Rust checks that
+the arms cover every value, so the last arm is `Otherwise`:
+
+```text
+match score {                    When score is at least 90 and score is at most 100:
+    90..=100 => "A",               Give "A"
+    0 => "zero",                 Otherwise when score is 0:
+    _ => "F",                      Give "zero"
+}                                Otherwise:
+                                   Give "F"
+```
+
+It is read where its value is used: the last line of the function, `return match`, `let kind = match … ;`, or a
+step whose arms each call something (`println!`). Methods written in `impl Trait for Type { … }` are read as the
+type's methods, as in `impl Type { … }`.
+
+**Null and empty checks.** C#'s `string.IsNullOrEmpty(s)` is `(s is nothing or s is empty)`, and
+`IsNullOrWhiteSpace` checks `the trimmed of s` (with an assumption about which characters are spaces). Core's `or`
+stops at the first yes, as C#'s does. Java's `s == null || s.isEmpty()` reads the same way. Rust's `n.is_none()` and
+`n.is_some()` on an `Option` are `n is nothing` and `n is not nothing`.
+
+**Go slices grown with append.** `out = append(out, x)` is `Add x to out` only when `out` was made in the function
+(`[]int{}`, `make([]int, 0)`, or `var out []int`, which starts as an empty list) and no other name, field, or list
+holds it. Go's `append` may or may not copy, so a slice the caller also holds, or a second name for it, would see the
+new item in Core and not always in Go: those are refused. So are a slice given another slice's value (`xs = in`) and an append inside
+`for … range xs` over the same slice (Go reads it once; Core's loop would see the new items). `out == nil` on a slice declared with `var` is refused too,
+because Core's empty list is not nothing.
+
+**C# properties.** A property written with `=>` (`public decimal Total => Price * Units;`) is a function with no
+inputs (or one that receives its object), and a property of the class read by name inside it (`Total > 50`) is a call
+of that function. `{ get; set; }` properties are fields. A property worked out in `get { … }`, or one marked
+`virtual`, `abstract`, or `override`, is not read as a field.
+
+**Lists with a small function.** A filter, a map that picks one field, and the questions asked of a list become
+Core's `where`, `from`, `the count of`, `is empty`, and `the first of`. Inside `where`, a bare name is each item's
+field:
+
+```text
+orders.Where(o => o.Price > least).Count()        the count of (orders where Price is more than least)
+items.filter((x) => x.price > limit)              items where price is more than limit
+items.map((x) => x.name)                          name from items
+items.some((x) => x.qty === 0)                    not ((items where qty is 0) is empty)
+items.stream().allMatch(i -> i.price <= most)     (items where not (price is at most most)) is empty
+numbers.Where(n => n > 0).ToList()                numbers where it is more than 0
+```
+
+JavaScript and TypeScript `filter`, `map`, `some`, `every`, `find`, and `reduce((sum, x) => sum + x.price, 0)`;
+C# `Where`, `Select`, `Any`, `All`, `Count`, `First`, `Sum`, `Max`, `Min`, `ToList`, and `ToArray`; Java streams with
+`filter`, `map`, `mapToInt`, `anyMatch`, `allMatch`, `noneMatch`, `count`, `sum`, `toList()`, and
+`collect(Collectors.toList())`. A sum is `the sum of (price from items)`, 0 for no items in both. A sum of fixed-size
+whole numbers or of binary floats is written with an assumption (C# stops past the limit, Java wraps around, and
+floats round each step). This is printed only when the reading is exact:
+
+- The small function has one input, and its body is one value (not `{ … }`). A map picks one field (`x => x.name`).
+- The item itself is `it`, only where Core knows the items are numbers, text, or yes/no (`List<int>`, `string[]`).
+- In Java and C#, the items' class is written in the same file, and the fields read are stored fields. A property
+  worked out when read (`=> …`, `get { … }`) or one a subclass may replace is not a field.
+- Inside `where`, a field with the name of one of your inputs or values would be read as that value (Core names
+  ignore case, so `Name` and `name` are one name). That input or value is called `wanted …` in the Core instead:
+  `o.Name == name` is `where Name is wanted name`. A field with the name of a function or a kept value is refused.
+- Every other name inside the small function is an input or value of the function, or a kept value of the file. A
+  name from elsewhere (an import) would be read as each item's field, so it is refused.
+- A C# query or a Java stream is worked out before it is used (`ToList()`, `Count()`, `Any()`, a collect). One given
+  back as it is would be worked out later and see later changes to the list, so it is refused.
+- JavaScript's `find` gives `undefined` when nothing matches. A check stops there in Core. C#'s `First` stops on an
+  empty list, as Core does. `FirstOrDefault` is refused.
+
+**Checked by running.** `node compiler/scripts/core-any-language.mjs` runs the programs in
+`compiler/test/fixtures/to-core/`. Each original runs in its own language: javac and java, node, go, dotnet,
+rustc, ruby, or swiftc. Its Core is compiled to Python and to TypeScript, and all three run on the same inputs. The value given back,
+what was printed, and any error are compared. A method's object is made from the fields written in the check (without
+its constructor), and its fields after the call are compared too. Only functions printed exactly are run. The programs are small ones
+written for this check: pricing, invoices, validation, loops, and the hard cases (negative division, overflow,
+String equality, null, positions from 0). Measured on 2026-12-03:
+
+| Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
+| --- | --- | --- | --- | --- | --- | --- |
+| Java | 39 of 45 | 114 | 110 | 4 | 0 | 0 |
+| JavaScript | 33 of 42 | 73 | 67 | 2 | 4 | 0 |
+| TypeScript | 18 of 19 | 40 | 39 | 0 | 1 | 0 |
+| C# | 49 of 55 | 104 | 101 | 3 | 0 | 0 |
+| Go | 25 of 29 | 61 | 59 | 2 | 0 | 0 |
+| Rust | 31 of 33 | 75 | 74 | 1 | 0 | 0 |
+| Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |
+| Swift | 24 of 29 | 47 | 42 | 3 | 0 | 2 |
+
+The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. Two Swift inputs
+gave a different answer, both under an assumption written in the Core: Swift compares and counts text as people see
+letters, so `é` written as `e` + `´` equals `é` and is one letter, while Core counts characters. Every other input gave
+the same answer or stopped with a message. `50000 * 50000` in a Java `int` stopped at its check, where Java wraps it around to
+`-1794967296`. In a Rust `i32` both stopped. "Stopped by Core's rules" means Core stopped with a message where JavaScript went
+on: `"a" + 1` mixes text and a number, and `items[5]` past the end gives `undefined`. Numbers from binary floats
+match within 1e-9, as for Python (`0.1 + 0.2`), and those matches are counted. `3.0` printed against `3` is a
+difference, not a match.
+
+These are small programs written in the style Core can say. Real code converts far less often. Run over the
+gallery sources and the Thunder runtimes, few functions printed exactly, mostly because they are methods on objects,
+call libraries Core does not know, or return `Result` or `Option`. Each of those is marked "not translated" with its
+reason, never guessed.
+
+Kotlin, PHP, and the other languages Thunder reads are not printed as Core yet.
 
 ## Use Thunder Core from your own code
 

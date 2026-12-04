@@ -203,6 +203,27 @@ def divide(a, b):
     return x / y
 
 
+def _whole_parts(a, b, words):
+    for v in (a, b):
+        if not (isinstance(v, int) and not isinstance(v, bool)):
+            raise KindMismatch('"%s" divides whole numbers, but this is %s.' % (words, _describe(v)))
+    if b == 0:
+        raise DividedByZero("You divided by zero.")
+
+
+def int_div(a, b):
+    """a / b without the remainder: toward zero, so 7 / 2 is 3 and -7 / 2 is -3."""
+    _whole_parts(a, b, "without the remainder")
+    q = abs(a) // abs(b)
+    return q if (a < 0) == (b < 0) else -q
+
+
+def floor_div(a, b):
+    """a / b rounded down: -7 / 2 is -4, as Python's //."""
+    _whole_parts(a, b, "rounded down")
+    return a // b
+
+
 def modulo(a, b):
     """The remainder after dividing, with the sign of the divisor (7 mod 3 is 1, -7 mod 3 is 2)."""
     money = isinstance(a, Money)

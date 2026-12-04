@@ -1,3 +1,23 @@
+# Unreleased
+
+**Read Java, C#, JavaScript, TypeScript, Go, Rust, Ruby, and Swift as Thunder Core.** `thunder read <file> --as-core`
+(or `--from <language>`) prints a file as a Core program. A function is printed only when the Core means exactly what
+the original does; anything else is kept as `# Not translated (line N): why` with a `Stop with`, and every assumption
+is written as `# assumes …`. Methods with their objects, list filters and checks (`filter`, `Where`, streams), Rust
+`match`, null and empty checks, Go `append`, and C# properties are read. Measured by running the original and its Core
+(compiled to Python and to TypeScript) on the same inputs: 0 differences in C#, Java, Go, Rust, JavaScript, TypeScript,
+and Ruby; 2 in Swift, on accented letters, written as an assumption. Real code is mostly not exact yet (async code,
+frameworks, and libraries Core doesn't know are refused, by design): see "From other languages" in docs/core.md.
+
+**Whole-number division in Thunder Core words.** `a / b without the remainder` drops the fraction, toward zero
+(`-7 / 2` is `-3`, as Java's, C#'s, Go's, and Rust's whole-number `/`). `a / b rounded down` rounds toward the smaller
+number (`-7 / 2` is `-4`, as Python's `//` and Ruby's `/`). Both take whole numbers and give a whole number; a decimal,
+money, or text is refused before running (TC305) or stops while running (TC506), and dividing by zero stops with
+"You divided by zero." (TC501). Every target agrees: the Thunder engine, Python, TypeScript, C#, Java, Go, and Rust.
+Plain `/` is unchanged and still exact, and `rounded`, `down`, and `remainder` are still free to use in names.
+`thunder read --as-core` now writes these words for Java, C#, Go, Rust, Python `//`, and Ruby `/`, so the sign checks
+it used to write in front of those lines are gone.
+
 # 2.1.5
 
 **`thunder read` speaks plainly, and beginner lessons and a working app are in the package.** Nothing changes for existing programs.

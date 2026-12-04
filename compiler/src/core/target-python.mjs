@@ -510,6 +510,7 @@ class Gen {
         if (e.op === '+' || e.op === '-') { const a = this.numv(e.l, l), b = this.numv(e.r, r); return { c: `${wrap(a, P.add)} ${e.op} ${wrap(b, P.add + 1)}`, p: P.add }; }
         if (e.op === '*') { const a = this.numv(e.l, l), b = this.numv(e.r, r); return { c: `${wrap(a, P.mul)} * ${wrap(b, P.mul + 1)}`, p: P.mul }; }
         if (e.op === '/') return A(`${this.R('divide')}(${l.c}, ${r.c})`);
+        if (e.op === 'div' || e.op === 'floordiv') return A(`${this.R(e.op === 'div' ? 'int_div' : 'floor_div')}(${l.c}, ${r.c})`);
         if (e.op === 'mod') {
           if (e.l.type?.k === 'whole' && e.r.type?.k === 'whole') return { c: `${wrap(l, P.mul)} % ${wrap(r, P.mul + 1)}`, p: P.mul };
           return A(`${this.R('modulo')}(${l.c}, ${r.c})`);

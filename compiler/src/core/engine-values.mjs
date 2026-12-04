@@ -461,6 +461,17 @@ function pyModGeneric(a, b) {
   throw TypeErr(`unsupported operand type(s) for %: '${typeName(a)}' and '${typeName(b)}'`);
 }
 
+/**
+ * a / b without the remainder (toward zero: 7 / 2 is 3, -7 / 2 is -3, as Java's int division) and a / b rounded
+ * down (Python's //: -7 / 2 is -4). Both divide whole numbers only; dividing by zero stops as / does.
+ */
+function wholeParts(a, b, words) {
+  for (const v of [a, b]) if (typeof v !== 'bigint') throw KindMismatch(`"${words}" divides whole numbers, but this is ${describe(v)}.`);
+  if (b === 0n) throw DividedByZero('You divided by zero.');
+}
+export function intDiv(a, b) { wholeParts(a, b, 'without the remainder'); return a / b; }
+export function floorDiv(a, b) { wholeParts(a, b, 'rounded down'); const q = a / b; return a % b !== 0n && (a < 0n) !== (b < 0n) ? q - 1n : q; }
+
 /** divide(a, b) in thunder_runtime.py: always exact. */
 export function divide(a, b) {
   if (a instanceof Money) {

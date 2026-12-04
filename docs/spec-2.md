@@ -146,7 +146,7 @@ comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is m
              | "is" ( "empty" | "positive" | "negative" | "zero" | "nothing" ) | "is" [ "not" ] alternative-name
              | ( "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" ) sum
 sum          = product { ( "+" | "-" | "plus" | "minus" ) product }
-product      = unary { ( "*" | "/" | "times" | "divided by" | "mod" ) unary }
+product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) unary [ "without the remainder" | "rounded down" ] }
 unary        = [ "-" ] postfix
 postfix      = primary { "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
              | "where" condition | "sorted" [ "by" name ] [ "descending" | "ascending" ]
