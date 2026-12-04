@@ -50,7 +50,7 @@ def refund_decision(amount: float, on_time: bool) -> str:
     return "Review"
 
 def helper(x):
-    return x + 1
+    return x ^ 1
 `;
 
 test('each reader item maps to one element: action, Thunder card, dashed not-read card, failure chip', () => {
@@ -82,7 +82,7 @@ test('Thunder Text says the same thing as the picture, quoting code it cannot ex
   assert.match(thunderText(byName('refund_decision')), /Approve when/);
   assert.match(thunderText({ ...byName('refund_decision'), doc: 'Small refunds are approved.' }), /^Why: Small refunds are approved\.$/m);
   assert.doesNotMatch(thunderText(byName('refund_decision')), /Examples\s*$/);
-  assert.match(thunderText(byName('helper')), /`return x \+ 1` \(code, not explained\)/);
+  assert.match(thunderText(byName('helper')), /`return x \^ 1` \(code, not explained\)/);
 });
 
 test('the V1 specification names every element and language in the grammar, so the two cannot drift apart', async () => {

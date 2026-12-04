@@ -174,7 +174,7 @@ its sentences are from Core statements.
 | --- | --- |
 | Reader's text compiles as Core, unchanged (whole function) | **0 of 20** |
 | Reader's step lines that parse as a Core statement (bullet and "(line N)" removed) | **1 of 66** (2%) |
-| The same step lines after 8 mechanical rewrites (verb forms and ":" only, listed below) | **37 of 66** (56%) |
+| The same step lines after 8 mechanical rewrites (verb forms and ":" only, listed below) | **40 of 66** (61%) |
 | Hand-written Core versions that compile | **20 of 20** |
 
 The English is written to *describe* code (third person, "Sets total to 0", "Gives back 0"), and Core is written as
@@ -185,16 +185,16 @@ The remaining sentence shapes are listed below by how often each appears.
 
 | Reader shape | Lines | Example | What Core writes | How the reader converges |
 | --- | --- | --- | --- | --- |
+| Gives back | 19 | `Gives back total times 0.2` | `Give <value>` | Print "Give"; Core also accepts "Give back". |
 | Ask: | 16 | `Ask: Member and total is at least 100?` | `When <condition>:` … `Otherwise:` | Print a question as `When …:` with the Yes branch indented under it and the No branch as `Otherwise:`; keep "Ask" only in the picture. |
-| Gives back | 15 | `Gives back 0` | `Give <value>` | Print "Give"; Core also accepts "Give back". |
 | Answer: | 9 | `Answer: Yes` | `Give <value>` | In a rule card, an answer is what the function gives back: print `Give "A"`, `Give 15`, `Give yes`. |
 | Writes a log or message | 6 | `Writes a log or message: "Hello, {name}!" — calls: print("Hello, {name` | `say <value>` | A print/log call becomes `say "…"` with `{name}` holes (already the reader's text style). |
-| code shown as code (`…` (code, not explained)) | 5 | `return total * 0.2 (code, not explained) — means: return total * 0.2` | the expression itself | Expressions the reader shows as code (`return total * 0.2`) need the No-loss meaning model to print as Core expressions (`Give total * 0.2`). |
 | Sets | 3 | `Sets total to 0` | `Set <name> to <value>` | Imperative verb ("Set", not "Sets"). Same words otherwise. |
 | For each | 2 | `For each o in orders` | `For each <item> in <list>:` | Add the closing ":" and drop the separate "For each:" line; a `range(...)` loop becomes `For each i from 1 to n:`. |
 | Adds | 2 | `Adds o price to total` | `Increase <name> by <value>` / `Add <item> to <list>` | Print "Increase total by o price" for numbers and "Add … to …" for lists; possessives become `o's price`. |
 | Counts i | 2 | `Counts i from 1 to n — in: range(1, n + 1)` | (design needed) | See the RFC section "Reading and writing converge". |
 | Stores | 1 | `Stores the word entry in counts under word in counts — value: counts.g` | `Set <map> at <key> to <value>` | Print `Set counts at word to (counts at word otherwise 0) + 1`; needs the meaning model for `.get(k, 0)` (shown as code today). |
+| code shown as code (`…` (code, not explained)) | 1 | `return price * (1 + TAX) (code, not explained) — means: return price *` | the expression itself | Expressions the reader shows as code (`return total * 0.2`) need the No-loss meaning model to print as Core expressions (`Give total * 0.2`). |
 | Tries | 1 | `Tries the next steps and handles the errors named below` | the protected statement, then `If this fails:` | Core attaches `If this fails:` to the statement before it; the reader should print the protected steps, then `If this fails:` (a block of several steps needs a Core `Try:` block, planned). |
 | Stop: | 1 | `Stop: ValueError: "Insufficient funds"` | `Stop with "<message>"` | Print `Stop with "Insufficient funds"`; the error kind stays in Details. |
 | Repeats | 1 | `Repeats while n is more than 0` | `Repeat while <condition>:` | Imperative verb ("Repeat", not "Repeats") and a closing ":". |
@@ -241,7 +241,7 @@ Calculate discount
   You give it: total, member
   - Ask: Member and total is at least 100?  (line 2)
     Yes:
-      - `return total * 0.2` (code, not explained) — means: return total * 0.2  (line 3)
+      - Gives back total times 0.2  (line 3)
     No: continue
   - Gives back 0  (line 4)
 ```
@@ -565,7 +565,7 @@ What the reader prints today (Thunder Text):
 ```text
 Average
   You give it: numbers
-  - `return sum(numbers) / len(numbers)` (code, not explained) — means: return sum(numbers) / len(numbers)  (line 2)
+  - Gives back the average of numbers — value: sum(numbers) / len(numbers)  (line 2)
 ```
 
 Thunder Core a person would write (compiles):
@@ -767,7 +767,7 @@ What the reader prints today (Thunder Text):
 Safe divide
   You give it: x, y
   - Tries the next steps and handles the errors named below  (line 2)
-    - `return x / y` (code, not explained) — means: return x / y  (line 3)
+    - Gives back x divided by y  (line 3)
     If ZeroDivisionError goes wrong:
       - Gives back None  (line 5)
 ```
@@ -813,7 +813,7 @@ Withdraw
     Yes:
       - Stop: ValueError: "Insufficient funds"  (line 3)
     No: continue
-  - `return balance - amount` (code, not explained) — means: return balance - amount  (line 4)
+  - Gives back balance minus amount  (line 4)
 ```
 
 Thunder Core a person would write (compiles):
