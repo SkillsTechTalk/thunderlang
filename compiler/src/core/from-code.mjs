@@ -588,7 +588,7 @@ export function codeToCore(source, language) {
   const printOne = (f) => {
     const renames = new Map();
     for (;;) {
-      try { return new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo, limits, renames }).print(); }
+      try { return new CPrinter(f, own, src, { lang, profile, label, moduleNames, moduleKinds, ownInfo, limits, renames, fnNames: taken }).print(); }
       catch (e) { if (!(e instanceof Rename) || renames.has(e.name)) throw e; renames.set(e.name, e.to); }
     }
   };
@@ -609,9 +609,9 @@ export function codeToCore(source, language) {
 class Rename extends Error { constructor(name, to) { super(`rename ${name} to ${to}`); this.name = name; this.to = to; } }
 
 class CPrinter extends FunctionPrinter {
-  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map(), limits = new Map(), renames = new Map() }) {
+  constructor(fn, own, src, { lang, profile, label, moduleNames = new Map(), moduleKinds = new Map(), ownInfo = new Map(), limits = new Map(), renames = new Map(), fnNames = new Set() }) {
     super(fn, own, src, { moduleNames });
-    this.renames = renames;
+    this.renames = renames; this.fnNames = fnNames; // every function's Core name (overloads included), lowercased
     this.limits = limits; // "largest int" → 2147483647: the limits the checks name, kept once at the top
     this.label = label; this.lang = lang; this.profile = profile; this.ownInfo = ownInfo; this.moduleKinds = moduleKinds;
     this.types = new Map(); this.elems = new Map(); this.madeHere = new Set();
@@ -1114,6 +1114,9 @@ class CPrinter extends FunctionPrinter {
     if (!this.madeHere.has(xs)) nt(`${xs} was not made in this function, so append may change a slice the caller also holds, or not; Core's Add always would`);
     if (this.kindOf({ kind: 'name', name: xs }) !== 'list') nt(`Thunder cannot tell that ${xs} is a slice`);
     if (this.aliases().has(xs)) nt(`${xs} is also held by another name, field, or list here; after append, Go's two slices may differ and Core's one list would not`);
+    // for … range xs reads xs once, before the loop; Core's For each would see the new items and never end.
+    const inLoop = (ss) => (ss || []).some((st) => (st.expr?.kind === 'loop' && isName(st.expr.iterable, xs) && JSON.stringify(st.children ?? []).includes('"append"')) || inLoop(st.children) || inLoop(st.otherwise));
+    if (inLoop(this.fn.steps)) nt(`${xs} grows inside a loop over ${xs}; Go's range reads it once, and Core's For each would see the new items`);
     for (const v of args.slice(1)) this.emit(d, `Add ${this.value(v)} to ${this.named(xs)}`);
   }
 
@@ -1139,7 +1142,7 @@ class CPrinter extends FunctionPrinter {
         if (isAppendSelf(x)) { held(x.value.args.slice(1)); return; }
         // xs := []int{} and xs := make(…) make a new slice; any other value may share one.
         const fresh = x.value && (x.value.kind === 'array' || (x.value.kind === 'call' && isName(x.value.callee, 'make')));
-        if (!fresh) held(x.value);
+        if (!fresh) { held(x.value); if (x.target?.kind === 'name' && !/^[+\-*/%&|^<>]+=$/.test(x.op ?? '=')) out.add(x.target.name); }
         return;
       }
       if (x.kind === 'array' || x.kind === 'object') { held(x.items || x.elements || x.entries); return; }
@@ -1208,6 +1211,9 @@ class CPrinter extends FunctionPrinter {
 
   ccall(e, d) {
     if (e.selfCall && e.selfOverridable) this.assume(`${this.method.self}.${e.selfCall}() is read as ${this.method.cls}'s own ${e.selfCall}; a subclass that replaces it would run its own version`);
+    // Swift: a method of the same object may change it; a copy of it (or of a field) made before would keep the old
+    // values in Swift and would be the same record in Core.
+    if (e.selfCall && this.lang === 'swift' && this.aliases().has(this.selfName)) nt(`calls ${e.selfCall}, which may change ${this.selfName}, and a copy of ${this.selfName} or of its field is held by another name here (in Swift it keeps the old values; in Core it would change too)`);
     const path = calleePath(e.callee);
     const p = path?.join('.');
     const how = this.profile.printers[p];
@@ -1591,8 +1597,16 @@ class CPrinter extends FunctionPrinter {
     this.guard(`${text} is not between ${lo} and ${hi}`, `works out ${text}, which does not fit in ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t} (${how})`);
   }
 
+  /** C#'s decimal stops past about 7.9 × 10^28; Core's decimals have no such limit. */
+  decimalLimit() {
+    if (this.saidDecimal) return;
+    this.saidDecimal = true;
+    this.assume('decimal answers stay within C#\'s decimal: at most 79228162514264337593543950335 and 28 digits (C# stops past the limit and rounds past the digits; Core\'s decimals do neither)');
+  }
+
   overflow(e) {
     if (this.dyn) return; // JavaScript numbers are floats; Ruby's whole numbers have no limit, as Core's
+    if (this.lang === 'csharp' && this.kindOf(e) === 'decimal' && e.kind === 'binary' && ['+', '-', '*'].includes(e.op)) { this.decimalLimit(); return; }
     if (this.kindOf(e) !== 'int' && this.kindOf(e) !== 'untyped') return;
     if (e.kind === 'binary' && ['+', '-', '*'].includes(e.op)) {
       const t = this.intType(e);
@@ -2039,6 +2053,21 @@ class CPrinter extends FunctionPrinter {
       if (pos) {
         out = new Map();
         for (const p of splitTop(pos[1])) { const m = /^(?:final\s+)?(.+?)\s+([A-Za-z_]\w*)$/.exec(p); if (!m) { out = null; break; } out.set(m[2], m[1].trim()); }
+        // Its body ({ … } after the list): an accessor or property written again for a field, or a constructor that
+        // changes the values (Java's compact one, P { … }), makes the stored value differ from what is read. Refused.
+        if (out) {
+          let body = this.src[i].slice(pos.index + pos[0].length), depth = 0, k = i, started = false;
+          const text = [];
+          for (;;) {
+            for (const ch of body) { if (ch === '{') { depth++; started = true; } else if (ch === '}') depth--; }
+            text.push(body);
+            if ((started && depth <= 0) || /^\s*;/.test(body) || k + 1 >= this.src.length || (!started && /;\s*$/.test(body))) break;
+            body = this.src[++k];
+          }
+          const t = text.join('\n');
+          for (const f of out.keys()) if (new RegExp(`\\b${f}\\s*(\\(\\s*\\)\\s*\\{|\\{|=>)`).test(t)) { out = null; break; }
+          if (out && new RegExp(`\\b${cls}\\s*(\\{|\\()`).test(t)) out = null;
+        }
         if (out && this.lang === 'java') (this.javaRecords ??= new Set()).add(cls);
       } else if (!/\b(extends|implements)\b|:\s*\w/.test(this.src[i].replace(new RegExp(`^.*\\b${cls}\\b`), ''))) {
         const cind = indentOf(this.src[i]);
@@ -2095,7 +2124,7 @@ class CPrinter extends FunctionPrinter {
     this.itemCtx = { name, elem, used: new Set() };
     try {
       const out = this.withoutGuards('it is worked out once for each item, inside where', fn);
-      const taken = new Set(['it', ...[...this.locals].map((n) => (this.renames.get(n) ?? coreName(n)).toLowerCase()), ...[...this.moduleNames.keys()].map((n) => coreName(n).toLowerCase()), ...[...this.own.values()].map((n) => String(n).toLowerCase())]);
+      const taken = new Set(['it', ...[...this.locals].map((n) => (this.renames.get(n) ?? coreName(n)).toLowerCase()), ...[...this.moduleNames.keys()].map((n) => coreName(n).toLowerCase()), ...[...this.own.values()].map((n) => String(n).toLowerCase()), ...this.fnNames]);
       for (const f of this.itemCtx.used) {
         if (!taken.has(f.toLowerCase())) continue;
         // An input or a name set in this function: called "wanted …" in Core, as Core's own advice for this says (TC219).
@@ -2187,6 +2216,7 @@ class CPrinter extends FunctionPrinter {
         }
         if (!['int', 'float', 'decimal'].includes(k) && !(k == null && this.dyn)) nt(`${e.callee.property} of values Thunder cannot tell are numbers`);
         if (k == null) this.assume(`every item added is a number (${this.label}'s + would join text)`);
+        if (k === 'decimal' && sh.op === 'sum' && this.lang === 'csharp') this.decimalLimit();
         if (k === 'int' && sh.op === 'sum') this.assume(`the sum stays within its whole-number type (${this.label} ${this.lang === 'csharp' ? 'stops' : 'wraps around'} past that; Core's whole numbers have no limit)`);
         if ((k === 'float' || (k == null && this.dyn)) && sh.op === 'sum') this.assume(`a sum of binary floats is read as the exact sum (${this.label} rounds each step, so 0.1 + 0.2 is 0.30000000000000004 there)`);
         return `the ${{ sum: 'sum', max: 'largest', min: 'smallest' }[sh.op]} of ${paren(over)}`;
@@ -2205,6 +2235,9 @@ class CPrinter extends FunctionPrinter {
     const path = calleePath(e.callee);
     const args = e.args || [];
     if (e.selfCall && e.selfOverridable) this.assume(`${this.method.self}.${e.selfCall}() is read as ${this.method.cls}'s own ${e.selfCall}; a subclass that replaces it would run its own version`);
+    // Swift: a method of the same object may change it; a copy of it (or of a field) made before would keep the old
+    // values in Swift and would be the same record in Core.
+    if (e.selfCall && this.lang === 'swift' && this.aliases().has(this.selfName)) nt(`calls ${e.selfCall}, which may change ${this.selfName}, and a copy of ${this.selfName} or of its field is held by another name here (in Swift it keeps the old values; in Core it would change too)`);
     if (this.lang === 'ruby' && e.callee?.kind === 'member' && !(path && this.ownTarget(path))) return this.rubyMethod(e.callee.object, e.callee.property, args, item);
     if (this.lang === 'rust') { const r = this.rustCall(e, path, args, item); if (r != null) return r; }
     if (path && this.ownTarget(path) && this.lang === 'swift') return this.callOwn(path, args, item);

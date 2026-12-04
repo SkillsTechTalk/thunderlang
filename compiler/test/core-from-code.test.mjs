@@ -272,6 +272,25 @@ test('Swift: methods of a struct or class; a struct method changes its object on
   assert.match(fn(r, 'Box.keep').notTranslated[0].why, /copy/);
 });
 
+test('found in review: overloads, hand-written record accessors, Go range and reassign, Swift copies before a call', () => {
+  // A field named like an overloaded function is refused inside where (Core would call the function).
+  const ov = codeToCore('public class P\n{\n    public int Price;\n}\npublic static class T\n{\n    public static int Price() => 100;\n    public static int Price(int a) => a;\n    public static int Over(List<P> ps, int limit) => ps.Count(p => p.Price > limit);\n}\n', 'csharp');
+  assert.equal(fn(ov, 'Over').exact, false);
+  // A Java record whose accessor is written again is not read as its stored field.
+  const rec = codeToCore('record P(int price) { public int price() { return price * 2; } }\nclass T {\n  static int total(List<P> ps) {\n    return ps.stream().mapToInt(p -> p.price()).sum();\n  }\n}\n', 'java');
+  assert.equal(fn(rec, 'total').exact, false);
+  // Go: append inside a range over the same slice, and a slice given another slice, are refused.
+  const go = codeToCore('package p\n\nfunc Dup(in []int) []int {\n\txs := []int{}\n\tfor _, v := range in {\n\t\txs = append(xs, v)\n\t}\n\tfor _, v := range xs {\n\t\txs = append(xs, v)\n\t}\n\treturn xs\n}\n\nfunc F(in []int) []int {\n\txs := []int{}\n\txs = in\n\txs = append(xs, 9)\n\treturn in\n}\n', 'go');
+  assert.match(fn(go, 'Dup').notTranslated[0].why, /range reads it once/);
+  assert.equal(fn(go, 'F').exact, false);
+  // Swift: a copy of self, then a call to a method that changes self.
+  const sw = codeToCore('struct Wallet {\n    var cash: Int\n\n    mutating func spend(_ n: Int) -> Int {\n        cash -= n\n        return cash\n    }\n\n    mutating func check() -> Int {\n        let before = self\n        let _ = spend(3)\n        return before.cash\n    }\n}\n', 'swift');
+  assert.equal(fn(sw, 'Wallet.check').exact, false);
+  // C# decimal: its limit is written as an assumption.
+  const dec = codeToCore('public static class T\n{\n    public static decimal Add(decimal a, decimal b) => a + b;\n}\n', 'csharp');
+  assert.match(dec.core, /assumes \(line 3\): decimal answers stay within/);
+});
+
 // ── the measured round trip ──
 const has = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 if (!process.env.THUNDER_JAVA_HOME && !has('javac', ['-version']) && existsSync('/opt/homebrew/opt/openjdk@17/bin/javac')) process.env.THUNDER_JAVA_HOME = '/opt/homebrew/opt/openjdk@17';

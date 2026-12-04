@@ -1199,7 +1199,9 @@ A Core function that sets a record's field changes the caller's record, as a Jav
 pointer receiver, or Rust `&mut self` does. `this.other()` becomes `Account other with account`. Where a subclass
 could replace `other` (a class that is not `final` or `sealed`), that is written as an assumption. This covers Java,
 JavaScript, TypeScript, C#, Go, Rust, and Swift. A Swift struct method changes its object only when it is `mutating`
-(the caller's value changes, as a Core record does), and a method that copies `self` and then changes it is refused.
+(the caller's value changes, as a Core record does), and a method that copies `self` (or a field) and then changes
+it, itself or by calling another of its methods, is refused. C# `decimal` sums and `+ - *` carry an assumption: C# stops
+past about 7.9 × 10^28 and rounds past 28 digits, and Core's decimals do neither.
 
 **Rust `match`.** A `match` on a whole number, text, or yes/no becomes `When … / Otherwise when …`, one arm after
 another. Each arm is fixed values (`1 | 2`, `"sat"`, `90..=100`, `80..90`) or `_`, and one value. Rust checks that
@@ -1226,7 +1228,8 @@ stops at the first yes, as C#'s does. Java's `s == null || s.isEmpty()` reads th
 **Go slices grown with append.** `out = append(out, x)` is `Add x to out` only when `out` was made in the function
 (`[]int{}`, `make([]int, 0)`, or `var out []int`, which starts as an empty list) and no other name, field, or list
 holds it. Go's `append` may or may not copy, so a slice the caller also holds, or a second name for it, would see the
-new item in Core and not always in Go: those are refused. `out == nil` on a slice declared with `var` is refused too,
+new item in Core and not always in Go: those are refused. So are a slice given another slice's value (`xs = in`) and an append inside
+`for … range xs` over the same slice (Go reads it once; Core's loop would see the new items). `out == nil` on a slice declared with `var` is refused too,
 because Core's empty list is not nothing.
 
 **C# properties.** A property written with `=>` (`public decimal Total => Price * Units;`) is a function with no

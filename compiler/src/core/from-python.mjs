@@ -18,7 +18,7 @@ import { RESERVED } from './parser.mjs';
 import { compileCore } from './index.mjs';
 
 export class NotTranslated extends Error {}
-export const nt = (why) => { throw new NotTranslated(why); };
+export const nt = (why) => { throw new NotTranslated(String(why).replace(/\s*\n\s*/g, ' ')); }; // one line: it is printed in a # comment
 
 // Statement words Core reads at the start of a line: a name equal to one is kept as its Python spelling.
 const STATEMENT_START = new Set(['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'for', 'repeat', 'to', 'receive', 'expect', 'never', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'round', 'read', 'each', 'until', 'while', 'otherwise', 'has', 'have', 'fails', 'this', 'error']);
