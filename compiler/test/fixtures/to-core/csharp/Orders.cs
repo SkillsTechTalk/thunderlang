@@ -7,6 +7,10 @@
 // check Named: [[[{"Name": "pen", "Price": 3, "Paid": true}], "pen"], [[{"Name": "pen", "Price": 3, "Paid": true}], "cup"]]
 // check CountCheap: [[[{"Price": 3, "Qty": 2}, {"Price": 30, "Qty": 1}], 5]]
 // check NamedClash: [[[{"Name": "pen", "Price": 3, "Paid": true}], "pen"]]
+// check TotalPrice: [[[{"Name": "pen", "Price": 3.5, "Paid": true}, {"Name": "cup", "Price": 2, "Paid": false}]], [[]]]
+// check Units: [[[{"Price": 3, "Qty": 2}, {"Price": 30, "Qty": 5}]], [[]]]
+// check MostPaid: [[[{"Name": "pen", "Price": 3.5, "Paid": true}, {"Name": "cup", "Price": 9, "Paid": false}]], [[]]]
+// check SumAll: [[[1, -2, 3]], [[]]]
 // check HasAny: [[[]], [[{"Name": "pen", "Price": 3, "Paid": true}]]]
 // check Positive: [[[3, -1, 0, 7]], [[]]]
 // check CountNamed: [[["a", "b", "a"], "a"]]
@@ -80,6 +84,23 @@ public static class Orders
     public static int CountCheap(List<Line> lines, decimal most)
     {
         return lines.Count(l => l.Price <= most && l.Qty > 0);
+    }
+
+    public static decimal TotalPrice(List<Order> orders)
+    {
+        return orders.Sum(o => o.Price);
+    }
+
+    public static int Units(List<Line> lines) => lines.Sum(l => l.Qty);
+
+    public static decimal MostPaid(List<Order> orders)
+    {
+        return orders.Max(o => o.Price);
+    }
+
+    public static int SumAll(List<int> numbers)
+    {
+        return numbers.Sum();
     }
 
     public static bool HasAny(List<Order> orders)

@@ -8,6 +8,7 @@
 // check cheapNames: [[[{"name": "pen", "price": 3}, {"name": "lamp", "price": 40}], 5]]
 // check clash: [[[{"name": "pen", "price": 3}, {"name": "lamp", "price": 40}], 10]]
 // check bySlug: [[[{"slug": "a", "n": 1}, {"slug": "b", "n": 2}], "b"], [[], "a"]]
+// check total: [[[{"name": "pen", "price": 3}, {"name": "lamp", "price": 40}]], [[]], [[{"name": "a", "price": 0.1}, {"name": "b", "price": 0.2}]]]
 // check inStock: [[[{"name": "pen", "qty": 0}, {"name": "cup", "qty": 2}]]]
 export function expensive(items, limit) {
   return items.filter((item) => item.price > limit);
@@ -66,4 +67,13 @@ export function blocky(items) {
 export function bySlug(entries, slug) {
   const found = entries.find((e) => e.slug === slug);
   return found.n;
+}
+
+export function total(items) {
+  return items.reduce((sum, x) => sum + x.price, 0);
+}
+
+// Refused: the running total is used inside the small function in another way.
+export function weird(items) {
+  return items.reduce((sum, x) => sum + sum * x.price, 0);
 }

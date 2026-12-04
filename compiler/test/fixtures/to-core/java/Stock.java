@@ -5,6 +5,7 @@
 // check noneNamed: [[[{"name": "pen", "qty": 2, "price": 3.5}], "pen"], [[{"name": "pen", "qty": 2, "price": 3.5}], "cup"]]
 // check countLow: [[[{"name": "pen", "qty": 2, "price": 3.5}, {"name": "cup", "qty": 0, "price": 1.0}], 1], [[], 5]]
 // check bigOnes: [[[5, -2, 12, 0], 3], [[], 0]]
+// check units: [[[{"name": "pen", "qty": 2, "price": 3.5}, {"name": "cup", "qty": 0, "price": 1.0}]], [[]]]
 // check codes: [[[{"code": "A1", "amount": 5}, {"code": "B2", "amount": -1}]]]
 import java.util.List;
 import java.util.stream.Collectors;
@@ -40,6 +41,10 @@ public class Stock {
 
   static List<Integer> bigOnes(List<Integer> numbers, int least) {
     return numbers.stream().filter(n -> n > least).collect(Collectors.toList());
+  }
+
+  static int units(List<Item> items) {
+    return items.stream().mapToInt(i -> i.qty).sum();
   }
 
   static List<String> codes(List<Entry> entries) {

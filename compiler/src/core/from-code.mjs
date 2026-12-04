@@ -124,11 +124,11 @@ function elemTypeName(lang, raw) {
 }
 /** The list functions Thunder reads, by language: what each one is in Core. */
 const PLAIN_KINDS = ['int', 'float', 'decimal', 'text', 'bool', 'list', 'map'];
-const JS_LIST_OPS = { filter: 'where', map: 'from', some: 'any', every: 'all', find: 'find' };
+const JS_LIST_OPS = { filter: 'where', map: 'from', some: 'any', every: 'all', find: 'find', reduce: 'sum' };
 const LIST_OPS = {
   javascript: JS_LIST_OPS, typescript: JS_LIST_OPS,
-  csharp: { Where: 'where', Select: 'from', Any: 'any', All: 'all', Count: 'count', First: 'first', ToList: 'copy', ToArray: 'copy' },
-  java: { stream: 'stream', filter: 'where', map: 'from', anyMatch: 'any', allMatch: 'all', noneMatch: 'none', count: 'count', toList: 'copy', collect: 'collect' },
+  csharp: { Where: 'where', Select: 'from', Any: 'any', All: 'all', Count: 'count', First: 'first', ToList: 'copy', ToArray: 'copy', Sum: 'sum', Max: 'max', Min: 'min' },
+  java: { stream: 'stream', filter: 'where', map: 'from', mapToInt: 'from', mapToLong: 'from', mapToDouble: 'from', anyMatch: 'any', allMatch: 'all', noneMatch: 'none', count: 'count', sum: 'sum', toList: 'copy', collect: 'collect' },
 };
 
 // ── each language's profile ──
@@ -1458,7 +1458,7 @@ class CPrinter extends FunctionPrinter {
         if (this.lang === 'rust' && e.callee?.kind === 'member' && /^is_(none|some)$/.test(e.callee.property)) return 'bool';
         if (this.itemAccessor(e)) { const t = this.itemCtx.elem.fields?.get(e.callee.property); return t ? kindOfType(this.lang, t) : null; }
         const sh = this.listShape(e);
-        if (sh) return { where: 'list', from: 'list', copy: 'list', collect: 'list', stream: 'list', any: 'bool', all: 'bool', none: 'bool', count: 'int', first: this.elemInfo(sh.obj).kind, find: this.elemInfo(sh.obj).kind }[sh.op] ?? null;
+        if (sh) return { where: 'list', from: 'list', copy: 'list', collect: 'list', stream: 'list', any: 'bool', all: 'bool', none: 'bool', count: 'int', first: this.elemInfo(sh.obj).kind, find: this.elemInfo(sh.obj).kind, ...(['sum', 'max', 'min'].includes(sh.op) ? { [sh.op]: this.listSumKind(sh) } : {}) }[sh.op] ?? null;
         const m = e.callee?.kind === 'member' ? e.callee.property : path?.at(-1);
         if (this.lang === 'go' && path?.join('.') === 'len') return 'int';
         if (this.lang === 'go' && path?.join('.') === 'make' && /^\[\]/.test(e.args?.[0]?.name ?? '')) return 'list';
@@ -1510,6 +1510,14 @@ class CPrinter extends FunctionPrinter {
     if (isName(e) && this.locals.has(e.name)) return this.raw.get(e.name) ?? null;
     if (e?.kind === 'member' && this.fields && isName(e.object, this.selfName)) return this.fields.get(e.property) ?? null;
     return null;
+  }
+  /** The kind of a sum, largest, or smallest: the kind of what is added (C# Sum of ints is an int). */
+  listSumKind(sh) {
+    const elem = this.elemInfo(sh.obj);
+    if (!sh.lambda) return elem.kind;
+    const f = this.lambdaFieldName(sh.lambda, elem);
+    const t = f && elem.fields?.get(f);
+    return t ? kindOfType(this.lang, t) : null;
   }
   /** Inside where (Java): item.price() of a record of this file reads its field. */
   itemAccessor(e) { return !!(this.itemCtx && this.lang === 'java' && this.itemCtx.elem?.record && e?.kind === 'call' && !(e.args || []).length && e.callee?.kind === 'member' && isName(e.callee.object, this.itemCtx.name)); }
@@ -1984,7 +1992,16 @@ class CPrinter extends FunctionPrinter {
     const args = e.args || [];
     const lam = args[0]?.kind === 'lambda' ? args[0] : null;
     if (['where', 'from', 'all', 'none', 'find'].includes(op) || (op === 'any' && /script$/.test(this.lang))) return args.length === 1 && lam ? { op, obj: e.callee.object, lambda: lam } : null;
-    if (['any', 'count', 'first'].includes(op)) return args.length === 0 || (args.length === 1 && lam) ? { op, obj: e.callee.object, lambda: lam } : null;
+    // xs.reduce((total, x) => total + x.price, 0): the sum of each item's price, from 0.
+    if (op === 'sum' && /script$/.test(this.lang)) {
+      const ps = (lam?.params || []).map((p) => String(typeof p === 'string' ? p : p?.name ?? '').trim());
+      const b = lam?.body;
+      if (args.length !== 2 || ps.length !== 2 || !(lit(args[1])?.type === 'number' && Number(args[1].value) === 0) || b?.kind !== 'binary' || b.op !== '+' || !isName(b.left, ps[0])) return null;
+      const uses = (x) => (!x || typeof x !== 'object' ? false : isName(x, ps[0]) || Object.values(x).some((v) => (Array.isArray(v) ? v.some(uses) : uses(v))));
+      if (uses(b.right)) return null;
+      return { op, obj: e.callee.object, lambda: { kind: 'lambda', params: [ps[1]], body: b.right } };
+    }
+    if (['any', 'count', 'first', 'sum', 'max', 'min'].includes(op)) return args.length === 0 || (args.length === 1 && lam) ? { op, obj: e.callee.object, lambda: lam } : null;
     if (op === 'collect') { const a = args[0]; return args.length === 1 && a?.kind === 'call' && !(a.args || []).length && calleePath(a.callee)?.join('.') === 'Collectors.toList' ? { op, obj: e.callee.object } : null; }
     return args.length === 0 ? { op, obj: e.callee.object } : null; // stream, copy (ToList, ToArray, toList)
   }
@@ -2150,13 +2167,28 @@ class CPrinter extends FunctionPrinter {
     if (this.lang === 'java' && !b.stream) return null;
     const elem = this.elemInfo(sh.obj);
     const cond = () => this.withItem(sh.lambda, elem, () => this.condition(sh.lambda.body, this.line));
-    const some = sh.lambda ? `${paren(b.text)} where ${cond()}` : b.text;
+    const some = ['sum', 'max', 'min', 'all'].includes(sh.op) ? null : sh.lambda ? `${paren(b.text)} where ${cond()}` : b.text;
     switch (sh.op) {
       case 'any': return this.checkValue(e, `not (${paren(some)} is empty)`);
       case 'all': return this.checkValue(e, `${paren(`${paren(b.text)} where not (${cond()})`)} is empty`);
       case 'none': return this.checkValue(e, `${paren(some)} is empty`);
       case 'count': return `the count of ${paren(some)}`;
       case 'first': return `the first of ${paren(some)}`; // C# First stops on an empty list, as Core does
+      case 'sum': case 'max': case 'min': {
+        // The sum (0 for no items, in both), or the largest or smallest (C#'s stops on an empty list, as Core's does).
+        let over = b.text, k = elem.kind;
+        if (sh.lambda) {
+          const f = this.lambdaFieldName(sh.lambda, elem);
+          if (f) { over = `${this.withItem(sh.lambda, elem, () => this.itemField(f))} from ${paren(b.text)}`; k = this.withItem(sh.lambda, elem, () => this.kindOf(sh.lambda.body)); }
+          else if (elem.coreTyped && isName(sh.lambda.body, this.lambdaParam(sh.lambda))) k = elem.kind;
+          else nt(`${e.callee.property} with a small function other than x => x.field has no Core form yet`);
+        }
+        if (!['int', 'float', 'decimal'].includes(k) && !(k == null && this.dyn)) nt(`${e.callee.property} of values Thunder cannot tell are numbers`);
+        if (k == null) this.assume(`every item added is a number (${this.label}'s + would join text)`);
+        if (k === 'int' && sh.op === 'sum') this.assume(`the sum stays within its whole-number type (${this.label} ${this.lang === 'csharp' ? 'stops' : 'wraps around'} past that; Core's whole numbers have no limit)`);
+        if ((k === 'float' || (k == null && this.dyn)) && sh.op === 'sum') this.assume(`a sum of binary floats is read as the exact sum (${this.label} rounds each step, so 0.1 + 0.2 is 0.30000000000000004 there)`);
+        return `the ${{ sum: 'sum', max: 'largest', min: 'smallest' }[sh.op]} of ${paren(over)}`;
+      }
       case 'find': {
         // JavaScript's find gives undefined when no item matches; Core has no undefined, so that case stops here.
         if (!this.pure(sh.obj)) nt('find on a list worked out with a call (Thunder checks it first, so it would be worked out twice)');

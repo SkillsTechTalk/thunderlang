@@ -215,6 +215,9 @@ test('lists with a small function: where, from, count, any, all, and first, only
   // A property worked out when read is not a stored field.
   assert.equal(fn(cs, 'C').exact, false);
   assert.match(cs.core, /Give xs where it is more than 0/);
+  const sum = codeToCore('export function t(items) {\n  return items.reduce((s, x) => s + x.price, 0);\n}\nexport function u(items) {\n  return items.reduce((s, x) => s * x.price, 1);\n}\n', 'javascript');
+  assert.match(sum.core, /Give the sum of \(price from items\)/);
+  assert.equal(fn(sum, 'u').exact, false);
   const java = codeToCore('class Item {\n  int qty;\n}\npublic class S {\n  static long a(List<Item> items) {\n    return items.stream().filter(i -> i.qty > 0).count();\n  }\n  static boolean b(List<Integer> xs, Integer n) {\n    return xs.stream().anyMatch(x -> x == n);\n  }\n}\n', 'java');
   assert.match(java.core, /Give the count of \(items where qty is more than 0\)/);
   // == on two Integers compares objects in Java.

@@ -1247,9 +1247,12 @@ items.stream().allMatch(i -> i.price <= most)     (items where not (price is at 
 numbers.Where(n => n > 0).ToList()                numbers where it is more than 0
 ```
 
-JavaScript and TypeScript `filter`, `map`, `some`, `every`, and `find`; C# `Where`, `Select`, `Any`, `All`,
-`Count`, `First`, `ToList`, and `ToArray`; Java streams with `filter`, `map`, `anyMatch`, `allMatch`, `noneMatch`,
-`count`, `toList()`, and `collect(Collectors.toList())`. This is printed only when the reading is exact:
+JavaScript and TypeScript `filter`, `map`, `some`, `every`, `find`, and `reduce((sum, x) => sum + x.price, 0)`;
+C# `Where`, `Select`, `Any`, `All`, `Count`, `First`, `Sum`, `Max`, `Min`, `ToList`, and `ToArray`; Java streams with
+`filter`, `map`, `mapToInt`, `anyMatch`, `allMatch`, `noneMatch`, `count`, `sum`, `toList()`, and
+`collect(Collectors.toList())`. A sum is `the sum of (price from items)`, 0 for no items in both. A sum of fixed-size
+whole numbers or of binary floats is written with an assumption (C# stops past the limit, Java wraps around, and
+floats round each step). This is printed only when the reading is exact:
 
 - The small function has one input, and its body is one value (not `{ … }`). A map picks one field (`x => x.name`).
 - The item itself is `it`, only where Core knows the items are numbers, text, or yes/no (`List<int>`, `string[]`).
