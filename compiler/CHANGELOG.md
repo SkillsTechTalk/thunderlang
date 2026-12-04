@@ -1,5 +1,14 @@
 # Unreleased
 
+**Read Java, C#, JavaScript, TypeScript, Go, Rust, Ruby, and Swift as Thunder Core.** `thunder read <file> --as-core`
+(or `--from <language>`) prints a file as a Core program. A function is printed only when the Core means exactly what
+the original does; anything else is kept as `# Not translated (line N): why` with a `Stop with`, and every assumption
+is written as `# assumes …`. Methods with their objects, list filters and checks (`filter`, `Where`, streams), Rust
+`match`, null and empty checks, Go `append`, and C# properties are read. Measured by running the original and its Core
+(compiled to Python and to TypeScript) on the same inputs: 0 differences in C#, Java, Go, Rust, JavaScript, TypeScript,
+and Ruby; 2 in Swift, on accented letters, written as an assumption. Real code is mostly not exact yet (async code,
+frameworks, and libraries Core doesn't know are refused, by design): see "From other languages" in docs/core.md.
+
 **Whole-number division in Thunder Core words.** `a / b without the remainder` drops the fraction, toward zero
 (`-7 / 2` is `-3`, as Java's, C#'s, Go's, and Rust's whole-number `/`). `a / b rounded down` rounds toward the smaller
 number (`-7 / 2` is `-4`, as Python's `//` and Ruby's `/`). Both take whole numbers and give a whole number; a decimal,
@@ -9,7 +18,16 @@ Plain `/` is unchanged and still exact, and `rounded`, `down`, and `remainder` a
 `thunder read --as-core` now writes these words for Java, C#, Go, Rust, Python `//`, and Ruby `/`, so the sign checks
 it used to write in front of those lines are gone.
 
-**Beginner lessons and a working app you can change, in the package.** Nothing changes for existing programs.
+# 2.1.5
+
+**`thunder read` speaks plainly, and beginner lessons and a working app are in the package.** Nothing changes for existing programs.
+
+- **`thunder read <file>` reads the whole file in plain words**, brief first: what the file lets people do (each web
+  request or function, with its author's comment), the fixed values it uses, and a yes/no diagram for each action in
+  which every answer is named (`✗ Stops: 403 Forbidden: "Only owners and admins can invite"`). `--steps` shows every
+  step; `thunder read <folder>` gives a table of contents in plain words. A step Thunder can't put into words is shown
+  as code, marked `?`. `--list` keeps the old list and `--json` is unchanged. On 8 real route files, statuses and
+  messages named went from 21% to 92%, and raw-code lines from 499 to 112.
 
 - **Six beginner lessons** (`@skillstech/thunderlang/beginner`): show a message, name a value, choose a path, reuse a
   rule, check an example, and recover from an error. `beginnerJob()` runs an answer with a 1,000-step limit and says

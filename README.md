@@ -13,10 +13,11 @@
 
 # Thunder™: The Human Programming Language
 
-**Code you can read. Changes you can explain.**
+**Read any code. Write once. Run anywhere.**
 
-**Thunder™ (also called ThunderLang™) is an open-source programming language.** Write small programs in plain,
-precise words. Run them, inspect the result, and check your changes with examples.
+**Thunder™ (also called ThunderLang™) is the human programming language: code you can read, and changes you can
+explain.** Write programs in plain, precise words and run them as Python, TypeScript, C#, Java, Go, or Rust. Read the
+code you already have, in 17 languages, as Thunder. Open source, deterministic, no AI required.
 
 ## Start here
 
