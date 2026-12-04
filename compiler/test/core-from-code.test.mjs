@@ -34,7 +34,7 @@ test('Java: whole-number division is said in Core words, never as exact division
   const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }\n  public static int per(int a, int b) {\n    return a / b;\n  }'), 'java');
   assert.match(r.core, /To half:\n  Receive n as whole number\n  Give n \/ 2 without the remainder\n/);
   // Only the smallest int divided by -1 does not fit, so a divisor that may be -1 keeps the overflow check.
-  assert.match(r.core, /When a_ \/ b without the remainder is not between smallest int and largest int:\n\s+Stop with "Line 6 of the Java works out a_ \/ b without the remainder, which does not fit in an int \(Java would wrap it around\)"\n  Give a_ \/ b without the remainder/);
+  assert.match(r.core, /When a_ \/ b without the remainder is not between smallest int and largest int:\n\s+Stop with "Line 6 \(Java\): too big for an int"\n  Give a_ \/ b without the remainder/);
   assert.equal(fn(r, 'half').exact, true);
   assert.ok(compileCore(r.core).ok);
 });
@@ -66,7 +66,7 @@ test('Java: a method that is not static, positions from 0, text joined with +, o
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
   // a * b on ints: a check in front stops where Java would wrap around.
-  assert.match(r.core, /To times_:\n  Receive a_ as whole number and b as whole number\n  When a_ \* b is not between smallest int and largest int:\n    Stop with "Line 13 of the Java works out a_ \* b, which does not fit in an int/);
+  assert.match(r.core, /To times_:\n  Receive a_ as whole number and b as whole number\n  When a_ \* b is not between smallest int and largest int:\n    Stop with "Line 13 \(Java\): too big for an int"/);
   assert.equal(fn(r, 'times').exact, true);
 });
 
@@ -136,7 +136,7 @@ test('overflow that cannot be checked in front of the line (a call in it) is wri
   const r = codeToCore(java('  public static int one() {\n    return 1;\n  }\n  public static int f(int a) {\n    return a + one();\n  }'), 'java');
   assert.equal(fn(r, 'f').exact, true);
   assert.match(fn(r, 'f').assumptions[0].says, /stays within -2147483648 to 2147483647/);
-  assert.match(r.core, /# assumes \(line 6\): whole-number arithmetic stays within/);
+  assert.match(r.core, /# assumes: whole-number arithmetic stays within/);
 });
 
 test('Ruby: the last line is what a method gives back; / is refused unless both sides are whole numbers; % is mod', () => {
@@ -288,7 +288,7 @@ test('found in review: overloads, hand-written record accessors, Go range and re
   assert.equal(fn(sw, 'Wallet.check').exact, false);
   // C# decimal: its limit is written as an assumption.
   const dec = codeToCore('public static class T\n{\n    public static decimal Add(decimal a, decimal b) => a + b;\n}\n', 'csharp');
-  assert.match(dec.core, /assumes \(line 3\): decimal answers stay within/);
+  assert.match(dec.core, /assumes: decimal answers stay within/);
 });
 
 // ── the measured round trip ──

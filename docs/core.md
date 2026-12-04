@@ -1109,7 +1109,7 @@ check in front of such a line, so any other input stops with a message instead o
 public static int leftOver(int total, int items) {   To leftOver:
     return total % items;                               Receive total as whole number and items as whole number
 }                                                       When total is negative or items is at most 0:
-                                                          Stop with "Line 2 of the Java takes a remainder with %, which has the sign of the left value (Core's mod has the sign of the divisor); Core gives the same answer only when total is not negative and items is more than 0"
+                                                          Stop with "Line 2 (Java): % and Core's mod differ for these signs"
                                                         Give total mod items
 ```
 
@@ -1135,7 +1135,7 @@ Keep largest int at 2147483647
 To area:
   Receive width as whole number and height as whole number
   When width * height is not between smallest int and largest int:
-    Stop with "Line 2 of the Java works out width * height, which does not fit in an int (Java would wrap it around)"
+    Stop with "Line 2 (Java): too big for an int"
   Give width * height
 ```
 
@@ -1147,8 +1147,8 @@ written out.
 A check is never moved out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side
 of `a ? b : c`. Those places run only sometimes, so a division there is not translated.
 
-**Assumptions are written in the Core** as `# assumes (line N): …` under `Receive`. They are also listed in
-`--json` and on stderr. They are not checked when the program runs. Examples: `.length` counts UTF-16 units or
+**Assumptions are written in the Core**, once and short, on one line under `Receive`:
+`# assumes: items is a list; score is a number`. Each one's line and full reason are in `--json`; stderr counts them. They are not checked when the program runs. Examples: `.length` counts UTF-16 units or
 bytes where Core counts letters, or a JavaScript value is read as a list. A fixed-size whole number is an assumption
 only where its check cannot be written: its type is not known (Rust works it out from later lines), or a call is
 part of the sum, which would run twice.
@@ -1191,7 +1191,7 @@ public final class Account {                         An Account has:
     public void deposit(int amount) {                To Account deposit:
         balance = balance + amount;                    Receive account as Account and amount as whole number
     }                                                  When account's balance + amount is not between smallest int and largest int:
-}                                                        Stop with "Line 28 of the Java works out account's balance + amount, which does not fit in an int (Java would wrap it around)"
+}                                                        Stop with "Line 28 (Java): too big for an int"
                                                        Set account's balance to account's balance + amount
 ```
 

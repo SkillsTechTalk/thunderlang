@@ -13,13 +13,14 @@
 //
 // Never a guess, as for Python. A step Core cannot say with the same meaning becomes
 //     # Not translated (line 7): why
-//     Stop with "Line 7 of the Java was not translated: …"
+//     Stop with "f was not translated from Java (line 7)"
 // and the function is not exact. Where the meaning is the same only for some inputs, Thunder writes a CHECK in front
 // of the line, so a run with any other input stops with a message instead of giving a different answer:
 //     When amount is less than 0:
-//       Stop with "Line 9 of the Java divides whole numbers, and Core only says that for numbers that are not negative: amount is negative"
+//       Stop with "Line 9 (Java): divides whole numbers, and Core only says that for numbers that are not negative: amount is negative"
 // What cannot be checked (a fixed-size whole number staying in range) is written as `# assumes …` and listed.
 
+import { assumesLine } from './assume-words.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
@@ -682,7 +683,8 @@ class CPrinter extends FunctionPrinter {
     const ps = params.map((p) => p.name);
     const receive = ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [];
     // What the Core assumes is written in it, not only reported: a reader of the Core sees it next to the code.
-    const notes = [...new Map(this.assumptions.map((a) => [a.says, a])).values()].map((a) => `  # assumes${a.line ? ` (line ${a.line})` : ''}: ${a.says}`);
+    // (One short line: the claims only. Each one's line and full reason are in --json.)
+    const notes = assumesLine(this.assumptions);
     const body = this.lines.length ? this.lines : ['  Give nothing'];
     return {
       lines: [...head, ...receive, ...notes, ...body],
@@ -769,8 +771,8 @@ class CPrinter extends FunctionPrinter {
         const cond = g.length === 1 ? g[0].cond : g.map((x) => (/ or | between /.test(x.cond) ? `(${x.cond})` : x.cond)).join(' or ');
         const fits = g.filter((x) => x.fit);
         const sameFit = fits.length > 1 && fits.length === g.length && fits.every((x) => x.fit.t === fits[0].fit.t);
-        const says = sameFit ? `works out ${fits.map((x) => x.fit.text).join(' and ')}, and one does not fit in ${/^[aeiou]/i.test(fits[0].fit.t) ? 'an' : 'a'} ${fits[0].fit.t} (${fits[0].fit.how})` : g.map((x) => x.says).join('; it also ');
-        const lines = [`${'  '.repeat(d)}When ${cond}:`, `${'  '.repeat(d + 1)}Stop with ${coreText(`Line ${s.line} of the ${this.label} ${says}`)}`];
+        const says = sameFit ? `too big for ${/^[aeiou]/i.test(fits[0].fit.t) ? 'an' : 'a'} ${fits[0].fit.t}` : [...new Set(g.map((x) => x.says))].join('; ');
+        const lines = [`${'  '.repeat(d)}When ${cond}:`, `${'  '.repeat(d + 1)}Stop with ${coreText(`Line ${s.line} (${this.label}): ${says}`)}`];
         this.lines.splice(mark, 0, ...lines);
       }
     }
@@ -1593,8 +1595,8 @@ class CPrinter extends FunctionPrinter {
     if (!(this.pure(e) && this.guards && !this.noGuard)) { this.assume(`${text} fits in its whole-number type (the smallest value divided by -1 does not)`); return; }
     const lo = `smallest ${t}`, hi = `largest ${t}`;
     this.limits.set(lo, String(range[0])); this.limits.set(hi, String(range[1]));
-    const how = this.lang === 'rust' || this.lang === 'csharp' ? `${this.label} stops there` : `${this.label} would wrap it around`;
-    this.guard(`${text} is not between ${lo} and ${hi}`, `works out ${text}, which does not fit in ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t} (${how})`);
+    // (Short: the check above it already names the sum. Core stops where the original would wrap or stop.)
+    this.guard(`${text} is not between ${lo} and ${hi}`, `too big for ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t}`);
   }
 
   /** C#'s decimal stops past about 7.9 × 10^28; Core's decimals have no such limit. */
@@ -1613,13 +1615,12 @@ class CPrinter extends FunctionPrinter {
       const range = t && t !== 'lit' ? INT_RANGES[this.lang][t] : null;
       if (range && this.pure(e) && this.guards && !this.noGuard) {
         const text = `${paren(this.value(e.left))} ${e.op} ${paren(this.value(e.right))}`;
-        const how = this.lang === 'rust' || this.lang === 'swift' ? `${this.label} stops there` : `${this.label} would wrap it around`;
         const lowOk = e.op === '+' && /^u/.test(t) === false && false;
         void lowOk;
         const lo = `smallest ${t}`, hi = `largest ${t}`;
         this.limits.set(lo, String(range[0])); this.limits.set(hi, String(range[1]));
-        this.guard(`${text} is not between ${lo} and ${hi}`, `works out ${text}, which does not fit in ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t} (${how})`);
-        this.guards.at(-1).fit ??= { text, t, how };
+        this.guard(`${text} is not between ${lo} and ${hi}`, `too big for ${/^[aeiou]/i.test(t) ? 'an' : 'a'} ${t}`);
+        this.guards.at(-1).fit ??= { text, t };
         return;
       }
     }
@@ -1636,7 +1637,8 @@ class CPrinter extends FunctionPrinter {
     if (k === 'bool') {
       const v = this.value(e, item);
       if (this.checks?.has(e)) return v;
-      return ['compare', 'logic', 'not'].includes(e.kind) || (e.kind === 'unary' && e.op === '!') || lit(e)?.type === 'bool' ? v : `${paren(v)} is true`;
+      // (Known to be yes/no: said as itself, `When account can withdraw`, not `When (…) is true`.)
+      return v;
     }
     if (!this.dyn) {
       if (k == null) return `${paren(this.value(e, item))} is true`; // the language only allows yes/no here
@@ -1738,7 +1740,7 @@ class CPrinter extends FunctionPrinter {
         if (!['int', 'untyped'].includes(ik) && !(this.dyn && (ik == null || ik === 'float'))) nt('a position that is not a whole number Thunder can tell');
         if (this.dyn) {
           if (!this.pure(key)) nt('a position worked out with a call (it would be checked twice)');
-          this.guard(`${paren(this.value(key, item))} is less than 0`, `reads position ${this.value(key, item)} of a list; a position below 0 ${this.lang === 'ruby' ? 'counts from the end' : 'gives undefined'} in ${this.label} and stops in Core`);
+          this.guard(`${paren(this.value(key, item))} is less than 0`, `position ${this.value(key, item)} is below 0 (${this.lang === 'ruby' ? 'counted from the end' : 'undefined'} in ${this.label})`);
         }
         return `${this.owner(e.object, item)} at (${this.value(key, item)} + 1)`;
       }
@@ -1833,14 +1835,16 @@ class CPrinter extends FunctionPrinter {
     if (!nonNeg(e.left)) { if (!this.pure(e.left)) nt(`${what}, and the value has a call in it, so Thunder cannot check its sign first`); conds.push(`${L} is negative`); wants.push(`${this.safeText(e.left)} is not negative`); }
     if (!positive(e.right)) { if (!this.pure(e.right)) nt(`${what}, and the divisor has a call in it, so Thunder cannot check its sign first`); conds.push(`${R} is at most 0`); wants.push(`${this.safeText(e.right)} is more than 0`); }
     // One check for both signs: the two languages agree only when the value is not negative and the divisor is above 0.
-    if (conds.length) this.guard(conds.join(' or '), `${what}; Core gives the same answer only when ${wants.join(' and ')}`);
+    // (Short: the When above it names the signs. `wants` is what the two agree on.)
+    void wants;
+    if (conds.length) this.guard(conds.join(' or '), `% and Core's mod differ for these signs`);
   }
   zero(x, R) {
     if (lit(x)?.type === 'number' && Number(x.value) !== 0) return;
     if (/script$/.test(this.lang) && this.wholeCount(x)) return;
     if (this.lang === 'java' || this.lang === 'csharp') return; // a double divided by zero gives Infinity there: guard below
     if (!this.pure(x)) nt('divides by a value with a call in it, which Thunder cannot check for zero first');
-    this.guard(`${R} is 0`, `divides by ${this.safeText(x)}, which gives Infinity or NaN at 0 there; Core stops`);
+    this.guard(`${R} is 0`, `${this.safeText(x)} is 0 (${this.label} would give Infinity or NaN)`);
   }
   safeText(x) { try { return this.value(x); } catch { return 'this value'; } }
 
@@ -2224,7 +2228,7 @@ class CPrinter extends FunctionPrinter {
       case 'find': {
         // JavaScript's find gives undefined when no item matches; Core has no undefined, so that case stops here.
         if (!this.pure(sh.obj)) nt('find on a list worked out with a call (Thunder checks it first, so it would be worked out twice)');
-        this.guard(`${paren(some)} is empty`, `finds no item, where ${this.label} gives undefined (Core has no undefined)`);
+        this.guard(`${paren(some)} is empty`, `finds no item (${this.label} would give undefined)`);
         return `the first of ${paren(some)}`;
       }
       default: return null;
@@ -2346,3 +2350,4 @@ class CPrinter extends FunctionPrinter {
 }
 
 export { NotTranslated };
+export { briefAssumption } from './assume-words.mjs';

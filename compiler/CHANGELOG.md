@@ -1,5 +1,16 @@
 # Unreleased
 
+**Shorter readings: Thunder is never meant to be longer than the code.** `thunder read` says an else-if chain as
+"If … / Otherwise, if … / Otherwise", never "If it is not true that …, and …"; a yes/no answer as one line ("Gives
+back whether age is at least 18"); a list question with its test ("the first item in users whose id is id", "the
+items in orders whose total is more than 10"); and a sum as one ("the sum of price over the active items in items").
+Answers written in capitals keep them ("A", not "a"). The header, legend, and footer are shorter, and the legend
+only appears when it is needed. Across the language fixtures the reading went from 45% longer than the code to 7%
+shorter, and a test now holds it there. In `--as-core`, each function's assumptions are one short line (`# assumes:
+items is a list; score is a number`) instead of one long line each, repeated on stderr; a yes/no value is no longer
+followed by `is true`; and checks stop with short messages ("Line 23 (Java): too big for an int"). Core output is 21%
+shorter, and the round trip is unchanged in all eight languages.
+
 **Read Java, C#, JavaScript, TypeScript, Go, Rust, Ruby, and Swift as Thunder Core.** `thunder read <file> --as-core`
 (or `--from <language>`) prints a file as a Core program. A function is printed only when the Core means exactly what
 the original does; anything else is kept as `# Not translated (line N): why` with a `Stop with`, and every assumption
