@@ -424,7 +424,11 @@ function sayCodeConditionInner(cond) {
 }
 function conditionOperatorWords(text) {
   let c = text;
+  // (`email.includes("@")`: "email contains "@"", for text and lists alike; `!x.includes(y)`: "x does not contain y".)
+  if (c.includes('.includes(')) c = c.replace(/!\s*([\w$.]+)\.includes\(\s*("[^"]*"|'[^']*'|\u0001\d+\u0001|[\w$.]+)\s*\)/g, '$1 does not contain $2').replace(/([\w$.]+)\.includes\(\s*("[^"]*"|'[^']*'|\u0001\d+\u0001|[\w$.]+)\s*\)/g, '$1 contains $2');
   // (Each kind of operator is looked for only when its sign is there: most conditions hold one or two.)
+  // (`nums.length === 0`: "nums is empty"; `> 0` and `!== 0`: "nums is not empty".)
+  if (c.includes('.length')) c = c.replace(/([\w$.]+)\.length\s*===?\s*0\b/g, '$1 is empty').replace(/([\w$.]+)\.length\s*(?:!==?|>)\s*0\b/g, '$1 is not empty');
   if (c.includes('=')) {
     // Strict equality keeps null and undefined apart (a reader must be able to tell `=== null` from `=== undefined`).
     c = c.replace(/\s*===\s*(null|undefined)(?=\s|\)|$)/g, ' is $1').replace(/\s*!==\s*(null|undefined)(?=\s|\)|$)/g, ' is not $1')
@@ -438,6 +442,8 @@ function conditionOperatorWords(text) {
   if (c.includes('=')) c = c.replace(/\s*(!==|!=)\s*/g, ' is not ').replace(/\s*(===|==)\s*/g, ' is ');
   if (c.includes('&&')) c = c.replace(/\s*&&\s*/g, ' and ');
   if (c.includes('||')) c = c.replace(/\s*\|\|\s*/g, ' or ');
+  // (Text in a text, Python's `"@" in email`: "email contains "@"", as JavaScript's includes reads.)
+  if (c.includes(' in ')) c = c.replace(/(\u0001\d+\u0001)\s+not\s+in\s+([\w$.]+)/g, '$2 does not contain $1').replace(/(\u0001\d+\u0001)\s+in\s+([\w$.]+)/g, '$2 contains $1');
   // Membership: `book not in student.books` -> "book is not in student.books".
   if (c.includes('in')) c = c.replace(/\s+not\s+in\s+/g, ' is not in ').replace(/(?<!\bis(?: not)?)\s+in\s+(?=[\w$])/g, ' is in ');
   // Comparisons as words; `->` and `=>` are never comparisons.
@@ -750,6 +756,9 @@ function sayValue(expr) {
     if (/^new\s/.test(e)) return `a new ${c.split('.').pop()}`;
     // Swift makes a value by calling its type: Loan(title: t) is a new Loan (so does C++: std::string(s)).
     if ((LANG === 'swift' || LANG === 'cpp') && /^[A-Z]\w*$/.test(c) && !/^[A-Z][A-Z0-9_]+$/.test(c) && !C_STYLE_FUNCTION.test(c)) return `a new ${c}`;
+    // (A value Thunder can name, `Math.max(...nums)` "the largest of nums", is never "the result of max".)
+    const named = sayAverage(e);
+    if (named) return named;
     return `the result of ${callWords(c, e)}`;
   }
   if (LANG === 'swift' && /^[A-Za-z_][\w.]*\.count$/.test(e)) return `how many ${possessiveWords(e.replace(/\.count$/, ''))}`;
@@ -805,7 +814,12 @@ function sayPython(value) {
     const vars = v.replace(/[()]/g, '').split(/\s*,\s*/);
     const bareCond = cond && cond.replace(new RegExp(`\\b(?:${vars.join('|')})\\.`, 'g'), '');
     const condSaid = cond ? (/^\w+$/.test(bareCond) ? words(bareCond) : sayCodeCondition(bareCond)) : null;
-    if (vars.includes(expr.trim())) return condSaid ? `the items in ${lastSeg(src)} where ${condSaid}` : `the items in ${lastSeg(src)}`;
+    // (A test on the item's own field reads "whose": "the items in people whose age is at least 18".)
+    const own = cond && vars.length === 1 && new RegExp(`^${vars[0]}\\.\\w+`).test(cond.trim()) && !/\b(?:and|or)\b/.test(cond);
+    if (vars.includes(expr.trim()) && condSaid && own && /^\w+$/.test(bareCond.trim())) return `the ${condSaid} items in ${lastSeg(src)}`;
+    if (vars.includes(expr.trim())) return condSaid ? `the items in ${lastSeg(src)} ${own ? 'whose' : 'where'} ${condSaid}` : `the items in ${lastSeg(src)}`;
+    const fieldOnly = vars.length === 1 && !cond && new RegExp(`^${vars[0]}\\.(\\w+)$`).exec(expr.trim());
+    if (fieldOnly) return eachOf(lastSeg(src), words(fieldOnly[1]));
     return `one ${lastSeg(expr.replace(/\(.*$/, ''))} for each item in ${lastSeg(src)}${condSaid ? ` where ${condSaid}` : ''}`;
   }
   if ((m = e.match(/^\{\s*(.+?)\s*:\s*.+?\s+for\s+[\w, ()]+?\s+in\s+(.+?)(?:\s+if\s+.+?)?\s*\}$/))) return `a lookup by ${lastSeg(m[1])} built from ${lastSeg(m[2])}`;
@@ -1122,6 +1136,8 @@ function sayChain(value, whole = null) {
     if (t && last === FIND) return `the first item in ${name} ${t}`;
     if (t && last === ANY) return eachSays('any', name, t);
     if (t && last === EVERY) return eachSays('every', name, t);
+    // (`users.map((u) => u.name)`: "each user's name", never "one for each item", which loses what it takes.)
+    if (last === MAKES) { const f = /^\(\s*\(?\s*([A-Za-z_$]\w*)\s*\)?\s*=>\s*\1\.([A-Za-z_]\w*)\s*\)$/.exec(text.slice(hits[0].open, closeOf(text, hits[0].open) + 1)); if (f) return eachOf(name, words(f[2])); }
     if (last === TOTAL) { const f = sumField(text.slice(hits[0].open, closeOf(text, hits[0].open) + 1)); if (f) return `the sum of ${f} over ${name}`; }
     return last.say(name);
   }
@@ -1164,6 +1180,11 @@ function sumField(args) {
   if (new RegExp(`\\b${m[1]}\\b`).test(m[3])) return null;
   return sayArithmetic(m[3].replace(new RegExp(`\\b${m[2]}\\.`, 'g'), ''));
 }
+/** "each user's name" (or "the name of each item in xs" when the list's name is not a plural). */
+function eachOf(name, field) {
+  const one = /^people$/.test(name) ? 'person' : /[^s]s$/.test(name) && !/ /.test(name) ? name.slice(0, -1) : null;
+  return one ? `each ${one}'s ${field}` : `the ${field} of each item in ${name}`;
+}
 /** "any"/"every" with an item test, said about one item: "whether any invoice's days late is more than 30". */
 function eachSays(q, name, t) {
   const one = /^people$/.test(name) ? 'person' : /[^s]s$/.test(name) && !/ /.test(name) ? name.slice(0, -1) : null;
@@ -1178,6 +1199,9 @@ function eachSays(q, name, t) {
 function sayAverage(expr) {
   const e = String(expr).trim().replace(/;$/, '');
   // (JavaScript's `t.trim().split(/\s+/).length` counts words, except that empty text gives 1: said, not hidden.)
+  // (`Math.max(...nums)`: "the largest of nums".)
+  const mm = /^Math\.(max|min)\(\s*\.\.\.([\w.]+)\s*\)$/.exec(e);
+  if (mm) return `the ${mm[1] === 'max' ? 'largest' : 'smallest'} of ${lastSeg(mm[2])}`;
   const w = /^([\w.]+)\.trim\(\)\.split\(\s*\/\\s\+\/\s*\)\.length$/.exec(e);
   if (w) return `the number of words in ${lastSeg(w[1])} (1 for empty text)`;
   let m = /^sum\(\s*([\w.]+)\s*\)\s*\/\s*len\(\s*([\w.]+)\s*\)$/.exec(e);

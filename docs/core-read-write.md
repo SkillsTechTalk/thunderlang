@@ -78,34 +78,26 @@ class Account:
 Printed as Core:
 
 ```text
-To Account set up:
-  Receive self, owner and balance
+To Account set up with self, owner and balance:
   Set self's owner to owner
   Set self's balance to balance
 
-To Account deposit:
-  Receive self and amount
-  When amount is at most 0:
-    Stop with "amount must be positive"
+To Account deposit with self and amount:
+  Stop with "amount must be positive" when amount is at most 0
   Set self's balance to self's balance + amount
   Give self's balance
 
-To Account can withdraw:
-  Receive self and amount
+To Account can withdraw with self and amount:
   Give amount is at most self's balance
 
-To Account withdraw:
-  Receive self and amount
-  When not ((Account can withdraw with self and amount) is true):
-    Stop with "insufficient"
+To Account withdraw with self and amount:
+  Stop with "insufficient" when not ((Account can withdraw with self and amount) is true)
   Set self's balance to self's balance - amount
 
-To Account interest:
-  Receive self
+To Account interest with self:
   Give self's balance * self's rate
 
-To Account fee:
-  Receive amount
+To Account fee with amount:
   Give amount * 0.01
 ```
 
@@ -138,27 +130,22 @@ class Cart:
 Printed as Core:
 
 ```text
-To Cart set up:
-  Receive self
+To Cart set up with self:
   Set self's items to []
 
-To Cart add:
-  Receive self and item
+To Cart add with self and item:
   Add item to self's items
 
-To Cart total:
-  Receive self
+To Cart total with self:
   Set total to 0
   For each item in self's items:
     Increase total by item's price
   Give total
 
-To Cart_is_empty:
-  Receive self
+To Cart_is_empty with self:
   Give (the count of self's items) is 0
 
-To Cart_len:
-  Receive self
+To Cart_len with self:
   # Not translated (line 17): __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say
   Stop with "__len__ was not translated from Python (line 17)"
 ```
@@ -261,10 +248,8 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To calculate discount:
-  Receive total and member
-  When member is true and total is at least 100:
-    Give total * 0.2
+To calculate discount with total and member:
+  Give total * 0.2 when member is true and total is at least 100
   Give 0
 ```
 
@@ -302,8 +287,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To greet:
-  Receive name
+To greet with name:
   say "Hello, {name}!"
 ```
 
@@ -356,12 +340,10 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To total paid:
-  Receive orders
+To total paid with orders:
   Set total to 0
   For each o in orders:
-    When o's paid is true:
-      Increase total by o's price
+    Increase total by o's price when o's paid is true
   Give total
 ```
 
@@ -403,8 +385,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To is_adult:
-  Receive age
+To is_adult with age:
   Give age is at least 18
 ```
 
@@ -460,14 +441,10 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To biggest:
-  Receive x, y and z
-  When x is at least y and x is at least z:
-    Give x
-  Otherwise when y is at least z:
-    Give y
-  Otherwise:
-    Give z
+To biggest with x, y and z:
+  Give x when x is at least y and x is at least z
+  Give y when y is at least z
+  Give z
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->
@@ -534,8 +511,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 8.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To fizzbuzz:
-  Receive n
+To fizzbuzz with n:
   For each i from 1 to n:
     When (i mod 15) is 0:
       say "FizzBuzz"
@@ -581,8 +557,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To average:
-  Receive numbers
+To average with numbers:
   Give (the sum of numbers) / (the count of numbers)
 ```
 
@@ -630,8 +605,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 4.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To count words:
-  Receive text
+To count words with text:
   Set counts to an empty map
   For each word in the parts of (the lowercase of text):
     Set counts at word to (counts at word otherwise 0) + 1
@@ -678,8 +652,7 @@ Printed as Core by `thunder read --as-core` (exact):
 ```text
 Keep TAX at 0.07
 
-To apply tax:
-  Receive price
+To apply tax with price:
   Give price * (1 + TAX)
 ```
 
@@ -735,14 +708,10 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To shipping cost:
-  Receive weight
-  When weight is more than 10:
-    Give 15
-  Otherwise when weight is more than 5:
-    Give 10
-  Otherwise:
-    Give 5
+To shipping cost with weight:
+  Give 15 when weight is more than 10
+  Give 10 when weight is more than 5
+  Give 5
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->
@@ -787,8 +756,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 1 of 4.
 Printed as Core by `thunder read --as-core` (compiles; some lines not translated):
 
 ```text
-To safe divide:
-  Receive x and y
+To safe divide with x and y:
   # Not translated (line 2): Core has no step for a Python try (an error handler that names its error kinds) yet
   Stop with "Line 2 of the Python was not translated: try:"
 ```
@@ -831,10 +799,8 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To withdraw:
-  Receive balance and amount
-  When amount is more than balance:
-    Stop with "Insufficient funds"
+To withdraw with balance and amount:
+  Stop with "Insufficient funds" when amount is more than balance
   Give balance - amount
 ```
 
@@ -879,8 +845,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To countdown:
-  Receive n
+To countdown with n:
   Repeat while n is more than 0:
     say n
     Set n to n - 1
@@ -930,8 +895,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 4.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To sum up:
-  Receive n
+To sum up with n:
   Set total to 0
   For each i from 1 to n:
     Increase total by i
@@ -956,7 +920,7 @@ What the reader prints today (Thunder Text):
 ```text
 Paid orders
   You give it: orders
-  - Gives back the items in orders where paid — value: [o for each o in orders where o.paid]  (line 2)
+  - Gives back the paid items in orders — value: [o for each o in orders where o.paid]  (line 2)
 ```
 
 Thunder Core a person would write (compiles):
@@ -972,8 +936,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To paid orders:
-  Receive orders
+To paid orders with orders:
   Give orders where paid is true
 ```
 
@@ -1011,8 +974,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To cheapest first:
-  Receive items
+To cheapest first with items:
   Give items sorted by price
 ```
 
@@ -1074,14 +1036,10 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 7.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To grade:
-  Receive score
-  When score is at least 90:
-    Give "A"
-  When score is at least 80:
-    Give "B"
-  When score is at least 70:
-    Give "C"
+To grade with score:
+  Give "A" when score is at least 90
+  Give "B" when score is at least 80
+  Give "C" when score is at least 70
   Give "F"
 ```
 
@@ -1119,8 +1077,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To full name:
-  Receive first and last
+To full name with first and last:
   Give "{first} {last}"
 ```
 
@@ -1158,8 +1115,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To is_empty_cart:
-  Receive cart
+To is_empty_cart with cart:
   Give (the count of cart) is 0
 ```
 
@@ -1213,12 +1169,9 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 Printed as Core by `thunder read --as-core` (exact):
 
 ```text
-To clamp:
-  Receive value, low and high
-  When value is less than low:
-    Give low
-  When value is more than high:
-    Give high
+To clamp with value, low and high:
+  Give low when value is less than low
+  Give high when value is more than high
   Give value
 ```
 

@@ -60,7 +60,7 @@ print(json.dumps(results))
 
 /** The Python function compiled from "To <coreName>:". */
 function pythonNameOf(core, compiledPython, coreName) {
-  const line = core.split('\n').findIndex((l) => l === `To ${coreName}:`) + 1;
+  const line = core.split('\n').findIndex((l) => l === `To ${coreName}:` || l.startsWith(`To ${coreName} with `)) + 1;
   return line ? new RegExp(`^def (\\w+)\\(.*# thunder:${line}$`, 'm').exec(compiledPython)?.[1] : undefined;
 }
 
@@ -111,7 +111,7 @@ function runCoreTypeScript(core, calls) {
   const compiled = compileCore(core, { file: 'from_code.thunder' });
   if (compiled.diagnostics.length) return { error: `The Core does not compile: ${compiled.diagnostics[0].message}` };
   const ts = toTypeScript(compiled.program, compiled.info, { source: 'from_code.thunder' });
-  const names = calls.map((c) => { const line = core.split('\n').findIndex((l) => l === `To ${c.coreName}:`) + 1; return line ? new RegExp(`^export function (\\w+)\\(.*// thunder:${line}$`, 'm').exec(ts)?.[1] : undefined; });
+  const names = calls.map((c) => { const line = core.split('\n').findIndex((l) => l === `To ${c.coreName}:` || l.startsWith(`To ${c.coreName} with `)) + 1; return line ? new RegExp(`^export function (\\w+)\\(.*// thunder:${line}$`, 'm').exec(ts)?.[1] : undefined; });
   if (names.some((n) => !n)) return { error: `The TypeScript compiled from the Core has no function for ${calls[names.findIndex((n) => !n)].coreName}` };
   const dir = mkdtempSync(join(tmpdir(), 'thunder-rt-ts-'));
   try {

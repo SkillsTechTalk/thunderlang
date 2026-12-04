@@ -77,6 +77,7 @@ edge (TC402 otherwise). Everything else is a statement and may be at the left ed
 
 ```text
 function     = "To" name ":" INDENT { receive } block-lines DEDENT
+             | "To" name "with" input { ( "," | "and" ) input } ":" INDENT block-lines DEDENT   (experimental)
 receive      = "Receive" input { ( "," | "and" ) input }
 input        = name [ "as" kind ] [ "(" expr "if not given" ")" ]
 
@@ -112,6 +113,8 @@ statement    = "say" expr | "print" expr
              | "Give" [ "back" ] expr [ "with status" expr ]
              | "Stop with" expr [ "and status" expr ]
              | choice | depending | for-each | repeat
+             | one-line "when" condition | one-line "otherwise"                            (experimental)
+one-line     = a "say", "print", "Set", "Increase", "Decrease", "Add", "Remove", "Give", or "Stop with" statement
              | statement NEWLINE "If this fails:" INDENT block-lines DEDENT
 target       = name | expr "'s" name | expr "at" expr
 
@@ -124,6 +127,12 @@ for-each     = "For each" name [ "and" name ] "in" expr ":" INDENT block-lines D
              | "For each" name "from" expr "to" expr ":" INDENT block-lines DEDENT
 repeat       = "Repeat" ( "while" condition | "until" condition | expr "times" ) ":" INDENT block-lines DEDENT
 ```
+
+**One-line forms (experimental).** `Give "A" when score is at least 90` means the same as a `When` block holding
+that one line; `Give "F" otherwise` is the `Otherwise` of the line or block just above it. `To grade with score:`
+names the inputs on the `To` line, the way a call gives them (`grade with 95`); it has no `Receive` line (TC111).
+A line is read as a one-line form only when it does not read as written, so every program that ran before means the
+same. `×` and `÷` are `*` and `/`.
 
 `Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
 program is answering a request. `Depending on` must name every

@@ -413,7 +413,11 @@ export function outcomeLines(flow) {
     .replace(/^Stops with (?:Error|Exception|ValueError|RuntimeError|TypeError|RangeError|ArgumentException|ArgumentError|IllegalArgumentException|IllegalStateException|InvalidOperationException|StandardError): (?=")/, 'Stops with '));
   // (After "If …:" the answer alone: "If score is at least 90: "A"", not "…: gives back "A"".)
   const answerOnly = (t) => t.replace(/^(?:gives back|returns) (?!whether\b)/i, '');
-  const plainCond = (c) => String(c).replace(/\b([\w.']+(?: [\w']+)?) % (\d+) is (not )?0\b/g, (all, x, k, not) => `${x} is ${not ? 'not ' : ''}a multiple of ${k}`).replace(/\bthe ([a-z])'s\b/g, "$1's");
+  // (A yes/no name written as a question, `is_member`: "is member is set" reads "member"; "has discount is set" reads "has discount".)
+  const plainCond = (c) => String(c).replace(/^the length of (.+) is 0$/, '$1 is empty').replace(/^the length of (.+) is (?:not 0|more than 0)$/, '$1 is not empty').replace(/^is ([a-z][\w ]*?) is set$/, '$1').replace(/^is ([a-z][\w ]*?) is not set$/, 'not $1').replace(/^(has [a-z][\w ]*?) is set$/, '$1').replace(/\b([\w.']+(?: [\w']+)?) % (\d+) is (not )?0\b/g, (all, x, k, not) => `${x} is ${not ? 'not ' : ''}a multiple of ${k}`).replace(/\bthe ([a-z])'s\b/g, "$1's");
+  // (A choice given back, `isMember ? price * 0.8 : price`, "Gives back A if C, otherwise B": two answers, as an if/else.)
+  const tern = out.length === 1 && !out[0].conds.length && /^■ Gives back (.+?) if (.+), otherwise (.+)$/.exec(out[0].says);
+  if (tern && !/ if | otherwise /.test(`${tern[1]} ${tern[3]}`)) out.splice(0, 1, { conds: [tern[2]], says: `■ ${tern[1]}` }, { conds: [], says: `■ ${tern[3]}` });
   // (A search by hand, `for u in users: if u.id == id: return u` then `return None`, is one line: "Gives back the
   // first item in users whose id is user id, otherwise nothing".)
   if (out.length === 2 && out[0].conds.length === 2 && out[1].conds.length <= 1) {
@@ -428,6 +432,7 @@ export function outcomeLines(flow) {
     else if ((a === 'no' && b === 'yes') || (a === 'false' && b === 'true')) out.splice(0, 2, { conds: [], says: `Gives back whether it is not true that ${out[0].conds[0]}` });
   }
   let lastPlain = false;
+  const table = [];
   out.forEach((o, i) => {
     const no = sides.get(i);
     const otherwise = !o.conds.length || (no != null && i > 0 && sideOf.get(no) === 0 && o.conds.length === 1 && out[i - 1].conds.length >= 1);
@@ -437,14 +442,30 @@ export function outcomeLines(flow) {
     const afterIf = i > 0 && out[i - 1].conds.length > 0 && !lastPlain;
     const lead = otherwise ? (i ? 'Otherwise: ' : '') : i && rest.length < o.conds.length ? (rest.length ? `Otherwise, if ${rest.join(', and ')}: ` : 'Otherwise: ') : `${afterIf ? 'Otherwise, if' : 'If'} ${o.conds.map(plainCond).join(', and ')}: `;
     lastPlain = otherwise;
-    const line = `${lead}${lead ? answerOnly(said(o)) : said(o)}`;
-    lines.push(`  ${line.charAt(0).toUpperCase()}${line.slice(1)}`);
+    // (One answer and nothing that leads to it: the answer alone under the name, "the sum of price over items".)
+    const alone = out.length === 1 && !lead && !o.conds.length && /^(?:gives back|returns) /i.test(said(o));
+    const line = `${lead}${lead || alone ? said(o).replace(/^(?:gives back|returns) /i, '') : said(o)}`;
+    lines.push(`  ${alone && !/^(?:stops|answers|no|yes|nothing|the|whether|each|a|an)\b/.test(line) ? line : `${line.charAt(0).toUpperCase()}${line.slice(1)}`}`);
+    table.push({ answer: answerOnly(said(o)), when: otherwise ? null : (i && rest.length < o.conds.length ? rest : o.conds.map(plainCond)).join(', and '), lead });
   });
+  // (Answers first, lined up, when they are short: the answer is what a person looks for, the reason beside it.
+  //   A   when score is at least 90
+  //   B   when score is at least 80
+  //   F   otherwise
+  // In order, as the code checks: only the last line may have no condition, and every answer fits a column.)
+  const plainAt = table.findIndex((t) => !t.when);
+  if (table.length >= 2 && (plainAt < 0 || plainAt === table.length - 1) && table.every((t) => t.answer.length <= 40 && !/^\?/.test(t.answer) && (!t.when || !/^\?/.test(t.when)))) {
+    const w = Math.max(...table.map((t) => t.answer.length));
+    lines.length = 0;
+    // (Thunder's own words start with a capital, "Stops with", "Yes"; a name the code gives back keeps its own case.)
+    const cap = (x) => (/^(?:stops|answers|no|yes|nothing|the|whether|each|a|an)\b/.test(x) ? `${x.charAt(0).toUpperCase()}${x.slice(1)}` : x);
+    for (const t of table) lines.push(`  ${cap(t.answer).padEnd(w)}   ${t.when ? `when ${t.when}` : 'otherwise'}`);
+  }
   // (One answer, a name the steps built: said as those steps in order, each with its "If", instead of "Gives back cost".)
   const built = out.length === 1 && !out[0].conds.length && /^■ Gives back ([\w ]+)$/.exec(out[0].says)?.[1];
   if (built && made.length && made.length <= 6 && made.every((m) => m.t) && made.some((m) => new RegExp(`^(?:Sets ${built} to|Works out ${built}:)`).test(m.t))) {
     lines.length = 0;
-    for (const m of made) { const c = m.conds.map(plainCond); const t = m.t.replace(/^Works out ([\w ]+): /, 'Sets $1 to ').replace(/^Sets ([\w ]+) to \1 times 2$/, 'Doubles $1').replace(/^Multiplies ([\w ]+) by 2$/, 'Doubles $1').replace(/^Sets ([\w ]+) to \1 times (\S+)$/, 'Multiplies $1 by $2').replace(/^Sets ([\w ]+) to \1 plus (\S+)$/, 'Adds $2 to $1'); lines.push(`  ${c.length ? `If ${c.join(', and ')}: ${lower(t)}` : t}`); }
+    for (const m of made) { const c = m.conds.map(plainCond); const t = m.t.replace(/^Works out ([\w ]+): /, 'Sets $1 to ').replace(/^Sets ([\w ]+) to \1 times 2$/, 'Doubles $1').replace(/^Multiplies ([\w ]+) by 2$/, 'Doubles $1').replace(/^Sets ([\w ]+) to \1 times (\S+)$/, 'Multiplies $1 by $2').replace(/^Sets ([\w ]+) to \1 plus (\S+)$/, 'Adds $2 to $1'); lines.push(`  ${t}${c.length ? ` when ${c.join(', and ')}` : ''}`); }
     lines.push(`  Gives back ${built}`);
     return { lines, outcomes: out.length, steps, inWords };
   }

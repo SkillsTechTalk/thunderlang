@@ -69,14 +69,14 @@ test('F185: a function that reads a module value Thunder could not read stops, a
 
 test('F186: a method receives its object once, annotated or not', () => {
   const r = pythonToCore('class A:\n    def m(self: "A", x):\n        return x\n    def n(this, x):\n        return x\n');
-  assert.match(r.core, /Receive self and x\n/);
+  assert.match(r.core, /To A_m with self and x:\n/);
   assert.doesNotMatch(r.core, /self, self/);
   assert.deepEqual(r.functions.map((f) => f.exact), [true, true]);
 });
 
 test('F188, F189: self.method() calls the class\'s own method, and a static method does not get the object', () => {
   const r = pythonToCore('class A:\n    def append(self, x):\n        self.y = x\n    def m(self, x):\n        self.append(x)\n    @staticmethod\n    def fee(x):\n        return x + 1\n    @staticmethod\n    def one():\n        return 1\n    def k(self, x):\n        return self.fee(x) + self.one()\n    @classmethod\n    def c(cls, x):\n        return x\n    def q(self, x):\n        return self.c(x)\n');
-  assert.match(r.core, /To A_m:\n {2}Receive self and x\n {2}A_append with self and x\n/);
+  assert.match(r.core, /To A_m with self and x:\n {2}A_append with self and x\n/);
   assert.match(r.core, /Give \(?A_fee with x\)? \+ /);
   const exact = Object.fromEntries(r.functions.map((f) => [f.name, f.exact]));
   assert.deepEqual([exact.m, exact.fee, exact.k, exact.q], [true, true, true, false]);

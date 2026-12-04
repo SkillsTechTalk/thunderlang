@@ -86,7 +86,7 @@ test('doc comments are read in brace languages: JSDoc, ///, and Go comments', ()
 
 test('Python comprehensions and any/all read as what they produce', () => {
   const steps = byName(readCode(API, { language: 'python' }), 'rule_allows').steps;
-  assert.equal(steps[0].says, 'Works out actives: the items in rules where active');
+  assert.equal(steps[0].says, 'Works out actives: the active items in rules');
   assert.equal(steps.at(-1).says, 'Returns whether any item in actives matches');
   assert.ok(steps.every((s) => !s.restates));
 });

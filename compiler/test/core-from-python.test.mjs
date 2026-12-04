@@ -21,7 +21,7 @@ const fn = (src) => { const r = pythonToCore(src); return { ...r, f: r.functions
 
 test('a Python function prints as Core that compiles, from its meaning (not its English)', () => {
   const r = fn('def calculate_discount(total, member):\n    if member and total >= 100:\n        return total * 0.2\n    return 0\n');
-  assert.equal(r.core, 'To calculate discount:\n  Receive total and member\n  When member is true and total is at least 100:\n    Give total * 0.2\n  Give 0\n');
+  assert.equal(r.core, 'To calculate discount with total and member:\n  Give total * 0.2 when member is true and total is at least 100\n  Give 0\n');
   assert.equal(r.compiles, true);
   assert.equal(r.f.exact, true);
   assert.deepEqual(r.f.assumptions.map((a) => a.line), [2]);
@@ -46,8 +46,7 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
     '    return total',
   ].join('\n'));
   assert.equal(r.core, [
-    'To report:',
-    '  Receive orders and n',
+    'To report with orders and n:',
     '  Set total to 0',
     '  For each o in orders:',
     "    When o's paid is true:",
@@ -58,8 +57,7 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
     "      say \"unpaid: {o's id}\"",
     '  For each i from 1 to n:',
     '    say i',
-    '  When total is less than 0:',
-    '    Stop with "negative"',
+    '  Stop with "negative" when total is less than 0',
     '  Give total',
     '',
   ].join('\n'));
@@ -101,7 +99,7 @@ test('a meaning Core cannot say is refused, marked, and stops loudly if it runs:
 
 test('module values become kept values; list positions shift to count from 1; names keep Thunder words out', () => {
   const r = fn('TAX = 0.07\n\ndef first_with_tax(prices):\n    return prices[0] * (1 + TAX)\n');
-  assert.equal(r.core, 'Keep TAX at 0.07\n\nTo first_with_tax:\n  Receive prices\n  Give (prices at 1) * (1 + TAX)\n');
+  assert.equal(r.core, 'Keep TAX at 0.07\n\nTo first_with_tax with prices:\n  Give (prices at 1) * (1 + TAX)\n');
   assert.match(r.f.assumptions[0].says, /prices is read as a list \(or tuple\), so Python's position 0 is Core's position 1/);
   assert.equal(r.compiles, true);
   assert.equal(coreName('tax_rate'), 'tax rate');
@@ -114,12 +112,12 @@ test('module values become kept values; list positions shift to count from 1; na
 });
 
 test('a tuple on the right of "in" is a list of choices', () => {
-  assert.equal(fn("def f(x):\n    return x in ('a', 'b')\n").core, 'To f:\n  Receive x\n  Give x is in ["a", "b"]\n');
+  assert.equal(fn("def f(x):\n    return x in ('a', 'b')\n").core, 'To f with x:\n  Give x is in ["a", "b"]\n');
 });
 
 test('a list kept with a condition becomes "where"; sorted with a key becomes "sorted by"', () => {
-  assert.equal(fn('def paid_orders(orders):\n    return [o for o in orders if o.paid]\n').core, 'To paid orders:\n  Receive orders\n  Give orders where paid is true\n');
-  assert.equal(fn('def dear(items):\n    return sorted(items, key=lambda i: i.price, reverse=True)\n').core, 'To dear:\n  Receive items\n  Give items sorted by price descending\n');
+  assert.equal(fn('def paid_orders(orders):\n    return [o for o in orders if o.paid]\n').core, 'To paid orders with orders:\n  Give orders where paid is true\n');
+  assert.equal(fn('def dear(items):\n    return sorted(items, key=lambda i: i.price, reverse=True)\n').core, 'To dear with items:\n  Give items sorted by price descending\n');
 });
 
 test('sameValue: the same digits are equal; floats match within 1e-9 only when one side is a float, and say so', () => {
@@ -167,7 +165,7 @@ test('thunder read <file.py> --as-core prints the Core, and says what is exact a
     writeFileSync(join(dir, 'shop.py'), 'def total(xs):\n    return sum(xs)\n\ndef words(t):\n    return round(t, 2)\n');
     const r = spawnSync(process.execPath, [CLI, 'read', join(dir, 'shop.py'), '--as-core'], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^To total:\n {2}Receive xs\n {2}Give the sum of xs\n/);
+    assert.match(r.stdout, /^To total with xs:\n {2}Give the sum of xs\n/);
     assert.match(r.stderr, /1 of 2 functions printed exactly as Thunder Core; 1 line not translated/);
     assert.match(r.stderr, /words: not safely editable: line 5: Python round\(\) rounds halves to even/);
     const j = JSON.parse(spawnSync(process.execPath, [CLI, 'read', join(dir, 'shop.py'), '--as-core', '--json'], { encoding: 'utf8' }).stdout);
@@ -211,10 +209,10 @@ const ACCOUNT = `class Account:
 test('a method is a Core function that receives the object first; self.other() is a written-down assumption', () => {
   const r = pythonToCore(ACCOUNT);
   assert.equal(compileCore(r.core).ok, true);
-  assert.match(r.core, /To Account set up:\n {2}Receive self, owner and balance\n {2}Set self's owner to owner\n {2}Set self's balance to balance\n/);
-  assert.match(r.core, /To Account withdraw:\n {2}Receive self and amount\n {2}When not \(\(Account can withdraw with self and amount\) is true\):\n {4}Stop with "insufficient"\n {2}Set self's balance to self's balance - amount\n/);
-  assert.match(r.core, /To Account add tag:\n {2}Receive self and tag\n {2}Add tag to self's tags\n/);
-  assert.match(r.core, /To Account fee:\n {2}Receive amount\n {2}Give amount \* 0\.01\n/); // a static method has no self
+  assert.match(r.core, /To Account set up with self, owner and balance:\n {2}Set self's owner to owner\n {2}Set self's balance to balance\n/);
+  assert.match(r.core, /To Account withdraw with self and amount:\n {2}Stop with "insufficient" when not \(\(Account can withdraw with self and amount\) is true\)\n {2}Set self's balance to self's balance - amount\n/);
+  assert.match(r.core, /To Account add tag with self and tag:\n {2}Add tag to self's tags\n/);
+  assert.match(r.core, /To Account fee with amount:\n {2}Give amount \* 0\.01\n/); // a static method has no self
   const by = Object.fromEntries(r.functions.map((f) => [f.name, f]));
   assert.equal(by.withdraw.exact, true);
   assert.match(by.withdraw.assumptions.map((a) => a.says).join(' | '), /self\.can_withdraw\(\) is read as Account's own can_withdraw; a subclass that replaces it would run its own version/);
@@ -283,7 +281,7 @@ test('Core: an input may have a fixed default; it comes after the inputs without
 test('Python defaults: fixed values are read as "(… if not given)"; a list or computed default is refused', { skip }, () => {
   const python = 'TAX = 0.07\n\ndef price(p, rate=TAX, label="x", flag=None, n=-1):\n    return p * rate\n';
   const r = pythonToCore(python);
-  assert.match(r.core, /Receive p, rate \(TAX if not given\), label \("x" if not given\), flag \(nothing if not given\) and n \(-1 if not given\)/);
+  assert.match(r.core, /To price with p, rate \(TAX if not given\), label \("x" if not given\), flag \(nothing if not given\) and n \(-1 if not given\)/);
   assert.equal(r.functions[0].exact, true);
   const v = verifyRoundTrip({ python, core: r.core, name: 'price', inputs: ['100', '100, 0.2', '19.99'] });
   assert.deepEqual(v.cases.map((c) => c.same), [true, true, true]);

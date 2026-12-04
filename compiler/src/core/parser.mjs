@@ -134,9 +134,18 @@ function collectNames(nodes, names) {
       const andAt = head.findIndex((t) => isWord(t, 'and'));
       if (andAt >= 0) { add('var', head.slice(0, andAt)); add('var', head.slice(andAt + 1)); } else add('var', head);
     } else if (w0 === 'to' && isSym(ts[ts.length - 1], ':')) {
-      add('func', ts.slice(1, -1));
-      // Its inputs, in order (for a call written with names): every Receive line at the top of the block.
+      // (`To grade with score:`: the inputs named on the "To" line, the way a call gives them, "grade with 95".)
+      const withAt = ts.findIndex((t) => isWord(t, 'with'));
+      const head = withAt > 1 ? ts.slice(1, withAt) : ts.slice(1, -1);
+      add('func', head);
       const inputs = [];
+      if (withAt > 1) {
+        for (const p of paramGroups(ts.slice(withAt + 1, -1))) { add('var', p.words); inputs.push({ key: keyOf(p.words), text: p.words.map((x) => x.text).join(' '), defaultTokens: p.defaultTokens }); }
+        names.funcInputs.set(keyOf(head), inputs);
+        collectNames(n.children, names);
+        continue;
+      }
+      // Its inputs, in order (for a call written with names): every Receive line at the top of the block.
       for (const c of n.children) {
         if (!isWord(c.tokens[0], 'receive')) break;
         for (const p of paramGroups(c.tokens.slice(1))) inputs.push({ key: keyOf(p.words), text: p.words.map((x) => x.text).join(' '), defaultTokens: p.defaultTokens });
@@ -660,13 +669,58 @@ function parseBlock(nodes, ep, names, diagnostics, ctx) {
         if (st) out.push(st);
         continue;
       }
-      const st = parseStatement(n, ep, names, diagnostics, ctx, out);
+      let st;
+      try {
+        st = parseStatement(n, ep, names, diagnostics, ctx, out);
+        // (A name of several words swallows a trailing "when" or "otherwise": `Increase total by o's price when o's
+        // paid is true` would read a field "price when o". No name holds those words, so the one-line form wins.)
+        if (st && swallowed(st)) { const one = oneLine(n, ep, names, diagnostics, ctx, out); if (one) { if (one.otherwiseOf) { one.otherwiseOf.otherwise = [one.st]; continue; } st = one.st; } }
+      } catch (e) {
+        // (A line that does not read as written may be one of the one-line forms: `Give "A" when score is at least
+        // 90`, `Give "F" otherwise`. Tried only then, so a line that meant something before still means it.)
+        const one = e instanceof CoreError && oneLine(n, ep, names, diagnostics, ctx, out);
+        if (!one) throw e;
+        if (one.otherwiseOf) { one.otherwiseOf.otherwise = [one.st]; continue; }
+        st = one.st;
+      }
       if (st) out.push(st);
     } catch (e) {
       if (e instanceof CoreError) diagnostics.push(e.diagnostic); else throw e;
     }
   }
   return out;
+}
+
+/** True when a parsed statement holds a name of several words with "when" or "otherwise" among them. */
+function swallowed(st) {
+  let hit = false;
+  const walk = (x) => { if (hit || !x || typeof x !== 'object') return; if (typeof x.name === 'string' && / /.test(x.name) && /\b(?:when|otherwise)\b/i.test(x.name)) { hit = true; return; } for (const v of Object.values(x)) walk(v); };
+  walk(st);
+  return hit;
+}
+
+/**
+ * The one-line forms: a statement, then "when <condition>" (`Give "A" when score is at least 90`, `Stop with "No
+ * funds" when amount is more than balance`), read as a "When" block holding that statement; and a statement, then
+ * "otherwise" (`Give "F" otherwise`), read as the "Otherwise" of the "When" just above it. Null when it is neither.
+ */
+function oneLine(n, ep, names, diagnostics, ctx, siblings) {
+  const ts = n.tokens;
+  if (n.children.length || !ts.length || isSym(ts[ts.length - 1], ':') || !/^(?:give|stop|set|say|print|add|remove|increase|decrease)$/.test(ts[0]?.lower ?? '')) return null;
+  const quiet = [];
+  const part = (tokens) => { try { return parseStatement({ ...n, tokens, raw: tokens.map((t) => t.text ?? '').join(' ') }, ep, names, quiet, ctx, siblings); } catch (e) { if (e instanceof CoreError) return null; throw e; } };
+  if (isWord(ts[ts.length - 1], 'otherwise') && ts.length > 2) {
+    const prev = siblings[siblings.length - 1];
+    if (!prev || prev.k !== 'if' || prev.otherwise) throw new CoreError(diag('TC109', n.line, '"… otherwise" must come right after a "… when …" line or a "When" block.'));
+    const st = part(ts.slice(0, -1));
+    return st ? { st, otherwiseOf: prev } : null;
+  }
+  const at = splitTop(ts, (t) => isWord(t, 'when'));
+  if (at <= 1 || at === ts.length - 1) return null;
+  const st = part(ts.slice(0, at));
+  if (!st) return null;
+  const cond = ep.parse(ts.slice(at + 1), n.line);
+  return { st: { k: 'if', branches: [{ cond, body: [st], line: n.line }], otherwise: null, line: n.line, oneLine: true } };
 }
 
 // Statements whose ":" opens a block of statements (never a block of "name: value" lines).
@@ -904,9 +958,17 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   }
   if (w0 === 'to' && isSym(ts[ts.length - 1], ':')) {
     if (!ctx.top) fail('TC402', 'A "To" block (a function) must be written at the left edge, not inside another block.');
-    const { name, text, col } = nameWords(header().slice(1), line, '"To"');
+    const h = header().slice(1);
+    const withAt = h.findIndex((t) => isWord(t, 'with'));
+    const { name, text, col } = nameWords(withAt > 0 ? h.slice(0, withAt) : h, line, '"To"');
     const kids = n.children;
     let params = [];
+    // (`To grade with score:` names its inputs on the "To" line; then it has no Receive line.)
+    if (withAt > 0) {
+      if (kids[0] && isWord(kids[0].tokens[0], 'receive')) fail('TC111', 'This "To" line already names its inputs after "with", so it has no "Receive" line.', 'Keep one: "To grade with score:" or a "Receive score" line.');
+      params = paramGroups(h.slice(withAt + 1)).map((p) => ({ ...nameWords(p.raw, line, '"To … with"'), type: p.typeTokens ? typeOf(ep, p.typeTokens, line) : null, dflt: p.defaultTokens ? ep.parse(p.defaultTokens, line) : null, line }));
+      return { k: 'func', name, text, col, params, body: parseBlock(kids, ep, names, diagnostics, { inFunc: true }), line };
+    }
     let bodyNodes = kids;
     // One "Receive" line, or several in a row ("Receive total as a number", "Receive member as yes or no").
     let r = 0;

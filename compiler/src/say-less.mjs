@@ -149,6 +149,7 @@ const IDIOM = [
   [/^(?:parent)$/, /super|base\b|parent|Parent|Base|mkdir|\.\./i],
   [/^(?:pattern|patterns|regex)$/, /match|=~|-like|grep|case|regex|Regex|re\.|\*|glob|sed|awk|\/.*\/|~|\[\[|split|-split|-replace|gsub|sub\(/i],
   [/^(?:plus|minus|times|divided|multiplied|remainder|shifted)$/, /[-+*/%<>^&|~]|\btimes\b|range|repeat|\.\./],
+  [/^(?:contains|contain)$/, /includes|contains|Contains|include\?|\bin\b|strstr|strpos|indexOf|-like|-match/],
   [/^(?:exists|exist)$/, /exist|Exist|-[edfLhrswx]\b|Test-Path|isfile|isdir|file\.|stat|access|has|contains|in\b|key/i],
   [/^(?:setting|settings|environment)$/, /kubectl|helm|apply|env|ENV|environ|getenv|Environment|config|setting|option|\$[A-Z_]{2,}|\bget\b|\bset\s+-[a-z]*u/i],
   [/^(?:second|third|fourth|fifth)$/, /\$[2-9]|\$\{[2-9]|\[[1-9]\]|second|third|nth|at\(|\.\.\.|args/i],
@@ -1150,7 +1151,7 @@ function valueKept(v, says, code, lang) {
   const core = coreOf(v);
   if (core && /^(?:name|member|literal|binary|compare|logic|not|unary|index)$/.test(core.kind) && !namesKept(core, says)) return M('L472');
   // A returned call (`return warning("…" + x)`) is named by the words; its arguments are not what is given back.
-  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|the items|the first|the sum of|a copy|what)\b/.test(says) && !SUMMARY_SAID(core, says)) {
+  if (core?.kind === 'call' && !/^(?:Returns|Gives back) (?:the result of|a new|whether|one for each|each|the items|the first|the sum of|a copy|what)\b/.test(says) && !SUMMARY_SAID(core, says)) {
     const name = core.callee?.kind === 'member' ? core.callee.property : core.callee?.name;
     // (Responses, wrappers, and conversions name what they give back: `res.json(user)`, `Ok(n)`, `w.ToString()`.)
     const wrapper = chainCallees(core).some((c) => /^(?:ConfigureAwait|unwrap|expect|await|get|Result)$/.test(c) && chainCallees(core).some((d) => ` ${splitWords(says).join(' ')} `.includes(` ${splitWords(d).join(' ')} `))) || /^(?:json|send|end|render|redirect|status|sendStatus|JSON|String|Ok|Some|Err|None|Success|Failure|Result|ToString|toString|to_s|to_str|str|repr|String|next|resolve|reject|of|from|wrap|just|pure|Task|FromResult|Promise)$/.test(String(name)) || /\bas text\b/.test(says);

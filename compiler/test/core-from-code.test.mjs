@@ -32,9 +32,9 @@ test('languages by file extension', () => {
 
 test('Java: whole-number division is said in Core words, never as exact division, for every sign', () => {
   const r = codeToCore(java('  public static int half(int n) {\n    return n / 2;\n  }\n  public static int per(int a, int b) {\n    return a / b;\n  }'), 'java');
-  assert.match(r.core, /To half:\n  Receive n as whole number\n  Give n \/ 2 without the remainder\n/);
+  assert.match(r.core, /To half with n as whole number:\n  Give n \/ 2 without the remainder\n/);
   // Only the smallest int divided by -1 does not fit, so a divisor that may be -1 keeps the overflow check.
-  assert.match(r.core, /When a_ \/ b without the remainder is not between smallest int and largest int:\n\s+Stop with "Line 6 \(Java\): too big for an int"\n  Give a_ \/ b without the remainder/);
+  assert.match(r.core, /Stop with "Line 6 \(Java\): too big for an int" when a_ \/ b without the remainder is not between smallest int and largest int\n  Give a_ \/ b without the remainder/);
   assert.equal(fn(r, 'half').exact, true);
   assert.ok(compileCore(r.core).ok);
 });
@@ -46,7 +46,7 @@ test('JavaScript Math.trunc(a / b) and Math.floor(a / b), and Rust whole-number 
   assert.match(fn(js, 'per').assumptions.map((a) => a.says).join(' | '), /whole numbers/);
   assert.ok(compileCore(js.core).ok);
   const rs = codeToCore('fn half(a: i64) -> i64 {\n    a / 2\n}\n', 'rust');
-  assert.match(rs.core, /To half:\n  Receive a_ as whole number\n  Give a_ \/ 2 without the remainder\n/);
+  assert.match(rs.core, /To half with a_ as whole number:\n  Give a_ \/ 2 without the remainder\n/);
 });
 
 test('Java: decimals divide exactly; == on Strings is refused (it compares objects)', () => {
@@ -62,11 +62,11 @@ test('Java: a method that is not static, positions from 0, text joined with +, o
   // A method reads the object's field: the object is its first input, the field is the object's.
   assert.equal(fn(r, 'T.get').exact, true);
   assert.match(r.core, /A T has:\n  balance is whole number/);
-  assert.match(r.core, /To T get:\n  Receive t as T\n  Give t's balance/);
+  assert.match(r.core, /To T get with t as T:\n  Give t's balance/);
   assert.match(r.core, /Give xs at \(i \+ 1\)/);
   assert.match(r.core, /Give "n=\{n\}"/);
   // a * b on ints: a check in front stops where Java would wrap around.
-  assert.match(r.core, /To times_:\n  Receive a_ as whole number and b as whole number\n  When a_ \* b is not between smallest int and largest int:\n    Stop with "Line 13 \(Java\): too big for an int"/);
+  assert.match(r.core, /To times_ with a_ as whole number and b as whole number:\n  Stop with "Line 13 \(Java\): too big for an int" when a_ \* b is not between smallest int and largest int/);
   assert.equal(fn(r, 'times').exact, true);
 });
 
@@ -84,7 +84,7 @@ test('JavaScript: == and === null are refused; % gets its check; a check never m
   assert.equal(fn(r, 'b').exact, false);
   assert.match(fn(r, 'b').notTranslated[0].why, /null from undefined/);
   assert.equal(fn(r, 'c').exact, true);
-  assert.match(r.core, /When x is negative or y is at most 0:/);
+  assert.match(r.core, /Stop with "Line 9 \(JavaScript\): % and Core's mod differ for these signs" when x is negative or y is at most 0\n/);
   assert.equal(fn(r, 'd').exact, false);
   assert.match(fn(r, 'd').notTranslated[0].why, /right side of &&/);
 });
@@ -92,7 +92,7 @@ test('JavaScript: == and === null are refused; % gets its check; a check never m
 test('Go: a value receiver that only reads is a function of the struct; several results and range with a position are refused', () => {
   const r = codeToCore('package p\n\ntype Box struct{ n int }\n\nfunc (b Box) Get() int {\n\treturn b.n\n}\n\nfunc Div(a int, b int) (int, error) {\n\treturn a / b, nil\n}\n\nfunc Sum(xs []int) int {\n\tt := 0\n\tfor i, x := range xs {\n\t\tt += x * i\n\t}\n\treturn t\n}\n', 'go');
   assert.equal(fn(r, 'Box.Get').exact, true);
-  assert.match(r.core, /To Box Get:\n  Receive box as Box\n  Give box's n/);
+  assert.match(r.core, /To Box Get with box as Box:\n  Give box's n/);
   assert.match(fn(r, 'Div').notTranslated[0].why, /several values/);
   assert.match(fn(r, 'Sum').notTranslated[0].why, /position/);
   assert.ok(compileCore(r.core).ok);
@@ -106,7 +106,7 @@ test('C#: interpolated text and instance methods are refused; == on strings is v
 
 test('Rust: tail expressions give the value; println! with {} becomes text with holes; {:.2} is refused', () => {
   const r = codeToCore('pub fn g(score: i32) -> &\'static str {\n    if score >= 90 {\n        "A"\n    } else {\n        "B"\n    }\n}\n\npub fn show(n: i64, x: f64) {\n    println!("n = {}", n);\n    println!("{:.2}", x);\n}\n\npub fn get(v: Option<i64>) -> Option<i64> {\n    v\n}\n', 'rust');
-  assert.match(r.core, /When score is at least 90:\n\s+Give "A"\n\s+Otherwise:\n\s+Give "B"/);
+  assert.match(r.core, /Give "A" when score is at least 90\n\s+Give "B"/);
   assert.match(r.core, /say "n = \{n\}"/);
   assert.match(fn(r, 'show').notTranslated[0].why, /\{:\.2\}/);
   assert.match(fn(r, 'get').notTranslated[0].why, /Option/);
@@ -141,7 +141,7 @@ test('overflow that cannot be checked in front of the line (a call in it) is wri
 
 test('Ruby: the last line is what a method gives back; / is refused unless both sides are whole numbers; % is mod', () => {
   const r = codeToCore('def a(x)\n  y = x + 1\nend\n\ndef b(n)\n  n / 2\nend\n\ndef c(n)\n  n % 3\nend\n\ndef d\n  x = 7\n  x / 2\nend\n\nclass K\n  def e\n    1\n  end\nend\n', 'ruby');
-  assert.match(r.core, /To a_:\n  Receive x\n(?:  #.*\n)*  Set y to x \+ 1\n  Give y/);
+  assert.match(r.core, /To a_ with x:\n(?:  #.*\n)*  Set y to x \+ 1\n  Give y/);
   assert.match(fn(r, 'b').notTranslated[0].why, /rounds down for whole numbers/);
   assert.match(r.core, /Give n mod 3/);
   assert.match(r.core, /Give x \/ 2 rounded down/);
@@ -171,7 +171,7 @@ test('a callback written inside a function is not printed as a function of its o
 
 test('switch: Go, Java, and C# cases become When / Otherwise when; a case that could run on into the next is refused', () => {
   const go = codeToCore('package main\n\nfunc Label(n int) string {\n\tswitch n {\n\tcase 1:\n\t\treturn "one"\n\tcase 2, 3:\n\t\treturn "few"\n\tdefault:\n\t\treturn "many"\n\t}\n}\n', 'go');
-  assert.match(go.core, /When n is 1:\n    Give "one"\n  Otherwise when n is 2 or n is 3:\n    Give "few"\n  Otherwise:\n    Give "many"/);
+  assert.match(go.core, /Give "one" when n is 1\n  Give "few" when n is 2 or n is 3\n  Give "many"/);
   const java = codeToCore('public class S {\n    public static int f(int n) {\n        int r = 0;\n        switch (n) {\n            case 1:\n                r = 10;\n            case 2:\n                r = r + 1;\n                break;\n        }\n        return r;\n    }\n}\n', 'java');
   assert.equal(fn(java, 'f').exact, false);
   assert.match(fn(java, 'f').notTranslated[0].why, /break/);
@@ -183,7 +183,7 @@ test('switch: Go, Java, and C# cases become When / Otherwise when; a case that c
 test('methods: the class becomes a record and each method a function that receives it; a set the caller would not see is refused', () => {
   const j = codeToCore('public class Account {\n    private int balance;\n\n    public boolean ok(int n) {\n        return n <= balance;\n    }\n\n    public int take(int n) {\n        if (!ok(n)) {\n            throw new IllegalStateException("no");\n        }\n        balance -= n;\n        return balance;\n    }\n}\n', 'java');
   assert.match(j.core, /An Account has:\n  balance is whole number/);
-  assert.match(j.core, /To Account take:\n  Receive account as Account and n as whole number/);
+  assert.match(j.core, /To Account take with account as Account and n as whole number:/);
   assert.match(j.core, /Set account's balance to account's balance - n/);
   // Account is not final, so this.ok() could be replaced by a subclass: written as an assumption.
   assert.ok(fn(j, 'Account.take').assumptions.some((a) => /subclass/.test(a.says)));
@@ -202,12 +202,12 @@ test('lists with a small function: where, from, count, any, all, and first, only
   assert.match(js.core, /Give name from \(items where price is more than limit\)/);
   assert.equal(fn(js, 'f').exact, true);
   // A field with the name of an input would be read as the input inside where: the input is renamed in Core.
-  assert.match(js.core, /To g:\n  Receive items and wanted price\n(?:  #.*\n)*  Give items where price is more than wanted price/);
+  assert.match(js.core, /To g with items and wanted price:\n(?:  #.*\n)*  Give items where price is more than wanted price/);
   assert.equal(fn(js, 'g').exact, true);
   // The item itself, where Core does not know what the items are.
   assert.equal(fn(js, 'h').exact, false);
   // find gives undefined when nothing matches: a check stops there.
-  assert.match(js.core, /When \(items where name is wanted\) is empty:\n    Stop with/);
+  assert.match(js.core, /Stop with .+ when \(items where name is wanted\) is empty\n/);
   const cs = codeToCore('using System.Linq;\npublic class Order\n{\n    public decimal Price { get; set; }\n    public decimal Total => Price * 2;\n}\npublic static class P\n{\n    public static int A(List<Order> orders, decimal least)\n    {\n        return orders.Count(o => o.Price > least);\n    }\n    public static IEnumerable<Order> B(List<Order> orders)\n    {\n        return orders.Where(o => o.Price > 1);\n    }\n    public static int C(List<Order> orders)\n    {\n        return orders.Count(o => o.Total > 1);\n    }\n    public static List<int> D(List<int> xs)\n    {\n        return xs.Where(x => x > 0).ToList();\n    }\n}\n', 'csharp');
   assert.match(cs.core, /Give the count of \(orders where Price is more than least\)/);
   // A query given back unworked would see later changes to the list.
@@ -229,7 +229,7 @@ test('lists with a small function: where, from, count, any, all, and first, only
 
 test('Rust: match on fixed values becomes When / Otherwise when; methods in impl Trait for Type are read', () => {
   const r = codeToCore('pub fn g(n: i32) -> i32 {\n    match n {\n        1 | 2 => 10,\n        3..=5 => 20,\n        _ => 0,\n    }\n}\npub fn h(n: i32) -> i32 {\n    match n {\n        x if x > 1 => 1,\n        _ => 0,\n    }\n}\npub fn k(n: i32) -> i32 {\n    match n {\n        _ => 1,\n        2 => 0,\n    }\n}\npub struct Sq {\n    pub s: i64,\n}\nimpl Shape for Sq {\n    fn side(&self) -> i64 {\n        self.s\n    }\n}\n', 'rust');
-  assert.match(r.core, /When n is 1 or n is 2:\n    Give 10\n  Otherwise when n is at least 3 and n is at most 5:\n    Give 20\n  Otherwise:\n    Give 0/);
+  assert.match(r.core, /Give 10 when n is 1 or n is 2\n  Give 20 when n is at least 3 and n is at most 5\n  Give 0\n/);
   assert.match(fn(r, 'h').notTranslated[0].why, /guard/);
   assert.match(fn(r, 'k').notTranslated[0].why, /not the last arm/);
   assert.equal(fn(r, 'Sq.side').exact, true);

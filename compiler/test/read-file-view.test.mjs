@@ -198,9 +198,9 @@ test('a nurse-sized Python check reads as yes/no answers with their reasons, the
   const f = join(dir, 'dose.py');
   writeFileSync(f, 'MAX_DAILY_MG = 4000\n\ndef can_give_dose(patient, dose_mg, given_today_mg):\n    if patient.allergies and "paracetamol" in patient.allergies:\n        return False, "Patient is allergic"\n    if patient.weight_kg < 50 and dose_mg > 500:\n        return False, "Dose too high for weight"\n    if given_today_mg + dose_mg > MAX_DAILY_MG:\n        return False, "Over the daily limit"\n    return True, "OK to give"\n');
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
-  assert.match(out, /\n {2}If patient has allergies and "paracetamol" is in the patient's allergies: no, with "Patient is allergic"\n/);
-  assert.match(out, /\n {2}Otherwise, if given today mg plus dose mg is more than max daily mg \(4000\): no, with "Over the daily limit"\n/);
-  assert.match(out, /\n {2}Otherwise: yes, with "OK to give"\n/);
+  assert.match(out, /\n {2}No, with "Patient is allergic" +when patient has allergies and the patient's allergies contains "paracetamol"\n/);
+  assert.match(out, /\n {2}No, with "Over the daily limit" +when given today mg plus dose mg is more than max daily mg \(4000\)\n/);
+  assert.match(out, /\n {2}Yes, with "OK to give" +otherwise\n/);
   assert.match(out, /All 7 steps put into words\./);
   assert.doesNotMatch(out, /decision\(s\)|not read|computed|\? return/);
   // Each answer once: an answer drawn as code is not repeated at the end.
@@ -247,14 +247,14 @@ test('an empty catch on one line ends there: the steps after it are not "if anyt
   writeFileSync(f, "export function r(app: any) {\n  app.post('/run', async (req, reply) => {\n    try {\n      await store.update(1);\n    } catch {}\n    if (!tryLock()) {\n      return reply.status(409).send({ error: 'Busy' });\n    }\n    return { started: true };\n  });\n}\n");
   const out = spawnSync(process.execPath, [CLI, 'read', f, '--steps'], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
   assert.match(out, /If anything goes wrong → the error is ignored\n {2}◆ Try lock\? If not: {2}\(line 6\)\n/);
-  assert.match(spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout, /\n {2}If "try lock\?" is no: stops with 409 Conflict: "Busy"\n/);
+  assert.match(spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout, /\n {2}Stops with 409 Conflict: "Busy" +when "try lock\?" is no\n/);
 });
 
 test('"Otherwise" only for the other side of the question just answered', () => {
   const f = join(dir, 'pick.py');
   writeFileSync(f, 'def pick(a, b):\n    if a > 5:\n        return 1\n    if b > 2:\n        x = 3\n    else:\n        return 2\n    return x\n');
   const out = spawnSync(process.execPath, [CLI, 'read', f], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).stdout;
-  assert.match(out, /\n {2}If a is more than 5: 1\n {2}Otherwise, if b is not more than 2: 2\n {2}Otherwise: x\n/);
+  assert.match(out, /\n {2}1 {3}when a is more than 5\n {2}2 {3}when b is not more than 2\n {2}x {3}otherwise\n/);
 });
 
 // ── Never longer than the code ────────────────────────────────────────────────────────────────────────────────
@@ -281,11 +281,11 @@ function isAdult(age) { return age >= 18; }
   writeFileSync(f, code);
   const r = readOut(f);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Gives back the sum of price over the active items in items\n/);
-  assert.match(r.stdout, /Gives back the first item in users whose id is id\n/);
+  assert.match(r.stdout, /\n  The sum of price over the active items in items\n/);
+  assert.match(r.stdout, /\n  The first item in users whose id is id\n/);
   // (An "if" that returns is followed by "Otherwise": never "If it is not true that …, and …".)
-  assert.match(r.stdout, /  If score is at least 90: A\n  Otherwise, if score is at least 80: B\n  Otherwise: C\n/);
-  assert.match(r.stdout, /  Gives back whether age is at least 18\n/);
+  assert.match(r.stdout, /  A {3}when score is at least 90\n  B {3}when score is at least 80\n  C {3}otherwise\n/);
+  assert.match(r.stdout, /  Whether age is at least 18\n/);
   assert.doesNotMatch(r.stdout, /it is not true that|\? /);
   // The reading, minus its first line and the two-line footer, is shorter than the code.
   assert.ok(letters(r.stdout.trimEnd().split('\n').slice(1, -2).join('\n')) < letters(code), r.stdout);
