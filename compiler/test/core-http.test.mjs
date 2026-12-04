@@ -126,6 +126,8 @@ test('Python, compiled TypeScript, and the Thunder engine answer every request t
         answers[way.join(' ')] = [];
         for (const [m, p, b] of requests) answers[way.join(' ')].push(`${m} ${p} -> ${await ask(s.port, m, p, b)}`);
         assert.deepEqual(JSON.parse(readFileSync(join(dir, 'data', 'habits.json'), 'utf8')).map((h) => h.name), ['walk', 'read']);
+        // The server writes its log line just after it answers, so wait for it (up to 2 s) before reading.
+        for (let t = 0; t < 40 && !/POST \/habits -> 201/.test(s.log()); t++) await new Promise((r) => setTimeout(r, 50));
         assert.match(s.log(), /POST \/habits -> 201/);
       } finally { await s.stop(); }
     });
