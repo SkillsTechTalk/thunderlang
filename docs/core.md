@@ -1258,8 +1258,11 @@ floats round each step). This is printed only when the reading is exact:
 - The item itself is `it`, only where Core knows the items are numbers, text, or yes/no (`List<int>`, `string[]`).
 - In Java and C#, the items' class is written in the same file, and the fields read are stored fields. A property
   worked out when read (`=> …`, `get { … }`) or one a subclass may replace is not a field.
-- No field read inside `where` has the name of an input, a value, or a function of yours. Core names ignore case, so
-  `o.Name == name` is refused: inside `where`, `name` would be your input.
+- Inside `where`, a field with the name of one of your inputs or values would be read as that value (Core names
+  ignore case, so `Name` and `name` are one name). That input or value is called `wanted …` in the Core instead:
+  `o.Name == name` is `where Name is wanted name`. A field with the name of a function or a kept value is refused.
+- Every other name inside the small function is an input or value of the function, or a kept value of the file. A
+  name from elsewhere (an import) would be read as each item's field, so it is refused.
 - A C# query or a Java stream is worked out before it is used (`ToList()`, `Count()`, `Any()`, a collect). One given
   back as it is would be worked out later and see later changes to the list, so it is refused.
 - JavaScript's `find` gives `undefined` when nothing matches. A check stops there in Core. C#'s `First` stops on an
@@ -1271,18 +1274,18 @@ rustc, ruby, or swiftc. Its Core is compiled to Python and to TypeScript, and al
 what was printed, and any error are compared. A method's object is made from the fields written in the check (without
 its constructor), and its fields after the call are compared too. Only functions printed exactly are run. The programs are small ones
 written for this check: pricing, invoices, validation, loops, and the hard cases (negative division, overflow,
-String equality, null, positions from 0). Measured on 2026-12-02:
+String equality, null, positions from 0). Measured on 2026-12-03:
 
 | Language | Functions printed exactly | Inputs run | Same | Stopped at a written check | Stopped by Core's rules | Different |
 | --- | --- | --- | --- | --- | --- | --- |
-| Java | 28 of 33 | 89 | 81 | 8 | 0 | 0 |
-| JavaScript | 22 of 26 | 49 | 44 | 2 | 3 | 0 |
-| TypeScript | 13 of 14 | 30 | 29 | 0 | 1 | 0 |
-| C# | 25 of 27 | 56 | 50 | 6 | 0 | 0 |
-| Go | 21 of 22 | 54 | 51 | 3 | 0 | 0 |
-| Rust | 21 of 21 | 45 | 42 | 3 | 0 | 0 |
+| Java | 39 of 45 | 114 | 110 | 4 | 0 | 0 |
+| JavaScript | 33 of 42 | 73 | 67 | 2 | 4 | 0 |
+| TypeScript | 18 of 19 | 40 | 39 | 0 | 1 | 0 |
+| C# | 49 of 55 | 104 | 101 | 3 | 0 | 0 |
+| Go | 25 of 29 | 61 | 59 | 2 | 0 | 0 |
+| Rust | 31 of 33 | 75 | 74 | 1 | 0 | 0 |
 | Ruby | 17 of 24 | 37 | 34 | 1 | 2 | 0 |
-| Swift | 19 of 21 | 40 | 32 | 6 | 0 | 2 |
+| Swift | 24 of 29 | 47 | 42 | 3 | 0 | 2 |
 
 The Core compiled to TypeScript gave the same answers as the Core compiled to Python on every input. Two Swift inputs
 gave a different answer, both under an assumption written in the Core: Swift compares and counts text as people see
