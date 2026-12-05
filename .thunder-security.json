@@ -1,0 +1,18 @@
+{
+  "failOn": "high",
+  "allow": [
+    { "rule": "TL-CRYPTO-201", "path": "compiler/src/crypto-*.mjs", "reason": "the scanner's own rules name every algorithm they find" },
+    { "rule": "TL-CRYPTO-202", "path": "compiler/src/crypto-*.mjs", "reason": "the scanner's own rules name every algorithm they find" },
+    { "rule": "TL-CRYPTO-102", "path": "compiler/src/crypto-*.mjs", "reason": "the scanner's own rules name every algorithm they find" },
+    { "rule": "TL-CRYPTO-305", "path": "compiler/src/crypto-*.mjs", "reason": "the scanner's own rules name every algorithm they find" },
+    { "rule": "TL-CRYPTO-502", "path": "compiler/src/crypto-*.mjs", "reason": "the scanner's own rules name every algorithm they find" },
+    { "rule": "TL-CRYPTO-101", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-102", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-104", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-201", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-208", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-210", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-301", "path": "compiler/test/security-crypto.test.mjs", "reason": "test cases for the scanner" },
+    { "rule": "TL-CRYPTO-502", "path": "compiler/test/fixtures/crypto/*.crt", "reason": "a public test certificate for the scanner; it protects nothing" }
+  ]
+}

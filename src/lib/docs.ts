@@ -52,6 +52,7 @@ const DOC_ORDER = [
   "trace",
   "passport",
   "why",
+  "security",
   "github-action",
   "runtime-enforcement",
   "intent-scanner",
@@ -125,6 +126,7 @@ const DOC_LABELS: Record<string, string> = {
   "reading-kit": "The drawing kit: one reading, drawn the same everywhere",
   "trace": "Thunder Trace: how your repositories depend on each other",
   "why": "Thunder Why: what an AI agent did, in plain words",
+  "security": "Find the cryptography in your code: what is weak, and what to move before quantum computers",
   "core": "Program reference (Thunder Core)",
   "language": "The Thunder language: one map",
   "screens": "Design note: Thunder screens",
@@ -189,6 +191,7 @@ const DOC_BLURBS: Record<string, string> = {
   "passport": "An evidence record for a feature or a change: behavior, links, effects, each claim with its basis and limits, and what turns stale.",
   "trace": "Which repositories call which, and what a change can affect in the others, each answer cited to a file and line.",
   "why": "Read an AI agent's run record and see what it was asked, what it changed, and why it stopped, in plain words.",
+  "security": "thunder security crypto lists every place your code uses cryptography, says what is weak today and what a future quantum computer could break, and exports SARIF and a CycloneDX CBOM. Offline, no AI.",
   "core": "Values, decisions, functions, tests, and the features supported by each compilation target.",
   "language": "Thunder Text, Thunder Core, and missions: how the three fit together and how a .thunder file's kind is decided.",
   "screens": "Why screens have their shape, how React and the Thunder engine stay the same, and what is not built yet.",
@@ -288,7 +291,7 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Understand software",
     blurb: "Scan, map, and reason about existing and AI-written code.",
-    slugs: ["reading-code", "access-flow", "review-in-thunder", "github-action", "intent-scanner", "ai-assist", "semantic-diff", "risk-radar", "mission-atlas", "atlas-review", "mission-chains", "ai-generated-missions"],
+    slugs: ["reading-code", "access-flow", "security", "review-in-thunder", "github-action", "intent-scanner", "ai-assist", "semantic-diff", "risk-radar", "mission-atlas", "atlas-review", "mission-chains", "ai-generated-missions"],
   },
   {
     title: "Build and verify",

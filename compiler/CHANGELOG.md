@@ -1,5 +1,13 @@
 # Unreleased
 
+**`thunder security crypto`: find the cryptography in your code.** Reads Python, JavaScript/TypeScript, Java/Kotlin/
+Scala, C#, Go, Rust, Ruby, PHP, C/C++, shell, settings files, keys, and certificates, and says for each use what it is,
+whether it is weak today or breakable by a future quantum computer, why, and what to move to (ML-KEM, ML-DSA, SLH-DSA,
+through maintained libraries). Reports in plain words, JSON (`thunder-crypto-v1`), SARIF 2.1.0 for code scanning, and
+a CycloneDX 1.6 cryptography bill of materials checked against the official schema. Exceptions need a reason and can
+end on a date (`thunder-allow TL-CRYPTO-201: …` or `.thunder-security.json`). Offline, no AI, nothing is run, and a
+report never contains code or key material. `thunder security explain <rule>` explains a rule. See docs/security.md.
+
 **Python yes/no reads plainly in Core.** `if express:` prints as `Set cost to cost * 2 when express`, not `when
 express is true` (Core still checks that express is yes/no while it runs, as before, on every target), and an input
 or local named `is_member` prints as `member`, unless the function already has a `member`.
