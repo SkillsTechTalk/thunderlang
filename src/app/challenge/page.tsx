@@ -77,6 +77,12 @@ export default function ChallengePage() {
             <Link href="/read" className="btn-secondary">Read one file</Link>
           </div>
         </div>
+        <p className="mt-6 text-sm text-haze-300">
+          Read any of these languages in plain English:{" "}
+          {versions.map((v, i) => (
+            <span key={v.key}>{i ? ", " : ""}<Link href={`/explain/${v.key}`} className="text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">explain {v.label} code</Link></span>
+          ))}.
+        </p>
       </Section>
     </div>
   );
