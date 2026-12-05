@@ -1,0 +1,35 @@
+// Go 1.0 to 1.27 and Rust editions 2015 to 2024.
+export default (row) => {
+  const go = (version, feature, code, want) => row('go', version, feature, `package p\n\n${code}`, want);
+  const rs = (version, feature, code, want) => row('rust', version, feature, code, want);
+  go('1.0', 'goroutines, defer, labels', 'func f(xs []int) int {\n\tfor i := 0; i < 3; i++ {\n\t\tgo func() {\n\t\t\tprint(i)\n\t\t}()\n\t}\n\tdefer g()\n\tfor _, x := range xs {\n\t\tuse(x)\n\t}\n\treturn 1\n}\n', { fns: 'f', has: [/Counts i from 0/, /For each item in xs/] });
+  go('1.0', 'results that are types with braces', 'func a(x interface{ Foo() }) interface{ Foo() } {\n\treturn x\n}\nfunc b(x int) struct{} {\n\treturn y\n}\nfunc c(f func(int) (int, error)) func() error {\n\treturn nil\n}\n', { fns: ['a', 'b', 'c'], not: /Calls foo/, has: [/Returns x/, /Returns y/] });
+  go('1.0', 'raw text with a backslash, rune braces', 'func f() string {\n\treturn `it\'s { "x\\`\n}\nfunc g() rune {\n\treturn \'{\'\n}\nfunc h() int {\n\treturn 2\n}\n', { fns: ['f', 'g', 'h'], has: /Returns 2/ });
+  go('1.0', 'an empty case does not share the next one', 'func f(x int) int {\n\tswitch x {\n\tcase 1:\n\tcase 2:\n\t\treturn 5\n\t}\n\treturn 3\n}\n', { fns: 'f', not: /1 or 2/, has: /case 2: return 5|Returns 5/ });
+  go('1.0', 'several values in a case', 'func f(x int) int {\n\tswitch x {\n\tcase 1, 2:\n\t\tg()\n\t}\n\treturn 3\n}\n', { fns: 'f', not: /When it is 1, 2/ });
+  go('1.0', 'select with an empty send', 'func f() int {\n\tselect {\n\tcase a := <-ch:\n\t\tuse(a)\n\tcase ch <- 3:\n\tdefault:\n\t\treturn 3\n\t}\n\treturn 1\n}\n', { fns: 'f', not: /can be sent/ });
+  go('1.0', '_ = f()', 'func f() {\n\t_ = recover()\n}\n', { fns: 'f', not: /Works out\s+from/, has: /Calls recover/ });
+  go('1.0', 'a labelled break in a case', 'func f() {\nloop:\n\tfor {\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\tbreak loop\n\t\tcase m := <-ch:\n\t\t\tuse(m)\n\t\t}\n\t}\n}\n', { fns: 'f', has: /Leaves the loop \(loop\)/ });
+  go('1.0', 'switch with a first statement', 'func f() {\n\tswitch x := g(); x {\n\tcase 1:\n\t\th()\n\t}\n}\n', { fns: 'f', not: /Chooses by x := g/, has: /`x := g\(\); x`/ });
+  go('1.18', 'type parameters', 'func Map[T, U any](xs []T, f func(T) U) []U {\n\treturn nil\n}\nfunc Nest[T ~[]E, E any](x T) (E, error) {\n\treturn x[0], nil\n}\nfunc Mp[M ~map[K]V, K comparable, V any](m M) []K {\n\treturn nil\n}\nfunc (l *List[T]) Push(v T) {\n\tl.x = v\n}\nfunc G(x Pair[int, string]) Pair[int, string] {\n\treturn x\n}\n', { fns: ['Map', 'Nest', 'Mp', 'Push', 'G'] });
+  go('1.22', 'range over a number', 'func f(n int) int {\n\tfor i := range 10 {\n\t\tuse(i)\n\t}\n\tfor i := range n {\n\t\tuse(i)\n\t}\n\tfor range n {\n\t\tg()\n\t}\n\tfor i := range len(xs) {\n\t\tuse(i)\n\t}\n\tk := 3\n\tfor i := range k {\n\t\tuse(i)\n\t}\n\treturn 1\n}\n', { fns: 'f', not: /item in (?:10|n|k|len)/, has: [/range 10/, /Repeats n times/, /Calls g/] });
+  go('1.23', 'range over a function', 'func f(s func(yield func(int) bool)) int {\n\tfor x := range s {\n\t\tuse(x)\n\t}\n\tfor k, v := range maps.All(m) {\n\t\tuse(k, v)\n\t}\n\treturn 1\n}\nfunc it() iter.Seq2[int, string] {\n\treturn nil\n}\n', { fns: ['f', 'it'], not: /item in (?:s|all)/, has: /Calls use/ });
+  go('1.21', 'min, max, clear', 'func f(m map[string]int) int {\n\tclear(m)\n\tx := max(a, b)\n\treturn min(1, x)\n}\n', { fns: 'f', has: /Calls clear/ });
+  go('1.24', 'b.Loop keeps what is inside it', 'func f(b *testing.B) {\n\tfor b.Loop() {\n\t\ty()\n\t}\n}\n', { fns: 'f', has: /for b\.Loop\(\) \{ y\(\) \}/ });
+  go('1.26', 'new(expr)', 'func c() *int {\n\treturn new(42)\n}\n', { fns: 'c', not: /a new 42/ });
+  rs('2015', 'try!', 'fn f(a: &str) -> Result<i32, E> {\n    let x = try!(a.parse::<i32>());\n    try!(g());\n    Ok(x)\n}\n', { fns: 'f', not: /from try|error is not caught/, has: [/try!\(a\.parse/, /try!\(g\(\)\)|stops here/] });
+  rs('2015', 'bounds inside type parameters', "fn g<'a, T: Into<String>>(a: &'a T) -> Box<Tr + 'a> {\n    a\n}\nfn h<F: Fn(i32) -> i32>(f: F) -> i32 {\n    f(3)\n}\nfn dynr() -> Result<Box<dyn Fn(i32) -> i32>, Box<dyn Error>> {\n    Ok(x)\n}\n", { fns: ['g', 'h', 'dynr'], has: /Returns a/ });
+  rs('2015', 'arrays and where clauses', 'fn arr(x: [u8; 4]) -> [u8; 4] {\n    x\n}\nfn w<T>(x: T)\nwhere\n    T: Iterator<Item = u8>,\n{\n    x.go();\n}\nfn v<T>(x: T) -> Vec<T> where T: Fn(i32) -> i32 {\n    y\n}\n', { fns: ['arr', 'w', 'v'], has: /Calls go/ });
+  rs('2015', 'extern and never', 'extern "C" fn cb(x: i32) -> i32 {\n    x\n}\nfn never() -> ! {\n    panic!("x")\n}\npub(crate) const unsafe extern "C" fn ext(a: i32) -> i32 {\n    a\n}\n', { fns: ['cb', 'never', 'ext'], has: /Fails: "x"/ });
+  rs('2015', 'old ranges in match', 'fn m(a: i32) -> i32 {\n    match a {\n        1...5 => 1,\n        _ => 3,\n    }\n}\n', { fns: 'm', has: [/from 1 to 5/, /Otherwise/] });
+  rs('2015', 'raw text with a quote', 'fn f() -> &\'static str {\n    r#"a " { b"#\n}\nfn g() -> i32 {\n    1\n}\n', { fns: ['f', 'g'], has: /Returns 1/ });
+  rs('2015', 'an if on one line', "fn lt(c: char) -> i32 {\n    if c == 'a' { return 1; }\n    2\n}\n", { fns: 'lt', not: /return 1; \}/, has: [/Returns 1/, /Returns 2/] });
+  rs('2015', 'macros that stop', 'fn f() {\n    if x {\n        bail!("x");\n    }\n    unreachable!();\n}\n', { fns: 'f', not: /Calls (?:bail|unreachable)/ });
+  rs('2018', '? on its own', 'fn f() -> Result<i32, E> {\n    g()?;\n    Ok(1)\n}\n', { fns: 'f', not: /Calls g$/m, has: /stops here if that fails|`g\(\)\?;?`/ });
+  rs('2018', 'names like keywords', 'fn r#match(x: i32) -> i32 {\n    x\n}\nasync fn af(x: u32) -> u32 {\n    c(x).await\n}\n', { fns: ['match', 'af'] });
+  rs('2021', 'let else', 'fn f(a: Option<i32>) -> i32 {\n    let Some(x) = a else {\n        return 0;\n    };\n    x\n}\n', { fns: 'f', has: [/else \{ return 0; \}/, /Returns x/] });
+  rs('2021', 'const generics', 'fn cg<const N: usize>(x: [u8; N]) -> [u8; N] {\n    x\n}\n', { fns: 'cg', has: /Returns x/ });
+  rs('2021', 'C text', "fn c() -> &'static CStr {\n    c\"hello {\"\n}\nfn d() -> i32 {\n    2\n}\n", { fns: ['c', 'd'], has: /Returns 2/ });
+  rs('2024', 'let chains', 'fn lc(a: Option<i32>, b: bool) -> i32 {\n    if let Some(x) = a\n        && b\n        && x > 3\n    {\n        return x;\n    }\n    0\n}\n', { fns: 'lc', has: [/let Some\(x\) = a && b && x > 3/, /Returns 0/] });
+  rs('2024', 'use<> and unsafe extern', 'unsafe extern "C" {\n    safe fn g(x: i32) -> i32;\n}\nfn u(x: impl Sized) -> impl Sized + use<> {\n    x\n}\nfn after() -> i32 {\n    1\n}\n', { fns: ['u', 'after'], noFns: ['g'], has: /Returns x/ });
+};

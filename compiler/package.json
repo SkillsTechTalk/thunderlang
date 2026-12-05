@@ -1,0 +1,161 @@
+{
+  "name": "@skillstech/thunderlang",
+  "version": "2.1.6",
+  "description": "Thunder\u2122, the human programming language: write programs in plain words and run them as Python, TypeScript, C#, Java, Go, or Rust. The deterministic ThunderLang\u2122 compiler, CLI, and Language Server also read code in seventeen languages as Thunder, explain it in plain English, change TypeScript, JavaScript, Python, and Go code from Thunder with a proof, and review what a change does. No AI required.",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./core": {
+      "types": "./src/core.d.ts",
+      "import": "./src/core.mjs",
+      "require": "./dist/core.cjs"
+    },
+    "./executed": {
+      "types": "./src/executed.d.mts",
+      "import": "./src/executed.mjs"
+    },
+    "./running": {
+      "types": "./src/running.d.mts",
+      "import": "./src/running.mjs"
+    },
+    "./why": {
+      "types": "./src/why.d.mts",
+      "import": "./src/why.mjs"
+    },
+    "./learn": {
+      "types": "./src/learn.d.mts",
+      "import": "./src/learn.mjs",
+      "require": "./dist/learn.cjs"
+    },
+    "./program": {
+      "types": "./src/program.d.mts",
+      "import": "./src/program.mjs"
+    },
+    "./react": {
+      "types": "./src/react/reading.d.mts",
+      "import": "./src/react/reading.mjs"
+    },
+    "./react/reading.css": "./src/react/reading.css",
+    "./package.json": "./package.json",
+    "./workshop": {
+      "types": "./src/workshop.d.mts",
+      "import": "./src/workshop.mjs"
+    },
+    "./workshop-worker": {
+      "types": "./src/workshop-worker.d.mts",
+      "import": "./src/workshop-worker.mjs"
+    },
+    "./react/workshop": {
+      "types": "./src/react/workshop.d.mts",
+      "import": "./src/react/workshop.mjs"
+    },
+    "./react/workshop.css": "./src/react/workshop.css",
+    "./beginner": {
+      "types": "./src/beginner.d.mts",
+      "import": "./src/beginner.mjs",
+      "default": "./src/beginner.mjs"
+    },
+    "./react/beginner": {
+      "types": "./src/react/beginner.d.mts",
+      "import": "./src/react/beginner.mjs"
+    },
+    "./code-meaning": {
+      "types": "./src/code-meaning.d.mts",
+      "import": "./src/code-meaning.mjs",
+      "default": "./src/code-meaning.mjs"
+    },
+    "./react-native/beginner": {
+      "types": "./src/react-native/beginner.d.mts",
+      "import": "./src/react-native/beginner.mjs",
+      "default": "./src/react-native/beginner.mjs"
+    }
+  },
+  "bin": {
+    "thunder": "src/cli.mjs",
+    "intent": "src/cli.mjs"
+  },
+  "files": [
+    "src",
+    "dist",
+    "intent-graph.schema.json",
+    "syntaxes",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "accuracy:gate": "node scripts/accuracy-gate.mjs",
+    "build:cjs": "node scripts/build-cjs.mjs",
+    "prepack": "node scripts/build-native-tutorial.mjs && node scripts/build-cjs.mjs",
+    "prepublishOnly": "node scripts/build-native-tutorial.mjs && node scripts/build-cjs.mjs && node --test test/*.test.mjs",
+    "check:example": "node src/cli.mjs check ../examples/CreateInvoice.thunder",
+    "build:example": "node src/cli.mjs build ../examples/CreateInvoice.thunder"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-native": ">=0.76"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "thunder",
+    "thunderlang",
+    "thunder-programming-language",
+    "programming-language",
+    "human-readable-code",
+    "human-native-programming",
+    "visual-programming",
+    "programming-education",
+    "design-recipe",
+    "cross-language",
+    "compiler",
+    "transpiler",
+    "code-generation",
+    "code-explanation",
+    "python",
+    "typescript",
+    "java",
+    "csharp",
+    "golang",
+    "rust",
+    "cli",
+    "language-server",
+    "lsp",
+    "verification",
+    "ai"
+  ],
+  "homepage": "https://thunderlang.dev",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SkillsTechTalk/thunderlang.git",
+    "directory": "compiler"
+  },
+  "bugs": {
+    "url": "https://github.com/SkillsTechTalk/thunderlang/issues"
+  },
+  "author": "Skills Tech Talk, LLC",
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  }
+}

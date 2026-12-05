@@ -1,0 +1,26 @@
+{
+  "_note": "Teaching fixture. Shape `thunder proof matrix ./intent` is PLANNED to emit. Hand-authored to illustrate the Proof Matrix.",
+  "_plannedCommand": "intent proof matrix ./intent",
+  "schemaVersion": "0.1.0-draft",
+  "product": "MVP Customer Portal",
+  "columns": ["mission", "risk", "guarantees", "neverRules", "tests", "proof", "drift"],
+  "rows": [
+    { "mission": "RegisterUser", "risk": "high", "guarantees": 2, "neverRules": 2, "tests": "4/5", "proof": "partial", "drift": "in_sync" },
+    { "mission": "LoginUser", "risk": "high", "guarantees": 2, "neverRules": 2, "tests": "3/3", "proof": "verified", "drift": "in_sync" },
+    { "mission": "ManageSession", "risk": "medium", "guarantees": 2, "neverRules": 1, "tests": "1/2", "proof": "partial", "drift": "review" },
+    { "mission": "VerifyEmail", "risk": "medium", "guarantees": 1, "neverRules": 1, "tests": "2/2", "proof": "verified", "drift": "in_sync" },
+    { "mission": "CreateWorkspace", "risk": "high", "guarantees": 2, "neverRules": 0, "tests": "2/2", "proof": "verified", "drift": "in_sync" },
+    { "mission": "InviteTeamMember", "risk": "medium", "guarantees": 2, "neverRules": 1, "tests": "1/2", "proof": "partial", "drift": "review" },
+    { "mission": "AcceptInvite", "risk": "high", "guarantees": 2, "neverRules": 1, "tests": "2/2", "proof": "verified", "drift": "in_sync" },
+    { "mission": "CreateCheckoutSession", "risk": "high", "guarantees": 2, "neverRules": 2, "tests": "1/5", "proof": "partial", "drift": "drift" },
+    { "mission": "CreateInvoice", "risk": "high", "guarantees": 2, "neverRules": 1, "tests": "3/3", "proof": "verified", "drift": "in_sync" },
+    { "mission": "ActivateSubscription", "risk": "high", "guarantees": 2, "neverRules": 1, "tests": "0/1", "proof": "partial", "drift": "review" },
+    { "mission": "CancelSubscription", "risk": "medium", "guarantees": 2, "neverRules": 1, "tests": "2/2", "proof": "verified", "drift": "in_sync" },
+    { "mission": "HealthCheck", "risk": "low", "guarantees": 1, "neverRules": 0, "tests": "1/1", "proof": "verified", "drift": "in_sync" },
+    { "mission": "AuditLog", "risk": "medium", "guarantees": 2, "neverRules": 2, "tests": "1/1", "proof": "verified", "drift": "in_sync" },
+    { "mission": "ErrorMonitoring", "risk": "medium", "guarantees": 2, "neverRules": 2, "tests": "1/1", "proof": "verified", "drift": "in_sync" },
+    { "mission": "RollbackPlan", "risk": "high", "guarantees": 2, "neverRules": 1, "tests": "0/1", "proof": "partial", "drift": "review" }
+  ],
+  "totals": { "missions": 15, "verified": 9, "partial": 6, "drift": 1, "driftReview": 4, "unverifiedNeverRules": 5 },
+  "teaching": "Scan the proof and drift columns first. A 'high' risk row that is 'partial' or 'drift' is where trust is missing: RegisterUser, CreateCheckoutSession, ActivateSubscription, RollbackPlan."
+}

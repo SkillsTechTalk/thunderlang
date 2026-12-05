@@ -1,0 +1,69 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# vercel
+.vercel
+
+# working brand source (large originals kept out of the repo; copies live in /public/brand)
+/.brand-assets
+.env*
+
+# internal docs — kept LOCAL only, never published to the public repo.
+# Removing them from HEAD stops search engines defining ThunderLang by them
+# (see README.md as the canonical definition) and avoids exposing the internal
+# coordination bus / open-core classification map.
+/MAILBOX.md
+/TODO.md
+/CLASSIFICATION.md
+# Agent instructions, design standards, plans, briefs, reviews and notes stay local (never public).
+/AGENTS.md
+/CLAUDE.md
+/DESIGN.md
+/WEBSITE.md
+/ROADMAP*.md
+**/AGENTS.md
+**/CLAUDE.md
+.cursorrules
+.github/copilot-instructions.md
+/notes/
+/docs/strategy/
+/docs/moat/
+/docs/reviews/
+/docs/ecosystem-brief.md
+/docs/ecosystem-current-state.md
+/docs/operating-checklist.md
+/tests/e2e/flows/
+*.private.md
+
+# Python bytecode (proof-by-running fixtures)
+__pycache__/
+
+# A Thunder app's run output (saved data, generated code) is made by thunder run/test, not kept.
+/examples/apps/*/data/
+/examples/apps/*/generated/

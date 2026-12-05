@@ -1,0 +1,383 @@
+@import "../../compiler/src/react/workshop.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo,
+    Consolas, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-ink-950 text-haze-100 antialiased;
+    background-image:
+      radial-gradient(
+        900px circle at 50% -8%,
+        rgba(124, 92, 240, 0.12),
+        transparent 55%
+      ),
+      radial-gradient(
+        700px circle at 88% 4%,
+        rgba(34, 211, 238, 0.10),
+        transparent 45%
+      );
+    background-repeat: no-repeat;
+  }
+
+  ::selection {
+    background: rgba(124, 92, 240, 0.32);
+    color: #fff;
+  }
+}
+
+@layer components {
+  .container-x {
+    @apply mx-auto w-full max-w-content px-6 sm:px-8;
+  }
+
+  .panel {
+    @apply rounded-2xl border border-white/10 bg-ink-850/70 backdrop-blur-sm;
+  }
+
+  .eyebrow {
+    @apply text-xs font-medium uppercase tracking-[0.22em] text-gold-300;
+  }
+
+  .link-muted {
+    @apply text-haze-300 transition-colors hover:text-haze-100;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-medium transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950;
+  }
+
+  .btn-primary {
+    @apply btn bg-gradient-to-b from-gold-200 to-gold-400 text-ink-950 shadow-glow hover:from-gold-100 hover:to-gold-300;
+  }
+
+  .btn-ghost {
+    @apply btn border border-white/12 bg-white/[0.03] text-haze-100 hover:border-white/25 hover:bg-white/[0.06];
+  }
+
+  /* ThunderLang syntax highlighting: each role gets its own hue (all >= 7:1 on ink-900) */
+  .tok-key {
+    @apply font-semibold text-[#C4B5FD];
+  }
+  .tok-key-soft {
+    @apply text-[#C4B5FD];
+  }
+  .tok-logic {
+    @apply font-semibold text-[#F9A8D4];
+  }
+  .tok-op {
+    @apply text-[#F9A8D4];
+  }
+  .tok-fn {
+    @apply text-[#93C5FD];
+  }
+  .tok-type {
+    @apply text-[#67E8F9];
+  }
+  .tok-field {
+    @apply text-[#93C5FD];
+  }
+  .tok-id {
+    @apply text-[#93C5FD];
+  }
+  .tok-math {
+    @apply text-[#FCD34D];
+  }
+  .tok-num {
+    @apply text-[#FDBA74];
+  }
+  .tok-str {
+    @apply text-[#BEF264];
+  }
+  .tok-interp {
+    @apply font-semibold text-[#93C5FD];
+  }
+  .tok-comment {
+    @apply text-[#AAB6C8] italic;
+  }
+  .tok-punc {
+    @apply text-haze-400;
+  }
+
+  /* Terminal blocks in the docs (src/lib/terminal-tokens.ts): the thunder CLI's own colors, each >= 7:1 on ink-900. */
+  .term-cmd { @apply font-semibold text-[#67E8F9]; }
+  .term-sub { @apply text-[#A5F3FC]; }
+  .term-prog { @apply text-[#C4B5FD]; }
+  .term-flag { @apply text-[#FDBA74]; }
+  .term-ok { @apply font-semibold text-[#6EE7B7]; }
+  .term-bad { @apply font-semibold text-[#FCA5A5]; }
+  .term-warn { @apply font-semibold text-[#FCD34D]; }
+  .term-label { @apply font-semibold text-haze-100; }
+  .term-dim { @apply text-haze-400; }
+}
+
+/* Editor colors for code in a real programming language (src/lib/source-tokens.mjs). In the spirit of
+   VS Code Dark+, lightened for the ink background: every role is >= 7:1 on ink-950 and on the violet
+   highlighted-line tint. Decorative only: nothing on the page depends on telling these colors apart.
+   Outside @layer so Tailwind keeps them: the class names live in a .mjs file it does not scan. */
+.syn-kw {
+  color: #6cb6ff;
+}
+.syn-ctl {
+  color: #d9a6e6;
+}
+.syn-str {
+  color: #e3a27f;
+}
+.syn-com {
+  color: #7faf6b;
+  font-style: italic;
+}
+.syn-num {
+  color: #b5cea8;
+}
+.syn-const {
+  color: #4fc1ff;
+}
+.syn-fn {
+  color: #e3dfa3;
+}
+.syn-type {
+  color: #4ec9b0;
+}
+.syn-dec {
+  color: #e0c07e;
+}
+.syn-var {
+  color: #9cdcfe;
+}
+.syn-op {
+  @apply text-haze-200;
+}
+.syn-punc {
+  @apply text-haze-300;
+}
+
+/* Rendered Markdown docs (docs/*.md) */
+.doc-prose {
+  @apply text-[15.5px] leading-[1.75] text-haze-200;
+}
+.doc-prose h1 {
+  @apply mt-0 mb-5 text-[2.1rem] font-semibold leading-tight tracking-[-0.02em] text-white sm:text-[2.5rem];
+}
+.doc-prose h1 + p {
+  @apply text-[17px] leading-[1.7] text-haze-200;
+}
+.doc-prose h2 {
+  @apply mt-14 mb-4 border-t border-white/[0.06] pt-10 text-[1.6rem] font-semibold tracking-[-0.015em] text-white;
+}
+.doc-prose h3 {
+  @apply mt-8 mb-3 text-lg font-semibold text-white;
+}
+.doc-prose h4 {
+  @apply mt-6 mb-2 text-base font-semibold text-haze-100;
+}
+.doc-prose p {
+  @apply my-4;
+}
+.doc-prose a {
+  @apply text-gold-300 underline-offset-2 hover:text-gold-200 hover:underline;
+}
+.doc-prose strong {
+  @apply font-semibold text-white;
+}
+.doc-prose ul {
+  @apply my-4 list-disc space-y-1.5 pl-6 marker:text-haze-500;
+}
+.doc-prose ol {
+  @apply my-4 list-decimal space-y-1.5 pl-6 marker:text-haze-500;
+}
+.doc-prose li {
+  @apply pl-1;
+}
+.doc-prose blockquote {
+  @apply my-6 rounded-xl border border-[#b49bff]/20 bg-[#b49bff]/[0.05] px-5 py-3 text-haze-200;
+}
+.doc-prose blockquote p {
+  @apply my-1;
+}
+.doc-prose code {
+  @apply rounded-md border border-white/[0.07] bg-white/[0.045] px-1.5 py-[0.1em] font-mono text-gold-200;
+  font-size: max(0.84em, 12px);
+}
+.doc-prose pre code { border: 0; font-size: 1em; }
+.doc-prose pre {
+  @apply my-5 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 text-[13px] leading-relaxed;
+}
+/* Docs code windows (src/lib/doc-code.ts): a title bar saying what the block is, a Copy button, then the code. */
+.doc-prose .code-window {
+  @apply relative my-6 overflow-hidden rounded-xl border border-white/[0.09] bg-[#0b0f1a];
+  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.8);
+}
+.doc-prose .code-window.code-thunder {
+  border-color: rgba(180, 155, 255, 0.22);
+  background: linear-gradient(180deg, rgba(180, 155, 255, 0.05), rgba(180, 155, 255, 0) 120px), #0b0f1a;
+}
+.doc-prose .code-window.code-shell,
+.doc-prose .code-window.code-output { @apply bg-[#070a12]; }
+.doc-prose .code-bar {
+  @apply flex h-9 items-center gap-3 border-b border-white/[0.06] bg-white/[0.025] px-3.5 text-[12px];
+}
+.doc-prose .code-dots { @apply flex gap-1.5; }
+.doc-prose .code-dots i { @apply block h-2.5 w-2.5 rounded-full bg-white/[0.12]; }
+.doc-prose .code-title { @apply font-medium tracking-wide text-haze-300; }
+.doc-prose .code-thunder .code-title { @apply text-[#C4B5FD]; }
+.doc-prose .code-shell .code-title { @apply text-[#67E8F9]; }
+.doc-prose .code-copy {
+  @apply ml-auto rounded-md border border-white/10 px-2.5 py-1 text-[12px] font-medium text-haze-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b49bff];
+}
+.doc-prose .code-copy[data-state="done"] { @apply border-[#6EE7B7]/40 text-[#6EE7B7]; }
+.doc-prose .code-copy[data-state="failed"] { @apply border-[#FCA5A5]/40 text-[#FCA5A5]; }
+.doc-prose .code-window pre {
+  @apply m-0 rounded-none border-0 bg-transparent px-5 py-4 text-[13px] leading-[1.7];
+  scrollbar-width: thin;
+  scrollbar-color: #394150 transparent;
+}
+.doc-prose .code-window pre code { @apply text-haze-100; }
+.doc-prose .code-diagram pre code { @apply text-haze-300; }
+
+/* Headings link to themselves: the # shows on hover or focus, and the page scrolls to them below the header. */
+.doc-prose h2, .doc-prose h3, .doc-prose h4 { @apply relative scroll-mt-24; }
+.doc-prose .heading-anchor {
+  @apply ml-2 font-normal text-haze-500 no-underline opacity-0 transition-opacity;
+}
+.doc-prose :is(h2, h3, h4):hover .heading-anchor,
+.doc-prose .heading-anchor:focus-visible { @apply opacity-100; }
+.doc-prose .heading-anchor:hover { @apply text-[#b49bff] no-underline; }
+
+.doc-prose pre code {
+  @apply bg-transparent p-0 text-haze-100;
+}
+/* ThunderLang blocks in any rendered Markdown (docs, articles): same palette as the code cards. */
+pre.thunder-code {
+  @apply my-5 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[13px] leading-relaxed;
+}
+pre.thunder-code code {
+  @apply rounded-none bg-transparent p-0 text-[1em] text-haze-200;
+}
+/* Terminal blocks (commands and their output): a touch darker than Thunder code, so the two never look alike. */
+pre.terminal-code {
+  @apply my-5 overflow-x-auto rounded-xl border border-white/10 bg-ink-950 p-4 font-mono text-[13px] leading-relaxed;
+}
+pre.terminal-code code {
+  @apply rounded-none bg-transparent p-0 text-[1em] text-haze-200;
+}
+.doc-prose hr {
+  @apply my-8 border-white/10;
+}
+.doc-prose table {
+  @apply my-7 block w-full overflow-x-auto rounded-xl border border-white/[0.08] text-sm;
+  border-collapse: separate;
+  border-spacing: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #394150 transparent;
+}
+.doc-prose th {
+  @apply border-b border-white/10 bg-white/[0.035] px-4 py-2.5 text-left text-[12.5px] font-semibold uppercase tracking-[0.06em] text-haze-300;
+}
+.doc-prose td {
+  @apply border-b border-white/[0.06] px-4 py-2.5 align-top text-haze-300;
+}
+.doc-prose tr:last-child td { @apply border-b-0; }
+.doc-prose tbody tr:hover td { @apply bg-white/[0.02]; }
+
+/* Gradient wordmark accent used for the "Lang" / highlighted words */
+.text-gradient-gold {
+  background: linear-gradient(100deg, #ffffff 0%, #b49bff 45%, #22d3ee 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Phones. A grid or flex item is as wide as its longest line unless told otherwise, so one long line of code pushed
+   the whole page sideways: items may be narrower than their content, and the code scrolls inside its own box. */
+@layer base {
+  .grid > * {
+    min-width: 0;
+  }
+  :not(pre) > code,
+  .font-mono:not(pre) {
+    overflow-wrap: break-word;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  li,
+  dd {
+    overflow-wrap: break-word;
+  }
+}
+
+/* iOS zooms the page when a field with text under 16px is focused, and does not zoom back. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea:not(.inputarea),
+  pre.editor-text {
+    font-size: 16px !important;
+  }
+}
+
+/* Fingers. Controls and links that stand alone are 44px tall; a link inside a sentence stays part of the line. */
+@media (pointer: coarse) {
+  :where(button, select, [role="tab"], [role="button"]:not(g)):where(:not(.monaco-editor *)) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], .sr-only)) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  /* Safari draws its own short select unless told not to; the arrow is ours instead. */
+  select {
+    appearance: none;
+    padding-right: 2rem !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23c7cedb' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.7rem center;
+  }
+  :where(summary) {
+    padding-block: 12px;
+  }
+  .tap,
+  .link-muted {
+    padding-block: 12px;
+  }
+  :where(.tap, .link-muted) {
+    display: inline-block;
+  }
+  .doc-prose .code-bar {
+    height: 44px;
+  }
+  .tap-list > * + * {
+    margin-top: 0 !important;
+  }
+  .doc-prose :is(td, li) a {
+    display: inline-block;
+    padding-block: 4px;
+  }
+}
+
+.tok-name { color: #93C5FD; }
+
+/* Every control has visible keyboard focus; motion is optional. */
+a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible {
+  outline: 2px solid #C4B5FD;
+  outline-offset: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

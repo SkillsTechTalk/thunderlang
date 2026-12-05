@@ -1,0 +1,394 @@
+// The Thunder Core commands: thunder new | run | build | test | check | format.
+//
+// When does a command mean Thunder Core (and not a mission .thunder file)? Deterministically, never by guessing:
+//   - thunder new <dir>                       always creates a Thunder Core project (missions: thunder init <Name>)
+//   - no file given, and a thunder.toml is in this folder or above it
+//   - the file is a folder that holds a thunder.toml, or a .thunder file under one
+//   - --core is given (a single file with no project)
+//   - --mission is given: never Core
+//   - otherwise, a .thunder file whose first line cannot start a mission (fileKind in kind.mjs)
+// Everything else falls through to the mission commands, unchanged.
+
+import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { resolve, relative, join, basename } from 'node:path';
+import { checkLanguage } from './project-root.mjs';
+import { findProjectRoot, buildProject, findPython, runPython, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
+import { runTypeScript, missingPackages } from './typescript-run.mjs';
+import { runCSharp, csharpFile } from './csharp-run.mjs';
+import { runRust, rustModule } from './rust-run.mjs';
+import { runGo, goFile } from './go-run.mjs';
+import { runJava } from './java-run.mjs';
+import { javaClassName } from './target-java.mjs';
+import { formatDiagnostic } from './diagnostics.mjs';
+import { formatCore } from './format.mjs';
+import { paint, paintThunder, useColor } from '../term.mjs';
+import { runWithEngine, testWithEngine, serveWithEngine, recordWithEngine, ENGINES } from './engine.mjs';
+import { screenApp, screenOutline, runInProcess } from './engine-core.mjs';
+import { hasScreens } from './target-react.mjs';
+import { reactStart } from './react-run.mjs';
+import { COMPILER_VERSION } from '../emit.mjs';
+import { fileKind } from './kind.mjs';
+
+/** The format of a Time Machine recording (thunder run --record, thunder replay). */
+export const TIME_MACHINE_SCHEMA = 'thunder-time-machine-v1';
+
+export const CORE_COMMANDS = new Set(['new', 'run', 'build', 'test', 'check', 'format', 'fmt']);
+
+function parse(argv) {
+  const a = { _: [], core: false, json: false, write: false, check: false, force: false, mission: false, engine: null, target: null };
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i];
+    if (x === '--target') a.target = argv[++i] ?? '';
+    else if (x.startsWith('--target=')) a.target = x.slice('--target='.length);
+    else if (x === '--engine') a.engine = argv[++i] ?? '';
+    else if (x === '--port') a.port = argv[++i] ?? '';
+    else if (x.startsWith('--port=')) a.port = x.slice('--port='.length);
+    else if (x === '--record') a.record = argv[++i] ?? '';
+    else if (x.startsWith('--record=')) a.record = x.slice('--record='.length);
+    else if (x.startsWith('--engine=')) a.engine = x.slice('--engine='.length);
+    else if (x === '--core') a.core = true;
+    else if (x === '--json') a.json = true;
+    else if (x === '--write' || x === '-w') a.write = true;
+    else if (x === '--check') a.check = true;
+    else if (x === '--force') a.force = true;
+    else if (x === '--mission') a.mission = true;
+    else if (x === '--run') a.run = true;
+    else if (x.startsWith('--')) { a.other = true; a.unknown ??= x; }
+    else a._.push(x);
+  }
+  return a;
+}
+
+/** Does the program answer requests (When someone calls …)? Then thunder run keeps it running until stopped. */
+const answersRequests = (build) => !!build.entry && (build.entry.info.endpoints ?? []).some((f) => !build.entry.info.imported?.has(f));
+
+/** The known option closest to a mistyped one (one or two letters off), or null. */
+function closestOption(said, known) {
+  const dist = (x, y) => { const d = Array.from({ length: y.length + 1 }, (_, j) => j); for (let i = 1; i <= x.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= y.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (x[i - 1] === y[j - 1] ? 0 : 1)); prev = t; } } return d[y.length]; };
+  let best = null, bestD = 3;
+  for (const k of known) { const dd = dist(said, k); if (dd < bestD) { bestD = dd; best = k; } }
+  return best;
+}
+
+/** The folders a project keeps its programs and tests in, as thunder.toml names them. */
+function sourceFolders(root) { try { const c = loadProject(root); return [c.src, c.tests].map((d) => relative(root, resolve(root, d))); } catch { return ['src', 'tests']; } }
+
+/** Decide whether this invocation is a Thunder Core one: { root, file } or null. */
+export function coreTarget(cmd, argv, cwd = process.cwd()) {
+  if (!CORE_COMMANDS.has(cmd)) return null;
+  const a = parse(argv);
+  if (cmd === 'new') return a.mission || a._.length === 0 || a.other ? null : { new: a._[0] };
+  const file = a._[0];
+  if (!file) { const root = findProjectRoot(cwd); return root && !a.other ? { root, file: null } : null; }
+  const p = resolve(cwd, file);
+  // Inside a project, its own name means the project: in hello/, `thunder run hello` runs hello.
+  if (!existsSync(p)) {
+    const here = findProjectRoot(cwd);
+    if (here && !a.other && file === basename(here)) return { root: here, file: null };
+  }
+  // "." in a project, or in its src/ or tests/, is the project. (A folder beside them may hold missions: those commands read it.)
+  if (file === '.' && !a.other) {
+    const here = findProjectRoot(cwd);
+    if (here && (cmd === 'run' || ['', ...sourceFolders(here)].includes(relative(here, cwd)))) return { root: here, file: null };
+  }
+  if (existsSync(p) && statSync(p).isDirectory()) { const root = existsSync(join(p, 'thunder.toml')) ? p : null; return root ? { root, file: null } : null; }
+  if (!file.endsWith('.thunder')) return null;
+  const root = findProjectRoot(p);
+  if (root || a.core) return { root, file: p };
+  if (a.mission) return null;
+  // No project and no flag: the file itself says. A mission always starts with a mission keyword.
+  try { if (fileKind(readFileSync(p, 'utf8')).kind === 'program') return { root: null, file: p }; } catch { /* unreadable: the mission commands say so */ }
+  return null;
+}
+
+const say = (s = '') => process.stdout.write(`${paint(s)}\n`);
+const warn = (s = '') => process.stderr.write(`${s}\n`);
+
+/** Holes (TC120) are not mistakes: a draft is counted and named apart from the problems to fix. */
+const holeCount = (build) => build.results.reduce((k, r) => k + r.diagnostics.filter((d) => d.code === 'TC120').length, 0);
+function problemWords(n, holes) {
+  const fix = n - holes;
+  const p = `${fix} problem${fix === 1 ? '' : 's'}`;
+  return holes ? `${p} and ${holes} hole${holes === 1 ? '' : 's'}` : p;
+}
+
+function report(build, cwd) {
+  let n = 0;
+  for (const r of build.results) for (const d of r.diagnostics) { warn(formatDiagnostic(d, relative(cwd, r.path) || r.rel)); n++; }
+  return n;
+}
+
+/** Run a Thunder Core command. Returns the process exit code, or null when it is not a Core invocation. */
+export function coreMain(cmd, argv, cwd = process.cwd()) {
+  const t = coreTarget(cmd, argv, cwd);
+  if (!t) return null;
+  const a = parse(argv);
+  // An option Thunder doesn't know is refused, never ignored: "--core --target go" written as one word would otherwise
+  // run the default target and look like it worked.
+  if (a.unknown && cmd !== 'new') {
+    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force'];
+    const said = a.unknown.split(/\s+/)[0].split('=')[0];
+    const near = known.find((k) => k === said) ? null : closestOption(said, known);
+    warn(`thunder ${cmd}: I don't know the option "${a.unknown}".${a.unknown.includes(' ') ? ' Options are separate words: --core --target go.' : near ? ` Did you mean ${near}?` : ''} Options for Thunder programs: ${known.join(', ')}.`);
+    return 2;
+  }
+  // --port: where a program with endpoints answers (every engine and target reads THUNDER_PORT).
+  if (a.port != null) {
+    if (cmd !== 'run') { warn(`thunder ${cmd}: --port is for thunder run, for a program that answers requests.`); return 2; }
+    if (!/^\d+$/.test(a.port) || Number(a.port) < 1 || Number(a.port) > 65535) { warn(`thunder run: --port takes a number from 1 to 65535, for example --port 8080.`); return 2; }
+    process.env.THUNDER_PORT = a.port;
+  }
+  try {
+    if (cmd === 'new') {
+      const root = newProject(resolve(cwd, t.new), { force: a.force });
+      const rel = relative(cwd, root) || '.';
+      say(`Created ${rel}, a new Thunder program.`);
+      say('');
+      say('Run it:');
+      say(`  thunder run ${rel}`);
+      say('');
+      say(`Then change ${join(rel, 'src', 'main.thunder')} and run it again. Check it works with: thunder test ${rel}`);
+      say(`(Wanted a mission file instead? thunder init ${t.new})`);
+      if (!a.run) return 0;
+      say('');
+      return coreMain('run', [root], cwd);
+    }
+    if (cmd === 'format' || cmd === 'fmt') return format(t, a, cwd);
+    if (a.engine !== null && !ENGINES.includes(a.engine)) { warn(`thunder ${cmd}: there is no engine "${a.engine}". Use --engine python (the default) or --engine thunder.`); return 2; }
+    if (a.engine !== null && cmd !== 'run' && cmd !== 'test') { warn(`thunder ${cmd}: --engine is for thunder run and thunder test.`); return 2; }
+    if (a.target !== null && !TARGETS.includes(a.target)) { warn(`thunder ${cmd}: there is no target "${a.target}". Use --target python (the default)${TARGETS.filter((x) => x !== 'python').map((x) => `, --target ${x}`).join('')}.`); return 2; }
+    if (a.record != null) {
+      if (cmd !== 'run') { warn(`thunder ${cmd}: --record is for thunder run.`); return 2; }
+      if (!a.record) { warn('thunder run: --record needs a file to save the recording in, like --record run.trace.json'); return 2; }
+      if ((a.engine && a.engine !== 'thunder') || (a.target && a.target !== 'python')) { warn('thunder run: a recording is made on the Thunder engine; leave out --engine and --target.'); return 2; }
+    }
+    if (a.target !== null && a.target !== 'python' && a.engine === 'thunder') { warn(`thunder ${cmd}: choose one: --target ${a.target} runs compiled ${TARGET_NAMES[a.target] ?? a.target}, --engine thunder runs Thunder directly.`); return 2; }
+    if (a.target === 'react' && cmd === 'test') { warn('thunder test: tests run on Python (the default) or on the Thunder engine (--engine thunder). --target react builds the app: thunder build --target react.'); return 2; }
+    const build = buildProject({ root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, engine: a.engine, refuseScreens: cmd === 'build' });
+    if (cmd === 'check') {
+      if (a.json) { process.stdout.write(`${JSON.stringify({ ok: build.ok, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: r.diagnostics })) }, null, 2)}\n`); return build.ok ? 0 : 1; }
+      const n = report(build, cwd);
+      const holes = holeCount(build);
+      if (n && holes === n) { warn(`thunder check: a draft with ${holes} hole${holes === 1 ? '' : 's'} to fill in, and nothing else to fix.`); return 1; }
+      if (n) { warn(`thunder check: ${problemWords(n, holes)} in ${build.results.filter((r) => !r.ok).length} of ${build.results.length} file${build.results.length === 1 ? '' : 's'}.`); return 1; }
+      say(`thunder check: no problems in ${build.results.length} Thunder Core file${build.results.length === 1 ? '' : 's'}.`);
+      return 0;
+    }
+    if (!build.ok) {
+      const n = report(build, cwd);
+      const holes = holeCount(build);
+      const done = `nothing was ${cmd === 'build' ? 'built' : 'run'}`;
+      warn(n === holes ? `thunder ${cmd}: this is a draft with ${holes} hole${holes === 1 ? '' : 's'} to fill in; ${done}.` : `thunder ${cmd}: ${problemWords(n, holes)}; ${done}.`);
+      return 1;
+    }
+    const out = relative(cwd, build.outDir) || '.';
+    if (cmd === 'run' && a.record == null && build.entry && hasScreens(build.entry.info)) return showScreens(build, warn);
+    if (cmd === 'build' && build.target === 'react') {
+      const shown = build.results.filter((r) => r.kind !== 'test' && hasScreens(r.info));
+      say(`thunder build: ${shown.length} file${shown.length === 1 ? '' : 's'} with screens -> ${out}/ (React)`);
+      for (const r of shown) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.tsx`);
+      say(`  ${out}/${reactStart(build.results)}.tsx and index.html (the app starts on "${build.entry.info.screens[0].text}"), thunder_runtime.mjs (the small runtime it uses), thunder.css, package.json`);
+      say(`  run it: cd ${out} && npm install && npm run dev   (Node 18 or newer; check the types with: npm run typecheck)`);
+      return 0;
+    }
+    if (cmd === 'build' && build.target === 'rust') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Rust)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${rustModule(r.module)}.rs`);
+      say(`  ${out}/thunder_runtime.rs (the small runtime the generated code uses, standard library only), main.rs, and Cargo.toml`);
+      say(`  run it without Thunder: cd ${build.base === cwd ? '.' : relative(cwd, build.base)} && cargo run --offline --manifest-path ${relative(build.base, build.outDir) || '.'}/Cargo.toml   (add -- --tests for the tests)`);
+      return 0;
+    }
+    if (cmd === 'build' && build.target === 'typescript') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (TypeScript)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.ts`);
+      say(`  ${out}/thunder_runtime.mjs (the small runtime the generated code uses), with its types and a tsconfig.json`);
+      say(`  run it without Thunder: node ${out}/${build.entryModule}.ts   (Node 22.6 or newer; check the types with: tsc -p ${out})`);
+      return 0;
+    }
+    if (cmd === 'build' && build.target === 'csharp') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (C#)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${csharpFile(r.module)}`);
+      say(`  ${out}/ThunderRuntime.cs (the small runtime the generated code uses), Program.cs, and ThunderProgram.csproj`);
+      say(`  run it without Thunder: dotnet run --project ${out}   (.NET 8 or newer; add -- test to run the tests)`);
+      return 0;
+    }
+    if (cmd === 'build' && build.target === 'go') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Go)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${goFile(r.module)}`);
+      say(`  ${out}/thunder/thunder_runtime.go (the small runtime the generated code uses), with go.mod`);
+      say(`  run it without Thunder: cd ${out} && go run .   (Go 1.21 or newer; its tests: go run -tags thundertests .)`);
+      return 0;
+    }
+    if (cmd === 'build' && build.target === 'java') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Java 17+)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/app/${javaClassName(r.module)}.java`);
+      say(`  ${out}/thunder/ThunderRuntime.java and T.java (the small runtime the generated code uses)`);
+      say(`  run it without Thunder: javac -d ${out}/classes $(find ${out}/app ${out}/thunder -name '*.java') && java -cp ${out}/classes app.${javaClassName(build.entryModule ?? 'main')}`);
+      return 0;
+    }
+    if (cmd === 'build') {
+      say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Python 3.10+)`);
+      for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${r.module}.py`);
+      say(`  ${out}/thunder_runtime.py (the small runtime the generated code uses)`);
+      say(`  run it without Thunder: cd ${build.base === cwd ? '.' : relative(cwd, build.base)} && python3 ${relative(build.base, build.outDir)}/${build.entryModule}.py`);
+      return 0;
+    }
+    if (a.record != null) return recordRun(build, a.record, cwd, warn);
+    if (a.engine === 'thunder') return runOnEngine(cmd, build, warn, say);
+    if (build.target === 'typescript') return runCompiledTypeScript(cmd, build, warn, say);
+    if (build.target === 'csharp') return runCompiledCSharp(cmd, build, warn, say);
+    if (build.target === 'rust') return runCompiledRust(cmd, build, warn, say);
+    if (build.target === 'go') return runCompiledGo(cmd, build, warn, say);
+    if (build.target === 'java') return runCompiledJava(cmd, build, warn, say);
+    const python = findPython();
+    if (python.error) { warn(`thunder ${cmd}: ${python.error}${['run', 'test'].includes(cmd) ? `\nOr run it without Python, on the Thunder engine: thunder ${cmd} ${argv.filter((x) => !x.startsWith('--engine')).join(' ')}${argv.length ? ' ' : ''}--engine thunder`.replace(/  +/g, ' ') : ''}`); return 2; }
+    if (cmd === 'run') {
+      if (!build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+      const r = runPython(python, build.outDir, `${build.entryModule}.py`, build.base, { serving: answersRequests(build) });
+      return r.status ?? 1;
+    }
+    if (cmd === 'test') {
+      const tests = build.results.reduce((n, r) => n + r.info.tests.length, 0);
+      if (!tests) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+      const r = runPython(python, build.outDir, 'run_tests.py', build.base);
+      return r.status ?? 1;
+    }
+  } catch (e) {
+    warn(`thunder ${cmd}: ${e.message}`);
+    return 2;
+  }
+  return null;
+}
+
+/**
+ * thunder run on a program with screens: its steps (if any) run on the Thunder engine, then its first screen is shown
+ * as an outline. A screen needs someone to press its buttons, so the outline is the screen as it first appears.
+ */
+function showScreens(build, warn) {
+  const main = build.entry.program.main ?? [];
+  if (main.length) {
+    const r = runInProcess({ entry: build.entry, cwd: build.base, readText: (p, dir) => readFileSync(resolve(dir, p), 'utf8') });
+    if (r.refused) { warn(`thunder run: ${r.stderr.trim()}`); return 2; }
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) { process.stderr.write(r.stderr); return r.status; }
+  }
+  const app = screenApp({ entry: build.entry, cwd: build.base, readText: (p, dir) => readFileSync(resolve(dir, p), 'utf8') });
+  const tree = app.render();
+  process.stdout.write(`${screenOutline(tree)}\n`);
+  if (tree.k === 'failed') return 1;
+  warn(paint(`(The app starts on this screen. Build it as a React app: thunder build --target react)`, useColor(process.stderr)));
+  return 0;
+}
+
+/** thunder run / test with the TypeScript target: the compiled TypeScript runs on Node. */
+function runCompiledTypeScript(cmd, build, warn, say) {
+  if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const missing = missingPackages(build.results, build.outDir);
+  if (missing.length) { for (const m of missing) warn(`${m.file}, line ${m.line}: The npm package "${m.package}" is not installed. Install it with: npm install ${m.package}  [TC508]`); return 1; }
+  const r = runTypeScript(build.outDir, cmd === 'run' ? `${build.entryModule}.ts` : 'run_tests.ts', { cwd: build.base, stdio: 'inherit', serving: cmd === 'run' && answersRequests(build) });
+  if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.error}`); return 2; }
+  return r.status ?? 1;
+}
+
+/** thunder run --record <file>: run on the Thunder engine and save a step-by-step recording (the Time Machine). */
+function recordRun(build, file, cwd, warn) {
+  if (!build.entry) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  const r = recordWithEngine({ entry: build.entry, cwd: build.base });
+  if (r.refused) { warn(`thunder run: ${r.stderr.trim()}`); return 2; }
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(r.stderr);
+  const files = {};
+  for (const x of build.results) { try { files[x.rel ?? relative(build.base, x.path)] = readFileSync(x.path, 'utf8'); } catch { /* not readable */ } }
+  const trace = { schema: TIME_MACHINE_SCHEMA, thunder: COMPILER_VERSION, engine: 'thunder', program: build.entry.file, status: r.status, stdout: r.stdout, stderr: r.stderr, truncated: r.truncated, files, steps: r.steps };
+  writeFileSync(resolve(cwd, file), `${JSON.stringify(trace, null, 1)}\n`);
+  warn(paint(`Recorded ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}${r.truncated ? ' (the recording stopped at its limit; the program ran to the end)' : ''} in ${file}.\nStep through it: thunder replay ${file}`, useColor(process.stderr)));
+  return r.status;
+}
+
+/** thunder run / test with the C# target: the compiled C# is built with the .NET SDK and run. */
+function runCompiledCSharp(cmd, build, warn, say) {
+  if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const r = runCSharp(build.outDir, { tests: cmd === 'test', cwd: build.base, stdio: 'inherit' });
+  if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.error}`); return 2; }
+  return r.status ?? 1;
+}
+
+/** thunder run / test with the Rust target: cargo builds the compiled Rust (offline), then it runs. */
+function runCompiledRust(cmd, build, warn, say) {
+  if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const r = runRust(build.outDir, { tests: cmd === 'test', cwd: build.base, stdio: 'inherit' });
+  if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.stderr.trimEnd()}`); return 2; }
+  return r.status ?? 1;
+}
+
+/** thunder run / test with the Go target: the compiled Go is built and run with the go toolchain. */
+function runCompiledGo(cmd, build, warn, say) {
+  if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const r = runGo(build.outDir, { tests: cmd === 'test', cwd: build.base, stdio: 'inherit' });
+  if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.error}`); return 2; }
+  if (r.buildFailed) { warn(`thunder ${cmd}: ${r.stderr}`); return 2; }
+  return r.status ?? 1;
+}
+
+/** thunder run / test with the Java target: javac compiles the generated Java, and java runs it. */
+function runCompiledJava(cmd, build, warn, say) {
+  if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+  if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const files = [...readdirDeep(build.outDir, 'app'), ...readdirDeep(build.outDir, 'thunder')];
+  const r = runJava(build.outDir, files, cmd === 'run' ? build.entryModule : 'RunTests', { cwd: build.base, stdio: 'inherit' });
+  if (r.error && typeof r.error === 'string') { warn(`thunder ${cmd}: ${r.stderr.trimEnd()}`); return 2; }
+  return r.status ?? 1;
+}
+const readdirDeep = (root, dir) => { try { return readdirSync(join(root, dir)).filter((f) => f.endsWith('.java')).map((f) => `${dir}/${f}`); } catch { return []; } };
+
+/** thunder run / test --engine thunder: the program runs on the Thunder engine, with no Python. */
+function runOnEngine(cmd, build, warn, say) {
+  if (cmd === 'run') {
+    if (!build.entry) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
+    if (answersRequests(build)) {
+      // A program with endpoints keeps answering requests until stopped; it reports here only if it can't start.
+      const r = serveWithEngine({ entry: build.entry, cwd: build.base });
+      if (!r) return 0; // answering requests now; the process stays alive until Ctrl+C
+      if (r.stdout) process.stdout.write(r.stdout);
+      if (r.stderr) process.stderr.write(r.stderr);
+      return r.status;
+    }
+    const r = runWithEngine({ entry: build.entry, cwd: build.base });
+    if (r.stdout) process.stdout.write(r.stdout);
+    if (r.stderr) process.stderr.write(r.stderr.startsWith('This program uses') ? `thunder run: ${r.stderr}` : r.stderr);
+    return r.status;
+  }
+  const tests = build.results.reduce((n, r) => n + r.info.tests.length, 0);
+  if (!tests) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
+  const r = testWithEngine({ results: build.results, cwd: build.base });
+  if (r.stdout) process.stdout.write(r.stdout);
+  if (r.stderr) process.stderr.write(`thunder test: ${r.stderr}`);
+  return r.status;
+}
+
+function format(t, a, cwd) {
+  let files = [];
+  if (t.file) files = [t.file];
+  else {
+    const b = buildProject({ root: t.root, includeTests: true, write: false });
+    files = b.results.map((r) => r.path);
+  }
+  for (const f of files) checkLanguage(f);
+  let changed = 0;
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    const out = formatCore(src);
+    if (out === src) continue;
+    changed++;
+    if (a.write) { writeFileSync(f, out); say(`formatted ${relative(cwd, f)}`); }
+    else if (a.check) warn(`would format ${relative(cwd, f)}`);
+    else process.stdout.write(paintThunder(out));
+  }
+  if (a.check) return changed ? 1 : 0;
+  if (a.write && !changed) say('thunder format: nothing to change.');
+  return 0;
+}

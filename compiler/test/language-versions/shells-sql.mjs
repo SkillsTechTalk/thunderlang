@@ -1,0 +1,31 @@
+// Shell (sh to bash 5.3), PowerShell 5 and 7, R 4, and SQL including PostgreSQL 19.
+export default (row) => {
+  const sh = (version, feature, code, want) => row('shell', version, feature, code, want);
+  const ps = (version, feature, code, want) => row('powershell', version, feature, code, want);
+  const r = (version, feature, code, want) => row('r', version, feature, code, want);
+  const sql = (version, feature, code, want) => row('sql', version, feature, code, want);
+  sh('sh', 'tests, backticks, until', 'f() {\n  if [ "$1" = "" ]; then\n    return 1\n  fi\n  echo `date`\n  until ping; do\n    sleep 1\n  done\n}\n', { fns: 'f', has: [/If the first input is empty/, /Returns failure \(code 1\)/] });
+  sh('bash 4', ';& and ;;&', 'f() {\n  case "$1" in\n    c) x ;&\n    d) y ;;&\n    *) z ;;\n  esac\n}\n', { fns: 'f', not: /^When it is "c"$|^When it is "d"$/m, has: [/"c", then carries on into the next case/, /"d", then checks the next cases too/] });
+  sh('bash 4', 'coproc does not end the function', 'f() {\n  coproc c { cat; }\n  echo a\n}\ng() {\n  echo b\n}\n', { fns: ['f', 'g'], noFns: ['script'], not: /Runs coproc/, has: [/coproc c \{ cat; \}/, /Writes a message: "a"/] });
+  sh('bash 5.3', '${ cmd; }', 'f() {\n  local x=${ date; }\n  local y=${| REPLY=3; }\n  z="${ whoami; }"\n  echo "$x"\n}\ng() {\n  x=${ cmd a b; }\n  return 0\n}\n', { fns: ['f', 'g'], has: [/`\$\{ date; \}`/, /`\$\{ cmd a b; \}`/, /Returns success/] });
+  sh('bash', 'function with a subshell body', 'function h() (\n  cd /tmp\n  ls\n)\nk() {\n  echo a\n}\n', { fns: ['h', 'k'] });
+  ps('5', 'break and continue in loops', 'function F($xs) {\n  foreach ($x in $xs) {\n    if ($x -gt 3) { break }\n    if ($x -eq 2) { continue }\n  }\n  while ($true) {\n    break\n  }\n  switch ($a) { 1 { X; break } default { Z } }\n}\n', { fns: 'F', has: [/If x is more than 3\nLeaves the loop/, /Repeats until something stops it\nLeaves the loop/, /Skips to the next one/] });
+  ps('5', 'classes and filters', 'class C {\n  [int] M([string]$s) { return 3 }\n  static [int] S() { return 4 }\n}\nfilter Flt { $_ * 2 }\n', { fns: ['M', 'S', 'Flt'] });
+  ps('7', '&& and ||', 'function F {\n  Get-Item x && Write-Host "hi"\n  Get-Item x || throw "no"\n  a && b\n  $r = c || d\n  return 1\n}\n', { fns: 'F', not: /with `&&`|with `\|\|`|Gets the item "x"$/m, has: [/Get-Item x && Write-Host "hi"/, /Get-Item x \|\| throw "no"/, /Returns 1/] });
+  ps('7', '?? and ? :', 'function F($a) {\n  $b = $a ?? 3\n  $c = $a ? 1 : 2\n  $d ??= 4\n  return $b\n}\n', { fns: 'F', not: /Sets b to a$|Sets c to (?:a|1)$/m, has: [/\$d \?\?= 4/, /Returns b/] });
+  ps('7.3', 'clean', 'function G {\n  process { X }\n  clean { Y }\n}\n', { fns: 'G', not: /Runs clean/, has: /even if something fails/ });
+  ps('any', 'a range', 'function F {\n  1..3 | ForEach-Object { Use-It $_ }\n}\n', { fns: 'F', not: /running 1\.\.3/ });
+  r('4.0', 'raw text', 'h <- function(x) {\n  s <- r"(a " { b)"\n  s\n}\nlast <- function() 1\n', { fns: ['h', 'last'], has: /Returns s/ });
+  r('4.1', 'short functions and |>', 'f <- \\(x) x |> sum()\ng <- \\(x, y = 2) {\n  x\n}\n', { fns: ['f', 'g'], has: /Returns x/ });
+  r('4.2', '|> with _', 'f <- function(x) {\n  y <- x |> h(z = _)\n  y\n}\n', { fns: 'f', has: /Returns y/ });
+  sql('PostgreSQL 18', 'WITHOUT OVERLAPS and virtual columns', 'CREATE TABLE a (\n  id int GENERATED ALWAYS AS IDENTITY,\n  b int GENERATED ALWAYS AS (id * 2) VIRTUAL,\n  r daterange,\n  PRIMARY KEY (id, r WITHOUT OVERLAPS)\n);\n', { fns: 'a_no_overlap', has: /PRIMARY KEY \(id, r WITHOUT OVERLAPS\)/ });
+  sql('PostgreSQL 17', 'MERGE', 'MERGE INTO a USING b ON a.id = b.id\nWHEN MATCHED AND b.x > 3 THEN UPDATE SET b = 2\nWHEN NOT MATCHED BY SOURCE THEN DELETE\nWHEN NOT MATCHED THEN INSERT (id) VALUES (1)\nRETURNING merge_action(), a.*;\n', { fns: 'merge into a', has: [/WHEN MATCHED AND b\.x > 3/, /NOT MATCHED BY SOURCE THEN DELETE/, /RETURNING merge_action/] });
+  sql('PostgreSQL 18', 'NOT ENFORCED', 'CREATE TABLE ne (id int, CHECK (id > 0) NOT ENFORCED, y int CHECK (y > 1));\n', { fns: 'y_check', noFns: ['id_check'], not: /id is more than 0/ });
+  sql('SQL:2003', 'FILTER, FETCH FIRST … WITH TIES, grouping sets', 'CREATE VIEW v AS SELECT a, count(*) FILTER (WHERE b) FROM t GROUP BY GROUPING SETS ((a), ()) ORDER BY a FETCH FIRST 3 ROWS WITH TIES;\n', { fns: 'v', not: /where b\)|Sorts them by ties/, has: /FILTER \(WHERE b\)/ });
+  sql('SQL:1992', 'UNION keeps both sides', 'CREATE VIEW v AS SELECT a FROM t UNION ALL SELECT b FROM u;\n', { fns: 'v', not: /^Returns a$/m, has: /UNION ALL SELECT b FROM u/ });
+  sql('SQL:1999', 'WITH', 'CREATE VIEW v AS WITH r AS (SELECT 1 FROM x) SELECT * FROM r;\n', { fns: 'v', not: /^Finds the x$/m, has: /WITH r AS/ });
+  sql('SQL:1992', 'a query inside a query', 'CREATE VIEW v AS SELECT (SELECT max(b) FROM u WHERE u.c = 1) AS m, a FROM t WHERE a > 2;\n', { fns: 'v', not: /Finds the u/, has: [/Finds the t/, /Keeps only those where a is more than 2/] });
+  sql('SQL:1992', 'NOT BETWEEN', 'CREATE VIEW v AS SELECT a FROM t WHERE z NOT BETWEEN 1 AND 3;\n', { fns: 'v', not: /not is from/, has: /z is not from 1 to 3|NOT BETWEEN/ });
+  sql('PostgreSQL 9', 'triggers for some rows', 'CREATE TRIGGER tr AFTER UPDATE OF a ON t FOR EACH ROW WHEN (NEW.a > 3) EXECUTE FUNCTION g();\n', { fns: 'tr', not: /^After a t is changed, runs g$/m, has: /WHEN \(NEW\.a > 3\)/ });
+  sql('PostgreSQL 14', 'functions with a standard body', 'CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT x + 1; END;\nCREATE FUNCTION f1(x int) RETURNS int RETURN x + 1;\nCREATE FUNCTION g(x int) RETURNS int AS $$\nBEGIN\n  IF x > 3 THEN\n    RETURN 1;\n  END IF;\n  RETURN 0;\nEND;\n$$ LANGUAGE plpgsql;\n', { fns: ['f', 'f1', 'g'], has: /If x is more than 3/ });
+};

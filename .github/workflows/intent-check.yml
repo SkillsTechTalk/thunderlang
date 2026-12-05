@@ -1,0 +1,109 @@
+name: Intent Check
+
+# Gate every .thunder file with the deterministic compiler (no AI, no network).
+# `thunder check` fails the build if any intent has errors, so a broken or
+# incomplete intent cannot merge.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  intent-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Node 22: it can run compiled TypeScript itself (--experimental-strip-types), so every Core test program is
+      # also checked as compiled TypeScript (compiler/test/core-engines.mjs). The compiler still supports Node 18+.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Go: every Core test program is also compiled to Go and run (compiler/test/core-engines.mjs).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+      # A JDK: every Core test program is also checked as compiled Java (compiler/test/core-engines.mjs).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The compiler is pure Node (no dependencies), so no install step is needed.
+      - name: intent check (all .thunder files)
+        run: npm run intent:check
+
+      # Compiler unit + property tests.
+      - name: intent tests
+        run: npm run intent:test
+
+      # The Thunder review GitHub Action (action.yml): renderer, sticky comment with a mock GitHub, forks, size cap.
+      - name: review action tests
+        run: npm run action:test
+
+      # Proof by running + static faithfulness checks over the fixtures (fast, offline): fails when a run
+      # contradicts any reading, or a reading invents a value or puts a Stop on the wrong side.
+      # Real repositories: see docs/accuracy.md ("Proof by running").
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: accuracy gate (proof by running)
+        run: npm run accuracy:gate
+
+      # Dogfood: `thunder prove` over every example mission. Fails on any FAILED
+      # claim, failing in-file test, or semantic error. The site's /proof page
+      # renders the same verdicts, so this step keeps its self-proof claim honest.
+      - name: intent prove (self-proof gate)
+        run: npm run intent:prove
+
+      # Keep the docs honest against the shipped compiler (links, diagnostic codes,
+      # parseable code blocks, doc registration).
+      - name: docs consistency
+        run: npm run docs:check
+
+      # Keep the committed canonical schema in sync with the compiler.
+      - name: schema sync
+        run: npm run schema:check
+
+      # Keep the diagnostics catalog doc in sync with the compiler's rule catalog.
+      - name: diagnostics doc sync
+        run: npm run diagnostics:check
+
+      # Every .thunder file stays canonically formatted.
+      - name: format check
+        run: npm run fmt:check
+
+      # The CJS build (used by the package's `require` exports) needs esbuild, the compiler's
+      # only devDependency; install it deterministically before packing.
+      - name: install compiler build deps
+        run: npm --prefix compiler ci
+
+      # The published tarball installs clean and its main API, /core subpath, and CLI all
+      # work from the installed package (catches broken exports maps / files lists / barrels).
+      - name: package smoke test
+        run: npm run pack:smoke
+
+  # Dogfood: scan this repo's own .thunder files with ThunderLang and publish the results to
+  # GitHub code scanning, so diagnostics show up as annotations in the Security tab.
+  # Public repository only: code scanning needs it (the private source repository has no code scanning).
+  intent-code-scan:
+    if: github.repository == 'SkillsTechTalk/thunderlang'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: intent check -> SARIF
+        run: node compiler/src/cli.mjs check . --format sarif > intent.sarif
+      - name: upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: intent.sarif

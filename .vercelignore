@@ -1,0 +1,6 @@
+
+# Keep internal material outside website deployment uploads.
+MAILBOX.md
+TODO.md
+CLASSIFICATION.md
+.env*

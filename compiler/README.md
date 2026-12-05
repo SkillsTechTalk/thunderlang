@@ -1,0 +1,204 @@
+# @skillstech/thunderlang
+
+Deterministic ThunderLang™ compiler and CLI for Thunder™, the human programming language. **No AI required.** Turns a `.intent` file into
+the canonical **Intent Graph** plus diagnostics, docs, a test plan, and a proof artifact,
+and, for decisions, lifecycles, and outcomes, **executes the intent directly** (no code
+generated). Every output is pure and deterministic: the same source always yields the same
+result, so intent can be diffed, merged, tested, and trusted.
+
+Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
+
+**Thunder 2.0 is a stable language.** Thunder language 2 is [specified](https://thunderlang.dev/docs/spec-2) and frozen
+for every 2.x release: the grammar, [what every program means on every target](https://thunderlang.dev/docs/meaning)
+(each rule tied to the tests that run it on Python, the Thunder engine, TypeScript, C#, Rust, Go, and Java), the
+diagnostic codes, and a compatibility promise. `thunder --version` prints the language it speaks.
+
+**Every version of every language.** Thunder reads old and new versions alike, says which one it read a file as, and
+says each meaning when one text has two ([how](https://thunderlang.dev/docs/language-versions)). What it writes runs on the
+oldest version it names and on the newest release.
+
+**Learn ThunderLang:** [six beginner lessons](https://thunderlang.dev/learn/start), the
+[reading lessons](https://thunderlang.dev/learn/read), then
+[practice on SkillsTech](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
+The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`): 12 lessons on reading code, and
+7 on writing and running Thunder programs, each naming the programming concept it teaches. Every quiz answer is
+worked out by the compiler, and for the writing lessons by running the program.
+
+## Install
+
+```bash
+npm install -g @skillstech/thunderlang     # then: thunder check path/to/Mission.intent
+npx @skillstech/thunderlang help           # or run without installing
+```
+
+## Commands
+
+```bash
+# Author & check
+thunder init [Name]           # scaffold a runnable starter mission
+thunder check <file|dir>      # semantic diagnostics (exit 1 on error); a dir gates the repo
+thunder fmt <file|dir> -w     # canonical formatting (whitespace only; comments preserved)
+thunder build <file>          # docs, contract graph, test plan, .intent-proof.json
+thunder graph <file>          # the canonical Intent Graph (intent-graph-v1)
+thunder check . --format sarif   # SARIF 2.1.0 for GitHub/GitLab code scanning
+thunder schema                # emit the graph schema + diagnostic catalog
+thunder rules  ·  thunder explain <CODE>   # the full diagnostic catalog / one code
+thunder proof --schema        # the canonical proof envelope schema (intent-proof-v1)
+
+# Execute (no AI, no generated code)
+thunder run <file> --inputs '{"age":20}'    # evaluate the decision(s) against inputs
+thunder simulate <file> --events submit,approve  # walk the lifecycle(s)
+thunder test <file>                          # run in-file test blocks (case/scenario)
+thunder outcomes <file>                      # evaluate outcome contracts vs results
+thunder style <file>                         # resolve style intents vs the canonical token space
+
+# Interop  (9 export formats)
+thunder export <file> --format dmn|bpmn|smv|jsonschema|openapi|tokens|css|mermaid|playwright
+thunder import <file> [--format dmn|bpmn] [--json]   # lift DMN/BPMN into intent
+thunder source <file|graph.json>             # regenerate .intent from a graph
+thunder migrate <graph.json> [--to <ver>]    # upgrade a persisted graph
+thunder verify <proof.json> [src]            # confirm a proof matches its source
+
+# Navigate & compare
+thunder atlas <dir> [--search q]   thunder index <dir>
+thunder diff <before> <after>      thunder merge <base> <ours> <theirs>
+
+# Code <-> intent
+thunder lift <file>   thunder approve <file>   thunder drift <file>
+
+# What a change does
+thunder review main                          # what changed in meaning since main; Core programs compared rule by rule and run
+thunder review main --services ../web,../billing   # also the services that call a changed endpoint
+thunder affected "review limit" --in app/    # what to look at again when a rule changes: functions, tests, Never rules
+thunder trace impact --diff ../web ../orders # what the current changes can affect across repositories
+```
+
+Run `thunder help` for the full reference.
+
+## Executable intent
+
+A decision is a runnable specification, and tests live in the same file:
+
+```
+mission CanEnroll
+decision Eligibility
+  inputs
+    age
+    score
+  rule adult
+    when age >= 18 and score >= 70
+    return Eligible
+  default
+    return NotEligible
+test Eligibility
+  case adult
+    given age 20, score 90
+    expect Eligible
+```
+
+```bash
+thunder run mission.intent --inputs '{"age":20,"score":90}'   # -> Eligible, with a trace
+thunder test mission.intent                                    # -> 1/1 passed
+```
+
+No AI, no generated code. The intent itself decides.
+
+## Brand as intent, checked and exported
+
+`style_intent` models brand and visual language as a governed extension of the experience
+profile: tokens bind to a **canonical, lockable address space** (off-namespace tokens are
+flagged), and an `accessibility_target` is always a `proposed` claim, never asserted as met.
+Export the tokens to **W3C Design Tokens**, a drop-in **CSS** sheet, the whole graph to
+**Mermaid**, or an experience to a **Playwright** test scaffold.
+
+The compiler also catches the mistakes prompts ship: a secret-typed field on an event payload
+(`IL-SEC-001`), a sensitive API output with no auth (`IL-SEC-002`), a mistyped field
+(`IL-TYPE-001`), and more , the full catalog is `thunder rules` / [docs](https://thunderlang.dev/docs/diagnostics).
+
+## Use as a library
+
+Both the CLI and the ES module share one core (ships `index.d.ts`).
+
+```js
+import {
+  parseIntent, compileSource, buildIntentGraph,
+  evaluateDecision, simulateLifecycle, runTests, evaluateOutcomes,
+  toDMN, toBPMN, toJSONSchema, toOpenAPI, toDesignTokens, toCss, toMermaid, toPlaywright,
+  fromDMN, fromBPMN, importReport, graphToSource, migrateGraph, validateGraph,
+  diffGraphs, mergeGraphs, securityDiagnostics, analyzeStyle,
+  validateProof, intentProofJsonSchema, toSarif,
+} from '@skillstech/thunderlang';
+
+const ast = parseIntent(source);
+const graph = buildIntentGraph(ast);                 // canonical intent-graph-v1
+const run = evaluateDecision(ast.decisions[0], { age: 20 });
+```
+
+### One compiler, five consumers
+
+`@skillstech/thunderlang/core` is the **universal** entry point , the whole compiler with zero
+Node.js dependencies, so the *same code* runs in Node (this CLI, OpenThunder), the browser
+(SkillsTech Studio, Repo Mastery web), and React Native (SkillsTech Mobile). No fork, no
+re-implementation.
+
+```js
+import {
+  parseIntent, buildIntentGraph, compileSource, scanProject,
+  buildAtlas, searchAtlas, buildFocusGraph, intentBrief,   // navigate + focus (Intent Lens)
+  diffGraphs, graphToSource, coverageView, sha256,          // the shared join-key hash
+} from '@skillstech/thunderlang/core';
+```
+
+It ships TypeScript types (`core.d.ts`), and a conformance test guarantees the surface never
+gains a Node-only or engine-specific dependency (`node:` builtin, `TextEncoder`, `Buffer`, …),
+so it keeps bundling everywhere. The `.` entry is this same surface plus the Node-only helpers
+(the CLI, LSP, filesystem lift/drift). See
+[One compiler, five consumers](https://thunderlang.dev/docs/single-compiler).
+
+### Beginner lessons and the app workshop
+
+The browser tutorial and the supply-planner workshop on thunderlang.dev ship in this package, so another app can show
+them. Each entry has TypeScript types.
+
+| Entry | What it is |
+| --- | --- |
+| `@skillstech/thunderlang/beginner` | The six lessons as data, `beginnerJob()` to run and check an answer, `restoreBeginner()` for saved drafts. No React. |
+| `@skillstech/thunderlang/react/beginner` | `<BeginnerTutorial execute={…} />` for React on the web. |
+| `@skillstech/thunderlang/react-native/beginner` | `<NativeBeginnerTutorial storage={…} onOpenApp={…} />`; needs the optional `react-native` peer. |
+| `@skillstech/thunderlang/workshop` | The supply planner and `workshopJob()`: run its screen, trace a call, test, and compare two versions. |
+| `@skillstech/thunderlang/workshop-worker` | `createWorkshopExecutor(makeWorker, timeout)`: runs each job in a fresh Web Worker with a time limit; `cancel()` stops it. |
+| `@skillstech/thunderlang/react/workshop` | `<AppWorkshop execute={…} />` for React on the web. |
+| `@skillstech/thunderlang/react/workshop.css` | Styles for both React components. |
+| `@skillstech/thunderlang/code-meaning` | The color legend (`CODE_MEANINGS`) and the tokenizer that the lessons, editors, and docs share. |
+
+Lessons run a small part of Thunder with a step limit, so they are safe on a phone's main thread. The workshop runs
+the full language; run it in a worker.
+
+## The Intent Graph (`intent-graph-v1`)
+
+Compilation produces a canonical graph of 40 typed node kinds and 20 directed
+relationship types, across five profiles (product, experience, system, delivery, design).
+The vocabulary is closed and enforced (an anti-fork test guarantees the compiler only
+emits canonical types); `thunder schema` emits its draft-07 JSON Schema, also shipped as
+the static `intent-graph.schema.json` in this package (CI-guaranteed in sync with the
+code). Consumers (OpenThunder, Repo Mastery, SkillsTech Studio) build to this graph, and
+`thunder validate <graph.json>` self-checks a graph against the canonical vocabulary.
+
+## Output location
+
+Artifacts are written to **`.intent/<mission-slug>/`** (not `dist/`), a committed,
+scannable location: `contract-graph.json`, `architecture-graph.json`,
+`implementation-plan.json`, `.intent-proof.json`, and `<mission>.md` / `.mmd` /
+`.testplan.md`.
+
+## Status
+
+Deterministic and tested (about 2,000 tests: unit, property, fuzz, composition, and cross-language conformance).
+Each command loads only the parts of the compiler it uses (`thunder check` takes about 40 ms of CPU on Node 22). Five-profile
+language with an executable runtime, first-class tests, outcome contracts, style intent,
+governance/privacy, and security/type checks; nine export adapters
+(DMN/BPMN/NuSMV/JSON-Schema/OpenAPI/Design-Tokens/CSS/Mermaid/Playwright), DMN/BPMN import,
+native graph<->source round-trip, schema migrations, a canonical proof envelope
+(`intent-proof-v1`), and SARIF code-scanning output. Thunder language 2 is stable:
+a valid 2.0 program keeps working in every 2.x release. The `intent-graph-v1` schema versions on its own. See the
+[docs](https://thunderlang.dev/docs) and the [spec](https://thunderlang.dev/docs/spec).

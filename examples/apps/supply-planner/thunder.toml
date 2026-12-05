@@ -1,0 +1,12 @@
+# Supply planner: suggested orders from stock and minimums, written in Thunder. Nothing is purchased.
+#   thunder run examples/apps/supply-planner      show the screen
+#   thunder test examples/apps/supply-planner     run every test
+[project]
+name = "supply-planner"
+version = "1.0.0"
+
+[build]
+target = "python"
+source = "."
+output = "generated/python"
+entry = "main.thunder"

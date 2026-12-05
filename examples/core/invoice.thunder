@@ -1,0 +1,21 @@
+# The items, a 10% discount on orders of $200 or more, then tax.
+
+To total invoice:
+  Receive prices as a list of money and tax rate as number
+  When prices is empty:
+    Give $0
+  Set subtotal to the sum of prices
+  When subtotal is at least $200:
+    Set subtotal to subtotal - 10% of subtotal
+  Set tax to round (subtotal * tax rate) to 2 places
+  Give subtotal + tax
+
+Test "a $250 order with 7% tax":
+  Expect total invoice with [$100, $150] and 7% to be $240.75
+
+Test "the discount starts at exactly $200":
+  Expect total invoice with [$199.99] and 0 to be $199.99
+  Expect total invoice with [$200] and 0 to be $180
+
+Test "an empty invoice":
+  Expect total invoice with [] and 7% to be $0
