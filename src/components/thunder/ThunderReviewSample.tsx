@@ -2,7 +2,7 @@
 // code before and after the change, at build time. Nothing is written by hand; nothing runs in the browser.
 import { HighlightedReading } from "@/lib/reading";
 import { thunderReview } from "../../../compiler/src/review.mjs";
-import type { ReviewItem } from "../../../compiler/src/review.d.mts";
+import type { Review, ReviewItem } from "../../../compiler/src/review.d.mts";
 
 type File = { path: string; source: string };
 
@@ -36,12 +36,16 @@ function Evidence({ item }: { item: ReviewItem }) {
 }
 
 export function ThunderReviewSample({ before, after }: { before: File[]; after: File[] }) {
-  const review = thunderReview(before, after);
+  return <ReviewList review={thunderReview(before, after)} />;
+}
+
+/** A review's sentences, most important first (also used live on /read, for a change a person pastes). */
+export function ReviewList({ review, pasted = false }: { review: Review; pasted?: boolean }) {
   return (
     <div className="space-y-5">
       <p className="text-lg text-haze-200">
         <span className="font-semibold text-white">{review.says}</span>{" "}
-        <span className="text-haze-400">({review.summary.files} files changed)</span>
+        <span className="text-haze-400">({review.summary.files} {review.summary.files === 1 ? "file" : "files"} changed)</span>
       </p>
       <ul className="space-y-3">
         {review.items.map((item, i) => {
@@ -53,7 +57,7 @@ export function ThunderReviewSample({ before, after }: { before: File[]; after: 
                   <span aria-hidden="true">{s.mark} </span>{s.label}
                 </span>
                 <span className="font-semibold text-white">{item.subject}</span>
-                <span className="font-mono text-haze-400">{item.where.file}:{item.where.line}</span>
+                <span className="font-mono text-haze-400">{pasted ? `line ${item.where.line}` : `${item.where.file}:${item.where.line}`}</span>
               </div>
               <p className="mt-2 text-[15px] text-white">{item.says}</p>
               <Evidence item={item} />

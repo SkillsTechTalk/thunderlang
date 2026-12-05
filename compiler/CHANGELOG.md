@@ -9,6 +9,11 @@ secret is not redirected, a service that quotes it back is shown `[secret PAYMEN
 stops the program and names it (TC511). The same on Python, compiled TypeScript, and the Thunder engine; other targets
 refuse it for now (TC411). Thunder Trace marks which calls sign in, never with what.
 
+**A review says when a rule starts (or stops) asking about a fact.** Adding `if is_member:` to a rule used to stop at
+"they need different facts"; both versions are now run on cases over every fact either one uses, and the review says
+"now also depends on is member", with a case where the answer changed. A moved limit is said in words true for every
+number: `total >= 50` becoming `>= 75` reads "5.99 is now for less than 75 (was less than 50)", not "up to 74".
+
 **Pasted TypeScript reads as TypeScript.** Code with no file name that types its inputs (`withinWindow: boolean`)
 was taken for Java, because Java also says `boolean`; `name: type` and `export function` now mark TypeScript first.
 

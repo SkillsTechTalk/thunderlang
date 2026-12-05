@@ -63,7 +63,7 @@ test('a rule\'s limit moved: said as the limit, with a whole-number example that
   const r = review({ 'fees.py': FEE(7) }, { 'fees.py': FEE(10) });
   assert.deepEqual(kinds(r), ['meaning:rule-limit']);
   const it = r.items[0];
-  assert.equal(it.says, 'Late fee: the limit between Small fee and Big fee moved from 7 to 10 days late: Small fee now goes up to 10 (was 7).');
+  assert.equal(it.says, 'Late fee: the limit between Small fee and Big fee moved from 7 to 10 days late: Small fee is now for 10 or less (was 7 or less).');
   assert.deepEqual({ ...it.evidence.counterexample, values: undefined }, { facts: 'days late is 8', before: 'Big fee', after: 'Small fee', values: undefined });
   assert.deepEqual(it.evidence.before, ['No fee when the days late is at most 0', 'Small fee when the days late is at most 7', 'Big fee otherwise']);
 });
@@ -216,4 +216,11 @@ test('/core exports thunderReview and renderReview (browser-safe)', () => {
   assert.equal(core.thunderReview, thunderReview);
   assert.equal(core.renderReview, renderReview);
   assert.equal(core.REVIEW_SCHEMA, 'thunder-review-v1');
+});
+
+test('a limit is said in words true for every number, not only whole ones', () => {
+  // total >= 50 leaves the fee for 49.99 too: "less than 50", never "up to 49".
+  const fee = (at) => `export function shippingFee(total: number): number {\n  if (total >= ${at}) {\n    return 0;\n  }\n  return 5.99;\n}\n`;
+  const r = review({ 'shipping.ts': fee(50) }, { 'shipping.ts': fee(75) });
+  assert.equal(r.items[0].says, 'Shipping fee: the limit between 5.99 and 0 moved from 50 to 75 total: 5.99 is now for less than 75 (was less than 50).');
 });

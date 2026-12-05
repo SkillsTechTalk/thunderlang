@@ -9,6 +9,7 @@ import { READ_SAMPLES } from "./samples.mjs";
 import type { CodeLang } from "@/lib/code-tokens";
 import { KNOW, ReadCard, SourceView, field, linesOf, isDrawable, hasSteps, needsPerson, type ReadFacet } from "./parts";
 import { FolderReader } from "./FolderReader";
+import { ChangeReader } from "./ChangeReader";
 import { ShareLink } from "@/components/thunder/ShareLink";
 import { makePastedLink, shareRef } from "@/lib/share-messages";
 import { pastedFileName } from "@/lib/share-link.mjs";
@@ -43,7 +44,12 @@ const KNOW_KEY = "thunderlang-read-language";
 const labelOf = (key: string) => LANGS.find((l) => l.key === key)?.label ?? key;
 
 export function ReadClient() {
-  const [mode, setMode] = useState<"file" | "folder">("file");
+  const [mode, setMode] = useState<"file" | "folder" | "change">("file");
+  // /read?mode=change opens "A change" (the home page links there).
+  useEffect(() => {
+    const m = new URLSearchParams(window.location.search).get("mode");
+    if (m === "change" || m === "folder") setMode(m);
+  }, []);
   const [know, setKnow] = useState<CodeLang>("python");
   useEffect(() => {
     try {
@@ -59,7 +65,7 @@ export function ReadClient() {
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div role="group" aria-label="What to read" className="inline-flex rounded-xl border border-white/15 p-1">
-          {([["file", "One file"], ["folder", "A whole folder"]] as const).map(([k, label]) => (
+          {([["file", "One file"], ["folder", "A whole folder"], ["change", "A change"]] as const).map(([k, label]) => (
             <button
               key={k}
               type="button"
@@ -71,14 +77,16 @@ export function ReadClient() {
             </button>
           ))}
         </div>
-        <label className="flex flex-col gap-1 text-sm text-haze-300">
-          A language you know
-          <select className={field} value={know} onChange={(e) => chooseKnow(e.target.value as CodeLang)}>
-            {KNOW.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
-          </select>
-        </label>
+        {mode !== "change" && (
+          <label className="flex flex-col gap-1 text-sm text-haze-300">
+            A language you know
+            <select className={field} value={know} onChange={(e) => chooseKnow(e.target.value as CodeLang)}>
+              {KNOW.map((l) => <option key={l.key} value={l.key}>{l.label}</option>)}
+            </select>
+          </label>
+        )}
       </div>
-      {mode === "file" ? <FileReader know={know} /> : <FolderReader know={know} />}
+      {mode === "file" ? <FileReader know={know} /> : mode === "folder" ? <FolderReader know={know} /> : <ChangeReader />}
     </div>
   );
 }

@@ -143,16 +143,38 @@ export function comparePlainRules(a, b) {
   const key = (i) => `${nameKey(String(i.id ?? i.label).replace(/^(?:self|this)_(?=.)/, ''))}:${i.kind}`;
   const unsure = (why) => ({ same: false, tried: 0, unsure: true, reason: why });
   if (a.partial || b.partial) return unsure('Part of one rule was not read, so its answers could not be compared.');
-  const toA = new Map(a.inputs.map((i) => [key(i), i.id]));
-  if (a.inputs.length !== b.inputs.length || !b.inputs.every((i) => toA.has(key(i)))) {
-    return { same: false, tried: 0, reason: `They need different facts: ${a.inputs.map((i) => i.label).join(', ')} versus ${b.inputs.map((i) => i.label).join(', ')}.` };
+  // Facts are matched by name. One that only one version uses is still a case to try: the other version ignores it,
+  // exactly as its code does (a new `if is_member:` is compared, not refused). A fact one version never asks about
+  // takes the kind the other gives it. Two versions that both use a fact as different kinds can't be compared.
+  const nameOf = (i) => nameKey(String(i.id ?? i.label).replace(/^(?:self|this)_(?=.)/, ''));
+  const used = (m) => new Set(m.rules.flatMap((r) => r.conditions.map((c) => c.input)));
+  const usedA = used(a), usedB = used(b);
+  const aByName = new Map(a.inputs.map((i) => [nameOf(i), i]));
+  if (aByName.size !== a.inputs.length || new Set(b.inputs.map(nameOf)).size !== b.inputs.length) return unsure('Two facts have the same name, so the two rules could not be compared.');
+  const inputs = a.inputs.map((i) => ({ ...i }));
+  const idOf = new Map(); // b's id -> the id it has in the comparison
+  for (const i of b.inputs) {
+    const twin = aByName.get(nameOf(i));
+    if (!twin) { const id = `${i.id}\u0000new`; inputs.push({ ...i, id }); idOf.set(i.id, id); continue; }
+    idOf.set(i.id, twin.id);
+    if (twin.kind === i.kind) continue;
+    const inA = usedA.has(twin.id), inB = usedB.has(i.id);
+    if (inA && inB) return { same: false, tried: 0, reason: `They need different facts: ${a.inputs.map((x) => x.label).join(', ')} versus ${b.inputs.map((x) => x.label).join(', ')}.` };
+    if (inB || !inA) Object.assign(inputs.find((x) => x.id === twin.id), { ...i, id: twin.id });
   }
-  if (toA.size !== a.inputs.length || new Set(b.inputs.map(key)).size !== b.inputs.length) return unsure('Two facts have the same name, so the two rules could not be compared.');
+  const aU = { ...a, inputs };
+  const usedNow = new Set([...usedA, ...[...usedB].map((id) => idOf.get(id))]);
+  // A fact by its own name (is member, within window), not its yes/no wording ("it is is member").
+  const labelOf = (id) => String(inputs.find((x) => x.id === id)?.id ?? '').replace(/\u0000new$/, '').replace(/^(?:self|this)[._]/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_.-]+/g, ' ').toLowerCase().trim();
+  const uses = {
+    added: [...usedB].map((id) => idOf.get(id)).filter((id) => !usedA.has(id)).map(labelOf),
+    dropped: [...usedA].filter((id) => ![...usedB].some((b2) => idOf.get(b2) === id)).map(labelOf),
+  };
   // A number is compared as a JavaScript number: one it cannot hold exactly is not compared.
   const inexact = (v) => typeof v === 'number' && (!Number.isFinite(v) || Math.abs(v) > Number.MAX_SAFE_INTEGER / 4 || String(v).replace(/e.*$/, '').replace(/\D/g, '').replace(/^0+/, '').length > 15);
   if ([a, b].some((m) => m.rules.some((r) => r.conditions.some((c) => inexact(c.value))))) return unsure('A limit has more digits than can be compared exactly.');
-  const bAsA = { ...b, inputs: b.inputs.map((i) => ({ ...i, id: toA.get(key(i)) })), rules: b.rules.map((r) => ({ ...r, conditions: r.conditions.map((c) => ({ ...c, input: toA.get(key(b.inputs.find((i) => i.id === c.input))) })) })) };
-  const axes = caseValues([a, bAsA]);
+  const bAsA = { ...b, inputs: b.inputs.map((i) => ({ ...i, id: idOf.get(i.id) })), rules: b.rules.map((r) => ({ ...r, conditions: r.conditions.map((c) => ({ ...c, input: idOf.get(c.input) })) })) };
+  const axes = caseValues([aU, bAsA]).filter(([id]) => usedNow.has(id));
   const total = axes.reduce((n, [, vs]) => n * Math.max(1, vs.length), 1);
   // Too many to try all of: those tried are spread over the whole range, and "same" is not said.
   const capped = total > MAX_CASES;
@@ -162,10 +184,10 @@ export function comparePlainRules(a, b) {
     const values = {};
     for (let i = axes.length - 1; i >= 0; i--) { const [id, vs] = axes[i]; values[id] = vs[at % vs.length]; at = Math.floor(at / vs.length); }
     const x = answerOf(a, values), y = answerOf(bAsA, values);
-    if (x !== y) return { same: false, tried: k + 1, counterexample: { values: { ...values }, facts: a.inputs.map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : i.kind === 'text' ? JSON.stringify(values[i.id]) : values[i.id]}`).join(', '), old: x, new: y } };
+    if (x !== y) return { same: false, tried: k + 1, inputs: inputs.filter((i) => usedNow.has(i.id)), uses, counterexample: { values: { ...values }, facts: inputs.filter((i) => usedNow.has(i.id)).map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : i.kind === 'text' ? JSON.stringify(values[i.id]) : values[i.id]}`).join(', '), old: x, new: y } };
   }
-  if (capped) return { same: false, tried: tries, total, capped: true, unsure: true, reason: `The same answer on the ${tries} cases tried, of ${total}; the rest were not tried, so they may differ.` };
-  return { same: true, tried: tries, total };
+  if (capped) return { same: false, tried: tries, total, capped: true, unsure: true, uses, reason: `The same answer on the ${tries} cases tried, of ${total}; the rest were not tried, so they may differ.` };
+  return { same: true, tried: tries, total, uses };
 }
 
 // Each step flattened in reading order: `sig` is what is compared (kind and wording, case- and punctuation-blind),

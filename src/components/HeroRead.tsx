@@ -95,6 +95,11 @@ export function HeroRead() {
         </div>
       </div>
 
+      <p className="mt-4 text-sm text-haze-300">
+        Reviewing a change?{" "}
+        <a href="/read?mode=change" className="tap font-medium text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">Compare the code before and after</a>
+      </p>
+
       <div aria-live="polite" className="mt-5">
         {outcome && "error" in outcome && (
           <p role="alert" className="rounded-lg border border-red-400/40 bg-red-400/10 p-3 text-sm text-red-100">
