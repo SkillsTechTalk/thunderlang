@@ -22,6 +22,10 @@ const points: { title: string; body: string }[] = [
     body: "When you copy a small-program share link, its fragment contains your source. Anyone you give the link to can read that program. Do not include secrets or private data in a link you share.",
   },
   {
+    title: "Rules cards contain rule words, not code",
+    body: "A rules card link holds the rules a reading found, in plain words (what the code decides and its answers), and never the code itself. It travels after the # in the link, so it is not sent to our server. Anyone with the link can read those words, so check that names and values say nothing private before you share it.",
+  },
+  {
     title: "Advanced mission tools use the server",
     body: "The advanced mission playground sends source and inputs to the site’s compile or run endpoint. The editor also sends source for completion and hover help. Those endpoints process it in memory; they do not save it as a project or train a model. Use local compiler tools for work you do not want to send to the site.",
   },
@@ -30,12 +34,16 @@ const points: { title: string; body: string }[] = [
     body: "Everything the site demonstrates runs without a model. If and when optional AI assistance is added, it will be clearly labeled, opt-in, and disclosed at the point of use, never silent.",
   },
   {
+    title: "Email for the Thunder Challenge",
+    body: "If you ask for the next Thunder Challenge, we send one email asking you to confirm, and add you to the list only if you do (the link lasts 48 hours; nothing is kept if you don't). We keep only your email address, never what you read or pasted. The emails are sent by our email provider, Resend, which stores the address to send them. Opens and clicks are not tracked. Every email has a one-click unsubscribe link, and we delete your address if you ask.",
+  },
+  {
     title: "Team pilot requests",
     body: "If you request a team pilot, we store your email address and the optional details you share (team size, languages, AI tooling) to follow up about the pilot. It is never sold or shared. Ask us and we will delete it.",
   },
   {
     title: "Website analytics",
-    body: "This website, not the CLI, counts visits only if you allow it: Vercel Analytics and Speed Insights, plus Google Analytics. Nothing is loaded before you choose, a browser that sends Global Privacy Control is treated as no, and you can change your choice from the bottom of any page. If you allow it, we also count that a reading happened and in which language, never the code, its name, or where it came from. The CLI and compiler send nothing. We do not sell this data.",
+    body: "This website, not the CLI, counts visits only if you allow it: Vercel Analytics and Speed Insights, plus Google Analytics. Nothing is loaded before you choose, a browser that sends Global Privacy Control is treated as no, and you can change your choice from the bottom of any page. If you allow it, we also count that a reading happened and in which language, that a Thunder Challenge was answered and whether the pick was right, and that a share link was made (its kind only): never the code, its name, or where it came from. The CLI and compiler send nothing. We do not sell this data.",
   },
   {
     title: "What we do not collect",

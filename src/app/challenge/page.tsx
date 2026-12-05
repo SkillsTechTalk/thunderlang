@@ -36,6 +36,9 @@ function solve(issue: typeof ISSUE_1): Version[] {
   });
 }
 
+// The email offer appears only when every setting it needs is present: never a form that can't work.
+const subscribeReady = ["RESEND_API_KEY", "SUBSCRIBE_SECRET", "SUBSCRIBE_FROM", "RESEND_SEGMENT_ID"].every((k) => Boolean(process.env[k]));
+
 export default function ChallengePage() {
   const versions = solve(ISSUE_1);
   const odd = versions.filter((v) => !v.verdict.same);
@@ -49,7 +52,7 @@ export default function ChallengePage() {
         intro="Read the rule, then the code. Pick the version that doesn't do what the rule says. Then see how Thunder finds it, without guessing."
       />
       <Section>
-        <ChallengeClient issue={ISSUE_1.number} why={ISSUE_1.why} title={ISSUE_1.title} rule={ISSUE_1.rule} versions={versions} referenceLabel={versions.find((v) => v.key === ISSUE_1.reference)!.label} />
+        <ChallengeClient offer={subscribeReady} issue={ISSUE_1.number} why={ISSUE_1.why} title={ISSUE_1.title} rule={ISSUE_1.rule} versions={versions} referenceLabel={versions.find((v) => v.key === ISSUE_1.reference)!.label} />
         <div className="mt-12 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
           <p className="font-semibold text-white">Do the same with your own code</p>
           <p className="mt-1 text-haze-300">Paste a function before and after a change, and see what it now does differently.</p>
