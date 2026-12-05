@@ -2,6 +2,7 @@
 // left out of sitemap.xml or the /site-map page. The curated sections below only decide grouping and wording; any
 // page they do not mention still appears under "Everything else".
 import fs from "node:fs";
+import { PAGE_REDIRECTS } from "./page-redirects.mjs";
 import path from "node:path";
 import { posts } from "@/app/blog/posts";
 import { getDocSlugs, getExampleList } from "@/lib/docs";
@@ -25,7 +26,9 @@ export function discoverRoutes(): string[] {
   };
   if (fs.existsSync(path.join(APP_DIR, "page.tsx"))) routes.push("/");
   walk(APP_DIR, "");
-  return [...new Set(routes)].sort();
+  // A page that now redirects is not listed (sitemap, site map): its address still works, and lands elsewhere.
+  const moved = new Set(PAGE_REDIRECTS.map((r) => r.source));
+  return [...new Set(routes)].filter((r) => !moved.has(r)).sort();
 }
 
 export type MapLink = { href: string; label: string; says: string };
@@ -39,9 +42,6 @@ const EXTRA: Record<string, MapLink[]> = {
   "Try it": [
     {href:"/live",label:"Translate as you type",says:"Type Python or JavaScript and inspect the Thunder reading."},
     {href:"/explain",label:"Explain code",says:"Read a function step by step."},
-    {href:"/convert",label:"Convert code",says:"Convert supported programs between languages and inspect the result."},
-    {href:"/map",label:"Whole-app map prototype",says:"Explore a sample app from its overview down to a rule."},
-    {href:"/zoom",label:"Reading levels preview",says:"Explore the big picture, flow, text, and original code."},
     {href:"/review",label:"Review an AI change",says:"Inspect the evidence for a change."},
     {href:"/playground/missions",label:"Advanced playground: missions",says:"Compile contracts and evaluate decisions and lifecycles."},
     {href:"/r",label:"Share a reading",says:"Link to a public GitHub function read in Thunder."},
@@ -78,7 +78,7 @@ export function getSiteMap(): { sections: MapSection[]; rest: string[] } {
 export function priorityOf(route: string): number {
   if (route === "/") return 1;
   if (["/language", "/learn", "/learn/start", "/playground", "/read"].includes(route)) return 0.9;
-  if (["/try", "/install", "/map", "/docs", "/docs/spec", "/blog/why-i-created-thunder"].includes(route)) return 0.8;
+  if (["/try", "/install", "/docs", "/docs/spec", "/blog/why-i-created-thunder"].includes(route)) return 0.8;
   if (["/license", "/privacy", "/security", "/site-map"].includes(route)) return 0.3;
   return 0.7;
 }

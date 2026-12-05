@@ -37,19 +37,21 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Try it",
     says: "See Thunder work on real code, in your browser. Nothing to install.",
     sections: [
+      // One entry for reading: /read holds one file, a whole folder, and a change (backlog #8, phase 1).
+      {
+        title: "Read existing code",
+        links: [
+          { href: "/read", label: "Read your code in Thunder", says: "Paste a file, open a folder, or compare two versions of a change." },
+          { href: "/challenge", label: "Thunder Challenge", says: "One rule in four languages: find the version that's different." },
+          { href: "/gallery", label: "Famous code, read in Thunder", says: "Real functions from Flask, Express, Go, Redis, and more." },
+        ],
+      },
       {
         title: "Build and run",
         links: [
           { href: "/playground", label: "Build a working app", says: "Change a supply planner, run it, test it, and review the difference." },
           { href: "/playground/programs", label: "Run a small program", says: "Editable examples, real output, tests, and execution steps." },
-          { href: "/try", label: "Change a refund rule", says: "Ask it questions, edit the rule, and check the examples." },
-        ],
-      },
-      {
-        title: "Read existing code",
-        links: [
-          { href: "/read", label: "Read your code in Thunder", says: "Paste code in any of 17 languages and see what it does, in words and pictures." },
-          { href: "/gallery", label: "Famous code, read in Thunder", says: "Real functions from Flask, Express, Go, Redis, and more." },
+          { href: "/convert", label: "Convert between languages", says: "Turn Python into Java, C#, TypeScript, Go, or Rust, through Thunder." },
         ],
       },
     ],
@@ -64,6 +66,8 @@ export const NAV_GROUPS: NavGroup[] = [
           { href: "/learn/start", label: "Learn to code from scratch", says: "Six short lessons: read, change, run, and understand." },
           { href: "/learn", label: "All learning paths", says: "Choose coding, reading existing software, or writing decisions." },
           { href: "/learn/read", label: "Read software visually", says: "Twelve lessons using a small pizza-delivery app." },
+          { href: "/try", label: "Guided: change a refund rule", says: "Ask a rule questions, change one condition, and see which cases move." },
+          { href: "/zoom", label: "Read code at five levels", says: "From the big picture down to the original code, on samples or your own." },
           { href: "/learn/write-rules", label: "Tutorial: write rules", says: "Write a rule once, prove it with examples, get it in six languages." },
           { href: LEARN_COURSE_URL, label: "Practice on SkillsTech", says: "Practice and progress on SkillsTech." },
         ],
