@@ -4,6 +4,7 @@
 // the same plain words and runs them on the same cases, so a difference shows up as a different answer, not an opinion."
 import { useState } from "react";
 import { countChallenge } from "@/lib/count";
+import { SubscribeOffer } from "@/components/SubscribeOffer";
 
 export type Version = {
   key: string; label: string; path: string; source: string;
@@ -11,7 +12,7 @@ export type Version = {
   verdict: { same: boolean; says: string };
 };
 
-export function ChallengeClient({ issue, why, title, rule, versions, referenceLabel }: { issue: number; why: string; title: string; rule: string; versions: Version[]; referenceLabel: string }) {
+export function ChallengeClient({ offer = false, issue, why, title, rule, versions, referenceLabel }: { offer?: boolean; issue: number; why: string; title: string; rule: string; versions: Version[]; referenceLabel: string }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
   const odd = versions.find((v) => !v.verdict.same)!;
@@ -85,6 +86,7 @@ export function ChallengeClient({ issue, why, title, rule, versions, referenceLa
             </p>
           </div>
         )}
+        {shown && offer && <div className="mt-5"><SubscribeOffer /></div>}
       </div>
     </div>
   );
