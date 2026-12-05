@@ -10,7 +10,7 @@ export function countedUrl(href: string): string {
   return u.origin + path + (path === "/r" ? "" : u.search);
 }
 
-export type ReadKind = "own" | "example" | "folder" | "typed"; // (shared readings, /r, are not counted)
+export type ReadKind = "own" | "example" | "folder" | "typed" | "change"; // (shared readings, /r, are not counted)
 type Gtag = (command: "event", name: string, params: Record<string, string>) => void;
 const counted = new Set<string>();
 

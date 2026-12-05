@@ -200,7 +200,7 @@ function ruleChanges(o, n, r, items) {
   const ansLines = (d) => (d.answers || []).map((a) => `${a.answer}${a.when === 'otherwise' ? ' otherwise' : ` when ${a.when}`}`);
   const evidence = { before: ansLines(dO), after: ansLines(dN) };
   if (r.counterexample) {
-    const ins = o.m.rule.inputs;
+    const ins = r.inputs ?? o.m.rule.inputs;
     const facts = ins.map((i) => { const v = r.counterexample.values[i.id]; return i.kind === 'yesno' ? (v ? i.yes ?? `${i.label} is yes` : i.no ?? `${i.label} is no`) : `${i.label.replace(/^the /, '')} is ${v}`; }).join(' and ');
     evidence.counterexample = { facts, before: answerWords(r.counterexample.old), after: answerWords(r.counterexample.new), values: r.counterexample.values };
   }
@@ -213,10 +213,20 @@ function ruleChanges(o, n, r, items) {
       const x = rangeAnswer(dO.limits, v), y = rangeAnswer(dN.limits, v);
       if (x !== y) { evidence.counterexample = { facts: `${dN.limits.fact} is ${v}`, before: x, after: y, values: { [n.m.rule.inputs[0].id]: v } }; break; }
     }
-    const bounds = (lim) => lim.ranges.slice(0, -1).map((x, i) => ({ pair: `${x.answer}→${lim.ranges[i + 1].answer}`, at: x.to, left: x.answer, right: lim.ranges[i + 1].answer }));
-    for (const [a, b] of pairBy(bounds(dO.limits), bounds(dN.limits), (x) => x.pair)) {
+    // Where the left range ends, in words true for every number, not only whole ones: `total >= 50` leaves the
+    // fee for "less than 50" (49.99 too), `days <= 7` for "7 or less" (from the model's limitWords).
+    const end = (d, i) => {
+      const w = d.limitWords?.[i] ?? '';
+      const m = w.match(/less than (-?[\d.]+)$/) ?? w.match(/(-?[\d.]+) or less$/) ?? w.match(/ to (-?[\d.]+)$/);
+      return m ? { at: m[1], words: /less than/.test(m[0]) ? `less than ${m[1]}` : `${m[1]} or less` } : null;
+    };
+    const bounds = (lim, d) => lim.ranges.slice(0, -1).map((x, i) => ({ pair: `${x.answer}→${lim.ranges[i + 1].answer}`, at: x.to, end: end(d, i), left: x.answer, right: lim.ranges[i + 1].answer }));
+    for (const [a, b] of pairBy(bounds(dO.limits, dO), bounds(dN.limits, dN), (x) => x.pair)) {
       if (a && b && a.at !== b.at) {
-        items.push(item('rule-limit', 'meaning', subject, whereOf(n), `${label}: the limit between ${a.left} and ${a.right} moved from ${a.at} to ${b.at} ${dN.limits.fact}: ${a.left} now goes up to ${b.at} (was ${a.at}).`, evidence));
+        const says = a.end && b.end
+          ? `${label}: the limit between ${a.left} and ${a.right} moved from ${a.end.at} to ${b.end.at} ${dN.limits.fact}: ${a.left} is now for ${b.end.words} (was ${a.end.words}).`
+          : `${label}: the limit between ${a.left} and ${a.right} moved from ${a.at} to ${b.at} ${dN.limits.fact}: ${a.left} now goes up to ${b.at} (was ${a.at}).`;
+        items.push(item('rule-limit', 'meaning', subject, whereOf(n), says, evidence));
         said = true;
       }
     }
@@ -224,9 +234,11 @@ function ruleChanges(o, n, r, items) {
   const before = new Set((dO.answers || []).map((a) => a.answer)), after = new Set((dN.answers || []).map((a) => a.answer));
   for (const a of after) if (!before.has(a)) { items.push(item('rule-new-answer', 'meaning', subject, whereOf(n), `${label}: can now answer ${a}.`, evidence)); said = true; }
   for (const a of before) if (!after.has(a)) { items.push(item('rule-removed-answer', 'meaning', subject, whereOf(n), `${label}: no longer answers ${a}.`, evidence)); said = true; }
+  // A fact the rule now asks about (or no longer does) is said first: it is why the answers moved.
+  const depends = [r.uses?.added?.length ? `now also depends on ${r.uses.added.join(' and ')}` : '', r.uses?.dropped?.length ? `no longer depends on ${r.uses.dropped.join(' and ')}` : ''].filter(Boolean).join(', and ');
   if (!said && r.counterexample) {
     const c = evidence.counterexample;
-    items.push(item('rule-answer', 'meaning', subject, whereOf(n), `${label}: when ${c.facts}, it now gives ${c.after} (was ${c.before}).`, evidence));
+    items.push(item('rule-answer', 'meaning', subject, whereOf(n), `${label}: ${depends ? `${depends}. When ` : 'when '}${c.facts}, it now gives ${c.after} (was ${c.before}).`, evidence));
   } else if (!said) {
     items.push(item('rule-facts', 'meaning', subject, whereOf(n), `${label}: ${lc(r.reason || 'its answers changed.')}`, evidence));
   }
