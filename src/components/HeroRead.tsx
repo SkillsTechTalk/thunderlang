@@ -7,7 +7,9 @@ import { useRef, useState } from "react";
 import { readCode, type ReadItem, type Reading } from "../../compiler/src/read.mjs";
 import { READ_SAMPLES } from "@/app/read/samples.mjs";
 import { THUNDERED_SAMPLES } from "@/lib/thundered-samples";
-import { countReading } from "@/lib/count";
+import { countReading, countShare } from "@/lib/count";
+import { buildCardUrl, cardFromReading, cardLeftOut } from "@/lib/rules-card.mjs";
+import { RulesCard, type Card } from "@/components/RulesCard";
 import { HANDOFF_KEY } from "@/lib/read-handoff";
 
 const fromRead = (key: string) => READ_SAMPLES.find((s) => s.key === key)!;
@@ -29,11 +31,14 @@ export function HeroRead() {
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [empty, setEmpty] = useState(false);
   const [opening, setOpening] = useState(false);
+  // Sharing: first a preview of exactly what the link holds, then the link (copied, or shown to copy by hand).
+  const [share, setShare] = useState<null | { card: Card; leftOut: number; url?: string; copied?: boolean; problem?: string }>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
   function read(code: string, from: string | null, language?: string) {
     if (!code.trim()) { setEmpty(true); setOutcome(null); box.current?.focus(); return; }
     setEmpty(false);
+    setShare(null);
     try {
       const reading = readCode(code, language ? { language } : {});
       setOutcome({ reading, rules: reading.items.filter((i) => i.kind === "decision") });
@@ -57,6 +62,22 @@ export function HeroRead() {
     setOpening(true);
     try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ code: source, language: outcome.reading.language })); } catch { /* (/read opens with its own example) */ }
     window.location.href = "/read";
+  }
+
+  function previewShare() {
+    if (!outcome || !("reading" in outcome)) return;
+    const card = cardFromReading(outcome.reading) as Card | null;
+    if (card) setShare({ card, leftOut: cardLeftOut(outcome.reading) });
+  }
+
+  async function copyShare() {
+    if (!share) return;
+    const link = await buildCardUrl(window.location.origin, share.card);
+    if (!link.ok) { setShare({ ...share, problem: "These rules are too long for a link. Try sharing one function." }); return; }
+    countShare("rules");
+    let copied = false;
+    try { await navigator.clipboard.writeText(link.url); copied = true; } catch { /* shown below to copy by hand */ }
+    setShare({ ...share, url: link.url, copied, problem: undefined });
   }
 
   const language = outcome && "reading" in outcome ? NAMES[outcome.reading.language] ?? outcome.reading.language : "";
@@ -133,6 +154,32 @@ export function HeroRead() {
             <button type="button" onClick={openFull} disabled={opening} className="btn-ghost mt-4 w-full">
               {opening ? "Opening the full reading…" : "See the full reading, with the code beside it →"}
             </button>
+            {outcome.rules.length > 0 && !share && (
+              <button type="button" onClick={previewShare} className="mt-2 w-full text-sm text-haze-300 underline decoration-white/30 underline-offset-4 hover:text-white">
+                Share these rules (not your code)
+              </button>
+            )}
+            {share && (
+              <div className="mt-4 space-y-3 rounded-xl border border-white/10 p-3">
+                <p className="text-sm text-haze-100">The link will hold exactly these words, and not your code. Anyone with the link can read them, so check the names and values say nothing private.</p>
+                <RulesCard card={share.card} />
+                {share.leftOut > 0 && <p className="text-xs text-haze-400">The card keeps the first 5 rules; {share.leftOut} more are left out.</p>}
+                {!share.url && (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={copyShare} className="btn-primary active:scale-[0.99]">Copy the link</button>
+                    <button type="button" onClick={() => setShare(null)} className="btn-ghost">Don&apos;t share</button>
+                  </div>
+                )}
+                {share.problem && <p role="alert" className="text-sm text-amber-200">{share.problem}</p>}
+                {share.url && (
+                  <div role="status" className="space-y-2 text-sm">
+                    <p className="text-haze-100">{share.copied ? "Link copied. Nothing was uploaded: the rules are inside the link itself." : "Copy this link (your browser didn't allow copying automatically):"}</p>
+                    <input readOnly value={share.url} onFocus={(e) => e.currentTarget.select()} aria-label="Link to these rules" className="w-full rounded-lg border border-white/15 bg-ink-950/80 px-2 py-1.5 font-mono text-xs text-haze-200" />
+                    <a href={share.url} target="_blank" rel="noopener" className="text-gold-300 underline underline-offset-4">Open it to check</a>
+                  </div>
+                )}
+              </div>
+            )}
             <p className="mt-3 text-xs leading-relaxed text-haze-400">Read from the code by pattern, not by running it. It shows what the code does today, not what it was meant to do; anything Thunder can&apos;t read is left for a person, not guessed.</p>
           </div>
         )}
