@@ -85,6 +85,16 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
         </div>
       </Section>
       <Section className="border-t border-white/8">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+          <p className="font-semibold text-white">Spot the bug: the Thunder Challenge</p>
+          <p className="mt-1 text-haze-300">One free-shipping rule written in Python, TypeScript, Java and Go. One version is different. Find it, then see how Thunder proves which one.</p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Link href="/challenge" className="btn-primary">Take the Challenge</Link>
+            <Link href="/read?mode=change" className="btn-secondary">Compare two versions of your code</Link>
+          </div>
+        </div>
+      </Section>
+      <Section className="border-t border-white/8">
         <h2 className="text-2xl font-semibold text-white">Other languages</h2>
         <ul className="mt-4 flex flex-wrap gap-2">
           {others.map((o) => <li key={o.lang}><Link href={`/explain/${o.lang}`} className="inline-block rounded-lg border border-white/12 px-3 py-1.5 text-sm text-haze-200 hover:border-white/25 hover:text-white">Explain {LANGUAGES[o.lang as Lang].name}</Link></li>)}
