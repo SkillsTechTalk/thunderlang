@@ -53,6 +53,9 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
       />
       <Section>
         <ConvertTool mode="explain" from={e.lang as Lang} example={e.example} />
+        <p className="mt-4 text-sm text-haze-300">
+          Need more than one function? <Link href="/read" className="font-medium text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">Open the full reader</Link> to read a whole file or folder, or to compare two versions of a change.
+        </p>
       </Section>
       <Section className="border-t border-white/8">
         <div className="grid gap-10 lg:grid-cols-2">

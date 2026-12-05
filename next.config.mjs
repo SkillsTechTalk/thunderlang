@@ -1,3 +1,5 @@
+import { PAGE_REDIRECTS } from "./src/lib/page-redirects.mjs";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -26,6 +28,7 @@ const nextConfig = {
       permanent: true,
     });
     return [
+      ...PAGE_REDIRECTS,
       toCanonical("thunderlang.com"),
       toCanonical("www.thunderlang.com"),
       toCanonical("www.thunderlang.dev"),
