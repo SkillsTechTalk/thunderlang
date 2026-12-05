@@ -29,3 +29,12 @@ test('an input added but never asked about changes no answer: the same, tested',
   assert.equal(r.summary.meaning, 0);
   assert.match(r.items[0].says, /the answers are the same: Tested on all \d+ edge cases/);
 });
+
+test('the same rule in another language: a limit on the other side of its number is found, across languages', () => {
+  const py = 'def late_fee(days_late):\n    if days_late <= 0:\n        return 0\n    if days_late <= 7:\n        return 2\n    return 10\n';
+  const go = 'package fees\n\nfunc LateFee(daysLate int) int {\n\tif daysLate <= 0 {\n\t\treturn 0\n\t}\n\tif daysLate < 7 {\n\t\treturn 2\n\t}\n\treturn 10\n}\n';
+  const r = thunderReview([{ path: 'fees.py', source: py }], [{ path: 'fees.go', source: go }]);
+  const it = r.items.find((x) => x.severity === 'meaning');
+  assert.equal(it.says, 'Late fee: at 7 days late, the limit between 2 and 10 changed sides: 2 is now for less than 7 (was 7 or less).');
+  assert.deepEqual({ ...it.evidence.counterexample, values: undefined }, { facts: 'days late is 7', before: '2', after: '10', values: undefined });
+});

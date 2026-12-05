@@ -27,3 +27,14 @@ export function countReading(kind: ReadKind, language: string | null | undefined
   // without Google: the event's name and two words, never code.
   track("thunder_reading", { kind, language: lang });
 }
+
+/** A person answered a Thunder Challenge: which issue, and whether their pick was the one that differs. */
+export function countChallenge(issue: number, right: boolean) {
+  const gtag = (window as unknown as { gtag?: Gtag }).gtag;
+  if (!gtag) return;
+  const key = `challenge|${issue}`;
+  if (counted.has(key)) return;
+  counted.add(key);
+  gtag("event", "thunder_challenge", { issue: String(issue), answer: right ? "right" : "wrong" });
+  track("thunder_challenge", { issue, answer: right ? "right" : "wrong" });
+}

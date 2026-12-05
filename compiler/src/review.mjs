@@ -223,7 +223,10 @@ function ruleChanges(o, n, r, items) {
     const bounds = (lim, d) => lim.ranges.slice(0, -1).map((x, i) => ({ pair: `${x.answer}→${lim.ranges[i + 1].answer}`, at: x.to, end: end(d, i), left: x.answer, right: lim.ranges[i + 1].answer }));
     for (const [a, b] of pairBy(bounds(dO.limits, dO), bounds(dN.limits, dN), (x) => x.pair)) {
       if (a && b && a.at !== b.at) {
-        const says = a.end && b.end
+        const says = a.end && b.end && a.end.at === b.end.at
+          // The same number, now on the other side: `<= 7` became `< 7`.
+          ? `${label}: at ${a.end.at} ${dN.limits.fact}, the limit between ${a.left} and ${a.right} changed sides: ${a.left} is now for ${b.end.words} (was ${a.end.words}).`
+          : a.end && b.end
           ? `${label}: the limit between ${a.left} and ${a.right} moved from ${a.end.at} to ${b.end.at} ${dN.limits.fact}: ${a.left} is now for ${b.end.words} (was ${a.end.words}).`
           : `${label}: the limit between ${a.left} and ${a.right} moved from ${a.at} to ${b.at} ${dN.limits.fact}: ${a.left} now goes up to ${b.at} (was ${a.at}).`;
         items.push(item('rule-limit', 'meaning', subject, whereOf(n), says, evidence));

@@ -9,6 +9,11 @@ secret is not redirected, a service that quotes it back is shown `[secret PAYMEN
 stops the program and names it (TC511). The same on Python, compiled TypeScript, and the Thunder engine; other targets
 refuse it for now (TC411). Thunder Trace marks which calls sign in, never with what.
 
+**Yes/no facts read as people say them.** `is_member` is "is member" / "is not member" and `has_late_book` "has no
+late book", not "not is member" or "it is is member". A limit whose number stayed but changed sides (`<= 7` became
+`< 7`) says so: "at 7 days late, the limit … changed sides". Reviews compare a rule across languages too (Python
+against Go), which the Thunder Challenge page uses.
+
 **A review says when a rule starts (or stops) asking about a fact.** Adding `if is_member:` to a rule used to stop at
 "they need different facts"; both versions are now run on cases over every fact either one uses, and the review says
 "now also depends on is member", with a case where the answer changed. A moved limit is said in words true for every
