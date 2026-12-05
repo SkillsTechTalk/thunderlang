@@ -48,21 +48,26 @@ export function nodeStore(cwd) {
   };
 }
 
+/** Where "the secret NAME" is read from: this process's environment. */
+const processEnv = (name) => process.env[name];
+
 // A call to another service: see FETCH_SCRIPT (store-format.mjs). The same as compiled TypeScript.
-export function nodeHttp(method, url, body) {
-  const r = spawnSync(process.execPath, ['-e', FETCH_SCRIPT], { input: JSON.stringify({ method, url, body }), encoding: 'utf8', maxBuffer: Infinity });
+// A secret's header goes in on stdin, never on the command line (where other programs on the machine could see it).
+export function nodeHttp(method, url, body, headers = null) {
+  const r = spawnSync(process.execPath, ['-e', FETCH_SCRIPT], { input: JSON.stringify({ method, url, body, headers }), encoding: 'utf8', maxBuffer: Infinity });
   try { return JSON.parse(r.stdout); } catch { return { error: 'no answer' }; }
 }
 
 /** Calls another service, and keeps each answer in case the program has to run again. */
-const keeping = (answered) => (method, url, body) => { const out = nodeHttp(method, url, body); answered.push({ method, url, body, out }); return out; };
+// (The secret a call was sent with is not kept: a second run reads it again.)
+const keeping = (answered) => (method, url, body, headers) => { const out = nodeHttp(method, url, body, headers); answered.push({ method, url, body, out }); return out; };
 /** The answers the first run got, in order, for the same calls; then real calls. */
 function answering(answered) {
   let i = 0;
-  return (method, url, body) => {
+  return (method, url, body, headers) => {
     const was = answered[i];
     if (was && was.method === method && was.url === url && was.body === body) { i++; return was.out; }
-    return nodeHttp(method, url, body);
+    return nodeHttp(method, url, body, headers);
   };
 }
 
@@ -77,24 +82,24 @@ export function runWithEngine({ entry, cwd = process.cwd() } = {}) {
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const answered = [];
-  const r = runCore({ entry, cwd, deeper: true, readText, store: nodeStore(cwd), http: keeping(answered) });
+  const r = runCore({ entry, cwd, deeper: true, readText, env: processEnv, store: nodeStore(cwd), http: keeping(answered) });
   return r.needsDeeperStack ? runSync({ entry, cwd, answered }) : r;
 }
 
 /** The same, on the calling thread only. */
-export function runInProcess({ entry, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return runCore({ entry, cwd, deeper, readText, store: nodeStore(cwd), http: answering(answered) }); }
+export function runInProcess({ entry, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return runCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd), http: answering(answered) }); }
 
 /** Run every Test block, the way run_tests.py does: one line per test, then the totals. */
 export function testWithEngine({ results, cwd = process.cwd() } = {}) {
   const uses = pythonModulesUsed(results);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const answered = [];
-  const r = testCore({ results, cwd, deeper: true, readText, http: keeping(answered) });
+  const r = testCore({ results, cwd, deeper: true, readText, env: processEnv, http: keeping(answered) });
   return r.needsDeeperStack ? runSync({ results, cwd, tests: true, answered }) : r;
 }
 
 /** The same, on the calling thread only. */
-export function testInProcess({ results, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return testCore({ results, cwd, deeper, readText, http: answering(answered) }); }
+export function testInProcess({ results, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return testCore({ results, cwd, deeper, readText, env: processEnv, http: answering(answered) }); }
 
 /**
  * Run a program and record every step (thunder run --record). As with runWithEngine, a program that nests calls
@@ -106,7 +111,7 @@ export function recordWithEngine({ entry, cwd = process.cwd() } = {}) {
 }
 
 /** The same, on the calling thread only. */
-export function recordInProcess({ entry, cwd = process.cwd(), deeper = false } = {}) { return recordCore({ entry, cwd, deeper, readText, store: nodeStore(cwd) }); }
+export function recordInProcess({ entry, cwd = process.cwd(), deeper = false } = {}) { return recordCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd) }); }
 
 function runSync(job) {
   const shared = new Int32Array(new SharedArrayBuffer(4));
@@ -154,7 +159,7 @@ export function serveWithEngine({ entry, cwd = process.cwd() } = {}) {
  * `stopped` is told when it has to stop.
  */
 export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped) {
-  const ready = engineForServing({ entry, cwd, readText, store: nodeStore(cwd), http: nodeHttp });
+  const ready = engineForServing({ entry, cwd, readText, env: processEnv, store: nodeStore(cwd), http: nodeHttp });
   if (!ready.eng) return started(ready);
   started({ serving: true, stdout: ready.stdout });
   const { eng, mod } = ready;

@@ -17,6 +17,11 @@ const T = (k, extra = {}) => ({ k, ...extra });
 const UNKNOWN = T('unknown');
 const numeric = (t) => t.k === 'whole' || t.k === 'number';
 const known = (t) => t && t.k !== 'unknown';
+/** A secret, or a list or an "or nothing" that holds one: anything that would carry it somewhere it could show. */
+const hasSecret = (t) => !!t && (t.k === 'secret' || ((t.k === 'list' || t.k === 'optional') && hasSecret(t.of)));
+// The expressions a secret may sit inside (str, bin, and conv refuse it with their own words).
+const SECRET_PARENTS = new Set(['paren', 'list', 'cmp', 'httpCall', 'isNothing', 'call', 'name', 'str', 'bin', 'conv']);
+const SEND_IT = 'A secret is only sent with a call (the answer from GET "…" using key) or compared with "is".';
 export const typeWords = (t) => {
   if (!t) return 'a value';
   switch (t.k) {
@@ -32,6 +37,7 @@ export const typeWords = (t) => {
     case 'record': return `a ${t.text ?? t.name}`;
     case 'optional': return `${typeWords(t.of)} or nothing`;
     case 'module': return 'a library';
+    case 'secret': return 'a secret';
     default: return 'a value';
   }
 };
@@ -488,17 +494,18 @@ class Checker {
         return;
       }
       case 'screen': this.err('TC402', line, 'A "Screen" must be written at the left edge of the file.'); return;
-      case 'say': this.ex(s.e, sc); return;
+      case 'say': if (hasSecret(this.ex(s.e, sc))) this.err('TC307', line, 'A secret can\'t be said: it would show in the output, and in any log of it.', SEND_IT); return;
       case 'set': return this.checkSet(s, sc, ctx);
       case 'keep': this.err('TC402', line, '"Keep" is written at the left edge of the file, not inside a block.', 'Keep values are fixed for the whole program.'); return;
       case 'give': {
         if (!ctx.inFunc || ctx.inTest) { this.err('TC208', line, '"Give" can only be used inside a "To" block, to give back a result.'); return; }
         const t = this.ex(s.e, sc);
+        if (hasSecret(t) && findFunc(sc)?.endpoint) this.err('TC307', line, 'An endpoint can\'t give back a secret: it would be sent to whoever called.', SEND_IT);
         sc.func ? sc.func.gives.push(t) : (findFunc(sc)?.gives.push(t));
         if (s.status != null) this.checkStatus(s.status, line, [200, 299], 'Give … with status');
         return;
       }
-      case 'stop': this.ex(s.e, sc); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
+      case 'stop': if (hasSecret(this.ex(s.e, sc))) this.err('TC307', line, 'A secret can\'t be the reason a program stops: the reason is shown and sent.', SEND_IT); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
       case 'depending': return this.depending(s, sc, ctx);
       case 'if':
         this.ways([...s.branches.map((b) => ({ body: b.body, check: () => {
@@ -791,6 +798,7 @@ class Checker {
     if (s.mode === 'true') { this.cond(s.e, sc); return; }
     if (s.mode === 'fail') { this.ex(s.e, sc); if (s.msg) this.ex(s.msg, sc); return; }
     const ta = this.ex(s.e, sc);
+    if (hasSecret(ta)) { this.err('TC307', line, 'A test can\'t expect a secret to be a value: a failing test shows both sides.', 'Expect key is "…" checks it without showing it.'); return; }
     if (s.mode === 'cmp') { this.ex(s.want, sc); return; }
     const c = s.check;
     const hole = (e) => { if (e && e.k === 'hole') e.type = ta; };
@@ -817,7 +825,25 @@ class Checker {
   }
 
   // ------------------------------------------------------------ expressions
-  ex(e, sc, o = {}) { const t = this.ex1(e, sc, o) ?? UNKNOWN; e.type = t; return t; }
+  ex(e, sc, o = {}) {
+    const parent = this.exParent;
+    this.exParent = e;
+    const before = this.d.length;
+    let t;
+    try { t = this.ex1(e, sc, o) ?? UNKNOWN; } finally { this.exParent = parent; }
+    e.type = t;
+    // Said once: when a secret was refused in here (TC307), "… but this is a secret" from the same line adds nothing.
+    const mine = this.d.slice(before);
+    if (mine.some((d) => d.code === 'TC307')) {
+      this.d.splice(before, mine.length, ...mine.filter((d) => d.code === 'TC307' || !/this is a secret\b/.test(d.message)));
+    }
+    // A secret goes only where its value can't show: sent with a call, compared with "is", kept in a list, given to
+    // a function. Text, sums, and conversions say why themselves; anything else that would reshape it is refused here.
+    if (parent && hasSecret(t) && !SECRET_PARENTS.has(parent.k)) {
+      this.err('TC307', e.line ?? parent.line, `A secret can't be used${parent.word ? ` with "${parent.word}"` : ' here'}: what it makes could show the secret.`, SEND_IT);
+    }
+    return t;
+  }
 
   ex1(e, sc, o) {
     const line = e.line;
@@ -825,7 +851,13 @@ class Checker {
       case 'num': if (!e.whole) this.info.usesDecimal = true; return T(e.whole ? 'whole' : 'number');
       case 'money': return T('money');
       case 'percent': this.info.usesDecimal = true; return T('number');
-      case 'str': for (const p of e.parts) if (typeof p !== 'string') this.ex(p.e, sc, o); return T('text');
+      case 'str':
+        for (const p of e.parts) {
+          if (typeof p !== 'string' && hasSecret(this.ex(p.e, sc, o))) this.err('TC307', line, `A secret can't be put into text ("{${p.source ?? '…'}}"): the text could be said, saved, or sent.`, SEND_IT);
+        }
+        return T('text');
+      // the secret "PAYMENT_KEY": read from the environment while the program runs (on Python, TypeScript, the engine).
+      case 'secret': (this.info.secrets ??= []).includes(e.name) || this.info.secrets.push(e.name); return T('secret');
       case 'bool': return T('bool');
       case 'nothing': return T('nothing');
       case 'hole': return e.type ?? UNKNOWN;
@@ -835,8 +867,13 @@ class Checker {
         this.info.usesHttp = true;
         const ut = this.ex(e.url, sc, o);
         if (known(ut) && ut.k !== 'text') this.err('TC305', line, `The address to call is text ("https://…"), but this is ${typeWords(ut)}.`);
+        if (e.using) {
+          const st = this.ex(e.using.value, sc, o);
+          if (known(st) && st.k !== 'secret') this.err('TC305', line, `"using" sends a secret with the call, but this is ${typeWords(st)}.`, 'Read it as a secret first: Set key to the secret "PAYMENT_KEY".');
+          if (e.using.header != null && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(e.using.header)) this.err('TC305', line, `"${e.using.header}" can't be the name of a header: use letters, digits, and - (like X-Api-Key).`);
+        }
         if (e.body) {
-          this.ex(e.body, sc, o);
+          if (hasSecret(this.ex(e.body, sc, o))) this.err('TC307', line, 'A secret can\'t be sent as the data of a call: the service could keep it, or show it.', 'Send it as the sign-in: … using key (or using key in header "X-Api-Key").');
           if (e.method === 'GET') this.err('TC112', line, 'A call with GET sends no value, so it can\'t have "with".', 'Put it in the address (GET "https://…?name={name}"), or send it with POST, PUT, or PATCH.');
         }
         if (!e.as) return T('text');
@@ -920,6 +957,7 @@ class Checker {
       }
       case 'conv': {
         const from = this.ex(e.e, sc, o);
+        if (hasSecret(from)) { this.err('TC307', line, 'A secret can\'t be turned into other values: as text, it could be said, saved, or sent.', SEND_IT); return UNKNOWN; }
         this.resolveType(e.type, line);
         const to = e.type;
         if (!['number', 'whole', 'money', 'text', 'bool', 'date', 'list'].includes(to.k)) { this.err('TC402', line, `Converting to ${typeWords(to)} is not supported yet. Supported: number, whole number, money, text, yes/no, date, list.`); return UNKNOWN; }
@@ -998,6 +1036,7 @@ class Checker {
       case 'bin': {
         if (e.op === 'and' || e.op === 'or') { this.cond(e.l, sc); this.cond(e.r, sc); return T('bool'); }
         const l = this.ex(e.l, sc, o), r = this.ex(e.r, sc, o);
+        if (hasSecret(l) || hasSecret(r)) { this.err('TC307', line, 'A secret can\'t be added to or joined with anything: the result would carry it.', SEND_IT); return UNKNOWN; }
         return this.arith(e.op, l, r, line);
       }
       case 'cmp': {
@@ -1006,6 +1045,14 @@ class Checker {
         const lr = l.k === 'record' ? this.records.get(l.name) : null;
         if (lr?.altMap && e.r.k === 'name' && !sc.get(e.r.name) && !this.global.vars.get(e.r.name)) { this.err('TC217', line, `A ${lr.text} is ${this.altList(lr)}; "${e.r.text}" isn't one of them.`); return T('bool'); }
         const r = this.ex(e.r, sc, o);
+        // key is the secret "WEBHOOK_TOKEN": a secret is compared with text or a secret, only for "is" (in constant
+        // time, so how long it takes says nothing about how much of it matched).
+        if (l.k === 'secret' || r.k === 'secret') {
+          const other = l.k === 'secret' ? r : l;
+          if (!['==', '!='].includes(e.op)) this.err('TC307', line, 'A secret is only compared with "is" or "is not": ordering it would tell something about it.', SEND_IT);
+          else if (known(other) && !['secret', 'text'].includes(other.k)) this.err('TC302', line, `A secret is compared with text or another secret, but this is ${typeWords(other)}.`);
+          return T('bool');
+        }
         this.comparable(l, r, line, e.op);
         return T('bool');
       }
@@ -1339,6 +1386,7 @@ export function walkExpr(e, fn) {
   for (const a of e.items ?? []) walkExpr(a, fn);
   for (const f of e.fields ?? []) walkExpr(f.e, fn);
   if (e.k === 'str') for (const p of e.parts) if (typeof p !== 'string') walkExpr(p.e, fn);
+  if (e.using) walkExpr(e.using.value, fn);
 }
 
 export { RESERVED };

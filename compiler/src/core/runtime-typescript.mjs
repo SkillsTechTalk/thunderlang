@@ -123,16 +123,23 @@ export function answerStatus(status) { answeredStatus = status; }
 /** Stop with "…" and status 404: a Stop that an endpoint answers with that status. */
 export function stopWith(message, status) { const e = Stop(message); e.status = status; return e; }
 
+/** the secret "NAME": read from this process's environment. */
+export function secret(name) { return secretFrom(name, (n) => process.env[n]); }
+
 /** the answer from GET "…": the answer's text, or records read from it (as = { cls, fields, many }). */
-export function httpCall(method, url, body, as) {
+export function httpCall(method, url, body, as, using = null) {
   const where = \`The answer from \${method} \${url}\`;
   const wrong = addressProblem(url);
   if (wrong) throw CallFailed(\`\${method} \${pyStr(url)} could not be reached (\${wrong}).\`);
-  const r = nodeSpawnSync(process.execPath, ['-e', FETCH_SCRIPT], { input: JSON.stringify({ method, url, body: body === null || body === undefined ? null : dataJson(body) }), encoding: 'utf8', maxBuffer: Infinity });
+  const secret = using ? using.secret : null;
+  const headers = secret ? secretHeader(secret, using.header, method, url) : null;
+  // The secret's header goes in on stdin, never on the command line.
+  const r = nodeSpawnSync(process.execPath, ['-e', FETCH_SCRIPT], { input: JSON.stringify({ method, url, body: body === null || body === undefined ? null : dataJson(body), headers }), encoding: 'utf8', maxBuffer: Infinity });
   let out;
   try { out = JSON.parse(r.stdout); } catch { throw CallFailed(\`\${method} \${url} could not be reached.\`); }
   if (out.error) throw CallFailed(\`\${method} \${url} could not be reached (\${unreachableReason(out)}).\`);
-  if (out.status < 200 || out.status > 299) throw CallFailed(\`\${method} \${url} answered \${out.status}: \${out.text.trim().slice(0, 300)}\`);
+  if (secret && out.status >= 300 && out.status <= 399) throw secretRedirected(method, url, out.status);
+  if (out.status < 200 || out.status > 299) throw CallFailed(\`\${method} \${url} answered \${out.status}: \${withoutSecret(out.text.trim(), secret).slice(0, 300)}\`);
   if (!as) return out.text;
   const { value: data, problem } = readJson(out.text, () => ConversionFailed(\`\${where} is not JSON Thunder can read.\`));
   if (problem) throw problem;
@@ -218,7 +225,7 @@ export function runTests(modules) {
 }
 `;
 
-const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
+const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'secret', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
 
 const HEADER = `// thunder_runtime.mjs: written by the Thunder compiler next to compiled TypeScript. Standard library only.
 // The values and rules here are the Thunder engine's own (engine-values.mjs), so compiled TypeScript, the Thunder

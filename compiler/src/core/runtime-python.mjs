@@ -1215,6 +1215,56 @@ class CallFailed(ThunderError):
     code = "TC510"
 
 
+class SecretMissing(ThunderError):
+    code = "TC511"
+
+
+class Secret:
+    """the secret "PAYMENT_KEY": shown, printed, or turned into text by mistake, it reads [secret NAME], never its value."""
+
+    __slots__ = ("name", "_value")
+
+    def __init__(self, name, value):
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "_value", value)
+
+    def __setattr__(self, key, value):
+        raise AttributeError("a secret can't be changed")
+
+    def __repr__(self):
+        return "[secret %s]" % self.name
+
+    __str__ = __repr__
+    __hash__ = None
+
+    def __eq__(self, other):
+        # Compared in a time that depends only on the lengths, so timing tells nothing of how much matched.
+        import hmac
+        theirs = other._value if isinstance(other, Secret) else other
+        if not isinstance(theirs, str):
+            return False
+        return hmac.compare_digest(self._value.encode("utf-8"), theirs.encode("utf-8"))
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+
+def secret(name):
+    """the secret "NAME": read from the environment; missing or empty is a failure."""
+    import os
+    value = os.environ.get(name, "")
+    if value == "":
+        raise SecretMissing("The secret \"%s\" is not set. Set the environment variable %s where the program runs (never in the program itself)." % (name, name))
+    return Secret(name, value)
+
+
+def _secret_header(using, method, url):
+    key, header = using
+    if any(c in key._value for c in "\r\n\0"):
+        raise CallFailed("%s %s was not called: the secret \"%s\" has a line break in it, so it can't be sent in a header." % (method, url, key.name))
+    return {header: key._value} if header else {"Authorization": "Bearer " + key._value}
+
+
 _ANSWER_STATUS = [None]
 
 
@@ -1325,7 +1375,7 @@ def _answer_text(reply):
     return text[1:] if text.startswith("\ufeff") else text
 
 
-def _call(method, url, data):
+def _call(method, url, data, extra=None):
     """Call a service, following where it redirects to: (status, text). Redirects are followed as on every target."""
     import urllib.error
     import urllib.parse
@@ -1341,6 +1391,7 @@ def _call(method, url, data):
         headers = {"Accept": "application/json"}
         if data is not None:
             headers["Content-Type"] = "application/json"
+        headers.update(extra or {})
         request = urllib.request.Request(_call_address(url), data=data, method=method, headers=headers)
         try:
             with opener.open(request, timeout=30) as reply:
@@ -1348,7 +1399,8 @@ def _call(method, url, data):
         except urllib.error.HTTPError as error:
             with error:
                 to = error.headers.get("Location")
-                if error.code not in (301, 302, 303, 307, 308) or not to:
+                # A call that sends a secret is not redirected: the secret only goes where the program says.
+                if error.code not in (301, 302, 303, 307, 308) or not to or extra:
                     return error.code, _answer_text(error)
                 url = urllib.parse.urljoin(url, to)
                 if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
@@ -1358,18 +1410,22 @@ def _call(method, url, data):
     raise ValueError("it redirected too many times")
 
 
-def http_call(method, url, body, read_as):
-    """the answer from GET "…": the answer's text, or records read from it (read_as = (record, kinds, many))."""
+def http_call(method, url, body, read_as, using=None):
+    """the answer from GET "…": the answer's text, or records read from it (read_as = (record, kinds, many)).
+    using = (secret, header or None): sent as Authorization: Bearer, or in the header named."""
     import http.client
     import zlib
     where = "The answer from %s %s" % (method, url)
     data = data_json(body).encode("utf-8") if body is not None else None
     try:
-        status, text = _call(method, url, data)
+        status, text = _call(method, url, data, _secret_header(using, method, url) if using else None)
     except (OSError, ValueError, EOFError, zlib.error, http.client.HTTPException) as error:  # URLError is an OSError
         raise CallFailed("%s %s could not be reached (%s)." % (method, url, _unreachable_reason(error)))
+    if using and 300 <= status <= 399:
+        raise CallFailed("%s %s answered %d, a redirect. A call that sends a secret is not redirected, so the secret only goes to the address the program names: call the new address instead." % (method, url, status))
     if not 200 <= status <= 299:
-        raise CallFailed("%s %s answered %d: %s" % (method, url, status, text.strip()[:300]))
+        shown = text.strip().replace(using[0]._value, "[secret %s]" % using[0].name) if using else text.strip()
+        raise CallFailed("%s %s answered %d: %s" % (method, url, status, shown[:300]))
     if read_as is None:
         return text
     cls, kinds, many = read_as

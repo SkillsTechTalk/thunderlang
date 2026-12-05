@@ -26,6 +26,55 @@ export const MissingValue = (m) => new ThunderErr('TC503', m, 'LookupError');
 export const UnsetName = (py) => MissingValue(`"${String(py).replace(/_/g, ' ').trim()}" has no value here: the line that sets it has not run.`);
 export const DividedByZero = (m) => new ThunderErr('TC501', m, 'ZeroDivisionError');
 export const CallFailed = (m) => new ThunderErr('TC510', m, 'CallFailed'); // a call to another service (HTTP)
+export const SecretMissing = (m) => new ThunderErr('TC511', m, 'SecretMissing'); // the secret "NAME" is not set
+
+/**
+ * A secret (the secret "PAYMENT_KEY"): its value is kept out of reach of everything that shows or writes values.
+ * The checker already refuses saying it, putting it in text, saving it, or sending it as data (TC307); this is the
+ * second wall: shown, written as JSON, or turned into text by mistake, it reads [secret NAME], never its value.
+ */
+export class Secret {
+  #value;
+  constructor(name, value) { this.name = name; this.#value = value; Object.freeze(this); }
+  reveal() { return this.#value; }
+  toString() { return `[secret ${this.name}]`; }
+  toJSON() { return this.toString(); }
+}
+
+/** the secret "NAME": read from the environment (env(name) -> text or undefined); missing or empty is a failure. */
+export function secretFrom(name, env) {
+  const value = env ? env(name) : undefined;
+  if (typeof value !== 'string' || value === '') throw SecretMissing(`The secret "${name}" is not set. Set the environment variable ${name} where the program runs (never in the program itself).`);
+  return new Secret(name, value);
+}
+
+/** key is "…": equal or not, in a time that depends only on the lengths, so timing tells nothing of how much matched. */
+export function secretEquals(a, b) {
+  const text = (v) => (v instanceof Secret ? v.reveal() : typeof v === 'string' ? v : null);
+  const x = text(a), y = text(b);
+  if (x === null || y === null) return false;
+  const enc = new TextEncoder(), p = enc.encode(x), q = enc.encode(y);
+  let diff = p.length ^ q.length;
+  for (let i = 0; i < Math.max(p.length, q.length); i++) diff |= (p[i] ?? 0) ^ (q[i] ?? 0);
+  return diff === 0;
+}
+
+/** The header a call sends a secret in: Authorization: Bearer <key>, or the header named (using key in header "X-Api-Key"). */
+export function secretHeader(secret, header, method, url) {
+  const value = secret.reveal();
+  if (/[\r\n\0]/.test(value)) throw CallFailed(`${method} ${url} was not called: the secret "${secret.name}" has a line break in it, so it can't be sent in a header.`);
+  return header ? { [header]: value } : { Authorization: `Bearer ${value}` };
+}
+
+/** A call that sent a secret and was answered with a redirect: not followed, so the secret only goes where the program says. */
+export function secretRedirected(method, url, status) {
+  return CallFailed(`${method} ${url} answered ${status}, a redirect. A call that sends a secret is not redirected, so the secret only goes to the address the program names: call the new address instead.`);
+}
+
+/** An answer's text with every copy of the secret taken out, for messages that quote what a service said. */
+export function withoutSecret(text, secret) {
+  return secret ? String(text).split(secret.reveal()).join(`[secret ${secret.name}]`) : text;
+}
 
 /** An error Python itself raises (TypeError, KeyError, ...), with Python's own message. */
 export class PyErr extends Error {
@@ -307,6 +356,7 @@ export function describe(v) {
 /** show(v): a value the way Thunder says it. */
 export function show(v) {
   if (v === null || v === undefined) return 'nothing';
+  if (v instanceof Secret) return v.toString();
   if (v === true) return 'yes';
   if (v === false) return 'no';
   if (v instanceof Dec) { const t = v.toFixed(); return t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; }
@@ -516,6 +566,7 @@ export function roundTo(x, places = 0n) {
 
 /** Python ==. */
 export function eq(a, b) {
+  if (a instanceof Secret || b instanceof Secret) return secretEquals(a, b);
   if (a === b && !(a instanceof Dec)) return true;
   if (a instanceof Money || b instanceof Money) {
     const [m, o] = a instanceof Money ? [a, b] : [b, a];

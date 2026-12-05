@@ -50,6 +50,7 @@ export const CODES = {
   TC304: 'A condition is not yes/no',
   TC305: 'This kind of value cannot do that',
   TC306: 'Unknown kind of value',
+  TC307: 'A secret where it could show or leave the program',
   TC401: 'Thunder Core does not know this action yet',
   TC402: 'Thunder Core does not support this yet',
   TC403: 'A "Never" rule names more than one changing value',
@@ -60,7 +61,7 @@ export const CODES = {
   TC408: 'An npm package ("Use … from npm") can be used only when compiling to TypeScript',
   TC409: 'A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C#',
   TC410: 'A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now',
-  TC411: 'An endpoint or a call to another service in a program compiled to a target without HTTP yet',
+  TC411: 'An endpoint, a call to another service, or a secret in a program compiled to a target without them yet',
   TC501: 'Divided by zero (runtime)',
   TC502: 'Nothing used where a value was needed (runtime)',
   TC503: 'A field or entry is missing (runtime)',
@@ -71,6 +72,7 @@ export const CODES = {
   TC508: 'Library code used through "Use" failed (runtime)',
   TC509: 'A value could not be converted (runtime)',
   TC510: 'A call to another service failed: it could not be reached, or it answered with a problem (runtime)',
+  TC511: 'A secret the program reads is not set where it runs (runtime)',
 };
 
 export class CoreError extends Error {
