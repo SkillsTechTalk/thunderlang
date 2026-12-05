@@ -75,7 +75,7 @@ test('a rule with a new answer, and a rule whose answer changed for some facts',
   const r2 = review({ 'lib.py': yn('<') }, { 'lib.py': yn('<=') });
   const a = find(r2, 'rule-answer');
   assert.ok(a, kinds(r2).join(', '));
-  assert.match(a.says, /^Can borrow\?: when books out is 3 and not has late book, it now gives Yes \(was No\)\.$/);
+  assert.match(a.says, /^Can borrow\?: when books out is 3 and has no late book, it now gives Yes \(was No\)\.$/);
 });
 
 test('a rule rewritten with the same answers is listed with the form changes, marked Tested on the edge cases tried', () => {

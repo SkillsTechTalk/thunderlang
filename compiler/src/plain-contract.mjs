@@ -9,6 +9,17 @@ import { runTests } from './testing.mjs';
 import { evaluateDecision } from './runtime.mjs';
 import { parseMoney, formatMoney, MoneyError } from './money.mjs';
 
+
+// A yes/no fact in words. A name that already starts with its verb keeps it: is_member is "is member" / "is not
+// member" (never "it is is member" or "not is member"), has_coupon "has coupon" / "has no coupon".
+const yesNoWords = (w) => {
+  const m = w.match(/^(is|are|was|were|has|have|can|should|must|will|does|did) (.+)$/);
+  if (!m) return { label: `it is ${w}`, yes: w, no: `not ${w}` };
+  const [, verb, rest] = m;
+  const no = verb === 'has' || verb === 'have' ? `${verb} no ${rest}` : verb === 'can' ? `cannot ${rest}` : `${verb} not ${rest}`;
+  return { label: w, yes: w, no };
+};
+
 export const PLAIN_SCHEMA = 'thunder-plain-v1';
 
 /** Comparison phrases. The first spelling is the canonical one used when rendering. */
@@ -307,7 +318,7 @@ export function plainFromReading(item) {
     return i;
   });
   const inputs = typed.map(i => (i.type === 'boolean'
-    ? { id: i.name, kind: 'yesno', label: `it is ${spaced(i.name)}`, yes: spaced(i.name), no: `not ${spaced(i.name)}` }
+    ? { id: i.name, kind: 'yesno', ...yesNoWords(spaced(i.name)) }
     : i.type === 'number' ? { id: i.name, kind: 'number', label: `the ${spaced(i.name)}` }
     : { id: i.name, kind: 'other', label: `the ${spaced(i.name)}` }));
   const model = { schema: PLAIN_SCHEMA, title: spaced(item.name).replace(/^./, c => c.toUpperCase()), why: '',
@@ -323,7 +334,7 @@ export function plainFromReading(item) {
     let f = input(id);
     if (!f) {
       const word = spaced(path.split('.').pop());
-      f = { id, kind: 'yesno', label: `it is ${word}`, yes: word, no: `not ${word}`, fromState: true };
+      f = { id, kind: 'yesno', ...yesNoWords(word), fromState: true };
       if (inputs.some(i => i.kind === 'yesno' && (i.yes === f.yes || i.no === f.yes))) return null;
       inputs.push(f); stateFacts.push(path);
     }
