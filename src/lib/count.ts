@@ -1,3 +1,5 @@
+import { track } from "@vercel/analytics";
+
 // What a visitor who allowed counting is counted for (src/components/SiteAnalytics.tsx). Never code, names, or where a
 // shared reading came from.
 
@@ -21,4 +23,7 @@ export function countReading(kind: ReadKind, language: string | null | undefined
   if (counted.has(key)) return;
   counted.add(key);
   gtag("event", "thunder_reading", { reading_kind: kind, reading_language: lang, page_location: countedUrl(window.location.href) });
+  // The same count in Vercel Web Analytics (loaded only after the same "yes"), so the weekly number can be read
+  // without Google: the event's name and two words, never code.
+  track("thunder_reading", { kind, language: lang });
 }

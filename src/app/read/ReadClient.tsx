@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { countReading } from "@/lib/count";
+import { takeHandoff } from "@/lib/read-handoff";
 import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
@@ -106,8 +107,14 @@ function FileReader({ know }: { know: CodeLang }) {
 
   // (The example shown first is not something a person chose to read.)
   const [chose, setChose] = useState(false);
+  // Code a person read on the home page opens here, in the same reading (the home page already counted it).
   useEffect(() => {
-    if (!reading || !(sample === "" || chose)) return;
+    const given = takeHandoff();
+    if (!given) return;
+    setSource(given.code); setSample("own-from-home"); setFile(""); setLanguage(LANGS.some((l) => l.key === given.language) ? given.language : "auto");
+  }, []);
+  useEffect(() => {
+    if (!reading || sample === "own-from-home" || !(sample === "" || chose)) return;
     const t = setTimeout(() => countReading(sample === "" ? "own" : "example", reading.language), 1500);
     return () => clearTimeout(t);
   }, [reading, sample, chose]);

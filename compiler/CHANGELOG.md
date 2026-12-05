@@ -9,6 +9,9 @@ secret is not redirected, a service that quotes it back is shown `[secret PAYMEN
 stops the program and names it (TC511). The same on Python, compiled TypeScript, and the Thunder engine; other targets
 refuse it for now (TC411). Thunder Trace marks which calls sign in, never with what.
 
+**Pasted TypeScript reads as TypeScript.** Code with no file name that types its inputs (`withinWindow: boolean`)
+was taken for Java, because Java also says `boolean`; `name: type` and `export function` now mark TypeScript first.
+
 **`thunder security crypto`: find the cryptography in your code.** Reads Python, JavaScript/TypeScript, Java/Kotlin/
 Scala, C#, Go, Rust, Ruby, PHP, C/C++, shell, settings files, keys, and certificates, and says for each use what it is,
 whether it is weak today or breakable by a future quantum computer, why, and what to move to (ML-KEM, ML-DSA, SLH-DSA,
