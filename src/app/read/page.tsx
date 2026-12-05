@@ -6,7 +6,7 @@ import { OpenThunderLink } from "@/components/OpenThunderLink";
 
 export const metadata = pageMeta({
   title: "Thunder Code: read any code in Thunder",
-  description: "AI wrote the code; read, understand, and review it visually. Thunder a file or a whole repository in TypeScript, Python, Go, Rust, C#, Java, Kotlin, PHP, or Ruby: routes, rules, and checks in plain English, searchable and filterable, rewritten in a language you know.",
+  description: "AI wrote the code; read, understand, and review it visually. Thunder a file, a whole repository, or a change (before and after) in TypeScript, Python, Go, Rust, C#, Java, Kotlin, PHP, or Ruby: routes, rules, and checks in plain English, searchable and filterable, rewritten in a language you know.",
   path: "/read",
 });
 

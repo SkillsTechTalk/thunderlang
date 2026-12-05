@@ -1,15 +1,17 @@
 import Link from "next/link";
 import { PageHero, Section } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
+import { JsonLd } from "@/components/JsonLd";
+import { absoluteUrl } from "@/lib/site";
 import { readCode } from "../../../compiler/src/read.mjs";
 import { thunderReview } from "../../../compiler/src/review.mjs";
 import { ISSUE_1 } from "./issue-1.mjs";
 import { ChallengeClient, type Version } from "./ChallengeClient";
 
 export const metadata = pageMeta({
-  title: "Thunder Challenge: spot the version that's different",
+  title: "Spot the bug: one rule in Python, TypeScript, Java and Go",
   description:
-    "One business rule, four languages, and one version that quietly does something else. Find it, then see how Thunder finds it: each version read in plain words and run on the same edge cases.",
+    "A free code review puzzle: the same free-shipping rule in Python, TypeScript, Java and Go, and one version has an off-by-one bug. Find it, then see how Thunder reads each version in plain English and runs them on the same edge cases to prove which one differs.",
   path: "/challenge",
 });
 
@@ -46,6 +48,20 @@ export default function ChallengePage() {
   if (odd.length !== 1) throw new Error(`Thunder Challenge ${ISSUE_1.number}: expected one different version, found ${odd.length}.`);
   return (
     <div>
+      <JsonLd data={{
+        "@context": "https://schema.org",
+        "@graph": [
+          { "@type": "Quiz", name: `Thunder Challenge ${ISSUE_1.number}: ${ISSUE_1.title}`, url: absoluteUrl("/challenge"),
+            description: `${ISSUE_1.rule} Four versions of this rule, in ${versions.map((v) => v.label).join(", ")}: one of them is different. Find it.`,
+            educationalUse: "code review practice", learningResourceType: "Quiz", isAccessibleForFree: true, inLanguage: "en",
+            about: versions.map((v) => ({ "@type": "ComputerLanguage", name: v.label })),
+            provider: { "@type": "Organization", name: "ThunderLang", url: absoluteUrl("/") } },
+          { "@type": "BreadcrumbList", itemListElement: [
+            { "@type": "ListItem", position: 1, name: "Try it", item: absoluteUrl("/read") },
+            { "@type": "ListItem", position: 2, name: "Thunder Challenge", item: absoluteUrl("/challenge") },
+          ] },
+        ],
+      }} />
       <PageHero
         eyebrow={`Thunder Challenge · Issue ${ISSUE_1.number}`}
         title="One rule, four versions. One of them is different."
