@@ -27,7 +27,8 @@ export function coreServiceFacts(files) {
     if (u.kind !== 'function' && u.kind !== 'endpoint' && u.kind !== 'main') continue;
     for (const call of httpCallsIn(u.node)) {
       const t = call.url?.k === 'str' ? requestTarget({ kind: 'template', parts: call.url.parts.map((p) => (typeof p === 'string' ? p : {})) }) : null;
-      if (t) requests.push({ method: call.method, path: t.path, segs: t.segs, base: t.base, ...at(u, call.line) });
+      // signsIn: the call sends a secret (using key): 'bearer', or the header it goes in. Never the secret itself.
+      if (t) requests.push({ method: call.method, path: t.path, segs: t.segs, base: t.base, ...(call.using ? { signsIn: call.using.header ?? 'bearer' } : {}), ...at(u, call.line) });
       else unknown.push({ ...at(u, call.line), call: `${call.method} request`, why: call.url?.k === 'str' ? 'the address is not a full URL written in the code' : 'computed URL: the address is worked out when it runs' });
     }
   }

@@ -284,7 +284,7 @@ export const listenProblem = (code, host, port) => (code === 'EADDRINUSE' ? `Por
 
 // A call to another service (the answer from GET "…") waits for its answer, as every step of a program does: Node's
 // fetch runs in a child process (node -e FETCH_SCRIPT, the call as JSON on its input) and prints what came back.
-export const FETCH_SCRIPT = "let d='';process.stdin.on('data',(c)=>d+=c).on('end',async()=>{const q=JSON.parse(d);try{const r=await fetch(q.url,{method:q.method,headers:q.body==null?{accept:'application/json'}:{accept:'application/json','content-type':'application/json'},body:q.body??undefined,signal:AbortSignal.timeout(30000)});process.stdout.write(JSON.stringify({status:r.status,text:await r.text()}))}catch(e){process.stdout.write(JSON.stringify({error:String(e.cause?.code??e.cause?.message??e.message),name:e.name}))}})";
+export const FETCH_SCRIPT = "let d='';process.stdin.on('data',(c)=>d+=c).on('end',async()=>{const q=JSON.parse(d);try{const r=await fetch(q.url,{method:q.method,headers:{...(q.body==null?{accept:'application/json'}:{accept:'application/json','content-type':'application/json'}),...(q.headers||{})},body:q.body??undefined,redirect:q.headers?'manual':'follow',signal:AbortSignal.timeout(30000)});process.stdout.write(JSON.stringify({status:r.status,text:await r.text()}))}catch(e){process.stdout.write(JSON.stringify({error:String(e.cause?.code??e.cause?.message??e.message),name:e.name}))}})";
 
 /** Why an address can't be called, or null when it can: only http and https, and no password in it. */
 export function addressProblem(url) {

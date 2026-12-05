@@ -631,8 +631,46 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
   `http://` and `https://` addresses are called, also after a redirect.
 - **Targets:** Python, compiled TypeScript, and the Thunder engine answer and call the same way, with the same
   statuses and the same bytes. Other targets refuse it for now (TC411). Only the standard library is used (Python's
-  `http.server` and `urllib`, Node's `http` and `fetch`). Not yet: sign-in, HTTPS (put a proxy in front), and
-  streaming.
+  `http.server` and `urllib`, Node's `http` and `fetch`). Calls can sign in to the service (see Secrets below). Not
+  yet: checking who calls an endpoint, answering over HTTPS (put a proxy in front), and streaming.
+
+## Secrets
+
+A key, a token, or a password a program needs is a **secret**. Thunder reads it from the environment while the
+program runs, sends it only where the program says, and refuses everything that could show it:
+
+```thunder
+Set key to the secret "PAYMENT_KEY"
+
+Set receipt to the answer from POST "https://pay.example.com/charges" with charge using key as Receipt
+Set usd to the answer from GET "https://rates.example.com/usd" using key in header "X-Api-Key" as Rate
+
+When someone calls POST /hooks/paid:
+  Receive token as text
+  Set expected to the secret "WEBHOOK_TOKEN"
+  When token is not expected:
+    Stop with "Not signed" and status 401
+```
+
+- **Where it comes from:** `the secret "PAYMENT_KEY"` reads the environment variable `PAYMENT_KEY`. Its name is
+  written out, so the program lists every secret it uses. A secret that is not set, or set to nothing, stops the
+  program and names it (TC511): `The secret "PAYMENT_KEY" is not set. Set the environment variable PAYMENT_KEY where
+  the program runs (never in the program itself).` It is read each time the line runs.
+- **Sending it:** `using key` sends it as the call's sign-in (`Authorization: Bearer …`); `using key in header
+  "X-Api-Key"` sends it in the header named. A call that sends a secret is not redirected: it fails with the 3xx
+  status, so the secret only goes to the address the program names. If a service quotes the secret back in a
+  problem, the message says `[secret PAYMENT_KEY]` instead.
+- **Comparing it:** `key is expected` and `key is not "…"` compare with text or another secret, in a time that does
+  not depend on how much of it matched.
+- **Everything else is refused (TC307):** saying it, putting it in text (`"{key}"`), adding or joining it,
+  converting it (`key as text`), any other operation on it (`the length of key`), sending it as a call's data
+  (`with key`), stopping with it, an endpoint giving it back, and a test's `Expect key to be …` (a failing test shows
+  both sides; `Expect key is …` is fine). A secret can be kept in a list and handed to a function. Records and stored
+  lists can't hold one, so it is never saved.
+- **If it is shown anyway** (a Python library through `Use` printing what it was given), it reads `[secret
+  PAYMENT_KEY]`, never its value.
+- **Targets:** Python, compiled TypeScript, and the Thunder engine, the same way. Other targets refuse it for now
+  (TC411). In the browser (the playground), no secret is set.
 
 ## Drafts with holes
 
@@ -737,7 +775,8 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC409 | a .NET library (`Use "…" from .NET` or `from NuGet`) in a program compiled to a language other than C# |
 | TC410 | a stored list (`Store … as a list of …`) in a program compiled to a language other than Python, TypeScript, or Go (the Thunder engine runs it too) |
 | TC218 | `with status` / `and status` outside an endpoint |
-| TC411 | an endpoint or a call to another service in a program compiled to a language other than Python or TypeScript (the Thunder engine runs it too) |
+| TC411 | an endpoint, a call to another service, or a secret in a program compiled to a language other than Python or TypeScript (the Thunder engine runs it too) |
+| TC307 | a secret where it could show or leave the program: said, put in text, converted, sent as data, given back by an endpoint |
 | TC120 | a hole (`?`, `?number`) in a draft: the program does not run until it is filled in (see *Drafts with holes*) |
 | TC118, TC119 | a line in a `Screen` that a screen can't show, or `Receive` / `Remember` below what it shows |
 | TC215 | `Depending on` leaves out an alternative of the data type, and has no `Otherwise` |
@@ -752,6 +791,7 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC507 | `Stop with` |
 | TC508 | library code used through `Use` failed (`Python code used by this line failed: …`, or `JavaScript code …`) |
 | TC510 | a call to another service failed: it could not be reached, or it answered with a status that isn't 2xx |
+| TC511 | a secret the program reads (`the secret "PAYMENT_KEY"`) is not set where it runs |
 
 ## Libraries
 

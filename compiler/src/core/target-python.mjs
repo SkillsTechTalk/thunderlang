@@ -426,8 +426,10 @@ class Gen {
       case 'httpCall': {
         const kind = (t) => (t.k === 'optional' ? `?${kind(t.of)}` : t.k);
         const as = e.record ? `(${e.record.py}, {${e.record.fields.map((f) => `${py(f.py)}: ${py(kind(f.type))}`).join(', ')}}, ${e.as.k === 'list' ? 'True' : 'False'})` : 'None';
-        return A(`${this.R('http_call')}(${py(e.method)}, ${sub(e.url).c}, ${e.body ? sub(e.body).c : 'None'}, ${as})`);
+        const using = e.using ? `, (${sub(e.using.value).c}, ${e.using.header == null ? 'None' : py(e.using.header)})` : '';
+        return A(`${this.R('http_call')}(${py(e.method)}, ${sub(e.url).c}, ${e.body ? sub(e.body).c : 'None'}, ${as}${using})`);
       }
+      case 'secret': return A(`${this.R('secret')}(${py(e.name)})`);
       case 'today': this.needDate = true; return A('date.today()');
       case 'date':
         this.needDate = true;

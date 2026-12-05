@@ -66,8 +66,10 @@ class Engine {
   // record: keep a step-by-step recording of the run (the Thunder Time Machine; see recordedRun below).
   // http(method, url, bodyText) -> { status, text } | { error }: calls another service and waits for the answer.
   // Without it (a browser), "the answer from …" says it can't run here.
-  constructor({ cwd = '.', deeper = false, readText = null, record = false, store = null, http = null } = {}) {
+  // env(name) -> text | undefined: where "the secret NAME" is read from (the environment). Without it, no secret is set.
+  constructor({ cwd = '.', deeper = false, readText = null, record = false, store = null, http = null, env = null } = {}) {
     this.http = http;
+    this.env = env;
     this.answeredStatus = null; // Give … with status 201, read by the server after an endpoint answers
     // store: { load(file) -> text | null, save(file, text) } for stored lists (Store … as a list of …). Without it,
     // stored lists start empty and are not saved (the browser, and every test).
@@ -166,9 +168,11 @@ class Engine {
     if (!this.http) throw V.CallFailed(`${e.method} ${pyStr(url)} can't be called here: calls to other services run with the thunder command, not in the browser.`);
     const wrong = addressProblem(url);
     if (wrong) throw V.CallFailed(`${e.method} ${pyStr(url)} could not be reached (${wrong}).`);
-    const out = this.http(e.method, url, body);
+    const secret = e.using ? this.x(e.using.value, env) : null;
+    const out = this.http(e.method, url, body, secret ? V.secretHeader(secret, e.using.header, e.method, url) : null);
     if (out.error) throw V.CallFailed(`${e.method} ${url} could not be reached (${unreachableReason(out)}).`);
-    if (out.status < 200 || out.status > 299) throw V.CallFailed(`${e.method} ${url} answered ${out.status}: ${out.text.trim().slice(0, 300)}`);
+    if (secret && out.status >= 300 && out.status <= 399) throw V.secretRedirected(e.method, url, out.status);
+    if (out.status < 200 || out.status > 299) throw V.CallFailed(`${e.method} ${url} answered ${out.status}: ${V.withoutSecret(out.text.trim(), secret).slice(0, 300)}`);
     if (!e.record) return out.text;
     const where = `The answer from ${e.method} ${url}`;
     const { value: data, problem } = readJson(out.text, () => V.ConversionFailed(`${where} is not JSON Thunder can read.`));
@@ -493,6 +497,9 @@ class Engine {
       case 'nothing': case 'hole': return null;
       case 'paren': return sub2(e.e);
       case 'httpCall': return this.httpCall(e, env);
+      case 'secret':
+        if (!this.env) throw V.SecretMissing(`The secret "${e.name}" can't be read here: secrets are read with the thunder command, from the environment, not in the browser.`);
+        return V.secretFrom(e.name, this.env);
       case 'today': return PyDate.today();
       case 'date': return V.date(e.text);
       case 'str': return this.str(e, env, ctx);
@@ -673,12 +680,12 @@ function notCompiled(results) {
 }
 
 /** The same, on the calling thread (its stack allows only a few hundred nested calls). */
-export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null, steps = null } = {}) {
+export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null, steps = null, env = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, deeper, readText, store, http });
+  const eng = new Engine({ cwd, deeper, readText, store, http, env });
   eng.budget = steps;
   let stderr = '', status = 0;
   try {
@@ -697,12 +704,12 @@ export function runInProcess({ entry, cwd, deeper = false, readText = null, stor
  * A program loaded and its main part run, ready to answer requests (thunder run --engine thunder with endpoints).
  * Gives back { eng, mod, stdout } or, when it can't start, { status, stdout, stderr }.
  */
-export function engineForServing({ entry, cwd, readText = null, store = null, http = null } = {}) {
+export function engineForServing({ entry, cwd, readText = null, store = null, http = null, env = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, readText, store, http });
+  const eng = new Engine({ cwd, readText, store, http, env });
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
@@ -718,12 +725,12 @@ export function engineForServing({ entry, cwd, readText = null, store = null, ht
  * Run a program and keep a step-by-step recording of it (the Thunder Time Machine, `thunder run --record`).
  * Gives back { status, stdout, stderr, steps, truncated }. Like runInProcess, on the calling thread.
  */
-export function recordedRun({ entry, cwd, deeper = false, readText = null, store = null } = {}) {
+export function recordedRun({ entry, cwd, deeper = false, readText = null, store = null, env = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses, steps: [] };
-  const eng = new Engine({ cwd, deeper, readText, record: true, store });
+  const eng = new Engine({ cwd, deeper, readText, record: true, store, env });
   let stderr = '', status = 0;
   try {
     const mod = eng.load(entry);
@@ -768,12 +775,12 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
 }
 
 /** The same, on the calling thread. */
-export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null } = {}) {
+export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null, env = null } = {}) {
   const broken = notCompiled(results);
   if (broken) return broken;
   const uses = pythonModulesUsed(results);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, deeper, readText, http });
+  const eng = new Engine({ cwd, deeper, readText, http, env });
   eng.budget = steps;
   const mods = [];
   const srcMods = [];

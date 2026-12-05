@@ -1,5 +1,14 @@
 # Unreleased
 
+**Secrets in Thunder Core, and calls that sign in.** `Set key to the secret "PAYMENT_KEY"` reads an environment
+variable while the program runs, and `the answer from POST "https://…" with charge using key` sends it as the call's
+sign-in (`Authorization: Bearer`), or `using key in header "X-Api-Key"`. Nothing else can carry it: the checker refuses
+saying it, putting it in text, converting it, joining it, sending it as data, stopping with it, an endpoint giving it
+back, and a test expecting it to be a value (TC307). `key is expected` compares in constant time. A call that sends a
+secret is not redirected, a service that quotes it back is shown `[secret PAYMENT_KEY]`, and a secret that is not set
+stops the program and names it (TC511). The same on Python, compiled TypeScript, and the Thunder engine; other targets
+refuse it for now (TC411). Thunder Trace marks which calls sign in, never with what.
+
 **`thunder security crypto`: find the cryptography in your code.** Reads Python, JavaScript/TypeScript, Java/Kotlin/
 Scala, C#, Go, Rust, Ruby, PHP, C/C++, shell, settings files, keys, and certificates, and says for each use what it is,
 whether it is weak today or breakable by a future quantum computer, why, and what to move to (ML-KEM, ML-DSA, SLH-DSA,

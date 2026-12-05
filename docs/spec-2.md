@@ -173,7 +173,8 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | name "from" unary                        (a field of each item)
              | "round" unary [ "to" unary "places" ]
              | "read file" unary
-             | "the answer from" method text [ "with" expr ] [ "as" kind ]
+             | "the answer from" method text [ "with" expr ] [ "using" primary [ "in header" text ] ] [ "as" kind ]
+             | "the secret" text                        (an environment variable: letters, digits, and _)
              | "?" [ kind ]                             (a hole: the program is a draft and does not run)
              | "(" expr ")"
 op           = "sum" | "total" | "average" | "count" | "smallest" | "largest" | "length" | "first" | "last" | "words"
@@ -185,7 +186,8 @@ method       = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 The text after `date` is a date in the calendar, written YYYY-MM-DD or YYYYMMDD (TC305 otherwise).
 
-`the answer from GET …` has no `with` (TC112).
+`the answer from GET …` has no `with` (TC112). `using` takes a secret (TC305), and the text after `in header` is
+written out (no `{…}`). A secret goes only into `using`, `is`/`is not`, a list, or a call of a function (TC307).
 
 `'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
 `customers at 1` a name first. `at` takes the value right before it.
@@ -345,6 +347,7 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC304 | A condition is not yes/no |
 | TC305 | This kind of value cannot do that |
 | TC306 | Unknown kind of value |
+| TC307 | A secret where it could show or leave the program |
 | TC401 | Thunder Core does not know this action yet |
 | TC402 | Thunder Core does not support this yet |
 | TC403 | A "Never" rule names more than one changing value |
@@ -355,7 +358,7 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC408 | An npm package ("Use … from npm") can be used only when compiling to TypeScript |
 | TC409 | A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C# |
 | TC410 | A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now |
-| TC411 | An endpoint or a call to another service in a program compiled to a target without HTTP yet |
+| TC411 | An endpoint, a call to another service, or a secret in a program compiled to a target without them yet |
 | TC501 | Divided by zero (runtime) |
 | TC502 | Nothing used where a value was needed (runtime) |
 | TC503 | A field or entry is missing (runtime) |
@@ -366,6 +369,7 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC508 | Library code used through "Use" failed (runtime) |
 | TC509 | A value could not be converted (runtime) |
 | TC510 | A call to another service failed: it could not be reached, or it answered with a problem (runtime) |
+| TC511 | A secret the program reads is not set where it runs (runtime) |
 
 TC1xx are problems reading a line, TC2xx problems with names, TC3xx problems with kinds, TC4xx things a target or
 this version does not do, TC5xx problems while running. A draft (holes, TC120, and nothing else) never runs or builds.

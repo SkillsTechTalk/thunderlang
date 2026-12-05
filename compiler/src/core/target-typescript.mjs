@@ -85,6 +85,9 @@ export function httpRefusals(info, targetName, diag) {
     'Run it with Python (the default target), --target typescript, or --engine thunder.'));
   if (info.usesHttp && !out.length) out.push(diag('TC411', 1, `This program calls another service ("the answer from …"), and HTTP works only on Python, TypeScript, and the Thunder engine for now, not on ${targetName}.`,
     'Run it with Python (the default target), --target typescript, or --engine thunder.'));
+  // A secret is read and sent only where its value is kept out of output and text: the same three for now.
+  if (info.secrets?.length && !out.length) out.push(diag('TC411', 1, `This program reads a secret (the secret "${info.secrets[0]}"), and secrets work only on Python, TypeScript, and the Thunder engine for now, not on ${targetName}.`,
+    'Run it with Python (the default target), --target typescript, or --engine thunder.'));
   return out;
 }
 
@@ -487,8 +490,10 @@ export class Gen {
       case 'httpCall': {
         const tyOf = (t) => (t.k === 'optional' ? `{ k: 'optional', of: ${tyOf(t.of)} }` : `{ k: ${js(t.k)} }`);
         const as = e.record ? `{ cls: ${id(e.record.py)}, fields: [${e.record.fields.map((f) => `{ py: ${js(f.py)}, type: ${tyOf(f.type)} }`).join(', ')}], many: ${e.as.k === 'list'} }` : 'null';
-        return `T.httpCall(${js(e.method)}, ${sub(e.url)}, ${e.body ? sub(e.body) : 'null'}, ${as})`;
+        const using = e.using ? `, { secret: ${sub(e.using.value)}, header: ${e.using.header == null ? 'null' : js(e.using.header)} }` : '';
+        return `T.httpCall(${js(e.method)}, ${sub(e.url)}, ${e.body ? sub(e.body) : 'null'}, ${as}${using})`;
       }
+      case 'secret': return `T.secret(${js(e.name)})`;
       case 'today': return 'T.today()';
       case 'date': return `T.date(${js(e.text)})`;
       case 'str': return this.str(e, ctx);

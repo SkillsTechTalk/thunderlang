@@ -491,14 +491,38 @@ export class ExprParser {
       s.i += 2;
       const method = s.next().text.toUpperCase();
       const url = this.primary(s, { ...o, noAnd: true });
-      let body = null, as = null;
+      let body = null, as = null, using = null;
       if (s.word('with')) {
         body = this.expr(s, { ...o, noAnd: true });
         // "with charge as Receipt": the "as" belongs to the call (what the answer is), not to the value sent.
         if (body.k === 'conv' && body.type) { as = body.type; body = body.e; }
       }
+      // using key [in header "X-Api-Key"]: a secret sent with the call, as its sign-in token (Authorization: Bearer)
+      // or in the header named. One term, so "key in header" is never read as "key is in a list".
+      if (!as && s.word('using')) {
+        const value = this.primary(s, { ...o, noAnd: true });
+        let header = null;
+        if (isWord(s.peek(), 'in') && isWord(s.peek(1), 'header')) {
+          s.i += 2;
+          const h = s.peek();
+          if (h?.t !== 'str' || h.parts.some((x) => typeof x !== 'string')) throw new CoreError(diag('TC105', line, 'The header is named in quotes, written out: using key in header "X-Api-Key".'));
+          s.next();
+          header = h.parts.join('');
+        }
+        using = { value, header };
+      }
       if (!as && s.word('as')) as = this.typeRef(s);
-      return { k: 'httpCall', method, url, body, as, line };
+      return { k: 'httpCall', method, url, body, as, using, line };
+    }
+    // the secret "PAYMENT_KEY": a secret read from the environment while the program runs. Its name is written out,
+    // so anyone reading the program (and thunder security) can list every secret it uses.
+    if (isWord(t, 'secret') && s.peek(1)?.t === 'str') {
+      s.next();
+      const n = s.next();
+      if (n.parts.some((x) => typeof x !== 'string') || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n.parts.join(''))) {
+        throw new CoreError(diag('TC105', line, 'A secret is named by its environment variable, written out: the secret "PAYMENT_KEY" (letters, digits, and _).'));
+      }
+      return { k: 'secret', name: n.parts.join(''), line };
     }
     // calling GET /habits/walk [with name "run" and …]: an endpoint of this program, called directly (in tests).
     if (isWord(t, 'calling') && METHODS.includes(s.peek(1)?.lower) && isSym(s.peek(2), '/')) {
