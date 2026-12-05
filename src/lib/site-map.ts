@@ -27,7 +27,8 @@ export function discoverRoutes(): string[] {
   if (fs.existsSync(path.join(APP_DIR, "page.tsx"))) routes.push("/");
   walk(APP_DIR, "");
   // A page that now redirects is not listed (sitemap, site map): its address still works, and lands elsewhere.
-  const moved = new Set(PAGE_REDIRECTS.map((r) => r.source));
+  // Moved pages, and pages that only show something when opened from a link (not indexed either).
+  const moved = new Set([...PAGE_REDIRECTS.map((r) => r.source), "/rules", "/subscribe/confirm"]);
   return [...new Set(routes)].filter((r) => !moved.has(r)).sort();
 }
 
