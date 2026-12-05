@@ -38,3 +38,11 @@ export function countChallenge(issue: number, right: boolean) {
   gtag("event", "thunder_challenge", { issue: String(issue), answer: right ? "right" : "wrong" });
   track("thunder_challenge", { issue, answer: right ? "right" : "wrong" });
 }
+
+/** A person made a share link (only the kind: never what it holds). */
+export function countShare(kind: "rules") {
+  const gtag = (window as unknown as { gtag?: Gtag }).gtag;
+  if (!gtag) return;
+  gtag("event", "thunder_share", { share_kind: kind });
+  track("thunder_share", { kind });
+}
