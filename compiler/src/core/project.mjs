@@ -146,6 +146,26 @@ export function findPython() {
   return { error: 'Thunder needs Python 3.10 or newer to run this program, and I could not find it (tried THUNDER_PYTHON, python3, python). Install it from https://www.python.org/downloads/ or set THUNDER_PYTHON to its path. "thunder build" still works without Python.' };
 }
 
+/**
+ * The Python modules a program names in "Use" that this Python cannot find, found before running (one quick check),
+ * so a missing or misspelled module is a Thunder message naming the line rather than a Python traceback.
+ */
+export function missingPythonModules(python, results, outDir, cwd) {
+  const uses = [];
+  for (const r of results) for (const m of r.info.modules ?? []) if (!r.info.imported?.has(m) && (m.ecosystem ?? 'python') === 'python') uses.push({ file: r.file, line: m.line, module: m.module });
+  if (!uses.length) return [];
+  const names = [...new Set(uses.map((u) => u.module))];
+  const code = 'import importlib.util, json, sys\nsys.path[:0] = [sys.argv[1], sys.argv[2]]\ngone = []\nfor n in json.loads(sys.argv[3]):\n    try:\n        found = importlib.util.find_spec(n) is not None\n    except (ImportError, ValueError):\n        found = False\n    if not found: gone.append(n)\nprint(json.dumps(gone))';
+  const r = spawnSync(python.cmd, ['-c', code, outDir, cwd, JSON.stringify(names)], { cwd, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  if (r.status !== 0) return []; // could not check: running shows Python's own message
+  let gone;
+  try { gone = new Set(JSON.parse(r.stdout.trim().split('\n').pop())); } catch { return []; }
+  return uses.filter((u) => gone.has(u.module));
+}
+
+/** The message for a Python module that is not installed (TC508). */
+export const missingPythonModuleText = (m) => `${m.file}, line ${m.line}: The Python module "${m.module}" is not installed for this Python, so nothing was run. Check the spelling, or install it (python3 -m pip install ${m.module.split('.')[0]}; a package's install name can differ from its module name).  [TC508]`;
+
 export function runPython(python, outDir, script, cwd, { serving = false } = {}) {
   const opts = { cwd, stdio: 'inherit', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } };
   // A program with endpoints keeps answering until stopped: started without waiting, with stop signals passed on.

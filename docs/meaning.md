@@ -126,7 +126,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 - **A name is read only after a line has set it.** When a `Set` line did not run (it is inside a `When` that was no),
   reading the name stops with `"y" has no value here: the line that sets it has not run.` (TC503), never as nothing.
 - `Expect … to fail with "…"` checks the problem in words, the same words `error` has.
-- A function that calls itself more than 997 levels deep stops with "A function called itself too many times."
+- A function that calls itself more than 997 levels deep stops with "A function called itself too deeply (more than 997 calls inside each other), so it was stopped." (TC512)
 - **Nothing is silently changed.** When code cannot do what it says, it fails with a message in words; Thunder never
   substitutes a different behaviour.
 

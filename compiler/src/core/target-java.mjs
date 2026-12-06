@@ -21,6 +21,21 @@ import { firstLine } from './target-typescript.mjs';
 
 /** A Java string literal for any text (non-ASCII kept; control characters and lone surrogates escaped). */
 export function javaString(s) {
+  // A class file holds a string constant of at most 65,535 bytes (UTF-8): longer text is joined from pieces at run
+  // time (String.join is not a constant, so javac does not fold the pieces back into one).
+  if (s.length * 3 <= 65535) return javaLiteral(s);
+  const pieces = [];
+  for (let i = 0; i < s.length;) {
+    let j = Math.min(s.length, i + 16000);
+    const c = s.charCodeAt(j - 1);
+    if (j < s.length && c >= 0xd800 && c <= 0xdbff) j--; // never split a surrogate pair
+    pieces.push(javaLiteral(s.slice(i, j)));
+    i = j;
+  }
+  return `String.join("", ${pieces.join(', ')})`;
+}
+
+function javaLiteral(s) {
   let out = '"';
   for (let i = 0; i < s.length; i++) {
     const ch = s[i], c = s.charCodeAt(i);
@@ -43,7 +58,7 @@ const RESERVED = new Set(('abstract assert boolean break byte case catch char cl
   // Methods every Java class already has: a static method can't take their place.
   + 'wait notify notifyAll clone finalize getClass hashCode toString equals').split(' '));
 /** A Java name for a Thunder (Python) name: the same, unless Java or the generated code owns it. */
-export const id = (py) => (RESERVED.has(py) ? `${py}_` : py);
+export const id = (py) => (py === '_' ? '$_' : RESERVED.has(py) ? `${py}_` : py); // "_" alone is a Java keyword; "$" is never in a Thunder name
 
 /** Classes the generated code uses by their short names: a file's own class is never one of them. */
 const OWNED_CLASSES = new Set('T ThunderRuntime RunTests Object String BigInteger Runnable RuntimeException Boolean Integer Long Math System Thread Throwable Exception Override'.split(' '));
@@ -71,6 +86,9 @@ function* nodesOf(n) {
 }
 
 /** The names a lambda in this body uses: the conditions of "where", the high end of "between", an Expect that fails. */
+/** The most lines of Java one method of a long program gets (well under javac's 64 KB of bytecode a method). */
+const JAVA_PART_LINES = 1200;
+
 function capturedNames(body) {
   const out = new Set();
   const take = (e) => { for (const n of nodesOf(e)) if (n.k === 'name' && n.ref?.py && !['subject', 'elem', 'elemField', 'elemKey', 'const', 'store', 'module', 'func', 'record'].includes(n.ref.kind)) out.add(n.ref.py); };
@@ -167,11 +185,15 @@ class Gen {
     this.emit('};');
     const main = this.p.main ?? [];
     this.blank();
-    this.emit('public static void thunderMain() {');
-    this.ind++;
-    if (main.length) this.frameBody('T.enterFrame(FILE, 0)', main, [], true, [], main);
-    this.ind--;
-    this.emit('}');
+    const parts = main.length ? this.mainParts(main) : null;
+    if (parts) this.chunkedMain(main, parts);
+    else {
+      this.emit('public static void thunderMain() {');
+      this.ind++;
+      if (main.length) this.frameBody('T.enterFrame(FILE, 0)', main, [], true, [], main);
+      this.ind--;
+      this.emit('}');
+    }
     this.blank();
     this.emit('public static void main(String[] args) {');
     this.emit(`    T.run(${C}::thunderMain);`);
@@ -258,6 +280,58 @@ class Gen {
     if (!isVoid && blockCompletes(body)) this.emit('return null;');
     this.ind--;
     this.emit('} catch (RuntimeException $e) { throw T.fail($e); } finally { T.leave(); }');
+    this.boxed = new Set();
+  }
+
+  /** The lines `body` compiles to, emitted on the side (the real emission comes after). */
+  measure(body) {
+    const out = this.out, ind = this.ind, boxed = this.boxed;
+    this.out = [];
+    try { this.block(body, true); return this.out.length; } finally { this.out = out; this.ind = ind; this.boxed = boxed; }
+  }
+
+  /**
+   * A long program's steps in groups small enough for one Java method each (javac refuses a method over 64 KB of
+   * bytecode, "code too large"), or null when the steps fit in one. Split only between top-level steps.
+   */
+  mainParts(main) {
+    this.boxed = new Set(capturedNames(main));
+    if (this.measure(main) <= JAVA_PART_LINES) { this.boxed = new Set(); return null; }
+    const parts = [];
+    let cur = [], size = 0;
+    for (const s of main) {
+      const n = this.measure([s]);
+      if (cur.length && size + n > JAVA_PART_LINES) { parts.push(cur); cur = []; size = 0; }
+      cur.push(s); size += n;
+    }
+    if (cur.length) parts.push(cur);
+    this.boxed = new Set();
+    return parts.length > 1 ? parts : null;
+  }
+
+  /** thunderMain for a long program: its names are fields of the class, and its steps run in parts, one method each. */
+  chunkedMain(main, parts) {
+    this.boxed = new Set(capturedNames(main));
+    const locals = this.localsOf(main), unset = markUnset(main, []);
+    const start = (n) => (unset.has(n) ? 'T.NOT_GIVEN' : 'null');
+    for (const n of locals) this.emit(this.boxed.has(n) ? `static final T.Box ${id(n)} = new T.Box(${start(n)});` : `static Object ${id(n)} = ${start(n)};`);
+    this.blank();
+    this.emit('public static void thunderMain() {');
+    this.ind++;
+    this.emit('final T.Frame F = T.enterFrame(FILE, 0);');
+    this.emit('try {');
+    this.emit(`    ${parts.map((_, i) => `thunderMain${i + 1}(F);`).join(' ')}`);
+    this.emit('} catch (RuntimeException $e) { throw T.fail($e); } finally { T.leave(); }');
+    this.ind--;
+    this.emit('}');
+    parts.forEach((part, i) => {
+      this.blank();
+      this.emit(`static void thunderMain${i + 1}(final T.Frame F) {`);
+      this.ind++;
+      this.block(part, true);
+      this.ind--;
+      this.emit('}');
+    });
     this.boxed = new Set();
   }
 

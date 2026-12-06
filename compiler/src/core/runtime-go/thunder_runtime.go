@@ -87,9 +87,29 @@ func Explain(e *Err) string {
 	case t == "TypeError":
 		return "Values of different kinds were mixed (" + e.Message + ")."
 	case t == "RecursionError":
-		return "A function called itself too many times."
+		return "A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count."
 	}
 	return t + ": " + e.Message
+}
+
+// callerChain: "line 3, 998 times over, then line 5"; a run of three or more of one line is said once.
+func callerChain(lines []string) string {
+	parts := []string{}
+	for i := 0; i < len(lines); {
+		j := i
+		for j < len(lines) && lines[j] == lines[i] {
+			j++
+		}
+		if j-i >= 3 {
+			parts = append(parts, "line "+lines[i]+", "+strconv.Itoa(j-i)+" times over")
+		} else {
+			for k := i; k < j; k++ {
+				parts = append(parts, "line "+lines[k])
+			}
+		}
+		i = j
+	}
+	return strings.Join(parts, ", then ")
 }
 
 func codeOf(e *Err) string {
@@ -106,6 +126,8 @@ func codeOf(e *Err) string {
 		return "TC503"
 	case t == "TypeError":
 		return "TC506"
+	case t == "RecursionError":
+		return "TC512"
 	}
 	return "TC508"
 }
@@ -795,11 +817,14 @@ func describe(v V) string {
 }
 
 func trimDecimalZeros(t string) string {
-	if !strings.Contains(t, ".") {
-		return t
+	if strings.Contains(t, ".") {
+		t = strings.TrimRight(t, "0")
+		t = strings.TrimSuffix(t, ".")
 	}
-	t = strings.TrimRight(t, "0")
-	return strings.TrimSuffix(t, ".")
+	if t == "-0" { // zero has no sign
+		return "0"
+	}
+	return t
 }
 
 // Show is show(v): a value the way Thunder says it.
@@ -1004,8 +1029,8 @@ type Iter struct {
 
 func PyIter(v V) *Iter {
 	switch x := v.(type) {
-	case *List:
-		return &Iter{list: x}
+	case *List: // For each walks a copy taken when the loop starts
+		return &Iter{items: append([]V{}, x.Items...)}
 	case *Tuple:
 		return &Iter{items: x.Items}
 	case string:
@@ -1300,6 +1325,9 @@ func RoundTo(x V, places ...V) V {
 		return &Money{m.Amount.quantizeHalfUp(-p)}
 	}
 	if n, ok := x.(*big.Int); ok {
+		if p < 0 { // to -2 places: to hundreds
+			return toDec(x).quantizeHalfUp(-p).toBigInt()
+		}
 		return n
 	}
 	d := toDec(x).quantizeHalfUp(-p)
@@ -2686,7 +2714,7 @@ func ReadText(path V) V {
 		panic(PyErr("OSError", err.Error()))
 	}
 	if st.IsDir() {
-		panic(PyErr("IsADirectoryError", "EISDIR: illegal operation on a directory, read"))
+		panic(MissingValue("\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + strings.TrimRight(p, "/\\") + "/name.txt\"."))
 	}
 	data, err := os.ReadFile(full)
 	if err != nil {
@@ -2782,7 +2810,7 @@ func describeError(e *Err) string {
 			for i := len(where) - 2; i >= 0; i-- {
 				callers = append(callers, strconv.Itoa(where[i].Line))
 			}
-			place += " (reached from line " + strings.Join(callers, ", then line ") + ")"
+			place += " (reached from " + callerChain(callers) + ")"
 		}
 	}
 	return place + ": " + message + "  [" + code + "]"

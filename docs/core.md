@@ -792,6 +792,7 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC508 | library code used through `Use` failed (`Python code used by this line failed: …`, or `JavaScript code …`) |
 | TC510 | a call to another service failed: it could not be reached, or it answered with a status that isn't 2xx |
 | TC511 | a secret the program reads (`the secret "PAYMENT_KEY"`) is not set where it runs |
+| TC512 | a function called itself more than 997 calls deep: it has no step that answers without calling itself, its calls never get closer to that step, or a long count is better written as a loop |
 
 ## Libraries
 

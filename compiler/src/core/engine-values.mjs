@@ -91,7 +91,7 @@ export function explain(e) {
   if (t === 'KeyError') return `There is no entry for ${show(e.args[0] ?? null)}.`;
   if ((t === 'TypeError' || t === 'AttributeError') && e.message.includes('NoneType')) return 'A value was nothing where a value was needed.';
   if (t === 'TypeError') return `Values of different kinds were mixed (${e.message}).`;
-  if (t === 'RecursionError') return 'A function called itself too many times.';
+  if (t === 'RecursionError') return 'A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count.';
   return `${t}: ${e.message}`;
 }
 
@@ -103,6 +103,7 @@ export function codeOf(e) {
   if ((t === 'TypeError' || t === 'AttributeError') && e.message.includes('NoneType')) return 'TC502';
   if (t === 'KeyError') return 'TC503';
   if (t === 'TypeError') return 'TC506';
+  if (t === 'RecursionError') return 'TC512';
   return 'TC508';
 }
 
@@ -359,7 +360,7 @@ export function show(v) {
   if (v instanceof Secret) return v.toString();
   if (v === true) return 'yes';
   if (v === false) return 'no';
-  if (v instanceof Dec) { const t = v.toFixed(); return t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; }
+  if (v instanceof Dec) { const t = v.toFixed(), s = t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; return s === '-0' ? '0' : s; } // zero has no sign
   if (Array.isArray(v)) return `[${v.map(show).join(', ')}]`;
   if (v instanceof Tuple) return `[${v.items.map(show).join(', ')}]`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${show(k)}: ${show(x)}`).join(', ')}}`;
@@ -457,6 +458,9 @@ export function pyIter(v) {
   throw TypeErr(`'${typeName(v)}' object is not iterable`);
 }
 export const pyList = (v) => [...pyIter(v)];
+// For each walks a copy taken when the loop starts: adding to or removing from the list inside the loop never
+// changes which items the loop visits (same on the engine and every target).
+export const eachOf = (v) => [...pyIter(v)];
 
 export function add(a, b) {
   if (a instanceof Money) return new Money(Dec.add(a.amount, moneyOther(b, 'add')));
@@ -477,7 +481,7 @@ export function sub(a, b) {
   throw TypeErr(`unsupported operand type(s) for -: '${typeName(a)}' and '${typeName(b)}'`);
 }
 
-const repeat = (seq, n) => { const k = Number(asBig(n)); if (typeof seq === 'string') return k > 0 ? seq.repeat(k) : ''; const out = []; for (let i = 0; i < k; i++) out.push(...seq); return out; };
+const repeat = (seq, n) => { const k = Number(asBig(n)); if (typeof seq === 'string') return k > 0 ? seq.repeat(k) : ''; const out = []; for (let i = 0; i < k; i++) for (const x of seq) out.push(x); return out; };
 
 export function mul(a, b) {
   if (a instanceof Money) { if (b instanceof Money) throw KindMismatch("Money can't be multiplied by money."); return new Money(Dec.mul(a.amount, toDec(b))); }
@@ -559,7 +563,7 @@ function placesOf(places) {
 export function roundTo(x, places = 0n) {
   const p = placesOf(places);
   if (x instanceof Money) return new Money(x.amount.quantizeHalfUp(-p));
-  if (typeof x === 'bigint') return x;
+  if (typeof x === 'bigint') return p >= 0 ? x : toDec(x).quantizeHalfUp(-p).toBigInt(); // to -2 places: to hundreds
   const d = toDec(x).quantizeHalfUp(-p);
   return p === 0 ? d.toBigInt() : d;
 }
@@ -994,6 +998,9 @@ export function isIn(item, container) { return contains(container, item); }
 
 /** Read a file the program names. `readText(path, cwd)` gives its text or throws with .code 'ENOENT' / 'EISDIR';
  *  without one (a browser) every file is missing. */
+/** The words for read file given a folder (the same on every target). */
+export const folderNotFile = (p) => `"${p}" is a folder, not a file. Read a file inside it, like "${p.replace(/[\\/]+$/, '')}/name.txt".`;
+
 export function readTextVia(readText, cwd, path) {
   if (typeof path !== 'string') throw TypeErr(`expected str, bytes or os.PathLike object, not ${path === null ? 'NoneType' : 'object'}`);
   try {
@@ -1002,7 +1009,8 @@ export function readTextVia(readText, cwd, path) {
   }
   catch (err) {
     if (err.code === 'ENOENT') throw MissingValue(`There is no file "${path}" (looked in the folder the program runs in).`);
-    throw new PyErr(err.code === 'EISDIR' ? 'IsADirectoryError' : 'OSError', err.message);
+    if (err.code === 'EISDIR') throw MissingValue(folderNotFile(path));
+    throw new PyErr('OSError', err.message);
   }
 }
 
@@ -1027,6 +1035,19 @@ export function expectValue(actual, full, op, want, text) {
   if (!ok) throw ExpectationFailed(`${text}, but it was ${show(actual)}.`);
 }
 
+/** "line 3, 998 times over, then line 5": callers from the nearest, a run of three or more of one line said once. */
+export function callerChain(lines) {
+  const parts = [];
+  for (let i = 0; i < lines.length;) {
+    let j = i;
+    while (j < lines.length && lines[j] === lines[i]) j++;
+    if (j - i >= 3) parts.push(`line ${lines[i]}, ${j - i} times over`);
+    else for (let k = i; k < j; k++) parts.push(`line ${lines[k]}`);
+    i = j;
+  }
+  return parts.join(', then ');
+}
+
 /** describe_error(error) in thunder_runtime.py: "main.thunder, line 3 (reached from line 7): … [TC501]". */
 export function describeError(e) {
   const where = e.where ?? [];
@@ -1036,7 +1057,7 @@ export function describeError(e) {
   if (code === 'TC508' && !e.thunder) { message = `Python code used by this line failed: ${message}`; code = 'TC508'; }
   let place = inner ? `${inner.file}, line ${inner.line}` : 'In the program';
   const callers = where.slice(0, -1).map((f) => f.line);
-  if (callers.length && inner) place += ` (reached from line ${callers.reverse().join(', then line ')})`;
+  if (callers.length && inner) place += ` (reached from ${callerChain(callers.reverse())})`;
   return `${place}: ${message}  [${code}]`;
 }
 

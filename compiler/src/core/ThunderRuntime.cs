@@ -363,8 +363,22 @@ namespace Thunder
             if (t == "KeyError") return "There is no entry for " + show(((PyErr)e).args.Length > 0 ? ((PyErr)e).args[0] : null) + ".";
             if ((t == "TypeError" || t == "AttributeError") && e.Message.Contains("NoneType")) return "A value was nothing where a value was needed.";
             if (t == "TypeError") return "Values of different kinds were mixed (" + e.Message + ").";
-            if (t == "RecursionError") return "A function called itself too many times.";
+            if (t == "RecursionError") return "A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count.";
             return t + ": " + e.Message;
+        }
+        /** "line 3, 998 times over, then line 5": a run of three or more of one line is said once. */
+        public static string callerChain(List<string> lines)
+        {
+            var parts = new List<string>();
+            for (int i = 0; i < lines.Count;)
+            {
+                int j = i;
+                while (j < lines.Count && lines[j] == lines[i]) j++;
+                if (j - i >= 3) parts.Add("line " + lines[i] + ", " + (j - i) + " times over");
+                else for (int k = i; k < j; k++) parts.Add("line " + lines[k]);
+                i = j;
+            }
+            return string.Join(", then ", parts);
         }
         public static string codeOf(TErr e)
         {
@@ -374,6 +388,7 @@ namespace Thunder
             if ((t == "TypeError" || t == "AttributeError") && e.Message.Contains("NoneType")) return "TC502";
             if (t == "KeyError") return "TC503";
             if (t == "TypeError") return "TC506";
+            if (t == "RecursionError") return "TC512";
             return "TC508";
         }
         public static TErr asPyErr(Exception e)
@@ -510,7 +525,7 @@ namespace Thunder
         {
             if (v == null) return "nothing";
             if (v is bool b) return b ? "yes" : "no";
-            if (v is Dec d) { var t = d.ToFixed(); return t.Contains('.') ? t.TrimEnd('0').TrimEnd('.') : t; }
+            if (v is Dec d) { var t = d.ToFixed(); t = t.Contains('.') ? t.TrimEnd('0').TrimEnd('.') : t; return t == "-0" ? "0" : t; } // zero has no sign
             if (v is List<object> l) return "[" + string.Join(", ", l.Select(show)) + "]";
             if (v is Tuple tu) return "[" + string.Join(", ", tu.items.Select(show)) + "]";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => show(e[0]) + ": " + show(e[1]))) + "}";
@@ -727,7 +742,7 @@ namespace Thunder
             if (pb == null || BigInteger.Abs(pb.Value) > 999999) throw KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + ".");
             int p = (int)pb.Value;
             if (x is Money m) return new Money(m.amount.QuantizeHalfUp(-p));
-            if (x is BigInteger) return x;
+            if (x is BigInteger) return p >= 0 ? x : (object)toDec(x).QuantizeHalfUp(-p).ToBigInt(); // to -2 places: to hundreds
             var d = toDec(x).QuantizeHalfUp(-p);
             return p == 0 ? (object)d.ToBigInt() : d;
         }
@@ -1197,7 +1212,7 @@ namespace Thunder
         {
             if (!(path is string p)) throw TypeErr("expected str, bytes or os.PathLike object, not " + (path == null ? "NoneType" : "object"));
             var full = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), p));
-            if (Directory.Exists(full)) throw new PyErr("IsADirectoryError", "EISDIR: illegal operation on a directory, read");
+            if (Directory.Exists(full)) throw MissingValue("\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + p.TrimEnd('/', '\\') + "/name.txt\".");
             if (!File.Exists(full)) throw MissingValue("There is no file \"" + p + "\" (looked in the folder the program runs in).");
             try { return new UTF8Encoding(false).GetString(File.ReadAllBytes(full)); }
             catch (Exception e) { throw new PyErr("OSError", e.Message); }
@@ -1253,7 +1268,7 @@ namespace Thunder
             if (code == "TC508" && !e.thunder) message = "Python code used by this line failed: " + message;
             var place = inner != null ? inner.file + ", line " + inner.line : "In the program";
             var callers = where_.Take(Math.Max(0, where_.Count - 1)).Select(f => f.line.ToString()).ToList();
-            if (callers.Count > 0 && inner != null) { callers.Reverse(); place += " (reached from line " + string.Join(", then line ", callers) + ")"; }
+            if (callers.Count > 0 && inner != null) { callers.Reverse(); place += " (reached from " + callerChain(callers) + ")"; }
             return place + ": " + message + "  [" + code + "]";
         }
 

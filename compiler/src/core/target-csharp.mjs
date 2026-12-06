@@ -259,7 +259,7 @@ class Gen {
       case 'each': {
         const [a, b] = s.vars;
         const it = this.x(s.iter);
-        const seq = b ? (s.iterKind === 'map' ? `T.mapItems(${it})` : s.iterKind === 'pairs' ? `T.pyIter(${it})` : `T.pairsOf(${it})`) : `T.pyIter(${it})`;
+        const seq = b ? (s.iterKind === 'map' ? `T.mapItems(${it})` : s.iterKind === 'pairs' ? `T.pyList(${it})` : `T.pairsOf(${it})`) : `T.pyList(${it})`; // a copy taken when the loop starts
         const el = this.fresh('el');
         this.line(L, `foreach (var ${el} in ${seq}) {`);
         this.ind++;

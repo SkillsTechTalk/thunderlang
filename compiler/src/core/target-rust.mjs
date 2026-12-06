@@ -14,6 +14,8 @@ import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
 
+const INVISIBLE = /^[\p{Cf}\p{Zl}\p{Zp}]$/u;
+
 /** A Rust string literal for any text. */
 export function rs(s) {
   let out = '"';
@@ -24,7 +26,8 @@ export function rs(s) {
     else if (ch === '\n') out += '\\n';
     else if (ch === '\r') out += '\\r';
     else if (ch === '\t') out += '\\t';
-    else if (cp < 0x20 || cp === 0x7f || (cp >= 0xd800 && cp <= 0xdfff)) out += `\\u{${cp.toString(16)}}`;
+    // Invisible and direction-changing characters (rustc refuses bidi ones in a literal) are written as escapes.
+    else if (cp < 0x20 || cp === 0x7f || (cp >= 0xd800 && cp <= 0xdfff) || INVISIBLE.test(ch)) out += `\\u{${cp.toString(16)}}`;
     else out += ch;
   }
   return `${out}"`;
@@ -32,7 +35,7 @@ export function rs(s) {
 
 const RESERVED = new Set(('as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv typeof unsized virtual yield try union T Value FILE main init thunder_tests std core alloc').split(' '));
 /** A Rust name for a Thunder (Python) name: the same, unless Rust or the generated code owns it. */
-export const id = (py) => (RESERVED.has(py) ? `${py}_` : py);
+export const id = (py) => (py === '_' ? 'underscore_' : RESERVED.has(py) ? `${py}_` : py); // "_" alone is a pattern in Rust, never a name
 /** The function that gives a kept value, and the one that gives a record's kind. */
 export const keptFn = (py) => `kept_${py}`;
 export const kindFn = (py) => `kind_${py}`;

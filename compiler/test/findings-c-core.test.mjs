@@ -197,9 +197,11 @@ test('F215: a record field named like something every JavaScript object has', { 
   assert.equal(runBoth('A Thing has:\n  Constructor is text\n  ToString is text\n  Age is number\n  Never allow a negative age\nSet b to a Thing with constructor "x" and tostring "z" and age 1\nsay b\n').out, 'Thing(constructor: x, tostring: z, age: 1)');
 });
 
-test('F235, F246: For each reads the list as its steps change it, on every target', { skip }, () => {
-  assert.equal(runBoth('Set xs to [1, 2]\nFor each n in xs:\n  say n\n  When n is 1:\n    Add 9 to xs\n    Set xs at 2 to 7\n').out, '1\n7\n9');
-  assert.equal(runBoth('Set xs to [1, 2, 3, 4]\nFor each n in xs:\n  say n\n  Remove n from xs\nsay xs\n').out, '1\n3\n[2, 4]');
+// Decided in the language break test (December 2026): For each walks the list as it was when the loop started, so a
+// loop that adds to its own list ends. (Before, it read the list as its steps changed it, as Python does.)
+test('F235, F246: For each walks the list as it was when the loop started, on every target', { skip }, () => {
+  assert.equal(runBoth('Set xs to [1, 2]\nFor each n in xs:\n  say n\n  When n is 1:\n    Add 9 to xs\n    Set xs at 2 to 7\nsay xs\n').out, '1\n2\n[1, 7, 9]');
+  assert.equal(runBoth('Set xs to [1, 2, 3, 4]\nFor each n in xs:\n  say n\n  Remove n from xs\nsay xs\n').out, '1\n2\n3\n4\n[]');
 });
 
 test('F236: functions named like the methods every Java object has', { skip }, () => {

@@ -262,6 +262,12 @@ export class ExprParser {
     const s = new Stream(tokens, line);
     if (s.done()) s.fail('A value is missing here.', null, 'TC108');
     const e = this.expr(s, opts);
+    // "frobnicate with 1": a call of a "To" block that doesn't exist. Name it, rather than stopping at "with".
+    if (!s.done() && e.k === 'name' && e.unknown && isWord(s.peek(), 'with')) {
+      const funcs = [...this.names.known].filter(([, kind]) => kind === 'func').map(([key]) => key);
+      const near = closest(e.name, funcs);
+      s.fail(`I don't know a "To" block called "${e.text}".`, near ? `Did you mean "${near.replace(/_/g, ' ')}"?` : `Write one (To ${e.text}:), or check the spelling.`, 'TC201');
+    }
     if (!s.done()) s.fail(`I understood the line up to "${show(s.peek())}", but not from there on.`, opts.extraHint ?? 'Check the spelling, or put parentheses around a part to group it.', 'TC112');
     return e;
   }
@@ -747,6 +753,10 @@ function oneLine(n, ep, names, diagnostics, ctx, siblings) {
   return { st: { k: 'if', branches: [{ cond, body: [st], line: n.line }], otherwise: null, line: n.line, oneLine: true } };
 }
 
+// Words that open a block of steps, for "did you mean" when a header is misspelt; and every statement's first word.
+const BLOCK_WORDS = ['when', 'if', 'otherwise', 'for', 'repeat', 'test', 'depending', 'while', 'until'];
+const STATEMENT_FIRST = new Set(STATEMENT_WORDS.map((w) => w.split(' ')[0]));
+
 // Statements whose ":" opens a block of statements (never a block of "name: value" lines).
 const BLOCK_STATEMENTS = new Set(['when', 'if', 'otherwise', 'for', 'repeat', 'to', 'test', 'receive', 'never', 'use', 'screen', 'depending']);
 
@@ -760,6 +770,9 @@ function fieldBlock(n, diagnostics = []) {
     const colon = c.tokens.findIndex((t) => isSym(t, ':'));
     const nameTs = colon > 0 ? c.tokens.slice(0, colon) : [];
     if (colon <= 0 || !allWords(nameTs) || c.children.length) {
+      // "Wen x is 1:", "Fro each …", "Otherwse:": a misspelt block word reads better as that than as a field block.
+      const near = w0 && !STATEMENT_FIRST.has(w0) ? closest(w0, BLOCK_WORDS) : null;
+      if (near) throw new CoreError(diag('TC401', n.line, `I don't know how to '${ts[0].text}' yet.`, `Did you mean "${ts[0].text[0] === ts[0].text[0].toUpperCase() ? near[0].toUpperCase() + near.slice(1) : near}"?`));
       throw new CoreError(diag('TC113', c.line, `Each line under "${n.raw.trim()}" should be "name: value", like: quantity: 10.`, c.children.length ? 'A value under a block cannot open a block of its own.' : 'Put the name, then ":", then the value.'));
     }
     const valueTs = c.tokens.slice(colon + 1);

@@ -114,7 +114,8 @@ function readString(text, start, line, colOffset) {
 export function lex(source) {
   const lines = [];
   const diagnostics = [];
-  source.replace(/\r\n?/g, '\n').split('\n').forEach((raw, idx) => {
+  // A byte order mark at the very start (some Windows editors save one) is not text; one anywhere else is refused.
+  source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n').forEach((raw, idx) => {
     const line = idx + 1;
     const m = raw.match(/^([ \t]*)/);
     if (m[1].includes('\t')) { diagnostics.push(diag('TC101', line, 'This line is indented with a tab. Thunder uses spaces (two per level).')); return; }

@@ -400,7 +400,7 @@ pub fn explain_err(e: &TErr) -> String {
     if t == "KeyError" { return format!("There is no entry for {}.", e.arg.clone().unwrap_or_else(|| "nothing".to_string())); }
     if (t == "TypeError" || t == "AttributeError") && e.message.contains("NoneType") { return "A value was nothing where a value was needed.".to_string(); }
     if t == "TypeError" { return format!("Values of different kinds were mixed ({}).", e.message); }
-    if t == "RecursionError" { return "A function called itself too many times.".to_string(); }
+    if t == "RecursionError" { return "A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count.".to_string(); }
     format!("{}: {}", t, e.message)
 }
 
@@ -412,7 +412,22 @@ pub fn code_of(e: &TErr) -> &'static str {
     if (t == "TypeError" || t == "AttributeError") && e.message.contains("NoneType") { return "TC502"; }
     if t == "KeyError" { return "TC503"; }
     if t == "TypeError" { return "TC506"; }
+    if t == "RecursionError" { return "TC512"; }
     "TC508"
+}
+
+/// "line 3, 998 times over, then line 5": a run of three or more of one line is said once.
+pub fn caller_chain(lines: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let mut j = i;
+        while j < lines.len() && lines[j] == lines[i] { j += 1; }
+        if j - i >= 3 { parts.push(format!("line {}, {} times over", lines[i], j - i)); }
+        else { for k in i..j { parts.push(format!("line {}", lines[k])); } }
+        i = j;
+    }
+    parts.join(", then ")
 }
 
 /// describe_error(error): "main.thunder, line 3 (reached from line 7): … [TC501]".
@@ -424,7 +439,7 @@ pub fn describe_error(e: &TErr) -> String {
     let mut place = match at.last() { Some((f, l)) => format!("{}, line {}", f, l), None => "In the program".to_string() };
     if at.len() > 1 {
         let callers: Vec<String> = at[..at.len() - 1].iter().rev().map(|(_, l)| l.to_string()).collect();
-        place = format!("{} (reached from line {})", place, callers.join(", then line "));
+        place = format!("{} (reached from {})", place, caller_chain(&callers));
     }
     format!("{}: {}  [{}]", place, message, code)
 }
@@ -594,7 +609,7 @@ pub fn show_s(v: &Value) -> String {
         Nothing => "nothing".into(),
         Bool(true) => "yes".into(),
         Bool(false) => "no".into(),
-        Dec(d) => { let t = d.to_fixed(None, false); if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t } }
+        Dec(d) => { let t = d.to_fixed(None, false); let t = if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t }; if t == "-0" { "0".to_string() } else { t } } // zero has no sign
         List(items) => format!("[{}]", items.borrow().iter().map(show_s).collect::<Vec<_>>().join(", ")),
         Tuple(items) => format!("[{}]", items.iter().map(show_s).collect::<Vec<_>>().join(", ")),
         Map(m) => format!("{{{}}}", m.borrow().pairs().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
@@ -749,18 +764,18 @@ pub fn py_list(v: Value) -> Value { list(py_iter(v)) }
 
 /// What "For each" goes through: a list is read as it is now, at every step, the way Python's for loop does, so items
 /// the steps add, change, or remove are seen. Anything else is gone through as it was when the loop began.
-pub enum Each { Live(Rc<RefCell<Vec<Value>>>, usize), Fixed(std::vec::IntoIter<Value>) }
+pub enum Each { Fixed(std::vec::IntoIter<Value>) }
 impl Iterator for Each {
     type Item = Value;
     fn next(&mut self) -> Option<Value> {
         match self {
-            Each::Live(l, i) => { let v = l.borrow().get(*i).cloned(); *i += 1; v }
             Each::Fixed(it) => it.next(),
         }
     }
 }
 pub fn each(v: Value) -> Each {
-    match v { List(l) => Each::Live(l, 0), other => Each::Fixed(py_iter(other).into_iter()) }
+    // For each walks a copy taken when the loop starts: adding to the list inside the loop changes nothing it visits.
+    match v { List(l) => { let items = l.borrow().clone(); Each::Fixed(items.into_iter()) } other => Each::Fixed(py_iter(other).into_iter()) }
 }
 
 pub fn add(a: Value, b: Value) -> Value {
@@ -882,7 +897,7 @@ pub fn round_to(x: Value, places: Value) -> Value {
         _ => kind_mismatch(format!("\"round\" needs a whole number of places (at most 999999), but it is {}.", describe(&places))),
     };
     if let Money(m) = &x { return Money(m.quantize_half_up(-p)); }
-    if is_int(&x) { return x; }
+    if is_int(&x) { return if p >= 0 { x } else { Int(to_dec(&x).quantize_half_up(-p).to_bigint()) }; } // to -2 places: to hundreds
     let d = to_dec(&x).quantize_half_up(-p);
     if p == 0 { Int(d.to_bigint()) } else { Dec(d) }
 }
@@ -1536,7 +1551,7 @@ pub fn read_text(path: Value) -> Value {
         Ok(bytes) => string(String::from_utf8_lossy(&bytes).to_string()),
         Err(e) => {
             if e.kind() == std::io::ErrorKind::NotFound { missing_value(format!("There is no file \"{}\" (looked in the folder the program runs in).", p)) }
-            if std::path::Path::new(&p).is_dir() { raise(py_err("IsADirectoryError", format!("EISDIR: illegal operation on a directory, read"))) }
+            if std::path::Path::new(&p).is_dir() { missing_value(format!("\"{}\" is a folder, not a file. Read a file inside it, like \"{}/name.txt\".", p, p.trim_end_matches(|c| c == '/' || c == '\\'))) }
             raise(py_err("OSError", e.to_string()))
         }
     }

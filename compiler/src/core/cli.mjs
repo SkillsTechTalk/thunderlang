@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { resolve, relative, join, basename } from 'node:path';
 import { checkLanguage } from './project-root.mjs';
-import { findProjectRoot, buildProject, findPython, runPython, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
+import { findProjectRoot, buildProject, findPython, runPython, missingPythonModules, missingPythonModuleText, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
 import { runTypeScript, missingPackages } from './typescript-run.mjs';
 import { runCSharp, csharpFile } from './csharp-run.mjs';
 import { runRust, rustModule } from './rust-run.mjs';
@@ -21,13 +21,14 @@ import { runJava } from './java-run.mjs';
 import { javaClassName } from './target-java.mjs';
 import { formatDiagnostic } from './diagnostics.mjs';
 import { formatCore } from './format.mjs';
+import { parseCore } from './parser.mjs';
 import { paint, paintThunder, useColor } from '../term.mjs';
 import { runWithEngine, testWithEngine, serveWithEngine, recordWithEngine, ENGINES } from './engine.mjs';
 import { screenApp, screenOutline, runInProcess } from './engine-core.mjs';
 import { hasScreens } from './target-react.mjs';
 import { reactStart } from './react-run.mjs';
 import { COMPILER_VERSION } from '../emit.mjs';
-import { fileKind } from './kind.mjs';
+import { fileKind, firstCodeLine } from './kind.mjs';
 
 /** The format of a Time Machine recording (thunder run --record, thunder replay). */
 export const TIME_MACHINE_SCHEMA = 'thunder-time-machine-v1';
@@ -97,7 +98,8 @@ export function coreTarget(cmd, argv, cwd = process.cwd()) {
   if (root || a.core) return { root, file: p };
   if (a.mission) return null;
   // No project and no flag: the file itself says. A mission always starts with a mission keyword.
-  try { if (fileKind(readFileSync(p, 'utf8')).kind === 'program') return { root: null, file: p }; } catch { /* unreadable: the mission commands say so */ }
+  // A file with no steps yet (empty, or only notes) runs as an empty program: a mission needs its subject line.
+  try { const src = readFileSync(p, 'utf8'); if (fileKind(src).kind === 'program' || !firstCodeLine(src)) return { root: null, file: p }; } catch { /* unreadable: the mission commands say so */ }
   return null;
 }
 
@@ -242,6 +244,10 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     if (build.target === 'java') return runCompiledJava(cmd, build, warn, say);
     const python = findPython();
     if (python.error) { warn(`thunder ${cmd}: ${python.error}${['run', 'test'].includes(cmd) ? `\nOr run it without Python, on the Thunder engine: thunder ${cmd} ${argv.filter((x) => !x.startsWith('--engine')).join(' ')}${argv.length ? ' ' : ''}--engine thunder`.replace(/  +/g, ' ') : ''}`); return 2; }
+    if (cmd === 'run' || cmd === 'test') {
+      const gone = missingPythonModules(python, build.results, build.outDir, build.base);
+      if (gone.length) { for (const m of gone) warn(missingPythonModuleText(m)); return 1; }
+    }
     if (cmd === 'run') {
       if (!build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
       const r = runPython(python, build.outDir, `${build.entryModule}.py`, build.base, { serving: answersRequests(build) });
@@ -370,6 +376,15 @@ function runOnEngine(cmd, build, warn, say) {
   return r.status;
 }
 
+/** Text, not a binary file: no NUL, and few characters that are neither printable nor whitespace. */
+function looksLikeText(src) {
+  const head = src.slice(0, 8192);
+  if (head.includes('\0')) return false;
+  let odd = 0;
+  for (const ch of head) if (ch === '\uFFFD' || (ch < ' ' && ch !== '\n' && ch !== '\r' && ch !== '\t')) odd++;
+  return odd <= head.length / 20;
+}
+
 function format(t, a, cwd) {
   let files = [];
   if (t.file) files = [t.file];
@@ -378,9 +393,19 @@ function format(t, a, cwd) {
     files = b.results.map((r) => r.path);
   }
   for (const f of files) checkLanguage(f);
-  let changed = 0;
+  let changed = 0, refused = 0;
   for (const f of files) {
     const src = readFileSync(f, 'utf8');
+    // Not text (a binary file named .thunder), or a line Thunder can't read: nothing in the file is changed, and the
+    // command fails (with --check too), so a broken file never passes a formatting check unnoticed.
+    if (!looksLikeText(src)) { warn(`thunder format: ${relative(cwd, f)} is not a text file, so it was not formatted.`); refused++; continue; }
+    const broken = parseCore(src).diagnostics.filter((d) => /^TC1/.test(d.code) && d.code !== 'TC120');
+    if (broken.length) {
+      for (const d of broken.slice(0, 5)) warn(formatDiagnostic(d, relative(cwd, f)));
+      warn(`thunder format: ${relative(cwd, f)} was not formatted: fix ${broken.length === 1 ? 'the problem' : 'the problems'} above first.`);
+      refused++;
+      continue;
+    }
     const out = formatCore(src);
     if (out === src) continue;
     changed++;
@@ -388,6 +413,7 @@ function format(t, a, cwd) {
     else if (a.check) warn(`would format ${relative(cwd, f)}`);
     else process.stdout.write(paintThunder(out));
   }
+  if (refused) return 1;
   if (a.check) return changed ? 1 : 0;
   if (a.write && !changed) say('thunder format: nothing to change.');
   return 0;

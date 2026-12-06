@@ -81,7 +81,7 @@ public class ThunderRuntime {
     if (t.equals("KeyError")) return "There is no entry for " + show(e.args.isEmpty() ? null : e.args.get(0)) + ".";
     if ((t.equals("TypeError") || t.equals("AttributeError")) && m.contains("NoneType")) return "A value was nothing where a value was needed.";
     if (t.equals("TypeError")) return "Values of different kinds were mixed (" + m + ").";
-    if (t.equals("RecursionError")) return "A function called itself too many times.";
+    if (t.equals("RecursionError")) return "A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count.";
     return t + ": " + m;
   }
 
@@ -93,6 +93,7 @@ public class ThunderRuntime {
     if ((t.equals("TypeError") || t.equals("AttributeError")) && m.contains("NoneType")) return "TC502";
     if (t.equals("KeyError")) return "TC503";
     if (t.equals("TypeError")) return "TC506";
+    if (t.equals("RecursionError")) return "TC512";
     return "TC508";
   }
 
@@ -393,7 +394,7 @@ public class ThunderRuntime {
     if (v == null) return "nothing";
     if (Boolean.TRUE.equals(v)) return "yes";
     if (Boolean.FALSE.equals(v)) return "no";
-    if (v instanceof Dec) { String t = ((Dec) v).toFixed(); return t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t; }
+    if (v instanceof Dec) { String t = ((Dec) v).toFixed(); t = t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t; return t.equals("-0") ? "0" : t; } // zero has no sign
     if (isList(v)) return "[" + joinShow(asList(v)) + "]";
     if (v instanceof Tuple) return "[" + joinShow(((Tuple) v).items) + "]";
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(show(e[0])).append(": ").append(show(e[1])); } return b.append('}').toString(); }
@@ -509,7 +510,9 @@ public class ThunderRuntime {
   public static ArrayList<Object> pyList(Object v) { return new ArrayList<>(pyIter(v)); }
 
   /** A for loop over a list, the way Python's goes: by position, so items added while looping are reached. */
-  public static Iterable<Object> loop(List<Object> items) {
+  // For each walks a copy taken when the loop starts: adding to the list inside the loop changes nothing it visits.
+  public static Iterable<Object> loop(List<Object> live) {
+    final List<Object> items = new ArrayList<>(live);
     return () -> new Iterator<Object>() {
       int i = 0;
       public boolean hasNext() { return i < items.size(); }
@@ -625,7 +628,7 @@ public class ThunderRuntime {
     if (n == null || n.abs().compareTo(BigInteger.valueOf(999999)) > 0) throw KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + ".");
     int p = n.intValue();
     if (x instanceof Money) return new Money(((Money) x).amount.quantizeHalfUp(-p));
-    if (x instanceof BigInteger) return x;
+    if (x instanceof BigInteger) return p >= 0 ? x : toDec(x).quantizeHalfUp(-p).toBigInt(); // to -2 places: to hundreds
     Dec d = toDec(x).quantizeHalfUp(-p);
     return p == 0 ? d.toBigInt() : d;
   }
@@ -1128,9 +1131,18 @@ public class ThunderRuntime {
     if (code.equals("TC508") && !e.thunder) message = "Python code used by this line failed: " + message;
     String place = inner != null ? inner.file + ", line " + inner.line : "In the program";
     if (where.size() > 1 && inner != null) {
+      List<Integer> lines = new ArrayList<>();
+      for (int i = where.size() - 2; i >= 0; i--) lines.add(where.get(i).line);
+      // "line 3, 998 times over, then line 5": a run of three or more of one line is said once.
       StringBuilder b = new StringBuilder();
-      for (int i = where.size() - 2; i >= 0; i--) { if (b.length() > 0) b.append(", then line "); b.append(where.get(i).line); }
-      place += " (reached from line " + b + ")";
+      for (int i = 0; i < lines.size();) {
+        int j = i;
+        while (j < lines.size() && lines.get(j).equals(lines.get(i))) j++;
+        if (j - i >= 3) { if (b.length() > 0) b.append(", then "); b.append("line ").append(lines.get(i)).append(", ").append(j - i).append(" times over"); }
+        else for (int k = i; k < j; k++) { if (b.length() > 0) b.append(", then "); b.append("line ").append(lines.get(k)); }
+        i = j;
+      }
+      place += " (reached from " + b + ")";
     }
     return place + ": " + message + "  [" + code + "]";
   }
@@ -1303,7 +1315,7 @@ public class ThunderRuntime {
     String p = (String) path;
     try {
       Path full = cwd().resolve(p);
-      if (Files.isDirectory(full)) throw PyErr("IsADirectoryError", "EISDIR: illegal operation on a directory, read");
+      if (Files.isDirectory(full)) throw MissingValue("\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + p.replaceAll("[/\\\\]+$", "") + "/name.txt\".");
       return new String(Files.readAllBytes(full), StandardCharsets.UTF_8);
     } catch (NoSuchFileException e) {
       throw MissingValue("There is no file \"" + p + "\" (looked in the folder the program runs in).");

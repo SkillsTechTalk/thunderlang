@@ -323,7 +323,7 @@ export class Gen {
       case 'each': {
         const [a, b] = s.vars;
         const it = this.x(s.iter);
-        const seq = b ? (s.iterKind === 'map' ? `T.mapItems(${it})` : s.iterKind === 'pairs' ? `T.pyIter(${it})` : `T.pairsOf(${it})`) : `T.pyIter(${it})`;
+        const seq = b ? (s.iterKind === 'map' ? `T.mapItems(${it})` : s.iterKind === 'pairs' ? `T.eachOf(${it})` : `T.pairsOf(${it})`) : `T.eachOf(${it})`;
         const el = this.fresh('el');
         this.line(L, `for (const ${el} of ${seq}) {`);
         this.ind++;

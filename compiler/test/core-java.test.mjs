@@ -39,7 +39,7 @@ test('the runtime is written next to the Java: the JDK only, the engine\'s rules
   const rt = JAVA_RUNTIME['thunder/ThunderRuntime.java'];
   assert.match(rt, /^\/\/ ThunderRuntime\.java: written by the Thunder compiler next to compiled Java\. Standard library only/);
   assert.doesNotMatch(rt, /^import (?!java\.)/m, 'only java.* imports');
-  for (const words of ['A function called itself too many times.', 'You divided by zero.', 'This needs a yes/no value, but it is ', "I can't take the average of an empty list.", 'MAX_FRAMES = 997']) assert.ok(rt.includes(words), words);
+  for (const words of ['A function called itself too deeply (more than 997 calls inside each other), so it was stopped.', 'You divided by zero.', 'This needs a yes/no value, but it is ', "I can't take the average of an empty list.", 'MAX_FRAMES = 997']) assert.ok(rt.includes(words), words);
   assert.match(JAVA_RUNTIME['thunder/T.java'], /public final class T extends ThunderRuntime/);
 });
 

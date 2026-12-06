@@ -243,7 +243,7 @@ test('CORE2-07, 21, 25, 36: any address or method gets an answer, and the progra
     [['GET', '/habits/%E0%A4%A'], /^400 .*can't be read/], [['GET', '/habits/%'], /^400 /], [['GET', '//'], /^404 /], [['GET', '//habits'], /^200 \[\]$/], [['GET', '/x/../habits'], /^404 /],
     [['GET', '/habits/a%2Fb%20%C3%A9'], /^200 "one: a\/b \u00e9"$/], [['GET', '/caf%C3%A9'], /^200 "coffee"$/], [['GET', 'http://x/habits'], /^200 \[\]$/],
     [['HEAD', '/habits'], /^405 $/], [['OPTIONS', '/habits'], /^405 \{"problem":"\/habits answers only GET, POST\."\}$/], [['TRACE', '/habits'], /^405 /], [['PATCH', '/nothing'], /^404 /],
-    [['GET', '/deep?n=500'], /^200 500$/], [['GET', '/deep?n=990'], /^200 990$/], [['GET', '/deep?n=5000'], /^500 .*called itself too many times/], [['GET', '/habits'], /^200 \[\]$/],
+    [['GET', '/deep?n=500'], /^200 500$/], [['GET', '/deep?n=990'], /^200 990$/], [['GET', '/deep?n=5000'], /^500 .*called itself too deeply/], [['GET', '/habits'], /^200 \[\]$/],
   ];
   const r = await answers(HABITS, requests.map(([q]) => q));
   requests.forEach(([q, want], i) => assert.match(r.out[i], want, q.join(' ')));
@@ -407,7 +407,7 @@ test('CORE2-28: round to a negative number of places, or to something that is no
   const tried = (p) => `say round 2.5 to ${p} places\nIf this fails:\n  say "! {error}"\n`;
   const r = runBoth(`A R has:\n  N is number\nTo pass:\n  Receive v\n  Give v\nSet n to 2\nsay round 2.5 to -1 places\nsay round 1234.5 to -2 places\nsay "{round 0.4 to -3 places} {round -0.4 to -1 places}"\n${['(pass with (a R with n 1))', '(pass with nothing)', '(pass with "a")', '(pass with 1.5)', '(pass with 1000000000)'].map(tried).join('')}say round 2.55 to (pass with 2.0 / 2) places\n`);
   const why = (what) => `! "round" needs a whole number of places (at most 999999), but it is ${what}.`;
-  assert.deepEqual(r.out.split('\n').slice(0, 3), ['0', '1200', '0 -0']);
+  assert.deepEqual(r.out.split('\n').slice(0, 3), ['0', '1200', '0 0']); // zero is never shown with a minus sign (break test, December 2026)
   assert.deepEqual(r.out.split('\n').slice(3), [why('a value (R)'), why('nothing'), why('the text "a"'), why('the number 1.5'), why('the number 1000000000'), '2.6']);
 });
 

@@ -97,7 +97,7 @@ const NOT_CODE: Record<string, string> = {
   binary: "This looks like the contents of a binary file (an image, archive, or compiled program), not text code.",
 };
 
-export function PasteReader({ id = "try-code" }: { id?: string }) {
+export function PasteReader({ id = "try-snippet" }: { id?: string }) {
   const [source, setSource] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
   const [guess, setGuess] = useState<{ language: string | null; sure: boolean } | null>(null);
@@ -165,7 +165,7 @@ export function PasteReader({ id = "try-code" }: { id?: string }) {
             {source ? <HighlightedCode source={source + "\n"} lang={language ?? ""} /> : null}
           </pre>
           <textarea
-            id={id} ref={box} name="thunder-code" value={source} rows={rows} wrap="off" spellCheck={false}
+            id={id} ref={box} name="snippet" value={source} rows={rows} wrap="off" spellCheck={false}
             autoComplete="off" autoCorrect="off" autoCapitalize="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
             placeholder={"total = 0\nfor price in prices:\n    total += price"}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); read(); } }}

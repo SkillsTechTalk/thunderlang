@@ -1,5 +1,20 @@
 # Unreleased
 
+**The language break test: fourteen fixes, the same on the engine and every target.** A program that adds to a list
+while it walks it with `For each` now ends: the loop walks the list as it was when it started (Python, TypeScript, C#,
+Java, Go and Rust used to keep going, or crash). `round 1250 to -2 places` is 1300 (whole numbers were left as they
+were), and zero is never shown as `-0`. A name that is only `_` compiles to Java and Rust; text with direction-changing
+or invisible characters builds as Rust; text over 65,535 bytes builds as Java; and a long program (thousands of steps)
+compiles without a stack overflow, its Java `main` split into methods under javac's size limit. An over-deep line is
+named by its brackets, not by its length. A function that calls itself too deeply says so plainly (TC512), with
+"line 3, 995 times over" instead of a thousand "then line 3". A file that is empty or holds only notes is an empty
+program. A byte order mark at the start of a file is ignored. `read file` given a folder says it is a folder; the
+command line says a folder, a path through a file, or an unreadable file in words instead of a stack trace, and a
+`Use` of a Python module that is not installed is a Thunder message naming the line (TC508), not a traceback.
+`thunder format` (and `--check`) refuses a binary file and a file with a line it can't read, and fails, instead of
+passing it. Misspelt block words get "did you mean" (`Wen` → `When`, `Fro each`, `Otherwse`, `Repaet`; two swapped
+letters count as one slip), and `say frobnicate with 1` names the missing "To" block instead of stopping at "with".
+
 **Read any pasted snippet.** The site's "Try it" box (and `readSnippet` in compiler/src/snippet.mjs) reads what people
 actually paste: a two-line script, a loop, a bare `switch`, a Markdown answer with ``` fences, or not code at all. It
 names the language from the words only that language writes (95.8% right on a corpus of 1,481 pastes in 15

@@ -370,6 +370,7 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC509 | A value could not be converted (runtime) |
 | TC510 | A call to another service failed: it could not be reached, or it answered with a problem (runtime) |
 | TC511 | A secret the program reads is not set where it runs (runtime) |
+| TC512 | A function called itself too deeply (more than 997 calls inside each other) (runtime) |
 
 TC1xx are problems reading a line, TC2xx problems with names, TC3xx problems with kinds, TC4xx things a target or
 this version does not do, TC5xx problems while running. A draft (holes, TC120, and nothing else) never runs or builds.

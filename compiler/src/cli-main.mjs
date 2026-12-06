@@ -1001,7 +1001,7 @@ function main() {
         }
         for (const u of it.unread || []) console.log(quiet(`  not read (line ${u.line}): ${u.text}  ${u.reason}`));
       }
-    } catch (e) { console.error(`thunder read: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder read: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   // One rule change written into every service that implements it (src/write-across-cli.mjs).
@@ -1075,7 +1075,7 @@ function main() {
       }
       console.log(`\n${r.says}`);
       console.log(applied ? `\nSaved ${Object.keys(r.files).join(', ')}.` : broken ? '\nNot saved: the changed file does not load.' : r.proof?.run && !r.proof.run.passed ? '\nNot saved: the test command failed.' : '\nDry run; nothing was saved. Add --apply to save the change.');
-    } catch (e) { console.error(`thunder write: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder write: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'write') {
@@ -1103,7 +1103,7 @@ function main() {
       for (const c of r.cases.changed.slice(0, 8)) console.log(`  ${names.map((n) => `${n} ${JSON.stringify(c.inputs[n])}`).join(', ')}: ${c.before} -> ${c.after}`);
       if (r.cases.changed.length > 8) console.log(`  ...and ${r.cases.changed.length - 8} more (use --json for all).`);
       console.log(args.write ? `\nSaved ${file}. Run your tests before you commit.` : '\nPreview only; nothing was saved. Add --write to save the change.');
-    } catch (e) { console.error(`thunder write: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder write: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'anchor') {
@@ -1119,7 +1119,7 @@ function main() {
         console.log(`\n${f.name} (line ${f.line}) ${Math.round(f.coverage * 100)}% anchored${f.missing.length ? `; not yet anchored: line ${f.missing.join(', ')}` : ''}`);
         for (const s of f.steps) console.log(`  ${s.path.padEnd(5)} ${s.span.startLine === s.span.endLine ? `L${s.span.startLine}` : `L${s.span.startLine}-${s.span.endLine}`}`.padEnd(18) + `${s.kind.padEnd(7)} ${s.says}`);
       }
-    } catch (e) { console.error(`thunder anchor: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder anchor: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'repo') {
@@ -1129,7 +1129,7 @@ function main() {
       const report = thunderRepo(file, { maxFiles: args.maxFiles ? Number(args.maxFiles) : undefined });
       console.log(args.json ? JSON.stringify(report, null, 2) : renderThunderRepo(report));
       process.exitCode = report.errors.length ? 1 : 0;
-    } catch (e) { console.error(`thunder repo: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder repo: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'thunderize') {
@@ -1154,7 +1154,7 @@ function main() {
         if (args.outExplicit) console.log(`\nWrote ${app.files.length + 1} Thunder Text files to ${args.out} (start with APP${THUNDER_TEXT_EXT}).`);
         else console.log(`\nAdd --out <dir> to write every file's Thunder Text.`);
       }
-    } catch (e) { console.error(`thunder thunderize: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder thunderize: ${e.message}`); process.exitCode = 2; } }
     finally { cleanup(); }
     return;
   }
@@ -1174,7 +1174,7 @@ function main() {
       const text = json ? JSON.stringify(r, null, 2) : renderReview(r, { footer: `<sub>\`thunder review ${base}${head ? ` ${head}` : ''}\` · Thunder compiler ${COMPILER_VERSION}</sub>` }).trimEnd();
       if (args.outExplicit) { mkdirSync(dirname(resolve(args.out)), { recursive: true }); writeFileSync(args.out, `${text}\n`); console.log(`thunder review: ${r.says} Wrote ${args.out}.`); }
       else console.log(text);
-    } catch (e) { console.error(`thunder review: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder review: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'template') {
@@ -1206,7 +1206,7 @@ function main() {
           : `# Added to ${file}, it would have problems: ${r.check.problems.map((p) => `line ${p.line}: ${p.message}`).join(' ')}`);
       }
       process.exitCode = r.check.draft ? 0 : 1;
-    } catch (e) { console.error(`thunder template: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder template: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'affected') {
@@ -1218,7 +1218,7 @@ function main() {
       if (args.json) console.log(JSON.stringify(r, null, 2));
       else console.log(renderAffected(r));
       process.exitCode = r.of.length ? 0 : 2;
-    } catch (e) { console.error(`thunder affected: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder affected: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'same') {
@@ -1237,7 +1237,7 @@ function main() {
       const r = sameMeaning(load(a), load(b));
       console.log(args.json ? JSON.stringify(r, null, 2) : renderSame(r).trimEnd());
       process.exitCode = r.verdict === 'same' ? 0 : 1;
-    } catch (e) { console.error(`thunder same: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder same: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'plain' || cmd === 'text') {
@@ -1252,7 +1252,7 @@ function main() {
         for (const r of report.tests.results) if (!r.pass) console.log(`  failed: ${r.name}: expected ${r.expected}, got ${r.actual}`);
       }
       process.exitCode = report.tests.failed ? 1 : 0;
-    } catch (e) { console.error(`thunder plain: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder plain: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   if (cmd === 'human') {
@@ -1264,7 +1264,7 @@ function main() {
       else if (args.format === 'source') process.stdout.write(paintThunder(report.canonicalSource));
       else console.log(paintReading(renderHumanContract(report)));
       process.exitCode = report.tests.failed ? 1 : report.tests.total ? 0 : 2;
-    } catch (e) { console.error(`thunder human: ${e.message}`); process.exitCode = 2; }
+    } catch (e) { if (!missingFile(e)) { console.error(`thunder human: ${e.message}`); process.exitCode = 2; } }
     return;
   }
   // `schema` takes no file (it emits the canonical Intent Graph schema).
@@ -3132,8 +3132,18 @@ test Example
 
 /** A file that is not there is said in words, never as a crash: what was looked for, where, and what to type. */
 function missingFile(e) {
-  if (!e || e.code !== 'ENOENT' || !e.path) return false;
+  if (!e || !e.code) return false;
   const cmd = process.argv[2] ?? 'thunder';
+  // A folder given where a file was needed, a file that can't be read, or a path through a file: said in words too.
+  const given = e.path ? (relative(process.cwd(), e.path) || e.path) : process.argv.slice(3).find((x) => !x.startsWith('-'));
+  const plain = {
+    EISDIR: () => `thunder ${cmd}: "${given}" is a folder, not a file. Give a file (thunder ${cmd} ${String(given).replace(/[\\/]+$/, '')}/main.thunder), or a project folder (one with thunder.toml).`,
+    EACCES: () => `thunder ${cmd}: "${given}" can't be read: this account is not allowed to open it. Check its permissions.`,
+    EPERM: () => `thunder ${cmd}: "${given}" can't be read: this account is not allowed to open it. Check its permissions.`,
+    ENOTDIR: () => `thunder ${cmd}: "${given}" goes through a file as if it were a folder. Check the path.`,
+  }[e.code];
+  if (plain && given) { console.error(paint(plain(), useColor(process.stderr))); process.exitCode = 2; return true; }
+  if (e.code !== 'ENOENT' || !e.path) return false;
   const name = relative(process.cwd(), e.path) || e.path;
   const lines = [`thunder ${cmd}: there is no file or folder called "${name}" here.`, `You're in: ${process.cwd()}`];
   let root = null;

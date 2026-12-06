@@ -73,6 +73,7 @@ export const CODES = {
   TC509: 'A value could not be converted (runtime)',
   TC510: 'A call to another service failed: it could not be reached, or it answered with a problem (runtime)',
   TC511: 'A secret the program reads is not set where it runs (runtime)',
+  TC512: 'A function called itself too deeply (more than 997 calls inside each other) (runtime)',
 };
 
 export class CoreError extends Error {
@@ -102,6 +103,10 @@ function lev(a, b) {
   const m = a.length, n = b.length;
   const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
   for (let j = 1; j <= n; j++) dp[0][j] = j;
-  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    // Two letters swapped ("sya" for "say") is one slip, not two.
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+  }
   return dp[m][n];
 }

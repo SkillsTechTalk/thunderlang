@@ -321,6 +321,7 @@ class Engine {
         let seq;
         if (b) seq = s.iterKind === 'map' ? this.mapItems(it) : s.iterKind === 'pairs' ? pyIter(it) : this.pairsOf(it);
         else seq = pyIter(it);
+        if (seq === it) seq = seq.slice(); // a copy taken when the loop starts (eachOf)
         for (let i = 0; i < seq.length; i++) {
           fr.line = L;
           const el = seq[i];

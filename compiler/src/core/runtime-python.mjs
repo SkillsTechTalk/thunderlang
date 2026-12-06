@@ -270,7 +270,7 @@ def round_to(x, places=0):
     if isinstance(x, Money):
         return Money(_rounded(x.amount, places))
     if isinstance(x, int) and not isinstance(x, bool):
-        return x
+        return x if places >= 0 else int(_rounded(_decimal(x), places))  # to -2 places: to hundreds
     d = _rounded(_decimal(x), places)
     return int(d) if places == 0 else d
 
@@ -287,7 +287,8 @@ def show(v):
         return "no"
     if isinstance(v, Decimal):
         text = format(v, "f")
-        return text.rstrip("0").rstrip(".") if "." in text else text
+        text = text.rstrip("0").rstrip(".") if "." in text else text
+        return "0" if text == "-0" else text  # zero has no sign
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(show(x) for x in v) + "]"
     if isinstance(v, dict):
@@ -680,6 +681,8 @@ def read_file(path):
             return f.read()
     except FileNotFoundError:
         raise MissingValue('There is no file "%s" (looked in the folder the program runs in).' % path) from None
+    except IsADirectoryError:
+        raise MissingValue('"%s" is a folder, not a file. Read a file inside it, like "%s/name.txt".' % (path, path.rstrip("/\\"))) from None
 
 
 # ---------------------------------------------------------------- rules and tests
@@ -761,7 +764,7 @@ def explain(error):
     if isinstance(error, TypeError):
         return "Values of different kinds were mixed (%s)." % error
     if isinstance(error, RecursionError):
-        return "A function called itself too many times."
+        return "A function called itself too deeply (more than 997 calls inside each other), so it was stopped. Check that it has a step that answers without calling itself and that each call comes closer to it, or use a loop (Repeat, For each) for a long count."
     unset = _unset_name(error)
     if unset is not None:
         return '"%s" has no value here: the line that sets it has not run.' % unset
@@ -781,6 +784,8 @@ def _code(error):
         return "TC503"
     if isinstance(error, TypeError):
         return "TC506"
+    if isinstance(error, RecursionError):
+        return "TC512"
     if _unset_name(error) is not None:
         return "TC503"
     return "TC508"
@@ -831,6 +836,21 @@ def _callers(tb):
     return lines[:-1]
 
 
+def _caller_chain(lines):
+    """"line 3, 998 times over, then line 5": a run of three or more of one line is said once."""
+    parts, i = [], 0
+    while i < len(lines):
+        j = i
+        while j < len(lines) and lines[j] == lines[i]:
+            j += 1
+        if j - i >= 3:
+            parts.append("line %s, %d times over" % (lines[i], j - i))
+        else:
+            parts.extend("line %s" % n for n in lines[i:j])
+        i = j
+    return ", then ".join(parts)
+
+
 def describe_error(error):
     placed = getattr(error, "thunder_where", None)  # a stored list's file: its Store line
     src, line, from_python = (*placed, False) if placed else thunder_place(error.__traceback__)
@@ -844,7 +864,7 @@ def describe_error(error):
     where = "%s, line %d" % (src, line) if src else "In the program"
     callers = _callers(error.__traceback__)
     if callers and src:
-        where += " (reached from line %s)" % ", then line ".join(str(n) for n in reversed(callers))
+        where += " (reached from %s)" % _caller_chain(list(reversed(callers)))
     return "%s: %s  [%s]" % (where, message, code)
 
 

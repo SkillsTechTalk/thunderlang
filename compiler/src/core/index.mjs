@@ -32,12 +32,29 @@ export function seedFrom(imported = []) {
     alts: imported.flatMap((r) => [...(r.program.names.alts ?? [])]), altsOf: imported.flatMap((r) => [...(r.program.names.altsOf ?? [])]) } : null;
 }
 
+/** The line (from 1) with the most brackets open inside each other, else the most indented, else the longest. */
+export function deepestLine(source) {
+  const lines = source.split('\n');
+  let best = 0, bestScore = [-1, -1, -1];
+  lines.forEach((l, i) => {
+    let depth = 0, most = 0, q = false;
+    for (const ch of l) {
+      if (ch === '"') q = !q;
+      else if (!q && (ch === '(' || ch === '[' || ch === '{')) most = Math.max(most, ++depth);
+      else if (!q && (ch === ')' || ch === ']' || ch === '}')) depth--;
+    }
+    const score = [most, l.length - l.trimStart().length, l.length];
+    for (let k = 0; k < 3; k++) { if (score[k] > bestScore[k]) { best = i; bestScore = score; break; } if (score[k] < bestScore[k]) break; }
+  });
+  return best + 1;
+}
+
 export function compileCore(source, opts = {}) {
   try { return compileProgram(source, opts); } catch (e) {
     if (!(e instanceof RangeError && /call stack/i.test(e.message))) throw e;
-    // A value with thousands of parts, or thousands of brackets inside each other: say so, at the longest line.
-    const lines = String(source).split('\n');
-    const line = lines.reduce((best, l, i) => (l.length > lines[best].length ? i : best), 0) + 1;
+    // A value with thousands of parts, or thousands of brackets inside each other: say so, at the line that nests
+    // deepest (brackets, then indentation), or else the longest one.
+    const line = deepestLine(String(source));
     const d = diag('TC105', line, 'This line has too many parts inside each other for Thunder to read.', 'Split it into several lines, with a name for each part.');
     return { ...compileProgram('', { file: opts.file }), ok: false, diagnostics: [d], python: null };
   }
