@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { Section, SectionHeading } from "@/components/ui";
-import { HeroRead } from "@/components/HeroRead";
+import { Section, SectionHeading, CTAButtons } from "@/components/ui";
 import { HighlightedSource } from "@/lib/highlight";
 import { CodeLegend } from "@/components/CodeLegend";
 import { ECOSYSTEMS, READ_PROGRAMMING, TARGETS } from "@/lib/positioning";
@@ -79,19 +78,21 @@ export default function HomePage() {
               </span>
             </p>
             <h1 className="mt-5 text-balance text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[3.4rem]">
-              Read what your code <span className="text-gradient-gold">really</span> does.
+              The <span className="text-gradient-gold">Human</span> Programming Language.
             </h1>
-            <p className="mt-4 text-xl font-medium text-white sm:text-2xl">The Human Programming Language.</p>
+            <p className="mt-4 text-xl font-medium text-white sm:text-2xl">Read any code. Write once. Run anywhere.</p>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-haze-200">
-              Paste code you didn&apos;t write, or that AI wrote for you, and see the rules it enforces in plain words,
-              each one tied to its line. Then write in Thunder and run it as Python, TypeScript, C#, Java, Go, or Rust.
+              Code you can read, and changes you can explain. Write in plain, precise words, run it as Python,
+              TypeScript, C#, Java, Go, or Rust, and read the code you already have in Thunder.
             </p>
-            <p className="mt-6 text-sm text-haze-300">
-              No account, installation, or AI key needed. New to programming?{" "}
-              <Link href="/learn/start" className="tap text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">
-                Start the free lessons
-              </Link>
-              {" "}or{" "}
+            <div className="mt-8">
+              <CTAButtons
+                primary={{ href: "/learn/start", label: "Learn Thunder: free lessons" }}
+                secondary={{ href: "/read", label: "Read your code in Thunder" }}
+              />
+            </div>
+            <p className="mt-4 text-sm text-haze-300">
+              Runs in your browser. No account, installation, or AI key needed. Or{" "}
               <Link href="/playground" className="tap text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">
                 change a working app
               </Link>
@@ -111,61 +112,48 @@ export default function HomePage() {
 
           <div className="animate-fade-up min-w-0 [animation-delay:120ms]">
             <div className="rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
-              <HeroRead />
+              <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">A Thunder program</p>
+                  <span className="font-mono text-xs text-haze-300">boxes.thunder</span>
+                </div>
+                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-950/80 p-4 font-mono text-sm leading-8 sm:text-base">
+                  <code>
+                    <HighlightedSource source={SITE_STARTER.trimEnd()} />
+                  </code>
+                </pre>
+                <div className="mt-3 flex items-center justify-between gap-4">
+                  <p className="text-sm text-haze-200">Three boxes, four items each. It prints:</p>
+                  <output className="font-mono text-3xl text-white">{result.stdout?.trim()}</output>
+                </div>
+                {STARTER_PYTHON && (
+                  <div className="mt-4">
+                    <p className="text-xs text-haze-300">The Thunder compiler writes this Python for it:</p>
+                    <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300">
+                      <code>
+                        <HighlightedCode source={STARTER_PYTHON} lang="python" />
+                      </code>
+                    </pre>
+                  </div>
+                )}
+                <p className="mt-5 text-sm font-medium text-haze-100">One program, compiled to the ecosystem you choose:</p>
+                <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {TARGETS.map((t) => (
+                    <li key={t.key} className="flex flex-col gap-1.5 rounded-xl border border-white/10 px-3 py-2">
+                      <span className="text-sm font-semibold text-white">{t.name}</span>
+                      <StatusBadge status={t.program} className="self-start" />
+                    </li>
+                  ))}
+                </ul>
+                <CodeLegend />
+                <Link href={programLink} className="btn-ghost mt-5 w-full">
+                  Change and run this program →
+                </Link>
+              </div>
             </div>
           </div>
         </div>
       </section>
-
-      <Section id="write" className="border-b border-white/8">
-        <div className="grid items-center gap-10 lg:grid-cols-[1fr_1.1fr] lg:gap-14">
-          <SectionHeading
-            eyebrow="Then write it in Thunder"
-            title="Plain words that run in the language you need."
-            intro="A Thunder program reads like the rules it follows. The Thunder compiler turns it into Python, TypeScript, C#, Java, Go, or Rust, and is tested to give the same answers in each."
-          />
-          <div className="min-w-0 rounded-[1.35rem] border border-white/10">
-      <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">A Thunder program</p>
-          <span className="font-mono text-xs text-haze-300">boxes.thunder</span>
-        </div>
-        <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-950/80 p-4 font-mono text-sm leading-8 sm:text-base">
-          <code>
-            <HighlightedSource source={SITE_STARTER.trimEnd()} />
-          </code>
-        </pre>
-        <div className="mt-3 flex items-center justify-between gap-4">
-          <p className="text-sm text-haze-200">Three boxes, four items each. It prints:</p>
-          <output className="font-mono text-3xl text-white">{result.stdout?.trim()}</output>
-        </div>
-        {STARTER_PYTHON && (
-          <div className="mt-4">
-            <p className="text-xs text-haze-300">The Thunder compiler writes this Python for it:</p>
-            <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300">
-              <code>
-                <HighlightedCode source={STARTER_PYTHON} lang="python" />
-              </code>
-            </pre>
-          </div>
-        )}
-        <p className="mt-5 text-sm font-medium text-haze-100">One program, compiled to the ecosystem you choose:</p>
-        <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {TARGETS.map((t) => (
-            <li key={t.key} className="flex flex-col gap-1.5 rounded-xl border border-white/10 px-3 py-2">
-              <span className="text-sm font-semibold text-white">{t.name}</span>
-              <StatusBadge status={t.program} className="self-start" />
-            </li>
-          ))}
-        </ul>
-        <CodeLegend />
-        <Link href={programLink} className="btn-ghost mt-5 w-full">
-          Change and run this program →
-        </Link>
-      </div>
-          </div>
-        </div>
-      </Section>
 
       <Section id="today">
         <SectionHeading
