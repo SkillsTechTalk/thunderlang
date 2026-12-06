@@ -80,20 +80,13 @@ Run `thunder help` for the full reference.
 A decision is a runnable specification, and tests live in the same file:
 
 ```
-mission CanEnroll
-decision Eligibility
-  inputs
-    age
-    score
-  rule adult
-    when age >= 18 and score >= 70
-    return Eligible
-  default
-    return NotEligible
-test Eligibility
-  case adult
-    given age 20, score 90
-    expect Eligible
+Mission: Can enroll
+To eligibility:
+  Receive age and score
+  Give Eligible when age is at least 18 and score is at least 70 (adult)
+  Give NotEligible
+Test "adult":
+  Expect eligibility with age 20 and score 90 to be Eligible
 ```
 
 ```bash

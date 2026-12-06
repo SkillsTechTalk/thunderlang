@@ -1,67 +1,65 @@
 # UploadStudyMaterial.thunder , Experience Contract (intent-graph-v1).
 # UX behavior as a first-class contract: journeys, states, recovery, accessibility.
 
-use experience
+Experience: Upload study material
 
-experience UploadStudyMaterial
+  Actor Learner
 
-  actor Learner
-
-  goal
+  Goal:
     "Turn my existing notes into a structured study plan."
 
-  enter when
+  Enter when:
     Learner is signed_in
     Learner has_selected Certification
 
-  journey HappyPath
-    start at MaterialUpload
-    when Learner selects SupportedDocument
-    show UploadProgress immediately
-    when Upload completes
-    show ProcessingStatus
-    preserve OriginalDocument
-    when StudyPlan is ready
-    show StudyPlan
-    offer ReviewAndEdit
+  Journey HappyPath:
+    Start at MaterialUpload
+    When Learner selects SupportedDocument
+    Show UploadProgress immediately
+    When Upload completes
+    Show ProcessingStatus
+    Preserve OriginalDocument
+    When StudyPlan is ready
+    Show StudyPlan
+    Offer ReviewAndEdit
 
-  state Empty
-    explain SupportedFormats
-    offer PasteText
-    offer SelectFile
+  State Empty:
+    Explain SupportedFormats
+    Offer PasteText
+    Offer SelectFile
 
-  state UploadFailure
-    explain RecoverableProblem
-    preserve SelectedDocument
-    offer Retry
+  State UploadFailure:
+    Explain RecoverableProblem
+    Preserve SelectedDocument
+    Offer Retry
 
-  state ProcessingFailure
-    preserve UploadedMaterial
-    offer RetryProcessing
-    offer ContactSupport
+  State ProcessingFailure:
+    Preserve UploadedMaterial
+    Offer RetryProcessing
+    Offer ContactSupport
 
-  responsive
-    support Mobile
-    support Tablet
-    support Desktop
+  Responsive:
+    Support Mobile
+    Support Tablet
+    Support Desktop
 
-  accessible
+  Accessible:
     target WCAG_2_2_AA
     keyboard complete
     screen_reader announce UploadProgress
     focus move_to ErrorSummary when validation_fails
 
-  follows RecoverableUpload
+  Follows RecoverableUpload
 
-pattern RecoverableUpload
+Pattern: Recoverable upload
 
-  requires
+  Requires:
     progress visible
     selected_file preserved_on_failure
     error actionable
     retry available
 
-  accessible
+  Accessible:
     progress announced
     keyboard complete
     focus managed

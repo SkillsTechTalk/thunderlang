@@ -18,14 +18,14 @@ import { parseIntent } from './parse.mjs';
 const ROLES = ['product', 'experience', 'security', 'legal', 'operations', 'analytics', 'engineering', 'accessibility', 'business', 'design', 'qa', 'ux'];
 
 // Words that open a line inside a mission block (the parser's own list, src/parse.mjs).
-const CHILD_WORDS = 'accessibility accessibility_target accessible actor applies_to approved_by asked_of at attribution audience baseline basis because before between blocks by choose classification confidence consumedBy consumes covers database dataset date decide decision default delivery description direction enter errors events eventually exclude expect expires explanation follows forAll forall from given goal guarantees guardrails id idempotency_key implements include input inputs invalid journey kind may_modify measures method metric must_not_modify never options ordered_by outcome output owner owns path payload priority provides publishedBy publishes purpose reason ref require requires resolution resolve resolve_by responsive retention retry return rule scope severity slo source state statement status surface surfaces target terminal then timeout to token transition url valid validate value variant verify version when where window within case scenario note with offer preserve support compensate notify reviewed'.split(' ');
+const CHILD_WORDS = 'accessibility accessibility_target accessible actor applies_to approved_by asked_of at attribution audience baseline basis because before between blocks by choose classification confidence consumedBy consumes covers database dataset date decide decision default delivery description direction enter errors events eventually exclude expect expires explanation follows forAll forall from given goal guarantees guardrails id idempotency_key implements include input inputs invalid journey kind may_modify measures method metric must_not_modify never options ordered_by outcome output owner owns path payload priority provides publishedBy publishes purpose reason ref require requires resolution resolve resolve_by responsive retention retry return rule scope severity slo source state statement status surface surfaces target terminal then timeout to token transition url valid validate value variant verify version when where window within case scenario note with offer preserve support compensate notify reviewed explain show start'.split(' ');
 
 const WORDS = new Set([...MISSION_KEYWORDS, ...ROLES, ...CHILD_WORDS]);
 
 // Blocks whose lines are things (names, sentences, fields), not keywords: their lines are never re-cased.
 const DATA = new Set(['goal', 'why', 'requires', 'constraints', 'assumptions', 'risks', 'target', 'style', 'architecture',
   'selection', 'problem', 'outcome', 'non_goal', 'guarantees', 'errors', 'examples', 'inputs', 'owns', 'consumes',
-  'publishes', 'publishedBy', 'consumedBy', 'payload', 'journey', 'enter', 'responsive', 'applies_to', 'audience',
+  'publishes', 'publishedBy', 'consumedBy', 'payload', 'enter', 'accessible', 'applies_to', 'audience',
   'surfaces', 'variant', 'implements', 'provides', 'given', 'then', 'eventually', 'expect', 'forAll', 'forall',
   'demonstrates', 'method', 'path', 'description', 'statement', 'always', 'until', 'must_not_modify', 'may_modify',
   'input', 'output', 'verify', 'approval', 'inferred', 'maps_to', 'needs_review', 'source', 'confidence', 'never']);
@@ -64,9 +64,12 @@ export function wordsTitle(words) {
 }
 
 const article = (type) => (/^[a-z]/.test(type) ? '' : /^(?:[AEIO]|U[nm])/.test(type) ? 'an ' : 'a ');
-// Thunder's own words for kinds, the same as in programs: "as yes/no", "as a whole number".
-const KIND_WORDS = { 'yes/no': 'Boolean', 'yes or no': 'Boolean', 'whole number': 'Int' };
-const WORD_FOR_KIND = { Boolean: 'yes/no', Int: 'whole number' };
+// Thunder's own words for kinds, the same as in programs: "as money", "as text", "as yes/no", "as a whole number",
+// "as a number", "as a date". Kinds you can't count take no article; everything else does ("as an Invoice").
+const KIND_WORDS = { 'yes/no': 'Boolean', 'yes or no': 'Boolean', 'whole number': 'Int', money: 'Money', text: 'Text', number: 'Number', date: 'Date' };
+const WORD_FOR_KIND = { Boolean: 'yes/no', Int: 'a whole number', Money: 'money', Text: 'text', Number: 'a number', Date: 'a date' };
+/** "total as money", "total as an Invoice": a field written in sentences. */
+const asKind = (words, type) => `${words} as ${WORD_FOR_KIND[type] ?? `${article(type)}${type}`}`;
 const dropArticle = (s) => { const t = s.replace(/^an?\s+/, ''); return KIND_WORDS[t] ?? t; };
 const lcFirst = (s) => s[0].toLowerCase() + s.slice(1);
 const ucFirst = (s) => s[0].toUpperCase() + s.slice(1);
@@ -123,10 +126,12 @@ function treeOf(rows) {
   return root.children;
 }
 
-/** The first line of a mission file written in sentences: `Mission: …`, or `Service: …`, `Event: …`, `API: …`. */
-export const SENTENCE_HEADER = /^(Mission|Service|Event|API):\s*\S/;
+/** The first line of a mission file written in sentences: `Mission: …`, or `Service: …`, `Event: …`, `API: …`,
+ * `Experience: …`, `Pattern: …`. */
+export const SENTENCE_HEADER = /^(Mission|Service|Event|API|Experience|Pattern):\s*\S/;
 
-/** True when this .thunder file is written in sentences: its first line is `Mission: …` (or Service, Event, API). */
+/** True when this .thunder file is written in sentences: its first line is `Mission: …` (or Service, Event, API,
+ * Experience, Pattern). */
 export function isSentenceMission(source) {
   for (const raw of String(source ?? '').replace(/^﻿/, '').split(/\r?\n/)) {
     const t = raw.trim();
@@ -144,6 +149,8 @@ const ONE_WORD = Object.fromEntries(Object.entries(SYSTEM_ONES).map(([w, k]) => 
 const HTTP = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)$/;
 const SYSTEM_KW = { Service: 'service', Event: 'event', API: 'api' };
 const SYSTEM_HEAD = { service: 'Service', event: 'Event', api: 'API' };
+// Experiences and patterns in sentences: `Experience: Upload study material`, then the lines under it re-cased.
+const EXPERIENCE_HEAD = { experience: 'Experience', pattern: 'Pattern' };
 
 // ── sentences -> the parser's rows ─────────────────────────────────────────────────────────────────────────────
 
@@ -341,6 +348,11 @@ export function sentenceRows(source) {
     if (!/^Test\s+"/.test(t)) test = null;
     if ((m = /^Mission:\s*(.+)$/.exec(t))) push(0, `mission ${wordsTitle(m[1]) ?? m[1].trim()}`, node.line);
     else if ((m = /^(Service|Event|API):\s*(.+)$/.exec(t))) system(node, m[1], m[2]);
+    else if ((m = /^(Experience|Pattern):\s*(.+)$/.exec(t))) {
+      const kw = m[1].toLowerCase();
+      push(0, `${kw} ${wordsTitle(m[2]) ?? m[2].trim()}`, node.line);
+      for (const c of node.children) plain(c, 2, kw);
+    }
     else if ((m = /^(Goal|Why|Problem):\s*(.*)$/.exec(t))) {
       push(0, m[1].toLowerCase(), node.line);
       if (m[2]) push(2, m[2], node.line);
@@ -411,9 +423,8 @@ function sentenceBlock(node, decisions) {
       if (!m) return /^[A-Za-z_]\w*$/.test(c.text) ? nameWords(c.text) : null;
       const [, name, type] = m;
       if (/,|\s(?:and|as)\s/.test(type)) return null;
-      if (name === lcFirst(type) && /^[A-Z]\w*$/.test(type)) return `${article(type)}${type}`;
-      if (WORD_FOR_KIND[type]) return `${nameWords(name)} as ${type === 'Int' ? 'a ' : ''}${WORD_FOR_KIND[type]}`;
-      return `${nameWords(name)} as ${article(type)}${type}`;
+      if (name === lcFirst(type) && /^[A-Z]\w*$/.test(type) && !WORD_FOR_KIND[type]) return `${article(type)}${type}`;
+      return asKind(nameWords(name), type);
     });
     if (items.some((x) => !x)) return null;
     const inline = `${word} ${joinList(items)}`;
@@ -486,6 +497,11 @@ function sentenceBlock(node, decisions) {
     return out.length ? out : null;
   }
   if ((kw === 'service' || kw === 'event' || kw === 'api') && arg) return systemBlock(node, kw, arg);
+  if (EXPERIENCE_HEAD[kw] && arg && kids.length) {
+    const words = titleWords(arg);
+    if ((wordsTitle(words) ?? words) !== arg) return null;
+    return [`${EXPERIENCE_HEAD[kw]}: ${words}`, ...kids.flatMap((c) => upgradeLines(c, 2, kw))];
+  }
   return null;
 }
 
@@ -517,7 +533,7 @@ function systemBlock(node, kw, arg) {
       const items = c.children.map((x) => {
         const m = /^([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(x.text);
         if (!m || x.children.length || /,|\s(?:and|as)\s/.test(m[2]) || wordsName(nameWords(m[1])) !== m[1]) return null;
-        return m[1] === lcFirst(m[2]) && /^[A-Z]\w*$/.test(m[2]) ? `${article(m[2])}${m[2]}` : `${nameWords(m[1])} as ${article(m[2])}${m[2]}`;
+        return m[1] === lcFirst(m[2]) && /^[A-Z]\w*$/.test(m[2]) && !WORD_FOR_KIND[m[2]] ? `${article(m[2])}${m[2]}` : asKind(nameWords(m[1]), m[2]);
       });
       if (items.some((x) => !x)) return null;
       const inline = `  Payload: ${joinList(items)}`;
@@ -585,14 +601,17 @@ export function upgradeMission(source) {
   const tree = treeOf(rows);
   // `use product` above the mission line: the mission line comes first in sentences, the use lines right after it.
   const lead = tree.findIndex((n) => first(n.text) !== 'use' || n.children.length);
-  if (lead > 0 && first(tree[lead].text) === 'mission' && !tree[lead].children.length) {
+  // A header with lines under it (an experience, a service) takes the use lines after its last line instead.
+  const HEADERS = ['mission', 'service', 'event', 'api', 'experience', 'pattern'];
+  const endOf = (n) => (n.children.length ? endOf(n.children.at(-1)) : n.line);
+  if (lead > 0 && HEADERS.includes(first(tree[lead].text)) && (first(tree[lead].text) !== 'mission' || !tree[lead].children.length)) {
     const uses = new Set(tree.slice(0, lead).map((n) => n.line - 1));
     const raw = lines.map((l) => l.raw);
     // A blank line both before and after a moved line would be left doubled: drop the one after.
     const gone = new Set(uses);
     for (const i of uses) if ((i === 0 || !raw[i - 1].trim() || gone.has(i - 1)) && i + 1 < raw.length && !raw[i + 1].trim()) gone.add(i + 1);
     const moved = raw.filter((_, i) => !gone.has(i));
-    const at = moved.indexOf(raw[tree[lead].line - 1]);
+    const at = moved.indexOf(raw[endOf(tree[lead]) - 1]);
     moved.splice(at + 1, 0, ...[...uses].map((i) => raw[i]));
     const reordered = moved.join('\n');
     if (model(reordered, { profiles: true }) === model(text, { profiles: true })) {
@@ -600,7 +619,7 @@ export function upgradeMission(source) {
       return up.changed ? { ...up, changed: true } : { source: text, changed: false, kept: up.kept };
     }
   }
-  if (!tree.length || !['mission', 'service', 'event', 'api'].includes(first(tree[0].text))) return { source: text, changed: false, kept: [], notMission: true };
+  if (!tree.length || !HEADERS.includes(first(tree[0].text))) return { source: text, changed: false, kept: [], notMission: true };
   const lastLine = (n) => (n.children.length ? lastLine(n.children.at(-1)) : n.line);
   const out = [];
   const kept = [];
@@ -633,7 +652,8 @@ export function upgradeMission(source) {
       const generic = upgradeLines(node, 0, null);
       const byLine = new Map(flat.map((n, k) => [n.line - 1, generic[k].trim()]));
       // The file's first block is its header: a service, event or API there keeps the `Service: …` form.
-      if (node === tree[0] && SYSTEM_HEAD[first(node.text)]) byLine.set(node.line - 1, `${SYSTEM_HEAD[first(node.text)]}: ${titleWords(after(node.text))}`);
+      const HEAD = SYSTEM_HEAD[first(node.text)] ?? EXPERIENCE_HEAD[first(node.text)];
+      if (node === tree[0] && HEAD) byLine.set(node.line - 1, `${HEAD}: ${titleWords(after(node.text))}`);
       block = inside.map((l) => (byLine.has(l.i) ? l.raw.slice(0, l.indent) + byLine.get(l.i) + l.comment : l.raw));
       if (first(node.text) === 'mission') block = [`Mission: ${titleWords(after(node.text))}${lines[start].comment}`];
       if (!means(node, classic, block)) {

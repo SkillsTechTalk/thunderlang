@@ -37,6 +37,9 @@ input
 guarantee a duplicate invoice is not created
 ```
 
+Lift writes its draft in the older mission form, which still works; `thunder upgrade` rewrites it in Thunder's
+sentences, as in the next step.
+
 ## 2. Review and own it
 
 This is the important step, and it is a human's. The lifted draft is a proposal; you make it a
@@ -44,18 +47,17 @@ commitment. Add the goal in your words, the guarantees you actually stand behind
 that must **never** happen, and how each is **verified**:
 
 ```
-mission CreateInvoice
-use product
+Mission: Create invoice
+Use product
 
-goal
-  Create exactly one invoice for an approved order.
+Goal: Create exactly one invoice for an approved order.
 
-guarantee a duplicate invoice is not created
+Guarantee a duplicate invoice is not created
   because double-billing a customer is a trust-breaking error
-  verify idempotency test on orderId
+  Checked by idempotency test on orderId
 
-never expose the payment token in logs
-  verify a secret-scan of log output
+Never expose the payment token in logs
+  Checked by a secret-scan of log output
 ```
 
 ThunderLang keeps you honest about the difference between "inferred" and "decided" , the

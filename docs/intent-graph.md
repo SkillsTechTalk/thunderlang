@@ -41,38 +41,35 @@ non_goal, ...), `experience` (journey, screen, state, accessibility, ...), `syst
 A readable Product Mission, understandable without code:
 
 ```
-use product
-mission CertificationStudyPlan
-title "Turn certification notes into a study plan"
-for Learner
+Mission: Certification study plan
+Title: Turn certification notes into a study plan
+For Learner
 
-problem
-  "Learners have study material but cannot organize it into a plan."
+Problem: "Learners have study material but cannot organize it into a plan."
 
-evidence UserInterviews
-  classification observed
-  confidence high
+Evidence UserInterviews:
+  Classification observed
+  Confidence high
 
-outcome FasterStudyPlanCreation
+Outcome FasterStudyPlanCreation:
   "Learners receive a useful study plan within five minutes."
 
-metric PlanCreatedWithinFiveMinutes
-  baseline 42 percent
-  target at_least 70 percent
-  window 30 days after release
+Metric PlanCreatedWithinFiveMinutes:
+  Baseline 42 percent
+  Target at_least 70 percent
+  Window 30 days after release
 
-scope
-  include PDFUpload
-  exclude VideoUpload
+Scope:
+  Include PDFUpload
+  Exclude VideoUpload
 
-unknown MaximumUploadSize
-  owner Product
-  resolve before Implementation
+Unknown MaximumUploadSize:
+  Owner Product
+  Resolve before Implementation
 
-never
-  expose PrivateStudyMaterial
+Never expose PrivateStudyMaterial
 
-approval required from
+Approval required from:
   Product
   UX
   Engineering
@@ -87,34 +84,33 @@ UX behavior is a first-class contract, so a designer can define complete experie
 behavior without writing implementation code:
 
 ```
-use experience
-experience UploadStudyMaterial
-  actor Learner
-  goal
+Experience: Upload study material
+  Actor Learner
+  Goal:
     "Turn my notes into a study plan."
 
-  journey HappyPath
-    start at MaterialUpload
-    when Upload completes
-    show ProcessingStatus
+  Journey HappyPath:
+    Start at MaterialUpload
+    When Upload completes
+    Show ProcessingStatus
 
-  state Empty
-    offer PasteText
-  state UploadFailure
-    preserve SelectedDocument
-    offer Retry
+  State Empty:
+    Offer PasteText
+  State UploadFailure:
+    Preserve SelectedDocument
+    Offer Retry
 
-  responsive
-    support Mobile
-    support Desktop
-  accessible
+  Responsive:
+    Support Mobile
+    Support Desktop
+  Accessible:
     target WCAG_2_2_AA
     keyboard complete
 
-  follows RecoverableUpload
+  Follows RecoverableUpload
 
-pattern RecoverableUpload
-  requires
+Pattern: Recoverable upload
+  Requires:
     retry available
 ```
 

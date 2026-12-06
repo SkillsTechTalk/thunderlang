@@ -22,8 +22,8 @@ Needs ResearchTask and ToolAllowlist
 Receive:
   task as a ResearchTask
   steps taken as a Count
-  spend usd as a Money
-  budget usd as a Money
+  spend usd as money
+  budget usd as money
   action is irreversible as a Flag
   human approved as a Flag
 

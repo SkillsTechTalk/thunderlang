@@ -16,7 +16,7 @@ the same token names, so a theme is portable instead of a private dialect.
 ```thunder
 Mission: Storefront
 
-Experience CheckoutFlow:
+Experience: Checkout flow
   Goal "complete a purchase"
 
 Style intent CheckoutLook:

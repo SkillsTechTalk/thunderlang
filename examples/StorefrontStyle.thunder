@@ -4,7 +4,7 @@ Title: Storefront checkout look and feel
 Goal "give checkout a premium, accessible visual language across surfaces"
 Problem "Checkout must feel premium and stay accessible across surfaces"
 
-Experience CheckoutFlow:
+Experience: Checkout flow
   Goal "complete a purchase with confidence"
   State Reviewing
   State Paying

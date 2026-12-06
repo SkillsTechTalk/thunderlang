@@ -232,14 +232,16 @@ file's first line that is not blank or a comment, makes the file a mission (`Mis
 `RefundOnce`). Its lines:
 
 ```text
-mission-file = ("Mission:" | "Service:" | "Event:" | "API:") words      (the first line; services, events and APIs: system)
+mission-file = ("Mission:" | "Service:" | "Event:" | "API:" | "Experience:" | "Pattern:") words  (the first line)
              { "Goal:" text | "Why:" text | "Problem:" text            (more text on indented lines)
            | "Receive" field { ("," | "and" | ", and") field }       (or "Receive:" with one field per line)
            | "Give" field { ("," | "and") field }
            | "Needs" name { ("," | "and") name }
            | ("Guarantee" | "Never") text promise-detail*
-           | decision | test | system | block }
-field    = words "as" ["a" | "an"] kind   |   ("a" | "an") Kind   |   words
+           | decision | test | system | experience | block }
+field    = words "as" kind-words   |   ("a" | "an") Kind   |   words
+kind-words = "money" | "text" | "yes/no" | "a whole number" | "a number" | "a date" | ("a" | "an") Kind
+                                (an older "a Money" still reads as money)
 promise-detail = "because" text   |   "Checked by" text   |   "Checked:" text   |   "Note" lens ":" text
 decision = "To" words ":" NEWLINE
              INDENT "Receive" words { ("," | "and") words }
@@ -251,22 +253,28 @@ system   = ("Service" | "Event" | "API") ":" words NEWLINE INDENT { system-line 
 system-line = ("Owns" | "Consumes" | "Publishes" | "Published by" | "Consumed by" | "Errors" | "Needs") [":"] list
            | ("Database" | "Owner") ":" text   |   "Payload" ":" field { ("," | "and") field }
            | METHOD path   |   ("Receive" | "Give") ["a" | "an"] Kind   |   "Guarantee" text   |   block
+experience = ("Experience" | "Pattern") ":" words NEWLINE INDENT { block }   ("Actor Learner", "Journey HappyPath:",
+                                "State Empty:", "Responsive:", "Accessible:", "Follows RecoverableUpload")
 block    = Word [text] [":"]   (any other mission block, its keyword capitalised: "Lifecycle Invoice:",
                                 "Outcome contract Speed:", "Target:", "Title: …", "For Persona")
 ```
 
 - Names are plain words: `idempotency key` is the name `idempotencyKey`; a decision `To invoice for key:` is
   `InvoiceForKey`. `a Customer` alone is the field `customer` of kind `Customer`. Thunder's kind words work as in
-  programs: `as yes/no`, `as a whole number`.
+  programs: kinds you can't count take no article (`as money`, `as text`, `as yes/no`), the rest do (`as a whole
+  number`, `as a number`, `as a date`, `as an Invoice`); an older `as a Money` still reads the same.
 - A condition uses Core's words: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `and`,
   `or`, `not`; a decision's inputs are written as their words (`key seen is true`). Text in quotes is never changed.
 - A rule is named, when it needs a name, in brackets at its end: `Give Reject when not order approved (unapproved)`.
   A rule without a name is known by its place (`rule 2`).
 - A service, event or API is written the same way: `Service: Billing service` with `Owns Invoice and PaymentAttempt`,
   `Consumes OrderApproved`, `Publishes InvoiceCreated`, `Database: Postgres`, `Owner: Finance`; `Event: Invoice created`
-  with `Published by BillingService`, `Consumed by …`, `Payload: an InvoiceId and total as Money`, `Guarantee …`;
+  with `Published by BillingService`, `Consumed by …`, `Payload: an InvoiceId and total as money`, `Guarantee …`;
   `API: Create invoice` with `POST /invoices`, `Needs Auth`, `Errors NotFound and Conflict`, `Receive a Request`,
-  `Give an Invoice`. A file whose first line is one of these is read in sentences too.
+  `Give an Invoice`. An experience is `Experience: Upload study material` with `Actor Learner`, `Journey HappyPath:`,
+  `State Empty:` (its lines `Explain …`, `Offer …`, `Preserve …`), `Responsive:` (`Support Mobile`), `Accessible:`
+  (its requirements as listed), and `Follows RecoverableUpload`; a pattern is `Pattern: Recoverable upload`. A file
+  whose first line is one of these is read in sentences too.
 - A mission names no profiles. The compiler works them out from the mission's own words: a persona, customer,
   evidence, outcome or metric is the product profile; an experience or pattern, experience; a capability or
   interface, system; a release, result, learning or outcome contract, delivery; a component, artifact or style intent,

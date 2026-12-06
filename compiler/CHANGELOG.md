@@ -1,4 +1,11 @@
-# Unreleased
+# 2.2.0
+
+**Experiences and patterns in sentences; kinds read as in programs.** `Experience: Upload study material` (with
+`Actor …`, `Journey HappyPath:`, `State Empty:` and its `Explain`/`Offer`/`Preserve` lines, `Responsive:`, `Accessible:`,
+`Follows …`) and `Pattern: Recoverable upload` are read like `Mission:`, and `thunder upgrade` writes older experience
+files this way, meaning the same (UploadStudyMaterial is converted). Kinds you can't count take no article, as in
+programs: `Receive total as money and memo as text`, `paid as yes/no`, `count as a whole number`, `order as an Order`;
+an older `as a Money` still reads the same.
 
 **Services, events and APIs in sentences; no profiles to declare.** `Service: Billing service` (with `Owns …`,
 `Consumes …`, `Publishes …`, `Database: …`, `Owner: …`), `Event: Invoice created` (`Published by …`, `Consumed by …`,

@@ -4,7 +4,7 @@
 Event: Invoice created
   Published by BillingService
   Consumed by NotificationService and ReportingService
-  Payload: an InvoiceId, a CustomerId, and total as a Money
+  Payload: an InvoiceId, a CustomerId, and total as money
 
 Why: Downstream services react to new invoices, so the contract must be stable.
 

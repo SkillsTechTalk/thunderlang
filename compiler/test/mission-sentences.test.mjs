@@ -148,7 +148,7 @@ test('older missions upgrade to sentences with exactly the same meaning, and the
     assert.deepEqual(model(up.source), model(src), f);
     assert.equal(upgradeMission(up.source).changed, false, `${f}: upgrading twice changes nothing`);
   }
-  assert.equal(upgraded, 4);
+  assert.equal(upgraded, 5);
 });
 
 const OLD = `# Refunds: one per order.

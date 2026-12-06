@@ -77,9 +77,11 @@ const SENTENCE_WORDS = [
   ['Test', 'Test "${1:what it checks}":\n  Expect ${2:decision} with ${3:inputs} to be ${4:Answer}', 'An example the decision must pass.'],
   ['Service:', 'Service: ${1:Billing service}\n  Owns ${2:Invoice}', 'A service: what it owns, consumes and publishes.'],
   ['Event:', 'Event: ${1:Invoice created}\n  Published by ${2:BillingService}', 'An event: who sends it and what it carries.'],
+  ['Experience:', 'Experience: ${1:Upload study material}\n  Actor ${2:Learner}', 'An experience: what a person sees and does, its states, and how it recovers.'],
+  ['Pattern:', 'Pattern: ${1:Recoverable upload}\n  Requires:\n    ${2:retry available}', 'A reusable experience pattern that experiences follow.'],
 ];
 
-// The words under `Service:`, `Event:` and `API:` (docs/language.md).
+// The words under `Service:`, `Event:`, `API:` and `Experience:` (docs/language.md).
 const SYSTEM_WORDS = {
   'service:': [
     ['Owns', 'Owns ${1:Invoice}', 'The data this service owns.'],
@@ -100,6 +102,16 @@ const SYSTEM_WORDS = {
     ['Errors', 'Errors ${1:NotFound}', 'How it can fail.'],
     ['Receive', 'Receive ${1:a Request}', 'What a call sends.'],
     ['Give', 'Give ${1:a Response}', 'What it answers.'],
+  ],
+  'experience:': [
+    ['Actor', 'Actor ${1:Learner}', 'Who this experience is for.'],
+    ['Goal:', 'Goal:\n    "${1:what they want to get done}"', 'What the person wants, in their words.'],
+    ['Enter when:', 'Enter when:\n    ${1:Learner is signed_in}', 'When the experience starts.'],
+    ['Journey', 'Journey ${1:HappyPath}:\n    Start at ${2:FirstScreen}', 'The steps when all goes well.'],
+    ['State', 'State ${1:Empty}:\n    Offer ${2:Retry}', 'What the person sees in one situation, and what they can do.'],
+    ['Responsive:', 'Responsive:\n    Support ${1:Mobile}', 'The screens it must work on.'],
+    ['Accessible:', 'Accessible:\n    target ${1:WCAG_2_2_AA}', 'How it works with a keyboard and screen reader.'],
+    ['Follows', 'Follows ${1:RecoverableUpload}', 'A pattern it follows.'],
   ],
 };
 
