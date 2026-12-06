@@ -1,31 +1,25 @@
 # ErrorMonitoring.thunder , MVP Customer Portal / Deployment Readiness
 
-mission ErrorMonitoring
+Mission: Error monitoring
 
-goal
-  Capture and report application errors for operators.
+Goal: Capture and report application errors for operators.
 
-why
-  Unmonitored errors mean outages are discovered by customers, not the team. But
+Why: Unmonitored errors mean outages are discovered by customers, not the team. But
   error payloads are a common place secrets and PII leak.
 
-input
-  error: ApplicationError
+Receive error as an ApplicationError
 
-output
-  report: ErrorReport
+Give report as an ErrorReport
 
-guarantees
-  errors are captured and reported
-  error reports are scrubbed of secrets and PII
+Guarantee errors are captured and reported
+Guarantee error reports are scrubbed of secrets and PII
 
-guarantee error reports are scrubbed of secrets and PII
+Guarantee error reports are scrubbed of secrets and PII
   because stack traces and payloads routinely carry tokens and personal data
-  verify test secrets are scrubbed from reports
+  Checked by test secrets are scrubbed from reports
 
-never
-  log(secret)
-  include PII in an error report
+Never log(secret)
+Never include PII in an error report
 
-verify
+Verify:
   test secrets are scrubbed from reports

@@ -3,92 +3,71 @@
 # one admission policy. Deny by default; never forward an unauthenticated call to a
 # protected route. The admission rule runs deterministically.
 
-mission AdmitRequest
-use product
+Mission: Admit request
+Use product
 
-title "Authenticate, rate-limit, and route an inbound API request"
-for PlatformTeam
+Title: Authenticate, rate-limit, and route an inbound API request
+For PlatformTeam
 
-goal
-  Admit a request only when it is authenticated, within its rate limit, and bound
+Goal: Admit a request only when it is authenticated, within its rate limit, and bound
   for an allowed route.
 
-why
-  The gateway is the front door. A weak admission policy leaks protected routes,
+Why: The gateway is the front door. A weak admission policy leaks protected routes,
   lets one caller starve the rest, and forwards traffic nothing checked.
 
-requires
-  Route
-  RateLimitPolicy
+Needs Route and RateLimitPolicy
 
-input
-  authenticated: Flag
-  routeAllowed: Flag
-  remainingQuota: Count
-  routeIsPublic: Flag
+Receive:
+  authenticated as a Flag
+  route allowed as a Flag
+  remaining quota as a Count
+  route is public as a Flag
 
-output
-  decision: AdmissionResult
+Give decision as an AdmissionResult
 
-guarantee an authenticated caller within quota reaches an allowed route
+Guarantee an authenticated caller within quota reaches an allowed route
   because the gateway must not block legitimate traffic it was built to serve
-  verify test AdmitRequest
+  Checked by test AdmitRequest
 
-guarantee a caller over its rate limit is throttled, not served
+Guarantee a caller over its rate limit is throttled, not served
   because one caller must never exhaust capacity for everyone else
-  verify test AdmitRequest
+  Checked by test AdmitRequest
 
-never
-  forward an unauthenticated request to a protected route
-  route to a path outside the allowlist
+Never forward an unauthenticated request to a protected route
+Never route to a path outside the allowlist
 
-never forward an unauthenticated request to a protected route
+Never forward an unauthenticated request to a protected route
   because that is the exact bypass an API gateway exists to prevent
-  verify test AdmitRequest
+  Checked by test AdmitRequest
 
-never route to a path outside the allowlist
+Never route to a path outside the allowlist
   because an unlisted path is unowned surface with no contract behind it
-  verify test AdmitRequest
+  Checked by test AdmitRequest
 
 # Admission is deny-by-default: only an explicit Allow forwards. `thunder run` / `thunder test`.
-decision AdmitRequest
-  inputs
-    authenticated
-    routeIsPublic
-    routeAllowed
-    remainingQuota
-  rule unknownRoute
-    when routeAllowed == false
-    return Reject
-  rule needsAuth
-    when routeIsPublic == false and authenticated == false
-    return Reject
-  rule overLimit
-    when remainingQuota <= 0
-    return Throttle
-  rule admit
-    when routeAllowed == true
-    return Forward
-  default
-    return Reject
+To admit request:
+  Receive authenticated, route is public, route allowed, and remaining quota
+  Give Reject when route allowed is false (unknownRoute)
+  Give Reject when route is public is false and authenticated is false (needsAuth)
+  Give Throttle when remaining quota is at most 0 (overLimit)
+  Give Forward when route allowed is true (admit)
+  Give Reject
 
-target
+Target:
   OpenAPI
   Tests
 
-test AdmitRequest
-  case authenticated within quota is forwarded
-    given authenticated true, routeIsPublic false, routeAllowed true, remainingQuota 10
-    expect Forward
-  case unauthenticated to protected route is rejected
-    given authenticated false, routeIsPublic false, routeAllowed true, remainingQuota 10
-    expect Reject
-  case public route needs no auth
-    given authenticated false, routeIsPublic true, routeAllowed true, remainingQuota 10
-    expect Forward
-  case over rate limit is throttled
-    given authenticated true, routeIsPublic false, routeAllowed true, remainingQuota 0
-    expect Throttle
-  case unknown route is rejected
-    given authenticated true, routeIsPublic false, routeAllowed false, remainingQuota 10
-    expect Reject
+Test "authenticated within quota is forwarded":
+  Expect admit request with authenticated true and route is public false and route allowed true and remaining quota 10 to be Forward
+
+Test "unauthenticated to protected route is rejected":
+  Expect admit request with authenticated false and route is public false and route allowed true and remaining quota 10 to be Reject
+
+Test "public route needs no auth":
+  Expect admit request with authenticated false and route is public true and route allowed true and remaining quota 10 to be Forward
+
+Test "over rate limit is throttled":
+  Expect admit request with authenticated true and route is public false and route allowed true and remaining quota 0 to be Throttle
+
+Test "unknown route is rejected":
+  Expect admit request with authenticated true and route is public false and route allowed false and remaining quota 10 to be Reject

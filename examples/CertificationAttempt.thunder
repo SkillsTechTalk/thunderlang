@@ -3,47 +3,46 @@
 # well-formed (reachable, no dead ends, terminals correct); OpenThunder verifies the
 # implemented reality against this same model. See docs/intent-graph.md.
 
-mission CertificationAttempt
+Mission: Certification attempt
 
-title "Take and score a certification attempt"
+Title: Take and score a certification attempt
 
-lifecycle CertificationAttempt
+Lifecycle CertificationAttempt:
 
-  state NotStarted
-  state InProgress
-  state Submitted
-  state Scored
-  state Expired
+  State NotStarted
+  State InProgress
+  State Submitted
+  State Scored
+  State Expired
 
-  transition Start
-    from NotStarted
-    to InProgress
+  Transition Start:
+    From NotStarted
+    To InProgress
 
-  transition Submit
-    from InProgress
-    to Submitted
+  Transition Submit:
+    From InProgress
+    To Submitted
 
-  transition Score
-    from Submitted
-    to Scored
-    within 30 seconds
+  Transition Score:
+    From Submitted
+    To Scored
+    Within 30 seconds
 
-  transition Expire
-    from InProgress
-    to Expired
+  Transition Expire:
+    From InProgress
+    To Expired
 
-  terminal Scored, Expired
+  Terminal Scored, Expired
 
-always
+Always:
   Attempt.score is between 0 and 100
 
-eventually
+Eventually:
   Submitted becomes Scored
   within 30 seconds
 
-never
-  Scored before Submitted
+Never Scored before Submitted
 
-until
+Until:
   Payment is confirmed
   restrict Attempt from Start

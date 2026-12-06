@@ -1,110 +1,95 @@
-mission SubscriptionUpgrade
-use product
-use delivery
+Mission: Subscription upgrade
+Use product
+Use delivery
 
-title "Upgrade a customer to a higher subscription tier"
-for BillingCustomer
+Title: Upgrade a customer to a higher subscription tier
+For BillingCustomer
 
-goal
-  Let a customer move to a higher tier, charged correctly and reversibly.
+Goal: Let a customer move to a higher tier, charged correctly and reversibly.
 
-guarantee the customer is charged at most once per upgrade
+Guarantee the customer is charged at most once per upgrade
   because a double charge on an upgrade is a trust-breaking billing error
-  verify idempotent charge test
+  Checked by idempotent charge test
 
-never
-  charge a customer whose payment method is invalid
-  downgrade entitlements before the new charge settles
+Never charge a customer whose payment method is invalid
+Never downgrade entitlements before the new charge settles
 
-never charge a customer whose payment method is invalid
+Never charge a customer whose payment method is invalid
   because a charge that cannot settle becomes a failed payment and a refund cycle
-  verify test CanUpgrade
+  Checked by test CanUpgrade
 
-outcome FasterUpgrades
+Outcome FasterUpgrades:
   "customers complete an upgrade in one step, without contacting support"
 
-metric upgrade_completion_rate
-  baseline 71%
-  target 85%
-  window 30 days after release
+Metric upgrade_completion_rate:
+  Baseline 71%
+  Target 85%
+  Window 30 days after release
 
 # An executable decision: run it with `thunder run`, assert it with `thunder test`.
-decision CanUpgrade
-  inputs
-    currentTier
-    targetTier
-    paymentValid
-    outstandingBalance
-  rule noPayment
-    when paymentValid == false
-    return Blocked
-  rule owesMoney
-    when outstandingBalance > 0
-    return Blocked
-  rule higherTier
-    when targetTier > currentTier
-    return Allowed
-  default
-    return NoChange
+To can upgrade:
+  Receive current tier, target tier, payment valid, and outstanding balance
+  Give Blocked when payment valid is false (noPayment)
+  Give Blocked when outstanding balance is more than 0 (owesMoney)
+  Give Allowed when target tier is more than current tier (higherTier)
+  Give NoChange
 
 # A lifecycle: walk it with `thunder simulate`.
-lifecycle UpgradeFlow
-  state Requested
-  state Charged
-  state Active
-  state Failed
-  transition charge
-    from Requested
-    to Charged
-  transition activate
-    from Charged
-    to Active
-  transition chargeFailed
-    from Requested
-    to Failed
-  terminal Active, Failed
+Lifecycle UpgradeFlow:
+  State Requested
+  State Charged
+  State Active
+  State Failed
+  Transition charge:
+    From Requested
+    To Charged
+  Transition activate:
+    From Charged
+    To Active
+  Transition chargeFailed:
+    From Requested
+    To Failed
+  Terminal Active, Failed
 
-command ChargeUpgrade
-  idempotency_key upgradeId
-  timeout 20 seconds
-on ChargeUpgradeFailed
-  compensate release entitlement hold
+Command ChargeUpgrade:
+  Idempotency key upgradeId
+  Timeout 20 seconds
+On ChargeUpgradeFailed:
+  Compensate release entitlement hold
 
 # An outcome contract + the delivery result that measures it: `thunder outcomes`.
-outcome_contract UpgradeConversion
-  outcome FasterUpgrades
-  metric upgrade_completion_rate
-  baseline 71%
-  target 85%
-  window 30 days after release
-  owner GrowthPM
+Outcome contract UpgradeConversion:
+  Outcome FasterUpgrades
+  Metric upgrade_completion_rate
+  Baseline 71%
+  Target 85%
+  Window 30 days after release
+  Owner GrowthPM
 
-result Q3Upgrades
-  measures FasterUpgrades
-  metric upgrade_completion_rate
-  value 88%
-  baseline 71%
+Result Q3Upgrades:
+  Measures FasterUpgrades
+  Metric upgrade_completion_rate
+  Value 88%
+  Baseline 71%
 
 # Tests live in the file , `thunder test` runs them through the deterministic runtime.
-test CanUpgrade
-  case valid upgrade
-    given currentTier 1, targetTier 2, paymentValid true, outstandingBalance 0
-    expect Allowed
-  case invalid payment
-    given currentTier 1, targetTier 2, paymentValid false, outstandingBalance 0
-    expect Blocked
-  case owes money
-    given currentTier 1, targetTier 2, paymentValid true, outstandingBalance 25
-    expect Blocked
-  case same tier
-    given currentTier 2, targetTier 2, paymentValid true, outstandingBalance 0
-    expect NoChange
+Test "valid upgrade":
+  Expect can upgrade with current tier 1 and target tier 2 and payment valid true and outstanding balance 0 to be Allowed
 
-test UpgradeFlow
-  scenario happy path
-    events charge, activate
-    expect Active
-    valid
-  scenario cannot activate first
-    events activate
-    invalid
+Test "invalid payment":
+  Expect can upgrade with current tier 1 and target tier 2 and payment valid false and outstanding balance 0 to be Blocked
+
+Test "owes money":
+  Expect can upgrade with current tier 1 and target tier 2 and payment valid true and outstanding balance 25 to be Blocked
+
+Test "same tier":
+  Expect can upgrade with current tier 2 and target tier 2 and payment valid true and outstanding balance 0 to be NoChange
+
+Test UpgradeFlow:
+  Scenario happy path:
+    Events charge, activate
+    Expect Active
+    Valid
+  Scenario cannot activate first:
+    Events activate
+    Invalid

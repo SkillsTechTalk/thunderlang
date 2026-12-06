@@ -8,6 +8,8 @@
 // lines are its children. We build an indent tree first, then interpret it, so nested
 // architecture blocks (service -> owns/publishes/...) parse cleanly.
 
+import { isSentenceMission, sentenceRows } from './mission-sentences.mjs';
+
 const firstWord = (s) => s.split(/\s+/)[0];
 const rest = (s) => s.split(/\s+/).slice(1).join(' ').trim();
 
@@ -426,7 +428,10 @@ export function parseIntent(source) {
   };
   const missionNotes = [];
   const items = (node) => node.children.filter((c) => !isNote(c));
-  for (const node of buildTree(toRows(source))) {
+  // A mission written in Thunder's sentences (`Mission: …`) is read as the same rows, line for line.
+  const sentences = isSentenceMission(source) ? sentenceRows(source) : null;
+  for (const p of sentences?.problems ?? []) ast.diagnostics.push({ level: 'error', code: 'mission-sentence', message: `line ${p.line}: ${p.message}`, line: p.line });
+  for (const node of buildTree(sentences ? sentences.rows : toRows(source))) {
     const kw = firstWord(node.text);
     const arg = rest(node.text);
     // Role-scoped constraints (Gap 1): "product requires", "security requires", ...

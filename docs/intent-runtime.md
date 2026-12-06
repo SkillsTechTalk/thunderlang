@@ -16,20 +16,13 @@ behavior is decided by the intent, deterministically, before any implementation 
 A `decision` block is an executable specification. Give it inputs and it decides,
 first-matching-rule wins, with the mission `default` as the catch-all:
 
-```
-mission Eligibility
-decision CanEnroll
-  inputs
-    age
-    score
-  rule adult
-    when age >= 18 and score >= 70
-    return Eligible
-  rule provisional
-    when age >= 18
-    return Provisional
-  default
-    return NotEligible
+```thunder
+Mission: Eligibility
+To can enroll:
+  Receive age and score
+  Give Eligible when age is at least 18 and score is at least 70 (adult)
+  Give Provisional when age is at least 18 (provisional)
+  Give NotEligible
 ```
 
 ```

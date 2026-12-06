@@ -1,33 +1,26 @@
 # LoginUser.thunder , MVP Customer Portal / Identity and Access
 
-mission LoginUser
+Mission: Login user
 
-goal
-  Authenticate a returning customer and start a session.
+Goal: Authenticate a returning customer and start a session.
 
-why
-  Login is the most-attacked endpoint. Weak rate limiting or leaky errors enable
+Why: Login is the most-attacked endpoint. Weak rate limiting or leaky errors enable
   credential stuffing and account takeover.
 
-input
-  email: Email
-  password: Secret
+Receive an Email and password as a Secret
 
-output
-  session: SessionToken
+Give session as a SessionToken
 
-guarantees
-  failed logins are rate limited
-  session token is never logged
+Guarantee failed logins are rate limited
+Guarantee session token is never logged
 
-guarantee failed logins are rate limited
+Guarantee failed logins are rate limited
   because unbounded attempts enable credential stuffing
-  verify test lockout after repeated failures
+  Checked by test lockout after repeated failures
 
-never
-  log(password)
-  log(session)
+Never log(password)
+Never log(session)
 
-verify
+Verify:
   test valid credentials issue a session
   test lockout after repeated failures

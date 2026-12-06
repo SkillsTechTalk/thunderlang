@@ -3,27 +3,27 @@
 # conflicts/coverage (missing default, conflicting or redundant rules); OpenThunder
 # verifies the implementation matches. See docs/intent-graph.md.
 
-mission CertificationEligibility
+Mission: Certification eligibility
 
-title "Decide whether a candidate is eligible"
+Title: Decide whether a candidate is eligible
 
-decision CertificationEligibility
+Decision CertificationEligibility:
 
-  inputs
+  Inputs:
     Candidate.region
     Candidate.completed_courses
     Certification.prerequisites
 
-  rule Eligible
-    when all prerequisites completed
-    return Eligible
+  Rule Eligible:
+    When all prerequisites completed
+    Return Eligible
 
-  rule EligibleWithWaiver
-    when prerequisite_waiver approved
-    return EligibleWithWaiver
+  Rule EligibleWithWaiver:
+    When prerequisite_waiver approved
+    Return EligibleWithWaiver
 
-  default
-    return NotEligible
+  Default:
+    Return NotEligible
 
-  explanation required
-  owner CertificationProduct
+  Explanation required
+  Owner CertificationProduct

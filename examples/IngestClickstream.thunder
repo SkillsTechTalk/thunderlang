@@ -3,87 +3,69 @@
 # route bad or sensitive records instead of loading them blindly. Exactly-once into
 # the warehouse; PII never lands in the clear. The routing rule runs deterministically.
 
-mission IngestClickstream
-use product
+Mission: Ingest clickstream
+Use product
 
-title "Ingest, validate, dedupe, and route clickstream events"
-for DataPlatformTeam
+Title: Ingest, validate, dedupe, and route clickstream events
+For DataPlatformTeam
 
-goal
-  Turn a raw event stream into clean, deduplicated, schema-valid rows in the
+Goal: Turn a raw event stream into clean, deduplicated, schema-valid rows in the
   warehouse, quarantining what does not qualify.
 
-why
-  Silent bad data is worse than missing data: it corrupts every metric downstream
+Why: Silent bad data is worse than missing data: it corrupts every metric downstream
   and is expensive to unwind once dashboards depend on it.
 
-requires
-  EventSchema
-  Warehouse
+Needs EventSchema and Warehouse
 
-input
-  eventId: EventId
-  schemaValid: Flag
-  alreadyLoaded: Flag
-  containsRawPii: Flag
+Receive:
+  an EventId
+  schema valid as a Flag
+  already loaded as a Flag
+  contains raw pii as a Flag
 
-output
-  disposition: RecordDisposition
+Give disposition as a RecordDisposition
 
-guarantee each event is loaded at most once
+Guarantee each event is loaded at most once
   because at-least-once delivery replays events, and double-counting skews metrics
-  verify test RouteRecord
+  Checked by test RouteRecord
 
-guarantee schema-invalid records are quarantined, never loaded
+Guarantee schema-invalid records are quarantined, never loaded
   because one malformed row can break every query that reads the table
-  verify test RouteRecord
+  Checked by test RouteRecord
 
-never
-  load a record that fails schema validation
-  write raw personal data to the warehouse in the clear
+Never load a record that fails schema validation
+Never write raw personal data to the warehouse in the clear
 
-never load a record that fails schema validation
+Never load a record that fails schema validation
   because unvalidated data poisons every downstream consumer at once
-  verify test RouteRecord
+  Checked by test RouteRecord
 
-never write raw personal data to the warehouse in the clear
+Never write raw personal data to the warehouse in the clear
   because unmasked PII in analytics storage is a compliance and breach risk
-  verify test RouteRecord
+  Checked by test RouteRecord
 
 # One deterministic routing decision per record. `thunder run` / `thunder test`.
-decision RouteRecord
-  inputs
-    schemaValid
-    alreadyLoaded
-    containsRawPii
-  rule duplicate
-    when alreadyLoaded == true
-    return Drop
-  rule invalid
-    when schemaValid == false
-    return Quarantine
-  rule sensitive
-    when containsRawPii == true
-    return Mask
-  default
-    return Load
+To route record:
+  Receive schema valid, already loaded, and contains raw pii
+  Give Drop when already loaded is true (duplicate)
+  Give Quarantine when schema valid is false (invalid)
+  Give Mask when contains raw pii is true (sensitive)
+  Give Load
 
-target
+Target:
   Tests
 
-test RouteRecord
-  case clean new record loads
-    given schemaValid true, alreadyLoaded false, containsRawPii false
-    expect Load
-  case duplicate is dropped
-    given schemaValid true, alreadyLoaded true, containsRawPii false
-    expect Drop
-  case invalid record is quarantined
-    given schemaValid false, alreadyLoaded false, containsRawPii false
-    expect Quarantine
-  case pii record is masked before load
-    given schemaValid true, alreadyLoaded false, containsRawPii true
-    expect Mask
-  case duplicate wins even when invalid
-    given schemaValid false, alreadyLoaded true, containsRawPii false
-    expect Drop
+Test "clean new record loads":
+  Expect route record with schema valid true and already loaded false and contains raw pii false to be Load
+
+Test "duplicate is dropped":
+  Expect route record with schema valid true and already loaded true and contains raw pii false to be Drop
+
+Test "invalid record is quarantined":
+  Expect route record with schema valid false and already loaded false and contains raw pii false to be Quarantine
+
+Test "pii record is masked before load":
+  Expect route record with schema valid true and already loaded false and contains raw pii true to be Mask
+
+Test "duplicate wins even when invalid":
+  Expect route record with schema valid false and already loaded true and contains raw pii false to be Drop

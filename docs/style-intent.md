@@ -13,25 +13,25 @@ the same token names, so a theme is portable instead of a private dialect.
 
 ## The shape
 
-```
-mission Storefront
-use experience
-use design
+```thunder
+Mission: Storefront
+Use experience
+Use design
 
-experience CheckoutFlow
-  goal "complete a purchase"
+Experience CheckoutFlow:
+  Goal "complete a purchase"
 
-style_intent CheckoutLook
-  applies_to CheckoutFlow            # the experience this styles
-  purpose "premium, trustworthy checkout"
-  audience enterprise buyers, procurement
-  surface checkout
-  surface receipt
-  token color.primary #0B5FFF
-  token typography.scale 1.25
-  token mode both
-  accessibility_target WCAG_2_2_AA   # a GOAL, always proposed , never IL-verified
-  scope surface:checkout
+Style intent CheckoutLook:
+  Applies to CheckoutFlow            # the experience this styles
+  Purpose "premium, trustworthy checkout"
+  Audience enterprise buyers, procurement
+  Surface checkout
+  Surface receipt
+  Token color.primary #0B5FFF
+  Token typography.scale 1.25
+  Token mode both
+  Accessibility target WCAG_2_2_AA   # a GOAL, always proposed , never IL-verified
+  Scope surface:checkout
 ```
 
 - **applies_to** joins the style to an experience. When it resolves, the graph records

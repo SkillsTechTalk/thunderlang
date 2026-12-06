@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { buildReviewAtlas, renderReviewBrief, reviewAtlasExitCode } from '../src/review-atlas.mjs';
 import { COMPILER_VERSION } from '../src/emit.mjs';
 
-const source = readFileSync(new URL('../../examples/AgentSpendBudget.thunder', import.meta.url), 'utf8');
+// The older form, which these tests edit by text (missions in that form keep working unchanged).
+const source = readFileSync(new URL('./fixtures/older-missions/AgentSpendBudget.thunder', import.meta.url), 'utf8');
 const file = { path: 'contracts/AgentSpendBudget.thunder', source };
 const snapshot = (overrides = {}) => ({ schema: 'openthunder-intent-evidence-v1', scope: 'declared-intent', enabled: true, files: [{ file: file.path, sourceHash: buildReviewAtlas([file]).files[0].sourceHash, compilerVersion: COMPILER_VERSION, ok: true, valid: true, syntaxPassed: true, semanticPassed: true, claimBinding: 'evaluated', tests: buildReviewAtlas([file]).files[0].tests, ...overrides }] });
 

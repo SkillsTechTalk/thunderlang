@@ -1,19 +1,15 @@
 # HealthCheck.thunder , MVP Customer Portal / Deployment Readiness
 
-mission HealthCheck
+Mission: Health check
 
-goal
-  Report whether the service and its dependencies are healthy.
+Goal: Report whether the service and its dependencies are healthy.
 
-why
-  Deployment automation and load balancers rely on an honest health signal. A
+Why: Deployment automation and load balancers rely on an honest health signal. A
   health check that lies keeps broken instances in rotation.
 
-output
-  status: HealthStatus
+Give status as a HealthStatus
 
-guarantees
-  health reflects real dependency status
+Guarantee health reflects real dependency status
 
-verify
+Verify:
   test unhealthy dependency is reported

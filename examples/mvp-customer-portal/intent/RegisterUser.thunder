@@ -1,37 +1,30 @@
 # RegisterUser.thunder , MVP Customer Portal / Identity and Access
 # Illustrative teaching example for the Mission Atlas docs.
 
-mission RegisterUser
+Mission: Register user
 
-goal
-  Create a new customer account from an email and password.
+Goal: Create a new customer account from an email and password.
 
-why
-  Registration is the front door. A weak sign-up is a direct path to fake or
+Why: Registration is the front door. A weak sign-up is a direct path to fake or
   compromised accounts.
 
-input
-  email: Email
-  password: Secret
+Receive an Email and password as a Secret
 
-output
-  result: RegistrationResult
+Give result as a RegistrationResult
 
-constraints
+Constraints:
   password.minLength >= 12
 
-guarantees
-  email is unique
-  password is never logged
+Guarantee email is unique
+Guarantee password is never logged
 
-guarantee password is never logged
+Guarantee password is never logged
   because a leaked password at sign-up compromises the account immediately
-  verify test raw password not logged
+  Checked by test raw password not logged
 
-never
-  log(password)
-  store password in plain text
+Never log(password)
+Never store password in plain text
 
-verify
+Verify:
   test duplicate email rejected
   test password stored as hash

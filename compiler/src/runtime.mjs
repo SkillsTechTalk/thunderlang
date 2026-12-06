@@ -21,13 +21,15 @@ export function evaluateDecision(dec, inputs = {}) {
   const trace = [];
   let result = null;
   let matched = null;
+  // A rule without a name ("Give Reject when …") is known by its place: "rule 2".
+  (dec.rules || []).forEach((rule, i) => { if (rule && rule.name == null) Object.defineProperty(rule, 'label', { value: `rule ${i + 1}`, enumerable: false, configurable: true }); });
   for (const rule of dec.rules || []) {
     if (!rule.when) { trace.push({ rule: rule.name, when: null, matched: false, note: 'no condition' }); continue; }
     let ok = false; let error = null;
     try { ok = !!compileExpr(rule.when)(inputs); }
     catch (e) { error = e instanceof ExprError ? e.message : String(e); }
     trace.push({ rule: rule.name, when: rule.when, matched: ok, ...(error ? { error } : {}) });
-    if (ok && matched === null) { result = rule.result; matched = rule.name; }
+    if (ok && matched === null) { result = rule.result; matched = rule.name ?? rule.label; }
   }
   if (matched === null && dec.default != null) { result = dec.default; matched = 'default'; }
   return {

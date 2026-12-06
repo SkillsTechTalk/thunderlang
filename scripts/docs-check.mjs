@@ -67,12 +67,15 @@ for (const file of docFiles) {
     const lines = m[2].split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
     if (!lines.length) continue;
     const firstWord = lines[0].split(/\s+/)[0];
-    if (!KW.has(firstWord)) continue; // not intent source (prose / CLI output)
+    const sentences = firstWord === 'Mission:'; // a mission written in Thunder's sentences
+    // A piece of one: a line only a mission has (programs share To, Test, Receive, Give).
+    const piece = !sentences && (/^(?:Goal:|Why:|Needs |Guarantee )/.test(lines[0]) || /^Never (?!allow\b)/.test(lines[0]));
+    if (!KW.has(firstWord) && !sentences && !piece) continue; // not intent source (prose / CLI output)
     blocksChecked += 1;
-    const src = firstWord === 'mission' ? m[2] : `mission DocExample\n${m[2]}`;
+    const src = firstWord === 'mission' || sentences ? m[2] : piece ? `Mission: Doc example\n${m[2]}` : `mission DocExample\n${m[2]}`;
     let ast;
     try { ast = parseIntent(src); } catch (e) { fail(rel, `code block threw on parse: ${e.message}`); continue; }
-    for (const d of ast.diagnostics.filter((x) => x.code === 'unknown-block')) fail(rel, `code block: ${d.message}`);
+    for (const d of ast.diagnostics.filter((x) => x.code === 'unknown-block' || x.code === 'mission-sentence')) fail(rel, `code block: ${d.message}`);
   }
 }
 

@@ -194,20 +194,19 @@ export default function ArchitecturePage() {
         <div className="mt-8 max-w-2xl">
           <IntentCode
             filename="CreateInvoice.thunder"
-            code={`mission CreateInvoice
+            code={`Mission: Create invoice
 
-goal
-  Generate an invoice from approved orders
+Goal: Generate an invoice from approved orders
 
-guarantee duplicate invoices are not created
-  id INV-G-001
-  verify by evidence
+Guarantee duplicate invoices are not created
+  Id INV-G-001
+  Checked by evidence
     database contains AuditRecord
 
-never invoice an unapproved order
+Never invoice an unapproved order
   id INV-N-004
 
-target
+Target:
   TypeScript
   Python`}
           />

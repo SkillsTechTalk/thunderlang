@@ -1,27 +1,21 @@
 # CancelSubscription.thunder , MVP Customer Portal / Billing
 
-mission CancelSubscription
+Mission: Cancel subscription
 
-goal
-  Cancel a workspace subscription and stop future billing.
+Goal: Cancel a workspace subscription and stop future billing.
 
-why
-  A cancel that keeps charging is a refund and trust failure; a cancel that revokes
+Why: A cancel that keeps charging is a refund and trust failure; a cancel that revokes
   access early breaks a paid promise.
 
-input
-  workspaceId: WorkspaceId
+Receive a WorkspaceId
 
-output
-  result: CancellationResult
+Give result as a CancellationResult
 
-guarantees
-  cancellation stops future charges
-  access remains until the paid period ends
+Guarantee cancellation stops future charges
+Guarantee access remains until the paid period ends
 
-never
-  charge after cancellation
+Never charge after cancellation
 
-verify
+Verify:
   test no charge after cancellation
   test access retained until period end

@@ -29,36 +29,29 @@ type RunResponse = {
   lifecycleSims?: LifecycleSim[];
 };
 
-const EXAMPLE = `mission Eligibility
+const EXAMPLE = `Mission: Eligibility
 
-decision CanEnroll
-  inputs
-    age
-    score
-  rule adult
-    when age >= 18 and score >= 70
-    return Eligible
-  rule provisional
-    when age >= 18
-    return Provisional
-  default
-    return NotEligible
+To can enroll:
+  Receive age and score
+  Give Eligible when age is at least 18 and score is at least 70 (adult)
+  Give Provisional when age is at least 18 (provisional)
+  Give NotEligible
 
-lifecycle Enrollment
-  state Draft
-  state Submitted
-  state Approved
-  state Rejected
-  transition submit
-    from Draft
-    to Submitted
-  transition approve
-    from Submitted
-    to Approved
-  transition reject
-    from Submitted
-    to Rejected
-  terminal Approved, Rejected
+Lifecycle Enrollment:
+  State Draft
+  State Submitted
+  State Approved
+  State Rejected
+  Transition submit:
+    From Draft
+    To Submitted
+  Transition approve:
+    From Submitted
+    To Approved
+  Transition reject:
+    From Submitted
+    To Rejected
+  Terminal Approved, Rejected
 `;
 
 const DEFAULT_INPUTS: Record<string, string> = { age: "20", score: "90" };

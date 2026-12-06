@@ -60,14 +60,12 @@ thunder verify-diff CreateInvoice.thunder --before old.ts --after new.ts
 
 Given the intent:
 
-```
-mission CreateInvoice
-use product
-never expose the payment token in logs
-  verify a secret-scan of log output
-input
-  orderId: OrderId
-  paymentToken: Secret
+```thunder
+Mission: Create invoice
+Use product
+Never expose the payment token in logs
+  Checked by a secret-scan of log output
+Receive an OrderId and payment token as a Secret
 ```
 
 and a change that adds `console.log("charging with token", paymentToken)`, the gate blocks:

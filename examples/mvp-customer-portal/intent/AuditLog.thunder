@@ -1,32 +1,25 @@
 # AuditLog.thunder , MVP Customer Portal / Deployment Readiness
 
-mission AuditLog
+Mission: Audit log
 
-goal
-  Record security-relevant actions in an append-only audit trail.
+Goal: Record security-relevant actions in an append-only audit trail.
 
-why
-  Without a tamper-evident record, a breach cannot be investigated and compliance
+Why: Without a tamper-evident record, a breach cannot be investigated and compliance
   cannot be shown.
 
-input
-  actorId: UserId
-  action: AuditAction
+Receive actor id as a UserId and action as an AuditAction
 
-output
-  entry: AuditEntry
+Give entry as an AuditEntry
 
-guarantees
-  audit entries cannot be modified
-  audit entries cannot be deleted
+Guarantee audit entries cannot be modified
+Guarantee audit entries cannot be deleted
 
-guarantee audit entries cannot be modified
+Guarantee audit entries cannot be modified
   because a mutable audit trail proves nothing
-  verify test entries are append only
+  Checked by test entries are append only
 
-never
-  log(secret)
-  delete an audit entry
+Never log(secret)
+Never delete an audit entry
 
-verify
+Verify:
   test entries are append only

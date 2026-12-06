@@ -1,8 +1,9 @@
 # The Thunder language: one map
 
-Thunder™ is one language that people use in three ways. This page shows how they fit together, how the compiler
-tells them apart, and where each one is specified. The same rule (members who spend at least 100 get 20% off)
-appears in all three.
+Thunder™ is one language, written in the same sentences everywhere, that people use in three ways: to read code they
+already have, to write a program that runs, and to write a mission that says what must hold. This page shows how they
+fit together, how the compiler tells them apart, and where each one is specified. The same rule (members who spend at
+least 100 get 20% off) appears in all three.
 
 ```text
    existing code                    you write                         you write
@@ -24,8 +25,8 @@ appears in all three.
 | Who writes it | Nobody: the compiler reads it from your code | You | You (or an AI, for you to approve) |
 | Runs? | No; it explains | Yes | Its decisions and examples are checked and compiled |
 | File | none (it is printed) | `.thunder` | `.thunder` |
-| Commands | `thunder read`, `thunder write` | `thunder new`, `run`, `test`, `build` | `thunder init`, `check`, `test` |
-| Specified in | [Specification V1](/docs/spec) | [Thunder Core](/docs/core) | [Syntax overview](/docs/syntax-overview), [spec v0.2](/docs/spec-v0-2) |
+| Commands | `thunder read`, `thunder write` | `thunder new`, `run`, `test`, `build` | `thunder init`, `check`, `test`, `upgrade` |
+| Specified in | [Specification V1](/docs/spec) | [Thunder Core](/docs/core) | [Thunder 2 spec §3.7](/docs/spec-2) (older form: [syntax overview](/docs/syntax-overview)) |
 
 ## The same rule, three ways
 
@@ -65,40 +66,47 @@ Test "members spending at least 100 get 20% off":
   Expect calculate discount with 150 and false to be 0
 ```
 
-**Mission: what must hold.** The rule as a decision the compiler checks against its examples, before or alongside
-any code:
+**Mission: what must hold.** The same sentences, plus the promise words (`Mission:`, `Goal:`, `Why:`, `Needs`,
+`Guarantee`, `Never`, `because`, `Checked by`). A mission's decision is a `To` that gives an answer for each case,
+and its examples are tests; the compiler checks them before or alongside any code:
 
-```intent
-mission Discount
-goal
-  Members who spend at least 100 get 20% off.
+```thunder
+Mission: Member discount
+Goal: members who spend at least 100 get 20% off
+Receive total as a number and member as yes/no
+Give a Discount
 
-decision MemberDiscount
-  inputs
-    total
-    member
-  rule member big order
-    when member and total >= 100
-    return Discount
-  default
-    return NoDiscount
+Guarantee a member order of 100 or more is discounted
+  because the offer says so
+  Checked by test MemberDiscount
 
-test MemberDiscount
-  case member at 100
-    given total 100, member true
-    expect Discount
+To member discount:
+  Receive total and member
+  Give Discount when member and total is at least 100
+  Give NoDiscount
+
+Test "a member at exactly 100":
+  Expect member discount with total 100 and member true to be Discount
 ```
 
-Core is written in sentences (`To …:`, `Set … to …`, `When …:`) with capitals where English has them. Missions
-are written in lowercase keyword blocks (`mission`, `decision`, `rule`, `test`). Apart from a bare `use <name>` line,
-the two never start the same way.
+A program and a mission are written the same way: every line starts with a capitalised word (`To`, `Receive`,
+`Give`, `Test`, `Expect`), a line that opens a block ends with a colon, and conditions are words (`is at least`,
+`is not`, `and`). A mission adds eight words for promises; nothing else is new.
+
+### Missions in the older form
+
+Missions used to be written in lowercase blocks (`mission Discount`, `goal`, `input`, `decision`, `rule`, `test`).
+Those files still work, unchanged, in every 2.x compiler, and both forms can be mixed in one file.
+`thunder upgrade <file|dir>` rewrites them in sentences, keeps every comment, and changes nothing they mean (a block
+with no exact sentence form stays as it was and is listed); `--check` lists the files still in the older form.
+The older form's full grammar is in the [syntax overview](/docs/syntax-overview) and [spec v0.2](/docs/spec-v0-2).
 
 ## Which one to use
 
 - **You have code and want to understand or change it:** Thunder Text. Nothing to learn first; `thunder read`.
 - **You are writing new logic:** Thunder Core. It runs, it has tests, and it compiles to the language your team uses.
 - **You want rules that every implementation, human- or AI-written, must keep:** a mission. Its decisions compile
-  to six languages, and `thunder check` and Thunder review hold its `never` and `guarantee` lines against changes.
+  to six languages, and `thunder check` and Thunder review hold its `Never` and `Guarantee` lines against changes.
 
 ## How the compiler tells a `.thunder` file's kind
 
@@ -106,8 +114,8 @@ A fixed rule, in this order, never a guess:
 
 1. Inside a folder with `thunder.toml` (a Thunder Core project), or with `--core`: **Core**. With `--mission`:
    **mission**.
-2. Otherwise the first line that is not blank or a comment decides. A mission always starts with one of the
-   mission keywords in lowercase, with at most a name after it: `mission Checkout`, `service Billing`,
+2. Otherwise the first line that is not blank or a comment decides. `Mission: …` at the left edge makes a
+   **mission** written in sentences. A mission in the older form starts with one of the mission keywords in lowercase, with at most a name after it: `mission Checkout`, `service Billing`,
    `event InvoiceCreated`, `use product`. Such a file is a **mission**. A first line that says more after the keyword
    (`mission Refund # v2`, `title Pay once`) also makes a **mission** when another line at the left edge is a mission
    block such as `goal` or `decision Fee`.

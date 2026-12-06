@@ -27,58 +27,52 @@ need code generated at all, it executes as written.
 Start with the smallest complete mission: a name and a goal. Save this as
 `ResetPassword.thunder`.
 
-```
-mission ResetPassword
+```thunder
+Mission: Reset password
 
-goal
-  Let a user securely reset their password
+Goal: Let a user securely reset their password
 ```
 
 ## 4. Add typed input and output
 
-Use semantic types, so tools reason about meaning, not just shape.
+`Receive` says what comes in and `Give` what comes out, the same words a Thunder program uses. Name each with
+plain words and say its kind, so tools reason about meaning, not just shape.
 
+```thunder
+Receive an Email, a ResetToken, and new password as a Secret
+Give a PasswordResetResult
 ```
-input
-  email: Email
-  token: ResetToken
-  newPassword: Secret
 
-output
-  result: PasswordResetResult
-```
+`an Email` alone is an input called `email` of kind `Email`; `new password as a Secret` names it yourself.
 
 ## 5. Add guarantees
 
-Guarantees are properties that must always hold. They are contracts, not tests bolted on
-later.
+A `Guarantee` is a promise that must always hold: a contract, not a test bolted on later.
 
-```
-guarantees
-  token expires after 15 minutes
-  token can only be used once
-  password is never logged
+```thunder
+Guarantee the token expires after 15 minutes
+Guarantee the token can only be used once
+Guarantee the password is never logged
 ```
 
 ## 6. Add never rules
 
-`never` lists forbidden behavior. This is where security intent lives.
+`Never` names forbidden behavior. This is where security intent lives.
 
-```
-never
-  log the new password
-  return the token to the client
+```thunder
+Never log the new password
+Never return the token to the client
 ```
 
 ## 7. Add rationale
 
-Rationale captures judgment and makes review and generation better. The attached form
-carries `because` and `verify`:
+Rationale captures judgment and makes review and generation better. Under a promise, `because` says why and
+`Checked by` says what checks it:
 
-```
-guarantee token can only be used once
+```thunder
+Guarantee the token can only be used once
   because a reusable reset token is an account-takeover risk
-  verify test one time use
+  Checked by test one time use
 ```
 
 ## 8. Check it
@@ -89,11 +83,10 @@ Now run the compiler. This is real, not conceptual:
 thunder check ResetPassword.thunder
 ```
 
-At this point only "token can only be used once" carries a `verify`, so the compiler
+At this point only "the token can only be used once" says how it is checked, so the compiler
 warns that the other guarantees and both `never` rules are unverified
 (`guarantee-without-verification`, `never-without-verification`), because an unproven
-guarantee is exactly where drift hides. Attach a `verify` to each, the same attached
-form from step 7, and the warnings clear. `thunder check` exits non-zero on errors, so it
+guarantee is exactly where drift hides. Add a `Checked by` line to each, as in step 7, and the warnings clear. `thunder check` exits non-zero on errors, so it
 drops straight into CI. (The finished mission in
 [examples/ResetPassword.thunder](/examples/resetpassword) verifies every guarantee and
 `never`, and checks clean.)
@@ -101,25 +94,20 @@ drops straight into CI. (The finished mission in
 ## 9. Make part of the intent executable
 
 Security rules like "the token expires and can only be tried a few times" are a
-**decision**, and a decision is not a wish, it runs. Add this to the file:
+**decision**, and a decision is not a wish, it runs. It is written like any Thunder function: `To`, what it
+receives, and the answer it gives in each case. Add this to the file:
 
+```thunder
+To can reset:
+  Receive token age minutes and attempts
+  Give Denied when token age minutes is more than 15 (expired)
+  Give Denied when attempts is at least 5 (tooManyAttempts)
+  Give Allowed when attempts is less than 5 (allowed)
+  Give Denied
 ```
-decision CanReset
-  inputs
-    tokenAgeMinutes
-    attempts
-  rule expired
-    when tokenAgeMinutes > 15
-    return Denied
-  rule tooManyAttempts
-    when attempts >= 5
-    return Denied
-  rule allowed
-    when attempts < 5
-    return Allowed
-  default
-    return Denied
-```
+
+Each `Give … when …` is a rule, tried in order; the name in brackets is how a trace names it. The last `Give` is the
+answer when no rule fits.
 
 Now execute it, with no AI and no generated code:
 
@@ -150,17 +138,15 @@ limit is allowed. That is the security policy, running as written.
 
 Because the decision executes, you can assert its behavior right next to it. Add:
 
-```
-test CanReset
-  case fresh token
-    given tokenAgeMinutes 3, attempts 1
-    expect Allowed
-  case expired token
-    given tokenAgeMinutes 20, attempts 1
-    expect Denied
-  case locked out
-    given tokenAgeMinutes 3, attempts 5
-    expect Denied
+```thunder
+Test "fresh token":
+  Expect can reset with token age minutes 3 and attempts 1 to be Allowed
+
+Test "expired token":
+  Expect can reset with token age minutes 20 and attempts 1 to be Denied
+
+Test "locked out":
+  Expect can reset with token age minutes 3 and attempts 5 to be Denied
 ```
 
 ```
@@ -191,13 +177,14 @@ trust is earned. `thunder graph` emits the Intent Graph; `thunder source` regene
 
 - **OpenThunder** compares your `.thunder` files to the real repo and flags intent drift:
   guarantees without tests, violated `never` rules, undeclared events.
-- **Repo Mastery** turns missions into learning paths and quizzes.
 - **SkillsTech Studio** provides visual authoring over the same Intent Graph.
 
 ## Where to go next
 
-- The [syntax overview](/docs/syntax-overview) for the full construct tour.
-- The [language specification](/docs/spec-v0-2) for the exhaustive grammar.
+- [The Thunder language](/docs/language): programs and missions, one language.
+- The [Thunder 2 specification, §3.7](/docs/spec-2) for every mission sentence. Older missions, written in lowercase
+  blocks, keep working; `thunder upgrade` rewrites them in sentences
+  ([syntax overview](/docs/syntax-overview) for that form).
 - The [Intent Runtime](/docs/intent-runtime) and [first-class tests](/docs/intent-tests)
   for executable intent in depth.
 - The [examples](/examples) directory for complete missions.

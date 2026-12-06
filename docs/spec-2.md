@@ -227,9 +227,48 @@ over `{parts}`, then the first one written. Stored lists run on those and Go (TC
 
 ### 3.7 Missions
 
-Mission files keep the syntax in the [syntax overview](./syntax-overview.md) and [spec v0.2](./spec-v0-2.md): a
-`mission` line, then blocks (`goal`, `input`, `output`, `guarantee`, `never`, `decision`, `test`, `lifecycle`, and
-the others listed there). Every mission that 2.0 accepts is accepted by every 2.x compiler.
+A mission is written in the same sentences as a program. `Mission: <name in words>` at the left edge, as the
+file's first line that is not blank or a comment, makes the file a mission (`Mission: Refund once` is the mission
+`RefundOnce`). Its lines:
+
+```text
+mission-file = "Mission:" words
+             { "Goal:" text | "Why:" text | "Problem:" text            (more text on indented lines)
+           | "Receive" field { ("," | "and" | ", and") field }       (or "Receive:" with one field per line)
+           | "Give" field { ("," | "and") field }
+           | "Needs" name { ("," | "and") name }
+           | ("Guarantee" | "Never") text promise-detail*
+           | decision | test | block }
+field    = words "as" ["a" | "an"] kind   |   ("a" | "an") Kind   |   words
+promise-detail = "because" text   |   "Checked by" text   |   "Checked:" text   |   "Note" lens ":" text
+decision = "To" words ":" NEWLINE
+             INDENT "Receive" words { ("," | "and") words }
+             { "Give" answer "when" condition [ "(" rule-name ")" ] }
+             "Give" answer                                            (the answer when no rule fits)
+test     = "Test" '"' case '"' ":" NEWLINE
+             INDENT "Expect" decision-words [ "with" words value { ("," | "and") words value } ] "to be" answer
+block    = Word [text] [":"]   (any other mission block, its keyword capitalised: "Lifecycle Invoice:",
+                                "Outcome contract Speed:", "Target:", "Use product", "Title: …", "For Persona")
+```
+
+- Names are plain words: `idempotency key` is the name `idempotencyKey`; a decision `To invoice for key:` is
+  `InvoiceForKey`. `a Customer` alone is the field `customer` of kind `Customer`. Thunder's kind words work as in
+  programs: `as yes/no`, `as a whole number`.
+- A condition uses Core's words: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `and`,
+  `or`, `not`; a decision's inputs are written as their words (`key seen is true`). Text in quotes is never changed.
+- A rule is named, when it needs a name, in brackets at its end: `Give Reject when not order approved (unapproved)`.
+  A rule without a name is known by its place (`rule 2`).
+- Tests of one decision that follow each other are one test of that decision; each `Test "…":` is one case.
+- `Checked by test X`, `Checked by static`, `Checked by formal` say how a promise is checked (the kinds are
+  assertion, static, runtime, evidence, tool, approval, formal); `Checked: <anything>` keeps the words as written.
+- A line the compiler cannot read in a mission's `To` or `Test` is an error that names its line and says what to
+  write.
+
+The older form (lowercase blocks: `mission X`, `goal`, `input`, `guarantee`, `decision`, `rule`, `test`, and the
+others in the [syntax overview](./syntax-overview.md) and [spec v0.2](./spec-v0-2.md)) is accepted unchanged, and both
+forms can be mixed in one file: a lowercase block inside a sentence mission means what it always meant.
+`thunder upgrade` rewrites a mission in sentences, keeping comments, and keeps any block whose sentence form would
+not mean exactly the same. Every mission that 2.0 accepts is accepted by every 2.x compiler, and means the same.
 
 ## 4. Examples
 

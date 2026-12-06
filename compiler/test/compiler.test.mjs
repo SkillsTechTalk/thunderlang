@@ -39,14 +39,14 @@ test('semantic pass: idempotency diagnostic fires only when the key is absent', 
   assert.ok(!withKey.some((d) => d.code === 'duplicate-without-idempotency'),
     'should NOT warn when idempotencyKey is present');
 
-  const stripped = example('CreateInvoice.thunder').split('\n').filter((l) => !/idempotencyKey/.test(l)).join('\n');
+  const stripped = example('CreateInvoice.thunder').split('\n').filter((l) => !/idempotency ?key/i.test(l)).join('\n');
   const withoutKey = semanticDiagnostics(parseIntent(stripped));
   assert.ok(withoutKey.some((d) => d.code === 'duplicate-without-idempotency'),
     'should warn when idempotencyKey is absent');
 });
 
 test('diagnostics teach: each carries why + fix suggestions', () => {
-  const stripped = example('CreateInvoice.thunder').split('\n').filter((l) => !/idempotencyKey/.test(l)).join('\n');
+  const stripped = example('CreateInvoice.thunder').split('\n').filter((l) => !/idempotency ?key/i.test(l)).join('\n');
   const diags = semanticDiagnostics(parseIntent(stripped));
   const dup = diags.find((d) => d.code === 'duplicate-without-idempotency');
   assert.ok(dup, 'idempotency diagnostic present');

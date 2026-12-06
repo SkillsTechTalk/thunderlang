@@ -273,22 +273,14 @@ thunder test enroll.thunder --target java: 2/2 passed (executed generated code)
 Given this decision:
 
 ```intent
-mission Enroll
-decision CanEnroll
-  inputs
-    age
-    score
-    region
-  rule adult
-    when age >= 18 and score >= 70 and region == US
-    return Eligible
-  default
-    return NotEligible
-test CanEnroll
-  case adult
-    given age 20, score 90, region US
-    expect Eligible
-target
+Mission: Enroll
+To can enroll:
+  Receive age, score, and region
+  Give Eligible when age is at least 18 and score is at least 70 and region is US (adult)
+  Give NotEligible
+Test "adult":
+  Expect can enroll with age 20 and score 90 and region US to be Eligible
+Target:
   C#
   Java
 ```

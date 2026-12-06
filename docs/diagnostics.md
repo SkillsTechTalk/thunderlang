@@ -9,7 +9,7 @@ the contract: editors, CI, and OpenThunder key off them, and they never change m
 across versions. Warnings and info never fail a build; errors and blockers do. Get the
 same data as JSON with `thunder rules --json`, or one rule with `thunder explain <CODE>`.
 
-83 canonical diagnostics across 22 areas.
+84 canonical diagnostics across 22 areas.
 
 ## AI implementation
 
@@ -44,6 +44,7 @@ same data as JSON with `thunder rules --json`, or one rule with `thunder explain
 | `secret-without-never-log` | warning | — | A secret field has no "never log/expose" guard. |
 | `error-name-not-pascalcase` | info | — | Named error is not PascalCase. |
 | `unknown-block` | info | — | Unrecognized top-level block. |
+| `mission-sentence` | error | — | A sentence in a mission's To or Test that the compiler cannot read. |
 
 ## Decisions
 

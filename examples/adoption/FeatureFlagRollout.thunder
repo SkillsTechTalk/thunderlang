@@ -3,75 +3,58 @@
 # allowlist, and a percentage rollout. Lifted from a real evaluator, then made
 # into intent that four languages must agree on.
 
-mission FeatureFlagRollout
+Mission: Feature flag rollout
 
-goal
-  Decide whether a feature flag is on for a given user
+Goal: Decide whether a feature flag is on for a given user
 
-why
-  A flag evaluator that ignores its own kill switch ships incidents to everyone.
+Why: A flag evaluator that ignores its own kill switch ships incidents to everyone.
 
-input
-  flagEnabled: Boolean
-  userAllowlisted: Boolean
-  userInRolloutBucket: Boolean
-  overrideToken: Secret
+Receive:
+  flag enabled as yes/no
+  user allowlisted as yes/no
+  user in rollout bucket as yes/no
+  override token as a Secret
 
-output
-  state: FlagState
+Give state as a FlagState
 
-guarantees
-  a disabled flag is off for everyone
-  an allowlisted user on an enabled flag is on
+Guarantee a disabled flag is off for everyone
+Guarantee an allowlisted user on an enabled flag is on
 
-guarantee a disabled flag is off for everyone
+Guarantee a disabled flag is off for everyone
   because a kill switch that leaks is not a kill switch
-  verify test FlagDecision
+  Checked by test FlagDecision
 
-guarantee an allowlisted user on an enabled flag is on
+Guarantee an allowlisted user on an enabled flag is on
   because the allowlist is how we dogfood before rollout
-  verify test FlagDecision
+  Checked by test FlagDecision
 
-never
-  log the override token
+Never log the override token
 
-never log the override token
+Never log the override token
   because the override token lets anyone force a flag state
-  verify test raw override token not logged
+  Checked by test raw override token not logged
 
-decision FlagDecision
-  inputs
-    flagEnabled
-    userAllowlisted
-    userInRolloutBucket
-  rule killSwitch
-    when flagEnabled == false
-    return Off
-  rule allowlist
-    when userAllowlisted == true
-    return On
-  rule rollout
-    when userInRolloutBucket == true
-    return On
-  default
-    return Off
+To flag decision:
+  Receive flag enabled, user allowlisted, and user in rollout bucket
+  Give Off when flag enabled is false (killSwitch)
+  Give On when user allowlisted is true (allowlist)
+  Give On when user in rollout bucket is true (rollout)
+  Give Off
 
-target
+Target:
   TypeScript
   Python
   CSharp
   Java
 
-test FlagDecision
-  case disabled beats allowlist
-    given flagEnabled false, userAllowlisted true, userInRolloutBucket true
-    expect Off
-  case allowlisted user is on
-    given flagEnabled true, userAllowlisted true, userInRolloutBucket false
-    expect On
-  case rollout bucket is on
-    given flagEnabled true, userAllowlisted false, userInRolloutBucket true
-    expect On
-  case default is off
-    given flagEnabled true, userAllowlisted false, userInRolloutBucket false
-    expect Off
+Test "disabled beats allowlist":
+  Expect flag decision with flag enabled false and user allowlisted true and user in rollout bucket true to be Off
+
+Test "allowlisted user is on":
+  Expect flag decision with flag enabled true and user allowlisted true and user in rollout bucket false to be On
+
+Test "rollout bucket is on":
+  Expect flag decision with flag enabled true and user allowlisted false and user in rollout bucket true to be On
+
+Test "default is off":
+  Expect flag decision with flag enabled true and user allowlisted false and user in rollout bucket false to be Off

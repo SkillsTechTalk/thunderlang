@@ -1,27 +1,21 @@
 # RollbackPlan.thunder , MVP Customer Portal / Deployment Readiness
 # Under-verified on purpose: deployment readiness is a known gap in the example.
 
-mission RollbackPlan
+Mission: Rollback plan
 
-goal
-  Return the service to the last known-good release safely.
+Goal: Return the service to the last known-good release safely.
 
-why
-  A deploy without a rehearsed rollback turns a bad release into an extended
+Why: A deploy without a rehearsed rollback turns a bad release into an extended
   outage.
 
-input
-  targetRelease: ReleaseId
+Receive target release as a ReleaseId
 
-output
-  result: RollbackResult
+Give result as a RollbackResult
 
-guarantees
-  rollback restores the last known-good release
-  rollback does not lose committed data
+Guarantee rollback restores the last known-good release
+Guarantee rollback does not lose committed data
 
-never
-  roll back across a destructive migration without a backup
+Never roll back across a destructive migration without a backup
 
-verify
+Verify:
   test rollback restores known-good release

@@ -1,47 +1,38 @@
 # area: Agent safety
-mission AgentSpendBudget
+Mission: Agent spend budget
 
-goal
-  Admit an agent step only when its reserved cost fits the remaining budget.
+Goal: Admit an agent step only when its reserved cost fits the remaining budget.
 
-why
-  Repeated model and tool calls need a predictable spending boundary.
+Why: Repeated model and tool calls need a predictable spending boundary.
 
-guarantee a proposed charge stays inside the remaining budget
-  verify test SpendAdmission
+Guarantee a proposed charge stays inside the remaining budget
+  Checked by test SpendAdmission
 
-never admit negative cost or negative remaining budget
-  verify test SpendAdmission
+Never admit negative cost or negative remaining budget
+  Checked by test SpendAdmission
 
-decision SpendAdmission
-  inputs
-    remainingCents
-    reservedCents
-  rule affordable step
-    when remainingCents >= 0 and reservedCents >= 0 and reservedCents <= remainingCents
-    return Admit
-  default
-    return Stop
+To spend admission:
+  Receive remaining cents and reserved cents
+  Give Admit when remaining cents is at least 0 and reserved cents is at least 0 and reserved cents is at most remaining cents (affordable step)
+  Give Stop
 
-test SpendAdmission
-  case below the budget
-    given remainingCents 100, reservedCents 99
-    expect Admit
-  case exactly at the budget
-    given remainingCents 100, reservedCents 100
-    expect Admit
-  case above the budget
-    given remainingCents 100, reservedCents 101
-    expect Stop
-  case exhausted budget
-    given remainingCents 0, reservedCents 1
-    expect Stop
-  case negative reservation
-    given remainingCents 100, reservedCents -1
-    expect Stop
-  case negative budget
-    given remainingCents -1, reservedCents 0
-    expect Stop
+Test "below the budget":
+  Expect spend admission with remaining cents 100 and reserved cents 99 to be Admit
 
-note engineering
+Test "exactly at the budget":
+  Expect spend admission with remaining cents 100 and reserved cents 100 to be Admit
+
+Test "above the budget":
+  Expect spend admission with remaining cents 100 and reserved cents 101 to be Stop
+
+Test "exhausted budget":
+  Expect spend admission with remaining cents 0 and reserved cents 1 to be Stop
+
+Test "negative reservation":
+  Expect spend admission with remaining cents 100 and reserved cents -1 to be Stop
+
+Test "negative budget":
+  Expect spend admission with remaining cents -1 and reserved cents 0 to be Stop
+
+Note engineering:
   The host must validate integer cents, reserve atomically across concurrent calls, and reconcile actual cost. These cases test admission only.

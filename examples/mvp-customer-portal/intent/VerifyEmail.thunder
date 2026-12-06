@@ -1,34 +1,27 @@
 # VerifyEmail.thunder , MVP Customer Portal / Onboarding
 
-mission VerifyEmail
+Mission: Verify email
 
-goal
-  Confirm a customer owns the email they registered with.
+Goal: Confirm a customer owns the email they registered with.
 
-why
-  Unverified emails let attackers register addresses they do not control and
+Why: Unverified emails let attackers register addresses they do not control and
   poison downstream invites and billing.
 
-input
-  email: Email
-  token: VerificationToken
+Receive an Email and token as a VerificationToken
 
-output
-  result: VerificationResult
+Give result as a VerificationResult
 
-constraints
+Constraints:
   token.ttl <= 24 hours
 
-guarantees
-  verification token can only be used once
+Guarantee verification token can only be used once
 
-guarantee verification token can only be used once
+Guarantee verification token can only be used once
   because a reusable token can re-verify a hijacked address
-  verify test one time use
+  Checked by test one time use
 
-never
-  return token
+Never return token
 
-verify
+Verify:
   test one time use
   test expired token rejected

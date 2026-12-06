@@ -14,15 +14,15 @@ The blocker stays visible; it just stops failing the build while the waiver is v
 A `waiver` block names the diagnostic it excuses and carries a reason and an
 approver. Scope and expiry are optional but recommended.
 
-```
-mission Checkout
-metric conversion rate
-  target 60%
+```thunder
+Mission: Checkout
+Metric conversion rate:
+  Target 60%
 
-waiver IL-PM-001
-  reason "measurement window deferred to v2, tracked in JIRA-123"
-  approved_by Head of Product
-  expires 2026-12-31
+Waiver IL-PM-001:
+  Reason "measurement window deferred to v2, tracked in JIRA-123"
+  Approved by Head of Product
+  Expires 2026-12-31
 ```
 
 - **code** (`IL-PM-001` above) , the exact diagnostic this waiver excuses. A waiver

@@ -2,29 +2,22 @@
 # NOTE: intentionally under-verified to demonstrate Risk Radar and a "partial" proof
 # row in the Proof Matrix. This mission would rank high for review.
 
-mission CreateCheckoutSession
+Mission: Create checkout session
 
-goal
-  Start a payment checkout session with the payment provider.
+Goal: Start a payment checkout session with the payment provider.
 
-why
-  This mission moves money and calls an external payment API. A mistake here
+Why: This mission moves money and calls an external payment API. A mistake here
   double-charges customers or leaks payment identifiers.
 
-input
-  workspaceId: WorkspaceId
-  planId: PlanId
+Receive a WorkspaceId and a PlanId
 
-output
-  checkout: CheckoutSession
+Give checkout as a CheckoutSession
 
-guarantees
-  a checkout maps to exactly one plan
-  payment provider errors are surfaced, not swallowed
+Guarantee a checkout maps to exactly one plan
+Guarantee payment provider errors are surfaced, not swallowed
 
-never
-  log(paymentToken)
-  charge without an active session
+Never log(paymentToken)
+Never charge without an active session
 
-verify
+Verify:
   test one plan per checkout

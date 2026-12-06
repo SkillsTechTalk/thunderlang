@@ -1,43 +1,36 @@
 # CreateInvoice.thunder , MVP Customer Portal / Billing
 # The canonical billing mission, reused across the SkillsTech ecosystem.
 
-mission CreateInvoice
+Mission: Create invoice
 
-goal
-  Create an invoice for a completed order.
+Goal: Create an invoice for a completed order.
 
-why
-  Invoices are financial records. Duplicates and negative totals are audit and
+Why: Invoices are financial records. Duplicates and negative totals are audit and
   trust failures.
 
-input
-  orderId: OrderId
-  idempotencyKey: IdempotencyKey
+Receive an OrderId and an IdempotencyKey
 
-output
-  invoice: Invoice
+Give an Invoice
 
-guarantees
-  repeated order returns same invoice
-  invoice.total is never negative
+Guarantee repeated order returns same invoice
+Guarantee invoice.total is never negative
 
-guarantee repeated order returns same invoice
+Guarantee repeated order returns same invoice
   because retrying an order must not create a duplicate invoice
-  verify test repeated order is idempotent
+  Checked by test repeated order is idempotent
 
-never
-  create invoice for unapproved order
+Never create invoice for unapproved order
 
-errors
+Errors:
   OrderNotFound
   OrderNotApproved
 
-examples
+Examples:
   given a new approved order -> expect an invoice is created
   given the same order again -> expect the same invoice
   given an unapproved order -> expect OrderNotApproved
 
-verify
+Verify:
   test repeated order is idempotent
   test total is never negative
   test unapproved order is rejected

@@ -1,5 +1,20 @@
 # Unreleased
 
+**One Thunder language: missions are written in Thunder's sentences.** A mission is now written the way a program is:
+`Mission: Refund once`, `Goal: …`, `Receive order as an Order`, `Give an Invoice`, `Guarantee …` with `because …` and
+`Checked by …`, `Never …`; a decision is a `To` that gives an answer for each case (`Give Reject when not order
+approved`, then `Give Refund`), and each example is a `Test "…":` with `Expect … to be …`. Conditions use Core's
+words (`is at least`, `is not`, `and`). A mission adds eight words to Thunder (Mission, Goal, Why, Needs, Guarantee,
+Never, because, Checked by); every other line is a sentence a program could have. The compiler reads a sentence line
+by line into the same mission, so every check, test, proof, review, and generator works unchanged, and diagnostics name
+the line you wrote. Missions in the older lowercase form keep working unchanged, and both forms can be mixed in one
+file. `thunder upgrade <file|dir> [--write|--check]` rewrites older missions in sentences, keeps every comment, and
+keeps a block in the older form only when no sentence means exactly the same; every example and doc mission was
+upgraded with it, each checked to mean exactly what it meant. `thunder init` writes a sentence mission. A decision rule
+without a name now matches when it runs (it was skipped, and the default answered); it is known by its place,
+`rule 2`. Spec-2 §3.7, docs/language.md, and the tutorial teach one language; the syntax overview keeps the older
+form.
+
 **The language break test: fourteen fixes, the same on the engine and every target.** A program that adds to a list
 while it walks it with `For each` now ends: the loop walks the list as it was when it started (Python, TypeScript, C#,
 Java, Go and Rust used to keep going, or crash). `round 1250 to -2 places` is 1300 (whole numbers were left as they

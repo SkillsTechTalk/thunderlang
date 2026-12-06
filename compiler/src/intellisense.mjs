@@ -2,6 +2,7 @@
 // CLI, the playground API, and a future LSP all share. The playground must NOT
 // reimplement these; it renders what the compiler returns.
 
+import { isSentenceMission } from './mission-sentences.mjs';
 import { KNOWN_LENSES } from './parse.mjs';
 
 export const SEMANTIC_TYPES = [
@@ -63,6 +64,19 @@ function enclosingBlock(lines, idx) {
   return null;
 }
 
+// The words a sentence-style mission is written with (docs/language.md).
+const SENTENCE_WORDS = [
+  ['Goal:', 'Goal: ${1:what this must accomplish}', 'What the mission must accomplish.'],
+  ['Why:', 'Why: ${1:why it matters}', 'Why it matters.'],
+  ['Receive', 'Receive ${1:order} as ${2:an Order}', 'What comes in.'],
+  ['Give', 'Give ${1:an Invoice}', 'What comes out.'],
+  ['Needs', 'Needs ${1:Customer}', 'What must exist first.'],
+  ['Guarantee', 'Guarantee ${1:something that must always be true}\n  because ${2:the reason}', 'A promise that must always hold.'],
+  ['Never', 'Never ${1:something that must never happen}', 'Something that must never happen.'],
+  ['To', 'To ${1:decide something}:\n  Receive ${2:inputs}\n  Give ${3:Answer} when ${4:condition}\n  Give ${5:Otherwise}', 'A decision: the answer for each case.'],
+  ['Test', 'Test "${1:what it checks}":\n  Expect ${2:decision} with ${3:inputs} to be ${4:Answer}', 'An example the decision must pass.'],
+];
+
 export function getCompletions(source, position = {}) {
   const lines = source.split('\n');
   const idx = Math.max(0, Math.min((position.line || 1) - 1, lines.length - 1));
@@ -72,8 +86,8 @@ export function getCompletions(source, position = {}) {
   const meaningful = lines.filter((l) => l.trim() && !l.trim().startsWith('#'));
   if (meaningful.length === 0) {
     items.push(item('completion_mission_starter', 'mission starter',
-      'mission ${1:MissionName}\n  note pm:\n    ${2:Plain-English business meaning.}\n\n  goal\n    ${3:What should this accomplish?}\n\n  why\n    ${4:Why does this matter?}\n\n  input\n    ${5:field}: ${6:SemanticType}\n\n  output\n    ${7:result}: ${8:ResultType}\n\n  guarantees\n    ${9:Something that must always be true}\n\n  never\n    ${10:Something that must never happen}\n\n  verify\n    test ${11:expected behavior}\n',
-      'Start a new mission with goal, why, input, output, guarantees, never, verify.', '001'));
+      'Mission: ${1:Refund once}\nGoal: ${2:what this must accomplish}\nWhy: ${3:why it matters}\nReceive ${4:order} as ${5:an Order}\nGive ${6:a Refund}\n\nGuarantee ${7:something that must always be true}\n  because ${8:the reason}\nNever ${9:something that must never happen}\n',
+      'Start a new mission in Thunder\'s sentences: Goal, Why, Receive, Give, Guarantee, Never.', '001'));
     return { items };
   }
 
@@ -84,6 +98,21 @@ export function getCompletions(source, position = {}) {
   }
 
   const ctx = enclosingBlock(lines, idx);
+
+  // A mission written in sentences: offer the sentence words, at the left edge and under a promise.
+  if (isSentenceMission(source)) {
+    const indented = /^\s/.test(cur);
+    if (!indented) {
+      for (const [label, text, doc] of SENTENCE_WORDS) items.push(item(`completion_sentence_${label.toLowerCase().replace(/\W+/g, '_')}`, label, text, doc, '020', 'keyword'));
+    } else if (ctx === 'guarantee' || ctx === 'never') {
+      items.push(item('completion_because', 'because', 'because ${1:the reason}', 'Say why this promise matters.', '010', 'keyword'));
+      items.push(item('completion_checked_by', 'Checked by', 'Checked by test ${1:Decision}', 'Say what checks this promise.', '015', 'keyword'));
+    } else if (ctx === 'to') {
+      items.push(item('completion_give_when', 'Give … when …', 'Give ${1:Answer} when ${2:condition}', 'One rule of the decision.', '010', 'keyword'));
+      items.push(item('completion_give', 'Give', 'Give ${1:Answer}', 'The answer when no rule fits.', '011', 'keyword'));
+    }
+    return { items };
+  }
 
   if (SENSITIVE.test(cur) || SENSITIVE.test(lines[idx - 1] || '')) {
     items.push(item('completion_note_security', 'note security:',

@@ -1,36 +1,26 @@
 /** Shared, illustrative content. All ThunderLang code here is DRAFT syntax. */
 
 /** The canonical CreateInvoice mission, the shared reference example. */
-export const heroExample = `mission CreateInvoice
+export const heroExample = `Mission: Create invoice
 
-goal
-  Generate an invoice from approved orders
+Goal: Generate an invoice from approved orders
 
-why
-  Customers need accurate invoices that are auditable and never duplicated.
+Why: Customers need accurate invoices that are auditable and never duplicated.
 
-requires
-  Customer
-  ApprovedOrders
+Needs Customer and ApprovedOrders
 
-input
-  customer: Customer
-  orders: List<Order>
-  idempotencyKey: IdempotencyKey
+Receive a Customer, orders as a List<Order>, and an IdempotencyKey
 
-output
-  invoice: Invoice
+Give an Invoice
 
-guarantees
-  invoice.total is never negative
-  duplicate invoices are not created
-  every invoice is auditable
+Guarantee invoice.total is never negative
+Guarantee duplicate invoices are not created
+Guarantee every invoice is auditable
 
-never
-  create invoice for unapproved order
-  expose payment token in logs
+Never create invoice for unapproved order
+Never expose payment token in logs
 
-target
+Target:
   TypeScript
   DotNet
   OpenAPI
@@ -38,7 +28,7 @@ target
   Markdown
   Mermaid
 
-verify
+Verify:
   unit tests
   duplicate prevention test
   audit trail test
@@ -46,79 +36,71 @@ verify
 `;
 
 /** A compact mission for tighter spaces. */
-export const heroExampleShort = `mission CreateInvoice
+export const heroExampleShort = `Mission: Create invoice
 
-goal
-  Generate an invoice from approved orders
+Goal: Generate an invoice from approved orders
 
-guarantees
-  invoice.total is never negative
-  duplicate invoices are not created
-  every invoice is auditable
+Guarantee invoice.total is never negative
+Guarantee duplicate invoices are not created
+Guarantee every invoice is auditable
 
-never
-  create invoice for unapproved order
-  expose payment token in logs
+Never create invoice for unapproved order
+Never expose payment token in logs
 
-target
+Target:
   TypeScript
   DotNet
   Tests
 `;
 
 /** CreateInvoice with ThunderLens notes, for the playground default. */
-export const createInvoiceWithNotes = `mission CreateInvoice
+export const createInvoiceWithNotes = `Mission: Create invoice
 
-note pm:
+Note pm:
   One placed order should become one invoice, even if checkout retries.
 
-note beginner:
+Note beginner:
   This mission is about safe invoice creation, not charging the card.
 
-goal
-  Generate an invoice from approved orders
+Goal: Generate an invoice from approved orders
 
-why
-  Customers need accurate invoices that are auditable and never duplicated.
+Why: Customers need accurate invoices that are auditable and never duplicated.
 
-input
-  customer: Customer
-  orders: List<Order>
-  idempotencyKey: IdempotencyKey
-    note beginner:
+Receive:
+  a Customer
+  orders as a List<Order>
+  an IdempotencyKey
+    Note beginner:
       A retry key. The same key returns the same invoice instead of creating another.
-    note qa:
+    Note qa:
       Send the same order twice with the same idempotency key and expect one invoice.
 
-output
-  invoice: Invoice
+Give an Invoice
 
-guarantees
-  invoice.total is never negative
-  duplicate invoices are not created
-  every invoice is auditable
+Guarantee invoice.total is never negative
+Guarantee duplicate invoices are not created
+Guarantee every invoice is auditable
 
-guarantee duplicate invoices are not created
+Guarantee duplicate invoices are not created
   because duplicate billing damages customer trust
-  note risk:
+  Note risk:
     Duplicate billing creates refunds, support tickets, finance cleanup, and lost trust.
-  verify duplicate prevention test
+  Checked by duplicate prevention test
 
-never
-  create invoice for unapproved order
-  expose payment token in logs
+Never create invoice for unapproved order
+Never expose payment token in logs
 
-never expose payment token in logs
-  note security:
+Never expose payment token in logs
+  Note security:
     Payment tokens must not appear in logs, events, debug output, proof, or AI context.
-  verify security scan
+  Checked by security scan
 
-target
+Target:
   TypeScript
   DotNet
   Tests
 
-verify
+Verify:
   unit tests
   duplicate prevention test
   audit trail test
@@ -126,36 +108,28 @@ verify
 `;
 
 /** A complete ResetPassword mission (all layers combined) for the playground. */
-export const resetPasswordFull = `mission ResetPassword
+export const resetPasswordFull = `Mission: Reset password
 
-goal
-  Let a user securely reset their password
+Goal: Let a user securely reset their password
 
-why
-  A weak reset flow is a common path to account takeover.
+Why: A weak reset flow is a common path to account takeover.
 
-input
-  email: Email
-  token: ResetToken
-  newPassword: Secret
+Receive an Email, token as a ResetToken, and new password as a Secret
 
-output
-  result: PasswordResetResult
+Give result as a PasswordResetResult
 
-guarantees
-  token expires after 15 minutes
-  token can only be used once
-  password is never logged
+Guarantee token expires after 15 minutes
+Guarantee token can only be used once
+Guarantee password is never logged
 
-never
-  log newPassword
-  return token to client
+Never log newPassword
+Never return token to client
 
-target
+Target:
   DotNet
   Tests
 
-verify
+Verify:
   test token expiration
   test one time use
   test password hash stored
@@ -165,51 +139,44 @@ verify
  * Three syntax layers, shown on the ResetPassword mission.
  * -------------------------------------------------------------------------- */
 
-export const layerHuman = `mission ResetPassword
+export const layerHuman = `Mission: Reset password
 
-goal
-  Let a user securely reset their password
+Goal: Let a user securely reset their password
 
-requires
+Requires:
   verified email
   reset token
 
-guarantees
-  token expires after 15 minutes
-  token can only be used once
-  password is never logged
+Guarantee token expires after 15 minutes
+Guarantee token can only be used once
+Guarantee password is never logged
 `;
 
-export const layerTyped = `mission ResetPassword
+export const layerTyped = `Mission: Reset password
 
-input
-  email: Email
-  token: ResetToken
-  newPassword: Secret
+Receive an Email, token as a ResetToken, and new password as a Secret
 
-output
-  result: PasswordResetResult
+Give result as a PasswordResetResult
 
-constraints
+Constraints:
   token.ttl <= 15 minutes
   password.minLength >= 12
 
-never
-  log(newPassword)
-  return token
+Never log(newPassword)
+Never return token
 `;
 
-export const layerExecutable = `mission ResetPassword
+export const layerExecutable = `Mission: Reset password
 
-target
+Target:
   DotNet
 
-style
+Style:
   ASP.NET Core
   EntityFramework
   BCrypt
 
-verify
+Verify:
   test token expiration
   test one time use
   test password hash stored

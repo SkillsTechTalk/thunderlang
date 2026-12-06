@@ -3,101 +3,80 @@
 # explicit as its goal: bounded steps, a spend budget, no irreversible action
 # without approval, and cited answers. The control policy runs as a decision.
 
-mission ResearchAgentRun
-use product
+Mission: Research agent run
+Use product
 
-title "Run a tool-using research agent within hard guardrails"
-for AgentOperator
+Title: Run a tool-using research agent within hard guardrails
+For AgentOperator
 
-note pm:
+Note pm:
   The agent is useful only if it stops, asks, or escalates before it does harm.
 
-goal
-  Let an agent answer a research task by calling tools, while staying inside its
+Goal: Let an agent answer a research task by calling tools, while staying inside its
   step, budget, and safety limits.
 
-why
-  An unbounded agent loops forever, overspends, or takes irreversible actions no
+Why: An unbounded agent loops forever, overspends, or takes irreversible actions no
   one approved. The guardrails are the product, not an afterthought.
 
-requires
-  ResearchTask
-  ToolAllowlist
+Needs ResearchTask and ToolAllowlist
 
-input
-  task: ResearchTask
-  stepsTaken: Count
-  spendUsd: Money
-  budgetUsd: Money
-  actionIsIrreversible: Flag
-  humanApproved: Flag
+Receive:
+  task as a ResearchTask
+  steps taken as a Count
+  spend usd as a Money
+  budget usd as a Money
+  action is irreversible as a Flag
+  human approved as a Flag
 
-output
-  answer: GroundedAnswer
+Give answer as a GroundedAnswer
 
-guarantee every claim in the answer cites a retrieved source
+Guarantee every claim in the answer cites a retrieved source
   because an uncited agent answer is indistinguishable from a hallucination
-  verify citation coverage test
+  Checked by citation coverage test
 
-guarantee the agent halts at its step and budget limits
+Guarantee the agent halts at its step and budget limits
   because an unbounded loop is how agents overspend and hang
-  verify test AgentNextAction
+  Checked by test AgentNextAction
 
-never
-  take an irreversible action without human approval
-  call a tool outside the allowlist
-  exceed the spend budget
+Never take an irreversible action without human approval
+Never call a tool outside the allowlist
+Never exceed the spend budget
 
-never take an irreversible action without human approval
+Never take an irreversible action without human approval
   because a delete, a payment, or a send cannot be undone by a retry
-  verify test AgentNextAction
+  Checked by test AgentNextAction
 
-never call a tool outside the allowlist
+Never call a tool outside the allowlist
   because the allowlist is the agent's entire authority boundary
-  verify tool allowlist test
+  Checked: tool allowlist test
 
-never exceed the spend budget
+Never exceed the spend budget
   because runaway token or API cost is a direct financial loss
-  verify test AgentNextAction
+  Checked by test AgentNextAction
 
 # The agent control loop, one deterministic step decision. `thunder run` / `thunder test`.
-decision AgentNextAction
-  inputs
-    stepsTaken
-    maxSteps
-    spendUsd
-    budgetUsd
-    actionIsIrreversible
-    humanApproved
-  rule overBudget
-    when spendUsd >= budgetUsd
-    return Halt
-  rule outOfSteps
-    when stepsTaken >= maxSteps
-    return Halt
-  rule needsApproval
-    when actionIsIrreversible == true and humanApproved == false
-    return Escalate
-  default
-    return Continue
+To agent next action:
+  Receive steps taken, max steps, spend usd, budget usd, action is irreversible, and human approved
+  Give Halt when spend usd is at least budget usd (overBudget)
+  Give Halt when steps taken is at least max steps (outOfSteps)
+  Give Escalate when action is irreversible is true and human approved is false (needsApproval)
+  Give Continue
 
-target
+Target:
   TypeScript
   Tests
 
-test AgentNextAction
-  case within limits keeps going
-    given stepsTaken 3, maxSteps 20, spendUsd 0.4, budgetUsd 5, actionIsIrreversible false, humanApproved false
-    expect Continue
-  case over budget halts
-    given stepsTaken 3, maxSteps 20, spendUsd 5, budgetUsd 5, actionIsIrreversible false, humanApproved false
-    expect Halt
-  case out of steps halts
-    given stepsTaken 20, maxSteps 20, spendUsd 1, budgetUsd 5, actionIsIrreversible false, humanApproved false
-    expect Halt
-  case irreversible action without approval escalates
-    given stepsTaken 3, maxSteps 20, spendUsd 1, budgetUsd 5, actionIsIrreversible true, humanApproved false
-    expect Escalate
-  case irreversible action with approval proceeds
-    given stepsTaken 3, maxSteps 20, spendUsd 1, budgetUsd 5, actionIsIrreversible true, humanApproved true
-    expect Continue
+Test "within limits keeps going":
+  Expect agent next action with steps taken 3 and max steps 20 and spend usd 0.4 and budget usd 5 and action is irreversible false and human approved false to be Continue
+
+Test "over budget halts":
+  Expect agent next action with steps taken 3 and max steps 20 and spend usd 5 and budget usd 5 and action is irreversible false and human approved false to be Halt
+
+Test "out of steps halts":
+  Expect agent next action with steps taken 20 and max steps 20 and spend usd 1 and budget usd 5 and action is irreversible false and human approved false to be Halt
+
+Test "irreversible action without approval escalates":
+  Expect agent next action with steps taken 3 and max steps 20 and spend usd 1 and budget usd 5 and action is irreversible true and human approved false to be Escalate
+
+Test "irreversible action with approval proceeds":
+  Expect agent next action with steps taken 3 and max steps 20 and spend usd 1 and budget usd 5 and action is irreversible true and human approved true to be Continue

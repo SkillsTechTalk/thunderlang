@@ -42,18 +42,13 @@ transitions, and any activity that flows to an end event as a terminal state.
 ```
 thunder import loan-decision.dmn
 ```
-```
-mission Loan
+```thunder
+Mission: Loan
 
-decision Approve
-  inputs
-    age
-    region
-  rule r1
-    when age >= 18 and region == US
-    return Approve
-  default
-    return Deny
+To approve:
+  Receive age and region
+  Give Approve when age is at least 18 and region is US (r1)
+  Give Deny
 ```
 
 That decision is immediately executable with `thunder run`, so a table that used to live

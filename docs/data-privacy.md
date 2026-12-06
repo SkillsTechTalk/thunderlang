@@ -12,16 +12,15 @@ A `data` element declares, for one piece of data:
 - **how long** , a retention rule,
 - **on what basis** , a lawful basis (GDPR Art. 6).
 
-```
-mission VerifyIdentity
-output
-  verified: Boolean
+```thunder
+Mission: Verify identity
+Give verified as yes/no
 
-data customer.ssn
-  classification pii
-  purpose "one-time identity verification at signup"
-  retention 30 days
-  basis consent
+Data customer.ssn:
+  Classification pii
+  Purpose "one-time identity verification at signup"
+  Retention 30 days
+  Basis consent
 ```
 
 Classification is the switch: `public` and `internal` data is ungoverned, `pii` and

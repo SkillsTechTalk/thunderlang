@@ -1,69 +1,58 @@
 # A 12-factor-aligned agent intent: deterministic control flow, structured I/O, a human gate,
 # bounded errors, a resumable lifecycle, and event triggers. Score it:
 #   intent twelve-factor examples/TwelveFactorAgent.thunder
-mission TriageIncident
-goal "triage an incoming incident and route it deterministically, pausing for a human on high-stakes actions"
-why "on-call engineers need reliable, auditable triage, not an autonomous loop that can spin out"
+Mission: Triage incident
+Goal "triage an incoming incident and route it deterministically, pausing for a human on high-stakes actions"
+Why "on-call engineers need reliable, auditable triage, not an autonomous loop that can spin out"
 
-requires monitoring signal
-requires runbook access
+Requires monitoring signal
+Requires runbook access
 
-scope
-  include incident severity, service ownership, runbook steps
-  exclude unrelated services, incidents older than 30 days
+Scope:
+  Include incident severity, service ownership, runbook steps
+  Exclude unrelated services, incidents older than 30 days
 
-input
-  severity: Severity
-  service: ServiceId
-  actor: UserId
+Receive a Severity, service as a ServiceId, and actor as a UserId
 
-output
-  routing: RoutingDecision
+Give routing as a RoutingDecision
 
-guarantee every high-severity incident is acknowledged within the SLA
-guarantee no destructive action runs without human approval
+Guarantee every high-severity incident is acknowledged within the SLA
+Guarantee no destructive action runs without human approval
 
-decision RouteIncident
-  inputs
-    severity
-    ownerAvailable
-  rule page
-    when severity == "high" and ownerAvailable == true
-    return PageOwner
-  rule escalate
-    when severity == "high" and ownerAvailable == false
-    return EscalateToLead
-  default
-    return FileTicket
+To route incident:
+  Receive severity and owner available
+  Give PageOwner when severity is "high" and owner available is true (page)
+  Give EscalateToLead when severity is "high" and owner available is false (escalate)
+  Give FileTicket
 
-approval required from
+Approval required from:
   incident-commander
 
-errors
+Errors:
   RunbookUnavailable
   DownstreamTimeout
 
-on DownstreamTimeout
-  compensate retry with backoff
-  notify on-call channel
+On DownstreamTimeout:
+  Compensate retry with backoff
+  Notify on-call channel
 
-lifecycle IncidentLifecycle
-  state Triaged
-  state Routed
-  state AwaitingApproval
-  state Resolved
-  transition route
-    from Triaged
-    to Routed
-  transition await
-    from Routed
-    to AwaitingApproval
-  transition resolve
-    from AwaitingApproval
-    to Resolved
-  terminal Resolved
+Lifecycle IncidentLifecycle:
+  State Triaged
+  State Routed
+  State AwaitingApproval
+  State Resolved
+  Transition route:
+    From Triaged
+    To Routed
+  Transition await:
+    From Routed
+    To AwaitingApproval
+  Transition resolve:
+    From AwaitingApproval
+    To Resolved
+  Terminal Resolved
 
-event IncidentRaised
+Event IncidentRaised
 
-demonstrates explains why high-severity incidents pause for human approval
-requires_skill Incident Response, Distributed Systems
+Demonstrates explains why high-severity incidents pause for human approval
+Requires skill Incident Response, Distributed Systems

@@ -43,7 +43,11 @@ test('missions: decision cases with given names, lifecycle scenarios with events
   assert.equal(spend.kind, 'mission');
   const first = spend.examples[0];
   assert.deepEqual([first.kind, first.block, first.name, first.subject, first.inputs, first.expected], ['case', 'SpendAdmission', 'below the budget', { kind: 'decision', name: 'SpendAdmission' }, [{ name: 'remainingCents', text: '100' }, { name: 'reservedCents', text: '99' }], { mode: 'result', comparison: 'is', text: 'Admit' }]);
-  assert.match(first.raw, /^case below the budget\ngiven remainingCents 100, reservedCents 99\nexpect Admit$/);
+  assert.match(first.raw, /^Test "below the budget":\nExpect spend admission with remaining cents 100 and reserved cents 99 to be Admit$/);
+  // The same mission in the older form reads as the same examples.
+  const older = examplesOf(readFileSync(join(ROOT, 'compiler', 'test', 'fixtures', 'older-missions', 'AgentSpendBudget.thunder'), 'utf8'));
+  assert.deepEqual(older.examples.map(({ raw, line, ...e }) => e), spend.examples.map(({ raw, line, ...e }) => e));
+  assert.match(older.examples[0].raw, /^case below the budget\ngiven remainingCents 100, reservedCents 99\nexpect Admit$/);
   const alerts = examplesOf(readFileSync(join(ROOT, 'examples', 'AlertRouting.thunder'), 'utf8'));
   const s = alerts.examples.find((e) => e.kind === 'scenario');
   assert.equal(s.subject.kind, 'lifecycle');

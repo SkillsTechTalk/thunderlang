@@ -18,32 +18,28 @@ marker format, and the provider-neutral prompt all run locally.
 
 A mission declares the contract and boundaries; the body is written by AI later:
 
-```
-mission CalculateRiskScore
+```thunder
+Mission: Calculate risk score
 
-input
-  customer: Customer
-output
-  score: RiskScore
+Receive a Customer
+Give score as a RiskScore
 
-requires
+Requires:
   customer.id is not empty
-guarantees
-  same customer produces same score
-never
-  call external network services
-  use nondeterministic randomness
+Guarantee same customer produces same score
+Never call external network services
+Never use nondeterministic randomness
 
-implement with ai
+Implement with ai:
   id: calculate-risk-score
   scope: function_body
   strategy: generate_once
   editing: collaborative
   risk: medium
   approval: required
-  may_modify
+  May modify:
     CalculateRiskScore.body
-  must_not_modify
+  Must not modify:
     CalculateRiskScore.contract
     Customer
     RiskScore

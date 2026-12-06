@@ -1,5 +1,9 @@
 # ThunderLang Syntax Overview
 
+> **This page describes the older form of missions** (lowercase blocks). It keeps working in every 2.x compiler.
+> New missions are written in Thunder's sentences, the same way as programs: see [The Thunder language](/docs/language)
+> and [spec-2 §3.7](/docs/spec-2). `thunder upgrade <file|dir>` rewrites an older mission in sentences.
+
 > A tour of the language. ThunderLang has a deterministic reference compiler
 > (`@skillstech/thunderlang`, the `thunder` CLI; `intent` is a legacy alias) that implements everything here, with no
 > AI required. For the exhaustive grammar and every keyword, see the

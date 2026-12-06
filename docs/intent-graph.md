@@ -131,25 +131,25 @@ patterns and policy.
 The reconciliation layer, and the point of the whole system: **every role declares what
 must be true, independently, and Intent detects when they disagree.**
 
-```
-mission CertificationCheckout
+```thunder
+Mission: Certification checkout
 
-product requires
+Product requires:
   purchase_completion at_least 70 percent
-experience requires
+Experience requires:
   guest_checkout available
-security requires
+Security requires:
   strong_authentication for HighRiskPurchase
 
-conflict GuestCheckoutAuthentication
-  between
+Conflict GuestCheckoutAuthentication:
+  Between:
     Experience.GuestCheckout
     Security.StrongAuthentication
-  options
+  Options:
     authenticate after payment
     authenticate before payment
-  resolve_by Product, UX, Security
-  before ExperienceApproval
+  Resolve by Product, UX, Security
+  Before ExperienceApproval
 ```
 
 ThunderLang composes role-scoped constraints **deterministically and order-independently**

@@ -1,28 +1,20 @@
 # InviteTeamMember.thunder , MVP Customer Portal / Onboarding
 
-mission InviteTeamMember
+Mission: Invite team member
 
-goal
-  Invite a person to a workspace by email.
+Goal: Invite a person to a workspace by email.
 
-why
-  Invites send email to third parties and expose a public accept endpoint, so they
+Why: Invites send email to third parties and expose a public accept endpoint, so they
   carry PII and abuse risk.
 
-input
-  workspaceId: WorkspaceId
-  inviterId: UserId
-  email: Email
+Receive a WorkspaceId, inviter id as a UserId, and an Email
 
-output
-  invite: Invite
+Give an Invite
 
-guarantees
-  only workspace members can invite
-  invite links expire
+Guarantee only workspace members can invite
+Guarantee invite links expire
 
-never
-  log(email)
+Never log(email)
 
-verify
+Verify:
   test non-member cannot invite
