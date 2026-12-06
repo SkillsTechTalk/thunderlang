@@ -9,6 +9,9 @@
 #
 # To release: bump the version (compiler/package.json, CHANGELOG.md, COMPILER_VERSION in compiler/src/emit.mjs,
 # and editors/vscode/package.json to match), merge to main. Then update PUBLISHED_VERSION in src/lib/facts.ts.
+#
+# Before a release, run this workflow by hand with trust_check on: it asks npm for a publish token exactly as
+# `npm publish` would, reports whether npm granted it, and throws the token away. Nothing is published.
 
 name: Release
 
@@ -19,6 +22,11 @@ on:
       - compiler/package.json
       - editors/vscode/package.json
   workflow_dispatch:
+    inputs:
+      trust_check:
+        description: "Only check that npm accepts this workflow as the trusted publisher; publish nothing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,9 +37,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  npm-trust:
+    name: npm trust check (publishes nothing)
+    if: inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask npm for a publish token, then discard it
+        run: |
+          ID=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | jq -r .value)
+          echo "::add-mask::$ID"
+          CODE=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $ID" \
+            https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@skillstech%2fthunderlang)
+          if [ "$CODE" = 200 ]; then
+            echo "::notice::npm trusts this workflow: the next release can publish @skillstech/thunderlang."
+          else
+            echo "::error::npm refused this workflow (HTTP $CODE). Re-save the Trusted Publisher on npmjs.com (SkillsTechTalk / thunderlang / release.yml) before releasing."
+            exit 1
+          fi
+
   npm:
     name: npm (@skillstech/thunderlang)
-    if: github.repository == 'SkillsTechTalk/thunderlang' # the public repository only: registries trust it by name
+    if: ${{ !inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang' }} # the public repository only: registries trust it by name
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -69,7 +96,7 @@ jobs:
 
   vscode:
     name: VS Code Marketplace (openthunder.thunderlang)
-    if: github.repository == 'SkillsTechTalk/thunderlang'
+    if: ${{ !inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang' }}
     runs-on: ubuntu-latest
     defaults:
       run:
