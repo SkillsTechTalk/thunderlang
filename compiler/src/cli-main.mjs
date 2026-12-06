@@ -762,7 +762,7 @@ Author
   draft --brief <json|->     scaffold a rigorous intent draft + gap checklist from a brief
   edit <file> [--edits <json|->] [--set-goal ..] [--add-guarantee ..] [--write]   structural edits, comments kept
   fmt <file|dir> [--write|--check]   canonical formatting (whitespace only; comments kept)
-  upgrade <file|dir> [--write|--check]   write older missions in Thunder's sentences (same meaning; comments kept)
+  upgrade <file|dir> [--write|--check]   write older missions, services and events in Thunder's sentences (same meaning; comments kept)
   source <file|graph.json>   regenerate .thunder from a persisted graph
 
 Inspect
@@ -1647,7 +1647,6 @@ function main() {
 # Run the examples:  thunder test ${basename(target)}
 # Try the rule:      thunder try ${basename(target)}
 Mission: ${titleWords(name)}
-Use product
 
 Goal: Describe what this mission must achieve.
 

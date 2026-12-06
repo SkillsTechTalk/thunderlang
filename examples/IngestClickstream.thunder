@@ -4,7 +4,6 @@
 # the warehouse; PII never lands in the clear. The routing rule runs deterministically.
 
 Mission: Ingest clickstream
-Use product
 
 Title: Ingest, validate, dedupe, and route clickstream events
 For DataPlatformTeam

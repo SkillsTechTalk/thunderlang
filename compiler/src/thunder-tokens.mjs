@@ -22,7 +22,7 @@ const LINE_WORDS = new Set(["use", "inputs", "outputs", "rule", "default", "retu
 const LEAD_WORDS = new Set(["mission", "contract", "decision", "goal", "guarantee", "guarantees", "never", "service", "api", "event", "test", "examples", "purpose", "requires", "verify", "target", "architecture", "database", "use"]);
 // Thunder Core: the words that start a statement (written with a capital at the start of a line), and the small
 // words that join a statement's parts. Statement words are bold like keywords; joining words are softer.
-const CORE_LEAD = new Set(["Set", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Guarantee", "Checked", "Title", "Note"]);
+const CORE_LEAD = new Set(["Set", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors"]);
 const CORE_SOFT = new Set(["to", "with", "by", "from", "in", "as", "at", "each", "while", "until", "times", "back", "has", "allow", "this", "fails", "otherwise", "where", "sorted", "descending", "joined", "split", "replacing", "starts", "ends", "contains", "given", "of", "the", "count", "sum", "average", "largest", "smallest", "empty", "list", "map", "be", "fail", "fails", "if", "not", "given"]);
 // Comparison words read like < and >: they are part of a decision, so they share its color.
 const CORE_COMPARE = new Set(["less", "more", "than", "least", "most"]);
@@ -74,7 +74,7 @@ export function tokenizeLine(line) {
     let beforeColon = fieldLine;
     let leading = true;
     // Thunder Core definitions: "To greet:" names a function, "A Trade has:" names a record.
-    const core = /^\s*(?:To |An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Repeat |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Goal: |Why: |Needs |Guarantee |Checked )/.test(line);
+    const core = /^\s*(?:To |An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Repeat |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
     const fnDef = /^\s*To [a-z]/.test(line);
     // A record's field: "  Symbol is text", "  Buy price is money", "  Author is optional text".
     const kindLine = /^\s+[A-Z][\w ]* is (?:an? )?(?:optional )?(?:text|money|number|whole number|date|yes\/no|yes or no|list|map)\b/.test(line);
@@ -178,12 +178,12 @@ export function tokenizeLine(line) {
     });
     // A mission's promise lines are sentences for people (Goal: …, Guarantee …, because …): after the first word, only
     // values keep a color.
-    if (/^\s*(?:Mission:|Goal:|Why:|Title:|Guarantee |Never (?!allow\b)|because )/.test(line)) {
+    if (/^\s*(?:Mission:|Service:|Event:|API:|Goal:|Why:|Title:|Guarantee |Never (?!allow\b)|because )/.test(line)) {
         let first = true;
         for (const p of parts) {
             if (first && p.cls) { first = false; continue; }
             if (p.cls === "tok-name" || p.cls === "tok-key-soft" || p.cls === "tok-logic" || p.cls === "tok-field" || p.cls === "tok-type" || p.cls === "tok-key")
-                p.cls = /^Mission:/.test(line.trim()) && p.cls === "tok-name" ? "tok-type" : undefined;
+                p.cls = /^(?:Mission|Service|Event|API):/.test(line.trim()) && p.cls === "tok-name" ? "tok-type" : undefined;
         }
     }
     return parts.map(({ text, cls }) => ({ text, cls }));

@@ -1,35 +1,22 @@
 # BillingService.thunder
 # Architecture as code: a service and its boundaries, ownership, and dependencies.
 
-service BillingService
+Service: Billing service
+  Owns Invoice and PaymentAttempt
+  Consumes OrderApproved
+  Publishes InvoiceCreated
+  Database: Postgres
+  Owner: Finance Platform Team
 
-why
-  Billing owns money movement, so its boundaries and ownership must be explicit.
-
-owns
-  Invoice
-  PaymentAttempt
-
-consumes
-  OrderApproved
-
-publishes
-  InvoiceCreated
-
-database
-  Postgres
+Why: Billing owns money movement, so its boundaries and ownership must be explicit.
 
 dependencies
   PaymentGateway
   NotificationService
 
-owner
-  Finance Platform Team
+Guarantee invoices are only created from approved orders
+Guarantee payment is never captured twice
 
-guarantees
-  invoices are only created from approved orders
-  payment is never captured twice
-
-verify
+Verify:
   architecture boundary check
   contract check

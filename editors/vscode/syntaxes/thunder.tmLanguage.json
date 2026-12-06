@@ -170,7 +170,7 @@
     },
     "core-keyword": {
       "comment": "Thunder Core statement words at the start of a line.",
-      "match": "^\\s*(Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Test|Expect|Use|Never allow|Mission:|Goal:|Why:|Needs|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
+      "match": "^\\s*(Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Test|Expect|Use|Never allow|Mission:|Service:|Event:|API:|Goal:|Why:|Needs|Owns|Consumes|Publishes|Published by|Consumed by|Payload:?|Database:|Owner:|Errors|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
       "captures": {
         "1": {
           "name": "keyword.control.thunder"

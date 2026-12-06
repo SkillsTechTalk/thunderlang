@@ -232,13 +232,13 @@ file's first line that is not blank or a comment, makes the file a mission (`Mis
 `RefundOnce`). Its lines:
 
 ```text
-mission-file = "Mission:" words
+mission-file = ("Mission:" | "Service:" | "Event:" | "API:") words      (the first line; services, events and APIs: system)
              { "Goal:" text | "Why:" text | "Problem:" text            (more text on indented lines)
            | "Receive" field { ("," | "and" | ", and") field }       (or "Receive:" with one field per line)
            | "Give" field { ("," | "and") field }
            | "Needs" name { ("," | "and") name }
            | ("Guarantee" | "Never") text promise-detail*
-           | decision | test | block }
+           | decision | test | system | block }
 field    = words "as" ["a" | "an"] kind   |   ("a" | "an") Kind   |   words
 promise-detail = "because" text   |   "Checked by" text   |   "Checked:" text   |   "Note" lens ":" text
 decision = "To" words ":" NEWLINE
@@ -247,8 +247,12 @@ decision = "To" words ":" NEWLINE
              "Give" answer                                            (the answer when no rule fits)
 test     = "Test" '"' case '"' ":" NEWLINE
              INDENT "Expect" decision-words [ "with" words value { ("," | "and") words value } ] "to be" answer
+system   = ("Service" | "Event" | "API") ":" words NEWLINE INDENT { system-line }
+system-line = ("Owns" | "Consumes" | "Publishes" | "Published by" | "Consumed by" | "Errors" | "Needs") [":"] list
+           | ("Database" | "Owner") ":" text   |   "Payload" ":" field { ("," | "and") field }
+           | METHOD path   |   ("Receive" | "Give") ["a" | "an"] Kind   |   "Guarantee" text   |   block
 block    = Word [text] [":"]   (any other mission block, its keyword capitalised: "Lifecycle Invoice:",
-                                "Outcome contract Speed:", "Target:", "Use product", "Title: …", "For Persona")
+                                "Outcome contract Speed:", "Target:", "Title: …", "For Persona")
 ```
 
 - Names are plain words: `idempotency key` is the name `idempotencyKey`; a decision `To invoice for key:` is
@@ -258,6 +262,15 @@ block    = Word [text] [":"]   (any other mission block, its keyword capitalised
   `or`, `not`; a decision's inputs are written as their words (`key seen is true`). Text in quotes is never changed.
 - A rule is named, when it needs a name, in brackets at its end: `Give Reject when not order approved (unapproved)`.
   A rule without a name is known by its place (`rule 2`).
+- A service, event or API is written the same way: `Service: Billing service` with `Owns Invoice and PaymentAttempt`,
+  `Consumes OrderApproved`, `Publishes InvoiceCreated`, `Database: Postgres`, `Owner: Finance`; `Event: Invoice created`
+  with `Published by BillingService`, `Consumed by …`, `Payload: an InvoiceId and total as Money`, `Guarantee …`;
+  `API: Create invoice` with `POST /invoices`, `Needs Auth`, `Errors NotFound and Conflict`, `Receive a Request`,
+  `Give an Invoice`. A file whose first line is one of these is read in sentences too.
+- A mission names no profiles. The compiler works them out from the mission's own words: a persona, customer,
+  evidence, outcome or metric is the product profile; an experience or pattern, experience; a capability or
+  interface, system; a release, result, learning or outcome contract, delivery; a component, artifact or style intent,
+  design. An older `Use product` line still works, and wins when it is there.
 - Tests of one decision that follow each other are one test of that decision; each `Test "…":` is one case.
 - `Checked by test X`, `Checked by static`, `Checked by formal` say how a promise is checked (the kinds are
   assertion, static, runtime, evidence, tool, approval, formal); `Checked: <anything>` keeps the words as written.

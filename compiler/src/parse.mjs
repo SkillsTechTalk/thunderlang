@@ -383,6 +383,23 @@ function applyDetail(rule, node) {
   rule.verify = rule.verify.filter(Boolean);
 }
 
+const present = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
+/**
+ * The profiles a mission uses, worked out from its own words (spec-v0-2 §4): product (persona, customer, evidence,
+ * outcome, metric, scope, non-goal, unknown, question, assumption), experience (experience, pattern), system
+ * (capability, interface), delivery (release, result, learning, outcome contract), design (component, artifact,
+ * style intent). A sentence mission needs no `Use product` line: these are its profiles.
+ */
+export function inferProfiles(ast) {
+  const out = [];
+  if ([ast.actor, ast.persona, ast.customer, ast.evidence, ast.outcomes, ast.metrics, ast.scope?.include, ast.scope?.exclude, ast.nonGoals, ast.unknowns, ast.questions, ast.assumptionDecls].some(present)) out.push('product');
+  if ([ast.experiences, ast.patterns].some(present)) out.push('experience');
+  if ([ast.capabilities, ast.interfaces].some(present)) out.push('system');
+  if ([ast.releases, ast.results, ast.learnings, ast.outcomeContracts].some(present)) out.push('delivery');
+  if ([ast.components, ast.artifacts, ast.styleIntents].some(present)) out.push('design');
+  return out;
+}
+
 export function parseIntent(source) {
   const ast = {
     mission: null, goal: '', why: '',
@@ -812,6 +829,9 @@ export function parseIntent(source) {
   for (const f of ast.outputs) for (const nt of f.notes || []) pushNote(nt, 'output', `${mprefix}.output.${f.name}`);
   for (const g of ast.guarantees) for (const nt of g.notes || []) pushNote(nt, 'guarantee', `${mprefix}.guarantee.${g.id}`);
   for (const n of ast.neverRules) for (const nt of n.notes || []) pushNote(nt, 'never', `${mprefix}.never.${n.id}`);
+
+  // A mission in sentences names no profiles: they are worked out from its words. A `Use product` line still wins.
+  if (sentences && !ast.profiles.length) ast.profiles = inferProfiles(ast);
 
   return ast;
 }

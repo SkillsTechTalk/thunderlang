@@ -1,5 +1,15 @@
 # Unreleased
 
+**Services, events and APIs in sentences; no profiles to declare.** `Service: Billing service` (with `Owns …`,
+`Consumes …`, `Publishes …`, `Database: …`, `Owner: …`), `Event: Invoice created` (`Published by …`, `Consumed by …`,
+`Payload: an InvoiceId and total as Money`, `Guarantee …`) and `API: Create invoice` (`POST /invoices`, `Needs …`,
+`Errors …`, `Receive …`, `Give …`) are read like `Mission:`, and `thunder upgrade` writes older service, event and API
+files this way, meaning the same. A mission in sentences no longer needs `Use product` and the like: the compiler works
+out its profiles from its words (a persona or metric is product, a capability system, and so on); a `Use` line still
+works and wins, and `thunder upgrade` drops it when the worked-out profiles are the same. The two example files whose
+service and event blocks sat at the left edge (so the compiler dropped them as unknown blocks) are nested and read in
+full.
+
 **One Thunder language: missions are written in Thunder's sentences.** A mission is now written the way a program is:
 `Mission: Refund once`, `Goal: …`, `Receive order as an Order`, `Give an Invoice`, `Guarantee …` with `because …` and
 `Checked by …`, `Never …`; a decision is a `To` that gives an answer for each case (`Give Reject when not order

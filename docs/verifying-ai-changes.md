@@ -62,7 +62,6 @@ Given the intent:
 
 ```thunder
 Mission: Create invoice
-Use product
 Never expose the payment token in logs
   Checked by a secret-scan of log output
 Receive an OrderId and payment token as a Secret

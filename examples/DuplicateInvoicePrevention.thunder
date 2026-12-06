@@ -3,7 +3,6 @@
 # an idempotency key backs it. This mission says so out loud, and proves it.
 
 Mission: Duplicate invoice prevention
-Use product
 
 Title: Turn a retried checkout into exactly one invoice
 For BillingCustomer

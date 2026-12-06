@@ -2,45 +2,43 @@
 # Each role contributes constraints independently; ThunderLang composes them and surfaces
 # where they disagree. This is the reconciliation layer. See docs/intent-graph.md.
 
-use product
+Mission: Certification checkout
 
-mission CertificationCheckout
+Title: Buy a certification path
 
-title "Buy a certification path"
+For Learner
 
-for Learner
-
-product requires
+Product requires:
   purchase_completion at_least 70 percent
 
-experience requires
+Experience requires:
   checkout_steps at_most 3
   guest_checkout available
 
-security requires
+Security requires:
   strong_authentication for HighRiskPurchase
 
-legal requires
+Legal requires:
   explicit_consent before RecurringBilling
 
-operations requires
+Operations requires:
   checkout_availability at_least 99.95 percent
 
 # The author flags the known disagreement as a first-class conflict.
-conflict GuestCheckoutAuthentication
-  between
+Conflict GuestCheckoutAuthentication:
+  Between:
     Experience.GuestCheckout
     Security.StrongAuthentication
-  options
+  Options:
     allow guest_checkout when PurchaseRisk is low
     authenticate after payment
     authenticate before payment
-  resolve_by Product, UX, Security
-  before ExperienceApproval
+  Resolve by Product, UX, Security
+  Before ExperienceApproval
 
-owner ProductTeam
+Owner ProductTeam
 
-approval required from
+Approval required from:
   Product
   UX
   Security

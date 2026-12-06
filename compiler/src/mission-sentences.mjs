@@ -123,15 +123,27 @@ function treeOf(rows) {
   return root.children;
 }
 
-/** True when this .thunder file is a mission written in sentences: its first line is `Mission: …`. */
+/** The first line of a mission file written in sentences: `Mission: …`, or `Service: …`, `Event: …`, `API: …`. */
+export const SENTENCE_HEADER = /^(Mission|Service|Event|API):\s*\S/;
+
+/** True when this .thunder file is written in sentences: its first line is `Mission: …` (or Service, Event, API). */
 export function isSentenceMission(source) {
   for (const raw of String(source ?? '').replace(/^﻿/, '').split(/\r?\n/)) {
     const t = raw.trim();
     if (!t || t.startsWith('#')) continue;
-    return /^Mission:\s*\S/.test(t) && !/^\s/.test(raw);
+    return SENTENCE_HEADER.test(t) && !/^\s/.test(raw);
   }
   return false;
 }
+
+// Services, events and APIs in sentences: the line's first words, and the block the parser reads them as.
+const SYSTEM_LISTS = { Owns: 'owns', Consumes: 'consumes', Publishes: 'publishes', 'Published by': 'publishedBy', 'Consumed by': 'consumedBy', Errors: 'errors', Needs: 'requires' };
+const SYSTEM_ONES = { Database: 'database', Owner: 'owner', Method: 'method', Path: 'path' };
+const LIST_WORD = Object.fromEntries(Object.entries(SYSTEM_LISTS).map(([w, k]) => [k, w]));
+const ONE_WORD = Object.fromEntries(Object.entries(SYSTEM_ONES).map(([w, k]) => [k, w]));
+const HTTP = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)$/;
+const SYSTEM_KW = { Service: 'service', Event: 'event', API: 'api' };
+const SYSTEM_HEAD = { service: 'Service', event: 'Event', api: 'API' };
 
 // ── sentences -> the parser's rows ─────────────────────────────────────────────────────────────────────────────
 
@@ -249,20 +261,52 @@ export function sentenceRows(source) {
       for (const d of c.children) plain(d, indent + 2, 'because');
     }
   };
-  const fields = (word, node) => {
-    push(0, word, node.line);
+  const fields = (word, node, base = 0) => {
+    push(base, word, node.line);
     const inline = after(node.text).replace(/:$/, '').trim();
     if (inline) {
       for (const item of splitList(inline)) {
         const f = fieldRow(item);
-        if (f) push(2, f, node.line); else problems.push({ line: node.line, message: `I can't read "${item}" as an input: write a name, then "as" and its kind, like "order as an Order".` });
+        if (f) push(base + 2, f, node.line); else problems.push({ line: node.line, message: `I can't read "${item}" as an input: write a name, then "as" and its kind, like "order as an Order".` });
       }
     }
     for (const c of node.children) {
       const f = fieldRow(c.text.replace(/:$/, ''));
       if (!f) { problems.push({ line: c.line, message: `I can't read "${c.text}" as an input: write a name, then "as" and its kind, like "order as an Order".` }); continue; }
-      push(2, f, c.line);
-      for (const d of c.children) plain(d, 4, 'field');
+      push(base + 2, f, c.line);
+      for (const d of c.children) plain(d, base + 4, 'field');
+    }
+  };
+  // `Service: Billing service`, `Event: Invoice created`, `API: Create invoice`, and the lines under them.
+  const system = (node, head, words) => {
+    const kw = SYSTEM_KW[head];
+    push(0, `${kw} ${wordsTitle(words) ?? words.trim()}`, node.line);
+    const promises = [];
+    for (const c of node.children) {
+      const t = c.text;
+      let m;
+      const list = Object.keys(SYSTEM_LISTS).find((w) => t === w || t === `${w}:` || t.startsWith(`${w} `) || t.startsWith(`${w}: `));
+      const one = Object.keys(SYSTEM_ONES).find((w) => t === w || t === `${w}:` || t.startsWith(`${w} `) || t.startsWith(`${w}: `));
+      if (list || one) {
+        const w = list ?? one;
+        push(2, list ? SYSTEM_LISTS[w] : SYSTEM_ONES[w], c.line);
+        const inline = t.slice(w.length).replace(/^:/, '').trim();
+        if (inline) for (const item of list ? splitList(inline) : [inline]) push(4, item, c.line);
+        for (const d of c.children) plain(d, 4, list ? SYSTEM_LISTS[w] : SYSTEM_ONES[w]);
+      } else if ((m = HTTP.exec(t)) && kw === 'api' && !c.children.length) {
+        push(2, 'method', c.line); push(4, m[1], c.line);
+        push(2, 'path', c.line); push(4, m[2], c.line);
+      } else if (/^Payload\b/.test(t) && kw === 'event') {
+        fields('payload', { ...c, text: t.replace(/^Payload:?/, 'Payload ') }, 2);
+      } else if ((m = /^(Receive|Give)\s+(.+)$/.exec(t)) && kw === 'api' && !c.children.length) {
+        push(2, m[1] === 'Receive' ? 'input' : 'output', c.line);
+        push(4, m[2].replace(/^an?\s+/, ''), c.line);
+      } else if ((m = /^Guarantee\s+(.+)$/.exec(t)) && kw === 'event' && !c.children.length) promises.push({ text: m[1], line: c.line });
+      else plain(c, 2, kw);
+    }
+    if (promises.length) {
+      push(2, 'guarantees', promises[0].line);
+      for (const g of promises) push(4, g.text, g.line);
     }
   };
   const decision = (node, name) => {
@@ -296,6 +340,7 @@ export function sentenceRows(source) {
     let m;
     if (!/^Test\s+"/.test(t)) test = null;
     if ((m = /^Mission:\s*(.+)$/.exec(t))) push(0, `mission ${wordsTitle(m[1]) ?? m[1].trim()}`, node.line);
+    else if ((m = /^(Service|Event|API):\s*(.+)$/.exec(t))) system(node, m[1], m[2]);
     else if ((m = /^(Goal|Why|Problem):\s*(.*)$/.exec(t))) {
       push(0, m[1].toLowerCase(), node.line);
       if (m[2]) push(2, m[2], node.line);
@@ -440,7 +485,49 @@ function sentenceBlock(node, decisions) {
     }
     return out.length ? out : null;
   }
+  if ((kw === 'service' || kw === 'event' || kw === 'api') && arg) return systemBlock(node, kw, arg);
   return null;
+}
+
+/** A service, event or API block in sentences, or null when one of its lines has no exact sentence form. */
+function systemBlock(node, kw, arg) {
+  const words = titleWords(arg);
+  if ((wordsTitle(words) ?? words) !== arg) return null;
+  const out = [`${SYSTEM_HEAD[kw]}: ${words}`];
+  const kids = node.children;
+  const leaves = (c) => c.children.every((x) => !x.children.length && first(x.text) !== 'note');
+  const one = (k) => kids.find((c) => c.text === k);
+  const method = kw === 'api' && one('method'); const path = kw === 'api' && one('path');
+  const http = method && path && method.children.length === 1 && path.children.length === 1
+    && /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method.children[0].text) && /^\S+$/.test(path.children[0].text);
+  const promises = [];
+  for (const c of kids) {
+    const w = c.text;
+    if (LIST_WORD[w] && leaves(c) && c.children.length) {
+      const items = c.children.map((x) => x.text);
+      const inline = `  ${LIST_WORD[w]} ${joinList(items)}`;
+      if (items.every((x) => splitList(x).length === 1) && inline.length <= 96) out.push(inline);
+      else { out.push(`  ${LIST_WORD[w]}:`); for (const x of items) out.push(`    ${x}`); }
+    } else if (http && (c === method || c === path)) {
+      if (c === method) out.push(`  ${method.children[0].text} ${path.children[0].text}`);
+    } else if (ONE_WORD[w] && leaves(c) && c.children.length === 1) out.push(`  ${ONE_WORD[w]}: ${c.children[0].text}`);
+    else if (kw === 'api' && (w === 'input' || w === 'output') && c.children.length === 1 && leaves(c) && /^[A-Z][\w.]*$/.test(c.children[0].text)) {
+      out.push(`  ${w === 'input' ? 'Receive' : 'Give'} ${article(c.children[0].text)}${c.children[0].text}`);
+    } else if (kw === 'event' && w === 'payload' && c.children.length) {
+      const items = c.children.map((x) => {
+        const m = /^([A-Za-z_]\w*)\s*:\s*(.+)$/.exec(x.text);
+        if (!m || x.children.length || /,|\s(?:and|as)\s/.test(m[2]) || wordsName(nameWords(m[1])) !== m[1]) return null;
+        return m[1] === lcFirst(m[2]) && /^[A-Z]\w*$/.test(m[2]) ? `${article(m[2])}${m[2]}` : `${nameWords(m[1])} as ${article(m[2])}${m[2]}`;
+      });
+      if (items.some((x) => !x)) return null;
+      const inline = `  Payload: ${joinList(items)}`;
+      if (inline.length <= 96) out.push(inline);
+      else { out.push('  Payload:'); for (const x of items) out.push(`    ${x}`); }
+    } else if (kw === 'event' && w === 'guarantees' && leaves(c) && c.children.length) promises.push(...c.children.map((x) => `  Guarantee ${x.text}`));
+    else out.push(...upgradeLines(c, 2, kw));
+  }
+  out.push(...promises);
+  return out;
 }
 
 /** A classic node and its children, re-cased and with colons, as sentence lines. */
@@ -461,7 +548,29 @@ function upgradeLines(node, indent, parentWord) {
 }
 
 /** The mission model of a text, without line numbers (for checking that an upgrade means the same). */
-const model = (text) => JSON.stringify(parseIntent(text), (k, v) => (k === 'line' || k === 'sourceSpan' ? undefined : v));
+// One block is checked without the mission's profiles: a sentence mission works them out from the whole file, which
+// one block alone does not show. The whole file is checked with them (dropping `Use product` lines).
+const model = (text, { profiles = false } = {}) => JSON.stringify(parseIntent(text), (k, v) => (k === 'line' || k === 'sourceSpan' || (k === 'profiles' && !profiles) ? undefined : v));
+
+const PROFILE_LINE = /^Use\s+(?:product|experience|system|delivery|design)\s*(?:#.*)?$/;
+
+/**
+ * A sentence mission without its `Use product` (or experience, system, delivery, design) lines, when the profiles the
+ * compiler works out from the mission's own words are exactly the ones those lines name; otherwise unchanged.
+ */
+export function dropProfileLines(source) {
+  const text = String(source ?? '');
+  const lines = text.split('\n');
+  if (!isSentenceMission(text) || !lines.some((l) => PROFILE_LINE.test(l))) return text;
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!PROFILE_LINE.test(lines[i])) { out.push(lines[i]); continue; }
+    // Drop a blank line the removed lines would leave doubled.
+    while (i + 1 < lines.length && !lines[i + 1].trim() && (!out.length || !out.at(-1).trim())) i++;
+  }
+  const without = out.join('\n');
+  return model(without, { profiles: true }) === model(text, { profiles: true }) ? without : text;
+}
 
 /**
  * An older (lowercase-block) mission written in Thunder's sentences, with its comments and blank lines kept:
@@ -470,11 +579,28 @@ const model = (text) => JSON.stringify(parseIntent(text), (k, v) => (k === 'line
  */
 export function upgradeMission(source) {
   const text = String(source ?? '');
-  if (isSentenceMission(text)) return { source: text, changed: false, kept: [] };
+  if (isSentenceMission(text)) { const s = dropProfileLines(text); return { source: s, changed: s !== text, kept: [] }; }
   const lines = lineInfo(text);
   const rows = rowsOf(text);
   const tree = treeOf(rows);
-  if (!tree.length || first(tree[0].text) !== 'mission') return { source: text, changed: false, kept: [], notMission: true };
+  // `use product` above the mission line: the mission line comes first in sentences, the use lines right after it.
+  const lead = tree.findIndex((n) => first(n.text) !== 'use' || n.children.length);
+  if (lead > 0 && first(tree[lead].text) === 'mission' && !tree[lead].children.length) {
+    const uses = new Set(tree.slice(0, lead).map((n) => n.line - 1));
+    const raw = lines.map((l) => l.raw);
+    // A blank line both before and after a moved line would be left doubled: drop the one after.
+    const gone = new Set(uses);
+    for (const i of uses) if ((i === 0 || !raw[i - 1].trim() || gone.has(i - 1)) && i + 1 < raw.length && !raw[i + 1].trim()) gone.add(i + 1);
+    const moved = raw.filter((_, i) => !gone.has(i));
+    const at = moved.indexOf(raw[tree[lead].line - 1]);
+    moved.splice(at + 1, 0, ...[...uses].map((i) => raw[i]));
+    const reordered = moved.join('\n');
+    if (model(reordered, { profiles: true }) === model(text, { profiles: true })) {
+      const up = upgradeMission(reordered);
+      return up.changed ? { ...up, changed: true } : { source: text, changed: false, kept: up.kept };
+    }
+  }
+  if (!tree.length || !['mission', 'service', 'event', 'api'].includes(first(tree[0].text))) return { source: text, changed: false, kept: [], notMission: true };
   const lastLine = (n) => (n.children.length ? lastLine(n.children.at(-1)) : n.line);
   const out = [];
   const kept = [];
@@ -506,15 +632,22 @@ export function upgradeMission(source) {
       // Re-case line by line, keeping each line's comment and the blank and comment lines between them.
       const generic = upgradeLines(node, 0, null);
       const byLine = new Map(flat.map((n, k) => [n.line - 1, generic[k].trim()]));
+      // The file's first block is its header: a service, event or API there keeps the `Service: …` form.
+      if (node === tree[0] && SYSTEM_HEAD[first(node.text)]) byLine.set(node.line - 1, `${SYSTEM_HEAD[first(node.text)]}: ${titleWords(after(node.text))}`);
       block = inside.map((l) => (byLine.has(l.i) ? l.raw.slice(0, l.indent) + byLine.get(l.i) + l.comment : l.raw));
       if (first(node.text) === 'mission') block = [`Mission: ${titleWords(after(node.text))}${lines[start].comment}`];
-      if (!means(node, classic, block)) { block = classic; kept.push(`${first(node.text)}${after(node.text) ? ` ${after(node.text)}` : ''} (line ${node.line})`); }
+      if (!means(node, classic, block)) {
+        // A file that starts with a service, event or API it cannot write in sentences stays as it is: its first line
+        // is what makes it a sentence file.
+        if (node === tree[0] && first(node.text) !== 'mission') return { source: text, changed: false, kept: [`${first(node.text)} ${after(node.text)} (line ${node.line})`] };
+        block = classic; kept.push(`${first(node.text)}${after(node.text) ? ` ${after(node.text)}` : ''} (line ${node.line})`);
+      }
     }
     out.push(...block);
     if (first(node.text) === 'decision') { context.classic.push(...classic); context.sentence.push(...block); }
     at = end + 1;
   }
   while (at < lines.length) out.push(lines[at++].raw);
-  const result = out.join('\n');
+  const result = dropProfileLines(out.join('\n'));
   return { source: result, changed: result !== text, kept };
 }

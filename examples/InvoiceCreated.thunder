@@ -1,34 +1,22 @@
 # InvoiceCreated.thunder
 # Event intent: the published contract other services react to.
 
-event InvoiceCreated
+Event: Invoice created
+  Published by BillingService
+  Consumed by NotificationService and ReportingService
+  Payload: an InvoiceId, a CustomerId, and total as a Money
 
-why
-  Downstream services react to new invoices, so the contract must be stable.
+Why: Downstream services react to new invoices, so the contract must be stable.
 
-publishedBy
-  BillingService
+Guarantee event is idempotent
+Guarantee event contains no payment secrets
 
-consumedBy
-  NotificationService
-  ReportingService
-
-payload
-  invoiceId: InvoiceId
-  customerId: CustomerId
-  total: Money
-
-guarantees
-  event is idempotent
-  event contains no payment secrets
-
-guarantee event contains no payment secrets
+Guarantee event contains no payment secrets
   because event streams are widely readable across the platform
-  verify security scan
+  Checked by security scan
 
-never
-  include payment token in payload
+Never include payment token in payload
 
-verify
+Verify:
   contract check
   security scan

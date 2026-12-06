@@ -77,7 +77,8 @@ export function fileKind(source) {
   const text = bare(source);
   const first = firstCodeLine(text);
   if (!first) return { kind: 'mission', reason: 'the file has no lines yet' };
-  if (/^Mission:\s*\S/.test(first.text) && !first.indented) return { kind: 'mission', reason: 'its first line is "Mission: …"' };
+  const head = /^(Mission|Service|Event|API):\s*\S/.exec(first.text);
+  if (head && !first.indented) return { kind: 'mission', reason: `its first line is "${head[1]}: …"` };
   const word = headerWord(first.text) ?? looseMission(text, first.text);
   if (word) return { kind: 'mission', reason: `its first line starts with the mission keyword "${word}"` };
   return { kind: 'program', reason: `its first line ("${first.text.length > 40 ? `${first.text.slice(0, 40)}…` : first.text}") cannot start a mission` };

@@ -91,13 +91,34 @@ Test "a member at exactly 100":
 
 A program and a mission are written the same way: every line starts with a capitalised word (`To`, `Receive`,
 `Give`, `Test`, `Expect`), a line that opens a block ends with a colon, and conditions are words (`is at least`,
-`is not`, `and`). A mission adds eight words for promises; nothing else is new.
+`is not`, `and`). A mission adds eight words for promises; nothing else is new. There is nothing to declare first:
+the compiler works out which parts of Thunder a mission uses (its profiles) from the words it uses.
+
+A service, an event or an API is written the same way, with the words its lines already had:
+
+```thunder
+Service: Billing service
+  Owns Invoice and PaymentAttempt
+  Consumes OrderApproved
+  Publishes InvoiceCreated
+  Database: Postgres
+  Owner: Finance Platform Team
+```
+
+```thunder
+Event: Invoice created
+  Published by BillingService
+  Consumed by NotificationService and ReportingService
+  Payload: an InvoiceId, a CustomerId, and total as Money
+  Guarantee event is idempotent
+```
 
 ### Missions in the older form
 
 Missions used to be written in lowercase blocks (`mission Discount`, `goal`, `input`, `decision`, `rule`, `test`).
 Those files still work, unchanged, in every 2.x compiler, and both forms can be mixed in one file.
-`thunder upgrade <file|dir>` rewrites them in sentences, keeps every comment, and changes nothing they mean (a block
+`thunder upgrade <file|dir>` rewrites them in sentences (services, events and APIs too), drops `use product` and the
+other profile lines when the compiler works out the same profiles, keeps every comment, and changes nothing they mean (a block
 with no exact sentence form stays as it was and is listed); `--check` lists the files still in the older form.
 The older form's full grammar is in the [syntax overview](/docs/syntax-overview) and [spec v0.2](/docs/spec-v0-2).
 
@@ -114,8 +135,8 @@ A fixed rule, in this order, never a guess:
 
 1. Inside a folder with `thunder.toml` (a Thunder Core project), or with `--core`: **Core**. With `--mission`:
    **mission**.
-2. Otherwise the first line that is not blank or a comment decides. `Mission: …` at the left edge makes a
-   **mission** written in sentences. A mission in the older form starts with one of the mission keywords in lowercase, with at most a name after it: `mission Checkout`, `service Billing`,
+2. Otherwise the first line that is not blank or a comment decides. `Mission: …` (or `Service: …`, `Event: …`,
+   `API: …`) at the left edge makes a **mission** written in sentences. A mission in the older form starts with one of the mission keywords in lowercase, with at most a name after it: `mission Checkout`, `service Billing`,
    `event InvoiceCreated`, `use product`. Such a file is a **mission**. A first line that says more after the keyword
    (`mission Refund # v2`, `title Pay once`) also makes a **mission** when another line at the left edge is a mission
    block such as `goal` or `decision Fee`.

@@ -1,61 +1,58 @@
 # CertificationStudyPlan.thunder , Product Mission (intent-graph-v1).
 # The same intent, readable by Product, UX, QA, and Engineering. See docs/intent-graph.md.
 
-use product
+Mission: Certification study plan
 
-mission CertificationStudyPlan
+Title: Turn certification notes into a study plan
 
-title "Turn certification notes into a study plan"
+For Learner
 
-for Learner
-
-problem
+Problem:
   "Learners have study material but do not know how to organize it into an
    effective certification plan."
 
-evidence SupportTickets
-  classification observed
-  confidence medium
-  source "support/tickets-2026-q2"
+Evidence SupportTickets:
+  Classification observed
+  Confidence medium
+  Source "support/tickets-2026-q2"
 
-evidence UserInterviews
-  classification observed
-  confidence high
+Evidence UserInterviews:
+  Classification observed
+  Confidence high
 
-outcome FasterStudyPlanCreation
+Outcome FasterStudyPlanCreation:
   "Learners receive a useful study plan within five minutes."
 
-metric PlanCreatedWithinFiveMinutes
-  baseline 42 percent
-  target at_least 70 percent
-  window 30 days after release
+Metric PlanCreatedWithinFiveMinutes:
+  Baseline 42 percent
+  Target at_least 70 percent
+  Window 30 days after release
 
-scope
-  include PDFUpload
-  include TextPaste
-  include StudyPlanGeneration
-  exclude VideoUpload
+Scope:
+  Include PDFUpload
+  Include TextPaste
+  Include StudyPlanGeneration
+  Exclude VideoUpload
 
-assumption MostUsersUploadPDF
-  confidence low
-  validate with Analytics
+Assumption MostUsersUploadPDF:
+  Confidence low
+  Validate with Analytics
 
-unknown MaximumUploadSize
-  owner Product
-  resolve before Implementation
+Unknown MaximumUploadSize:
+  Owner Product
+  Resolve before Implementation
 
-question ShouldProcessingBeCancellable
-  asked_of UX
-  blocks ExperienceApproval
+Question ShouldProcessingBeCancellable:
+  Asked of UX
+  Blocks ExperienceApproval
 
-never
-  alter OriginalMaterial silently
-  expose PrivateStudyMaterial
-  present UnsupportedStatements as fact
+Never alter OriginalMaterial silently
+Never expose PrivateStudyMaterial
+Never present UnsupportedStatements as fact
 
-owner ProductTeam
+Owner ProductTeam
 
-approval required from
+Approval required from:
   Product
   UX
   Engineering

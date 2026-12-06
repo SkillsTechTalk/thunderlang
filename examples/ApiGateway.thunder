@@ -4,7 +4,6 @@
 # protected route. The admission rule runs deterministically.
 
 Mission: Admit request
-Use product
 
 Title: Authenticate, rate-limit, and route an inbound API request
 For PlatformTeam

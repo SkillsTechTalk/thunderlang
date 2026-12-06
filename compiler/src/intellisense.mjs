@@ -75,7 +75,33 @@ const SENTENCE_WORDS = [
   ['Never', 'Never ${1:something that must never happen}', 'Something that must never happen.'],
   ['To', 'To ${1:decide something}:\n  Receive ${2:inputs}\n  Give ${3:Answer} when ${4:condition}\n  Give ${5:Otherwise}', 'A decision: the answer for each case.'],
   ['Test', 'Test "${1:what it checks}":\n  Expect ${2:decision} with ${3:inputs} to be ${4:Answer}', 'An example the decision must pass.'],
+  ['Service:', 'Service: ${1:Billing service}\n  Owns ${2:Invoice}', 'A service: what it owns, consumes and publishes.'],
+  ['Event:', 'Event: ${1:Invoice created}\n  Published by ${2:BillingService}', 'An event: who sends it and what it carries.'],
 ];
+
+// The words under `Service:`, `Event:` and `API:` (docs/language.md).
+const SYSTEM_WORDS = {
+  'service:': [
+    ['Owns', 'Owns ${1:Invoice}', 'The data this service owns.'],
+    ['Consumes', 'Consumes ${1:OrderApproved}', 'The events it reacts to.'],
+    ['Publishes', 'Publishes ${1:InvoiceCreated}', 'The events it sends.'],
+    ['Database:', 'Database: ${1:Postgres}', 'Where it keeps its data.'],
+    ['Owner:', 'Owner: ${1:team}', 'Who owns it.'],
+  ],
+  'event:': [
+    ['Published by', 'Published by ${1:BillingService}', 'Who sends it.'],
+    ['Consumed by', 'Consumed by ${1:NotificationService}', 'Who reacts to it.'],
+    ['Payload:', 'Payload: ${1:invoice id} as ${2:an InvoiceId}', 'What it carries.'],
+    ['Guarantee', 'Guarantee ${1:event is idempotent}', 'A promise about it.'],
+  ],
+  'api:': [
+    ['POST', '${1|GET,POST,PUT,PATCH,DELETE|} ${2:/path}', 'Its method and path.'],
+    ['Needs', 'Needs ${1:Auth}', 'What a call needs first.'],
+    ['Errors', 'Errors ${1:NotFound}', 'How it can fail.'],
+    ['Receive', 'Receive ${1:a Request}', 'What a call sends.'],
+    ['Give', 'Give ${1:a Response}', 'What it answers.'],
+  ],
+};
 
 export function getCompletions(source, position = {}) {
   const lines = source.split('\n');
@@ -107,6 +133,8 @@ export function getCompletions(source, position = {}) {
     } else if (ctx === 'guarantee' || ctx === 'never') {
       items.push(item('completion_because', 'because', 'because ${1:the reason}', 'Say why this promise matters.', '010', 'keyword'));
       items.push(item('completion_checked_by', 'Checked by', 'Checked by test ${1:Decision}', 'Say what checks this promise.', '015', 'keyword'));
+    } else if (SYSTEM_WORDS[ctx]) {
+      for (const [label, text, doc] of SYSTEM_WORDS[ctx]) items.push(item(`completion_system_${label.toLowerCase().replace(/\W+/g, '_')}`, label, text, doc, '010', 'keyword'));
     } else if (ctx === 'to') {
       items.push(item('completion_give_when', 'Give … when …', 'Give ${1:Answer} when ${2:condition}', 'One rule of the decision.', '010', 'keyword'));
       items.push(item('completion_give', 'Give', 'Give ${1:Answer}', 'The answer when no rule fits.', '011', 'keyword'));

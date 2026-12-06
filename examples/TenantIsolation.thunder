@@ -3,7 +3,6 @@
 # not just one mission. A locally-valid change can still violate a global invariant.
 
 Mission: Multi tenant platform
-Use product
 
 Title: Keep every tenant's data and money strictly isolated and consistent
 For PlatformSecurity

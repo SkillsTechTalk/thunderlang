@@ -4,7 +4,6 @@
 # allow unencrypted egress to the public internet. The policy runs as a decision.
 
 Mission: Network egress policy
-Use product
 
 Title: Decide whether a workload may open an outbound connection
 For PlatformSecurity

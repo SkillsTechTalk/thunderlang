@@ -4,7 +4,6 @@
 # stock is reserved. The checkout gate runs as a decision.
 
 Mission: Place order
-Use product
 
 Title: Place an order from a cart safely and exactly once
 For StorefrontTeam

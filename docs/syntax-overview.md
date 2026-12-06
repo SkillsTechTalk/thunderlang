@@ -31,7 +31,8 @@ are indented (two spaces is canonical). Indentation defines structure.
 ## Profiles
 
 A small shared core plus optional profiles keeps the language coherent without forcing
-every role to learn everything. Declare the profiles a file uses:
+every role to learn everything. A mission in sentences declares none: the compiler works them out from its words.
+In the older form, a file may declare the profiles it uses:
 
 ```
 use product

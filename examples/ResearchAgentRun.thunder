@@ -4,7 +4,6 @@
 # without approval, and cited answers. The control policy runs as a decision.
 
 Mission: Research agent run
-Use product
 
 Title: Run a tool-using research agent within hard guardrails
 For AgentOperator
