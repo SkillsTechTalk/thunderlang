@@ -429,7 +429,7 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
             </pre>
             {editable && onSourceChange && (
               <details className="mt-3"><summary className="cursor-pointer text-sm text-haze-300">Edit the code</summary>
-                <textarea aria-label="Code" value={source} onChange={(e) => { onSourceChange(e.target.value); setFocusId(null); }} spellCheck={false} rows={16} className={`mt-2 w-full rounded-xl border border-white/15 bg-ink-950 p-3 font-mono text-[13px] text-haze-100 ${focus}`} />
+                <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" aria-label="Code" value={source} onChange={(e) => { onSourceChange(e.target.value); setFocusId(null); }} spellCheck={false} rows={16} className={`mt-2 w-full rounded-xl border border-white/15 bg-ink-950 p-3 font-mono text-[13px] text-haze-100 ${focus}`} />
               </details>
             )}
           </figure>

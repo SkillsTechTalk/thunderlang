@@ -3430,9 +3430,18 @@ export function stepsFrom(statements) {
  */
 export function settleResponses(steps, followed = false) {
   const bareReturn = (st) => st.kind === 'return' && /^return\s*;?$/.test(String(st.code || '').trim());
-  (steps || []).forEach((st, i) => {
+  // The next step that is not a `break`, and the next that is neither a `break` nor a case, for each step: found in one
+  // pass from the end, so a switch with thousands of cases is read in linear time.
+  const list = steps || [];
+  const nextStep = new Array(list.length), nextNonCase = new Array(list.length);
+  for (let i = list.length - 1, a, b; i >= 0; i--) {
+    nextStep[i] = a; nextNonCase[i] = b;
+    const x = list[i];
+    if (x.jump !== 'break') { a = x; if (!x.caseLabel) b = x; }
+  }
+  list.forEach((st, i) => {
     // (Cases stand side by side: the next case does not run after this one, unless this one carries on into it.)
-    const after = steps.slice(i + 1).find((x) => !(x.jump === 'break') && !(st.caseLabel && x.caseLabel));
+    const after = st.caseLabel ? nextNonCase[i] : nextStep[i];
     const goesOn = st.caseLabel && /carries on into the next case$/.test(st.says) ? true : after ? !bareReturn(after) : followed;
     const sent = st.response || st.redirect || (st.kind === 'fail' && st.status);
     if (goesOn && sent && (st.kind === 'return' || st.kind === 'fail') && !/^(?:return|throw|raise|abort|halt)\b/.test(String(st.code || '').trim())) {

@@ -123,12 +123,12 @@ export function ChangeReader() {
           <div className="grid gap-4 lg:grid-cols-2">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-haze-100">
               Before the change
-              <textarea value={before} onChange={edit(setBefore)} rows={12} spellCheck={false} wrap="off" className={box} style={{ colorScheme: "dark" }}
+              <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" value={before} onChange={edit(setBefore)} rows={12} spellCheck={false} wrap="off" className={box} style={{ colorScheme: "dark" }}
                 placeholder="The function as it was" />
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-medium text-haze-100">
               After the change
-              <textarea value={after} onChange={edit(setAfter)} rows={12} spellCheck={false} wrap="off" className={box} style={{ colorScheme: "dark" }}
+              <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" value={after} onChange={edit(setAfter)} rows={12} spellCheck={false} wrap="off" className={box} style={{ colorScheme: "dark" }}
                 placeholder="The same function, changed" />
             </label>
           </div>

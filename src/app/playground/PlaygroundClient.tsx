@@ -489,7 +489,7 @@ export function PlaygroundClient() {
             </p>
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
-                <textarea
+                <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
                   value={liftCode}
                   onChange={(e) => setLiftCode(e.target.value)}
                   spellCheck={false}
@@ -1227,7 +1227,7 @@ export function PlaygroundClient() {
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.16em] text-haze-400">
                 The AI&apos;s proposed change
               </label>
-              <textarea
+              <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
                 value={gateAfter}
                 onChange={(e) => setGateAfter(e.target.value)}
                 spellCheck={false}
@@ -1245,7 +1245,7 @@ export function PlaygroundClient() {
                 Add it so the gate can tell a regression from a pre-existing gap.
               </button>
               {showGateBefore && (
-                <textarea
+                <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
                   value={gateBefore}
                   onChange={(e) => setGateBefore(e.target.value)}
                   spellCheck={false}

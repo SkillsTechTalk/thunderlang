@@ -149,7 +149,7 @@ export function ReviewAtlas({ initialFiles }: { initialFiles: ReviewFile[] }) {
 
           <details className="mt-3 rounded-xl border border-white/10"><summary className="cursor-pointer p-4 text-sm text-white">Read & edit the contract</summary><div className="border-t border-white/10 p-4">
             <label htmlFor="atlas-source" className="mb-2 block text-xs text-haze-400">{active.file}</label>
-            <textarea id="atlas-source" spellCheck={false} value={draft ?? source} onChange={(e) => setDraft(e.target.value)} maxLength={200000} className="h-80 w-full rounded-lg border border-white/15 bg-ink-950 p-3 font-mono text-xs leading-6 text-haze-200" />
+            <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other" id="atlas-source" spellCheck={false} value={draft ?? source} onChange={(e) => setDraft(e.target.value)} maxLength={200000} className="h-80 w-full rounded-lg border border-white/15 bg-ink-950 p-3 font-mono text-xs leading-6 text-haze-200" />
             <div className="mt-3 flex flex-wrap items-center gap-3"><button className={BUTTON} disabled={draft === null || draft === source} onClick={() => { if (draft !== null) { setFiles(files.map((f) => f.path === active.file ? { ...f, source: draft } : f)); setDraft(null); setMessage("Edited contract evaluated. The source hash and evidence comparison have been refreshed."); } }}>Run edited contract</button><button className={BUTTON} onClick={() => download(active.file.split("/").pop() || "contract.thunder", draft ?? source)}>Download contract</button>{draft !== null && draft !== source && <span className="text-xs text-amber-200">Unrun edits · results describe the previous source</span>}</div>
           </div></details>
 

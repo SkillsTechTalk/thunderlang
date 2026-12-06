@@ -4,7 +4,7 @@ import { useRef, type ReactNode } from "react";
 import { HighlightedSource } from "@/lib/highlight";
 
 /**
- * An editable ThunderLang text area that shows the shared syntax colors. A real <textarea> keeps
+ * An editable ThunderLang text area that shows the shared syntax colors. A real <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"> keeps
  * typing, selection, accessibility, and undo native; its text is transparent and a highlighted copy
  * sits behind it, scrolled in step.
  */
@@ -35,7 +35,7 @@ export function ThunderEditor({
       <pre ref={layer} aria-hidden="true" className={`pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre text-haze-200 ${text}`}>
         {highlight ? highlight(value + "\n") : <HighlightedSource source={value + "\n"} />}
       </pre>
-      <textarea
+      <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}

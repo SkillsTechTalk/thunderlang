@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Section, SectionHeading, CTAButtons } from "@/components/ui";
+import { PasteReader } from "@/components/paste/PasteReader";
 import { HighlightedSource } from "@/lib/highlight";
 import { CodeLegend } from "@/components/CodeLegend";
 import { ECOSYSTEMS, READ_PROGRAMMING, TARGETS } from "@/lib/positioning";
@@ -201,6 +202,19 @@ export default function HomePage() {
           <Link href="/read" className="tap font-medium text-gold-300 hover:text-gold-200">Read your own code in Thunder →</Link>{" "}
           <Link href="/gallery" className="tap ml-4 font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
         </p>
+      </Section>
+
+      <Section id="try" className="border-t border-white/8">
+        <div className="grid items-start gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+          <SectionHeading
+            eyebrow="Try it with your own code"
+            title="Paste anything. See what it does."
+            intro="Python, JavaScript, TypeScript, Java, C#, Go, Rust, Ruby, PHP, Kotlin, Swift, C, C++, SQL, or a shell script. Thunder names the language, points out lines to check, and says what the code decides and does, step by step, each tied to its line."
+          />
+          <div className="min-w-0 rounded-[1.35rem] border border-white/10">
+            <PasteReader />
+          </div>
+        </div>
       </Section>
 
       <Section id="workshop" className="border-y border-white/8 bg-ink-900/40">

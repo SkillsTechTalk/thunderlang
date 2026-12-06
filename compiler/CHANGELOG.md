@@ -1,5 +1,16 @@
 # Unreleased
 
+**Read any pasted snippet.** The site's "Try it" box (and `readSnippet` in compiler/src/snippet.mjs) reads what people
+actually paste: a two-line script, a loop, a bare `switch`, a Markdown answer with ``` fences, or not code at all. It
+names the language from the words only that language writes (95.8% right on a corpus of 1,481 pastes in 15
+languages; 55% before), says when that is a guess and offers the others, points out lines to check (brackets and text
+that never close, `if (x = 1)`, a loop header after `if`, a Python block without its colon, an `end` or `fi` missing:
+every broken paste in the corpus, and no false alarm on the 1,250 that work), and reads top-level statements as
+steps, with every line number the line that was pasted. It also says what a snippet declares (records and their
+fields, named sets of choices) and what a SQL query does ("Reads name from customers, only where country is 'CA'").
+JSON, HTML, YAML, prose, and binary contents are named instead of read. A switch with thousands of cases is read in
+linear time; a run of nested template strings no longer overflows the editor colors.
+
 **Secrets in Thunder Core, and calls that sign in.** `Set key to the secret "PAYMENT_KEY"` reads an environment
 variable while the program runs, and `the answer from POST "https://…" with charge using key` sends it as the call's
 sign-in (`Authorization: Bearer`), or `using key in header "X-Api-Key"`. Nothing else can carry it: the checker refuses

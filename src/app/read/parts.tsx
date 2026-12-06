@@ -110,7 +110,7 @@ export function SourceView({ source, highlighted, label, maxHeight = "max-h-[560
   );
 }
 
-export function ReadCard({ item, know, selected, onShow, compact = false, write }: { item: ReadItem & { route?: { method: string; path: string } }; know: CodeLang; selected: boolean; onShow: () => void; compact?: boolean; write?: WriteTarget }) {
+export function ReadCard({ item, know, selected, onShow, compact = false, write, lang }: { item: ReadItem & { route?: { method: string; path: string } }; know: CodeLang; selected: boolean; onShow: () => void; compact?: boolean; write?: WriteTarget; lang?: string }) {
   const kind = KIND_BADGE[item.kind];
   const rewritten = useMemo(() => {
     if (!item.thunder) return "";
@@ -157,7 +157,7 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write 
           {asking && !compact && <div className="mt-4 border-t border-white/10 pt-4"><AskIt model={card} /></div>}
         </div>
       ) : steps ? (
-        <div className="mt-3"><StepsView steps={steps} more={stepItem.stepsMore ?? 0} /></div>
+        <div className="mt-3"><StepsView steps={steps} more={stepItem.stepsMore ?? 0} lang={lang} /></div>
       ) : (
         <p className="mt-2 text-sm leading-relaxed text-haze-300">Thunder can&apos;t draw this yet. {guards.length ? item.says.replace(/ It checks \d+ conditions? first:.*$/, "").replace(/ Its body does more than choose between fixed answers, so no rules are shown\./, "") : ""}</p>
       )}

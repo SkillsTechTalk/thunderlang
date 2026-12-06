@@ -238,7 +238,7 @@ function FileReader({ know }: { know: CodeLang }) {
               </button>
             </div>
             {editing ? (
-              <textarea
+              <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
                 id="read-source"
                 value={source}
                 onChange={(e) => { setSource(e.target.value); setSample(""); setFile(""); setSelected(null); setWritten(null); }}
@@ -300,7 +300,7 @@ function FileReader({ know }: { know: CodeLang }) {
               {shown.length === 0 && <p className="text-sm text-haze-300">Nothing here. {query ? "Try fewer words." : "Choose Everything."}</p>}
               <ul className="space-y-4">
                 {shown.map((it) => (
-                  <ReadCard key={it.id} item={it} know={know} selected={selected === it.id} onShow={() => showInCode(it)} write={writeTarget} />
+                  <ReadCard key={it.id} item={it} know={know} selected={selected === it.id} onShow={() => showInCode(it)} write={writeTarget} lang={reading.language} />
                 ))}
               </ul>
               {extras.length > 0 && (

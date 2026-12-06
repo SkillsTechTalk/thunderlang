@@ -200,7 +200,11 @@ export function tokenizeSource(source, langHint) {
   return scan(source, SPECS[lang]);
 }
 
-function scan(src, spec) {
+// `depth` counts string interpolations inside interpolations (`${`${`…`}`}`): past a few levels the rest is shown
+// uncolored, so a pasted run of `${ can never overflow the stack.
+const MAX_INTERP_DEPTH = 8;
+
+function scan(src, spec, depth = 0) {
   const out = [];
   const push = (text, cls) => {
     if (!text) return;
@@ -242,7 +246,9 @@ function scan(src, spec) {
           flush(j);
           const end = closeBrace(src, j + open.length);
           push(open, "syn-punc");
-          for (const t of scan(src.slice(j + open.length, end), spec)) push(t.text, t.cls);
+          const inner = src.slice(j + open.length, end);
+          if (depth >= MAX_INTERP_DEPTH) push(inner);
+          else for (const t of scan(inner, spec, depth + 1)) push(t.text, t.cls);
           if (src[end] === "}") push("}", "syn-punc");
           j = end + (src[end] === "}" ? 1 : 0);
           start = j;
