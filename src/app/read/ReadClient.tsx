@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { TerminalBlock } from "@/components/TerminalBlock";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { HighlightedCode } from "@/lib/highlight";
 import { countReading } from "@/lib/count";
 import { takeHandoff } from "@/lib/read-handoff";
 import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
+import { textKind } from "../../../compiler/src/guess-language.mjs";
+import { codeProblems } from "../../../compiler/src/code-problems.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
 import type { CodeLang } from "@/lib/code-tokens";
 import { KNOW, ReadCard, SourceView, field, linesOf, isDrawable, hasSteps, needsPerson, type ReadFacet } from "./parts";
@@ -41,6 +45,13 @@ const LANGS: { key: string; label: string }[] = [
   { key: "docker-compose", label: "Docker Compose" },
 ];
 const KNOW_KEY = "thunderlang-read-language";
+const NOT_CODE: Record<string, string> = {
+  prose: "This reads like sentences, not code. Thunder reads code: paste a function, a file, or a script.",
+  json: "This is JSON: data that stores values but decides nothing. Paste the code that reads it to see what it does with them.",
+  html: "This is an HTML page: it lays out content but decides nothing. Paste its JavaScript, or the code that serves it.",
+  yaml: "This is YAML settings. For a CI workflow, Kubernetes, or Docker Compose file, choose that language above; for other settings, paste the code that reads them.",
+  binary: "This looks like the contents of a binary file (an image, archive, or compiled program), not text code.",
+};
 const labelOf = (key: string) => LANGS.find((l) => l.key === key)?.label ?? key;
 
 export function ReadClient() {
@@ -112,6 +123,11 @@ function FileReader({ know }: { know: CodeLang }) {
       return { reading: null, error: e instanceof Error ? e.message : "This code could not be read." };
     }
   }, [source, language, file]);
+  // Text that is not code (prose, JSON, a binary file) is named, never "read" as code with 0 rules; code gets the
+  // lines worth checking (unclosed brackets, `if (x = 1)`, …).
+  const notCode = useMemo(() => { const k = source.trim() && language === "auto" && !file ? textKind(source) : "code"; return k === "code" || k === "empty" ? null : k; }, [source, language, file]);
+  const problems = useMemo(() => (reading && !notCode ? codeProblems(source, reading.language) : []), [reading, notCode, source]);
+  const editLayer = useRef<HTMLPreElement>(null);
 
   // (The example shown first is not something a person chose to read.)
   const [chose, setChose] = useState(false);
@@ -238,18 +254,25 @@ function FileReader({ know }: { know: CodeLang }) {
               </button>
             </div>
             {editing ? (
-              <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
-                id="read-source"
-                value={source}
-                onChange={(e) => { setSource(e.target.value); setSample(""); setFile(""); setSelected(null); setWritten(null); }}
-                spellCheck={false}
-                wrap="off"
-                rows={22}
-                autoFocus
-                aria-describedby="read-summary"
-                className="block max-h-[560px] w-full resize-y bg-transparent p-4 font-mono text-[13px] leading-6 text-haze-200 focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-gold-300"
-                style={{ colorScheme: "dark" }}
-              />
+              // Editor colors behind a transparent textarea (typing, selection and undo stay native), scrolled in step.
+              <div className="relative">
+                <pre ref={editLayer} aria-hidden="true" className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre p-4 font-mono text-[13px] leading-6 text-haze-200">
+                  <HighlightedCode source={source + "\n"} lang={reading?.language ?? ""} />
+                </pre>
+                <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+                  id="read-source"
+                  value={source}
+                  onChange={(e) => { setSource(e.target.value); setSample(""); setFile(""); setSelected(null); setWritten(null); }}
+                  onScroll={(e) => { if (editLayer.current) { editLayer.current.scrollTop = e.currentTarget.scrollTop; editLayer.current.scrollLeft = e.currentTarget.scrollLeft; } }}
+                  spellCheck={false}
+                  wrap="off"
+                  rows={22}
+                  autoFocus
+                  aria-describedby="read-summary"
+                  className="relative block max-h-[560px] w-full resize-y bg-transparent p-4 font-mono text-[13px] leading-6 text-transparent caret-haze-100 selection:bg-gold-400/35 selection:text-transparent focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-gold-300"
+                  style={{ colorScheme: "dark" }}
+                />
+              </div>
             ) : (
               <SourceView source={source} highlighted={highlighted} label="Code with line numbers" language={reading?.language} />
             )}
@@ -269,7 +292,19 @@ function FileReader({ know }: { know: CodeLang }) {
           <h2 id="read-output" className="text-xl font-semibold text-white">2. Read it in Thunder</h2>
           {error && <p role="alert" className="rounded-lg border border-red-400/40 bg-red-400/10 p-3 text-sm text-red-200">{error}</p>}
           {!error && !reading && <p className="text-haze-300">Paste some code to read it.</p>}
-          {reading && (
+          {reading && notCode && (
+            <p id="read-summary" role="status" aria-live="polite" className="rounded-lg border border-white/15 bg-white/5 p-3 text-sm text-haze-100">{NOT_CODE[notCode]}</p>
+          )}
+          {reading && !notCode && problems.length > 0 && (
+            <div className="rounded-xl border border-red-400/30 bg-red-400/5 p-3">
+              <p className="text-sm font-semibold text-red-100">{problems.length === 1 ? "One line to check" : `${problems.length} lines to check`}</p>
+              <ul className="mt-2 space-y-1.5 text-sm text-haze-100">
+                {problems.map((p, i) => <li key={i} className="flex gap-2"><span className={`shrink-0 font-mono text-xs leading-5 ${p.severity === "error" ? "text-red-300" : "text-amber-300"}`}>line {p.line}</span><span>{p.message}</span></li>)}
+              </ul>
+              <p className="mt-2 text-xs text-haze-400">Thunder still reads what it can below.</p>
+            </div>
+          )}
+          {reading && !notCode && (
             <>
               <p id="read-summary" role="status" aria-live="polite" className="text-haze-100">
                 Thunder drew <strong className="text-white">{rulesDrawn.length} rule{rulesDrawn.length === 1 ? "" : "s"}</strong>
@@ -325,11 +360,7 @@ function FileReader({ know }: { know: CodeLang }) {
       <section aria-labelledby="read-more" className="border-t border-white/10 pt-8">
         <h2 id="read-more" className="text-xl font-semibold text-white">In your terminal and your coding agent</h2>
         <p className="mt-2 max-w-2xl text-haze-300">The same reader runs on a file or a whole repository, with the same filters:</p>
-        <pre className="mt-4 max-w-2xl overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200">
-          thunder read . --kind route --answer 401{"\n"}
-          thunder read services --answer Decline --in python{"\n"}
-          thunder read LoanPolicy.java --json
-        </pre>
+        <TerminalBlock className="mt-4 max-w-2xl overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200" text={"thunder read . --kind route --answer 401\nthunder read services --answer Decline --in python\nthunder read LoanPolicy.java --json"} />
         <p className="mt-3 text-sm text-haze-400">
           In Claude Code or Codex, <code className="font-mono text-haze-200">intent_read_repo</code> reads your repository and{" "}
           <code className="font-mono text-haze-200">intent_read</code> reads one file; ChatGPT can use <code className="font-mono text-haze-200">intent_read</code>.{" "}

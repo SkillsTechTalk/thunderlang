@@ -446,7 +446,7 @@ export function renderDoc({ rows, lineStats, gaps, ranRoundTrip, classes = [] })
       return `| \`${c.name}\` | ${ex.length} of ${c.methods.length}${c.methods.some((m) => !m.exact) ? ` (not: ${c.methods.filter((m) => !m.exact).map((m) => `\`${m.name}\``).join(', ')})` : ''} | ${RT_START} ${ranRoundTrip ? `${ran.filter((m) => m.roundTrip.cases.every((x) => x.same)).length} of ${ran.length} methods, ${same} of ${cases} inputs${tol ? ` (${tol} within 1e-9: Python float, Core exact)` : ''}` : 'not run (Python 3.10+ was not found)'} ${RT_END} |`;
     }),
     '',
-    ...classes.flatMap((c) => [`### \`${c.name}\``, '', fence('python', c.python), '', `Printed as Core${c.compiles ? '' : ' (**does not compile**)'}:`, '', fence('text', c.printed), '',
+    ...classes.flatMap((c) => [`### \`${c.name}\``, '', fence('python', c.python), '', `Printed as Core${c.compiles ? '' : ' (**does not compile**)'}:`, '', fence('thunder', c.printed), '',
       ...c.methods.filter((m) => !m.exact).map((m) => `- \`${m.name}\` not translated: ${m.notTranslated.map((n) => n.why).join('; ')}.`),
       ...c.methods.flatMap((m) => m.assumptions.map((a) => `- \`${m.name}\` assumes: ${a.says}.`)), '']),
     '## The reader\'s English (Thunder Text)',
@@ -500,9 +500,9 @@ export function renderDoc({ rows, lineStats, gaps, ranRoundTrip, classes = [] })
     '## The 20 functions', '');
   rows.forEach((r, i) => {
     out.push(`### ${i + 1}. \`${r.name}\``, '', 'Python:', '', fence('python', r.python), '', 'What the reader prints today (Thunder Text):', '', fence('text', r.text), '',
-      `Thunder Core a person would write${r.coreOk ? ' (compiles)' : ' (**does not compile yet**)'}:`, '', fence('text', r.core), '',
+      `Thunder Core a person would write${r.coreOk ? ' (compiles)' : ' (**does not compile yet**)'}:`, '', fence('thunder', r.core), '',
       `Reader's text compiles as Core: ${r.whole ? 'yes' : 'no'}. Step lines that parse as Core: ${r.parsed} of ${r.steps}.`, '',
-      `Printed as Core by \`thunder read --as-core\` (${r.exact ? 'exact' : r.printedCompiles ? 'compiles; some lines not translated' : '**does not compile**'}):`, '', fence('text', r.printed), '');
+      `Printed as Core by \`thunder read --as-core\` (${r.exact ? 'exact' : r.printedCompiles ? 'compiles; some lines not translated' : '**does not compile**'}):`, '', fence('thunder', r.printed), '');
     if (r.roundTrip?.ran) out.push(RT_START, `Run next to the original: ${r.roundTrip.cases.filter((c) => c.same).length} of ${r.roundTrip.cases.length} inputs give the same result${r.roundTrip.cases.some((c) => !c.same) ? ` (different: ${r.roundTrip.cases.filter((c) => !c.same).map((c) => `${c.input}: ${c.why}`).join('; ')})` : ''}.`, RT_END, '');
     if (!r.coreOk) out.push(`Diagnostics: ${r.coreDiagnostics.map((d) => `${d.code} line ${d.line}: ${d.message}`).join('; ')}`, '');
   });

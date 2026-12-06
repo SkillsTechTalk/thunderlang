@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Marked } from "marked";
-import { thunderCodeRenderer } from "@/lib/thunder-tokens";
+import { docCodeRenderer, docCodespanRenderer } from "@/lib/doc-code";
+import { DocCopy } from "@/components/DocCopy";
 import { Section } from "@/components/ui";
 import { absoluteUrl } from "@/lib/site";
 import { getArticle } from "@/lib/articles";
@@ -11,7 +12,8 @@ export const revalidate = 3600;
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const safeUrl = (value: string) => /^(https:\/\/|\/(?!\/))/.test(value) ? escapeHtml(value) : "";
 const markdown = new Marked({ renderer: {
-  code: thunderCodeRenderer,
+  code: docCodeRenderer,
+  codespan: docCodespanRenderer,
   html(token) { return escapeHtml(token.text); },
   link(token) { const href = safeUrl(token.href); const text = this.parser.parseInline(token.tokens); return href ? `<a href="${href}">${text}</a>` : text; },
   image(token) { const src = safeUrl(token.href); return src ? `<img src="${src}" alt="${escapeHtml(token.text)}" loading="lazy" decoding="async" style="max-width:100%;height:auto;border-radius:14px">` : ""; },
@@ -76,6 +78,7 @@ export default async function ArticlePage({ params }: { params: { slug: string }
           </div>
         </div>
         <div className="doc-prose" dangerouslySetInnerHTML={{ __html: html }} />
+        <DocCopy />
       </div>
     </Section>
   );

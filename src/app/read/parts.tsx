@@ -1,5 +1,6 @@
 "use client";
 
+import { HighlightedSentence } from "@/lib/reading";
 import { useMemo, useRef, useEffect, useState } from "react";
 import { PromotePanel } from "./PromotePanel";
 import { WritePanel, type WriteTarget } from "./WritePanel";
@@ -207,7 +208,7 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write,
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Rules for {item.name}, checked top to bottom</caption>
               <tbody className="divide-y divide-white/5">
-                {item.rules.map((r, i) => <tr key={i}><td className="py-1.5 pr-4 text-haze-300">{i ? "Otherwise, if " : "If "}{r.says}</td><td className="py-1.5 font-medium text-[#67E8F9]">{r.result}</td></tr>)}
+                {item.rules.map((r, i) => <tr key={i}><td className="py-1.5 pr-4 text-haze-300">{i ? "Otherwise, if " : "If "}<HighlightedSentence text={r.says} /></td><td className="py-1.5 font-medium text-[#67E8F9]">{r.result}</td></tr>)}
                 <tr><td className="py-1.5 pr-4 text-haze-300">Otherwise</td><td className="py-1.5 font-medium text-[#67E8F9]">{item.otherwise.result}</td></tr>
               </tbody>
             </table>

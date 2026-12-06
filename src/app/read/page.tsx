@@ -16,7 +16,7 @@ export default function ReadPage() {
       <PageHero
         eyebrow="Thunder Code · No install · No AI"
         title="AI wrote the code. Now see what it does."
-        intro="Paste a file or open a folder of Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, or Ruby. Every rule Thunder can read becomes a picture you can ask questions; everything else is marked for a person to read. A quick, visual way to read, understand, and review code, including code AI wrote."
+        intro="Paste a file or open a folder in any of 17 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, Swift, C, C++, SQL, R, shell, and PowerShell), or a CI, Docker, Terraform, or Kubernetes file. Every rule Thunder can read becomes a picture you can ask questions; everything else is marked for a person to read. A quick, visual way to read, understand, and review code, including code AI wrote."
       >
         <p className="text-sm text-haze-300">
           <Link href="/gallery" className="tap font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>

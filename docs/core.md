@@ -1108,7 +1108,7 @@ def total_paid(orders):            To total paid:
 **Never a guess.** A line Core cannot say with the same meaning is not rewritten into something close. It is
 marked, and it becomes a line that stops if it runs:
 
-```text
+```thunder
 To with_tax:
   Receive orders
   # Not translated (line 11): Python round() rounds halves to even; Thunder rounds halves away from zero
@@ -1192,7 +1192,7 @@ and Swift's `Int` stop there, while Core's whole numbers have no limit. When Thu
 that stops where the answer would not fit (a whole-number division gets one too unless the divisor is a number other
 than -1, because only the smallest value divided by -1 does not fit):
 
-```text
+```thunder
 Keep smallest int at -2147483648
 Keep largest int at 2147483647
 

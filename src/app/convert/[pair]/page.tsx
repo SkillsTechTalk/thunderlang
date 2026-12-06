@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TerminalBlock } from "@/components/TerminalBlock";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { PageHero, Section } from "@/components/ui";
@@ -119,11 +120,11 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
       <Section className="border-t border-white/8">
         <h2 className="text-2xl font-semibold text-white">On your computer</h2>
         <p className="mt-2 max-w-3xl text-haze-300">The same conversion with the thunder command (Node.js 18+). Nothing is sent anywhere, and no AI is involved.</p>
-        <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[13px] leading-6 text-haze-100"><code>{[
+        <TerminalBlock className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[13px] leading-6 text-haze-100" text={[
           "npm install -g @skillstech/thunderlang",
           c.from === "python" ? `thunder read ${file} --as-core > shipping.thunder` : null,
           c.to !== "thunder" ? `thunder build shipping.thunder --core${c.to === "python" ? "" : ` --target ${c.to}`}   # writes generated/${c.to}/` : null,
-        ].filter(Boolean).join("\n")}</code></pre>
+        ].filter(Boolean).join("\n")} />
       </Section>
 
       <Section className="border-t border-white/8">

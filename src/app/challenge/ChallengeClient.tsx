@@ -2,6 +2,8 @@
 
 // Guess first, then the answer with its reasons. The model a visitor should hold: "Thunder reads each version into
 // the same plain words and runs them on the same cases, so a difference shows up as a different answer, not an opinion."
+import { HighlightedCode } from "@/lib/highlight";
+import { HighlightedSentence } from "@/lib/reading";
 import { useState } from "react";
 import { countChallenge } from "@/lib/count";
 import { SubscribeOffer } from "@/components/SubscribeOffer";
@@ -42,14 +44,14 @@ export function ChallengeClient({ offer = false, issue, why, title, rule, versio
                 )}
                 {shown && mine && <span className="text-xs text-haze-300">Your pick</span>}
               </div>
-              <pre className="mt-3 flex-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-[13px] leading-6 text-haze-100" style={{ colorScheme: "dark" }}>{v.source}</pre>
+              <pre className="mt-3 flex-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-[13px] leading-6 text-haze-100" style={{ colorScheme: "dark" }}><HighlightedCode source={v.source} lang={v.path} /></pre>
               {shown && (
                 <div className="mt-3 space-y-2 text-sm">
                   <p className="text-xs font-semibold uppercase tracking-wider text-haze-400">Read in Thunder</p>
                   <ul className="space-y-1 text-haze-200">
                     {v.rules.map((r, i) => (
                       <li key={i}>
-                        <span className="text-haze-400">{r.when == null ? "Otherwise" : i === 0 ? "If" : "Else if"}</span> {r.when}{" "}
+                        <span className="text-haze-400">{r.when == null ? "Otherwise" : i === 0 ? "If" : "Else if"}</span> {r.when != null && <HighlightedSentence text={r.when} />}{" "}
                         <span aria-hidden className="text-haze-400">→</span><span className="sr-only">, the fee is</span>{" "}
                         <strong className="font-semibold text-gold-200">{r.result}</strong>
                       </li>

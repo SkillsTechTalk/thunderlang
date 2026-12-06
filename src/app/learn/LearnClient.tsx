@@ -1,5 +1,6 @@
 "use client";
 
+import { TerminalBlock } from "@/components/TerminalBlock";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { LESSONS } from "./lessons.mjs";
@@ -232,13 +233,7 @@ function TakeItFurther({ onDownload, canDownload, name }: { onDownload: () => vo
         <div className="min-w-0 rounded-2xl border border-white/10 p-5">
           <h3 className="font-semibold text-white">In your terminal</h3>
           <p className="mt-2 text-sm text-haze-300">Run the examples, generate code, and run the examples against that code.</p>
-          <pre className="mt-4 overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200">
-            <span className="tok-comment"># install once</span>{"\n"}
-            npm install -g @skillstech/thunderlang{"\n"}
-            thunder test {file}{"\n"}
-            thunder gen {file} --target python{"\n"}
-            thunder test {file} --target typescript
-          </pre>
+          <TerminalBlock className="mt-4 overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200" text={`# install once\nnpm install -g @skillstech/thunderlang\nthunder test ${file}\nthunder gen ${file} --target python\nthunder test ${file} --target typescript`} />
           <p className="mt-2 text-xs text-haze-400">
             The published CLI generates TypeScript, Python, C#, and Java. Go and Rust output above comes from the newer compiler
             that powers this page.
@@ -250,10 +245,7 @@ function TakeItFurther({ onDownload, canDownload, name }: { onDownload: () => vo
             Open <code className="font-mono text-haze-100">.thunder</code> files in the OpenThunder editor with highlighting,
             completions, and hover help. From the repository, check every contract and compare languages:
           </p>
-          <pre className="mt-4 overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200">
-            openthunder intent prove{"\n"}
-            openthunder intent conform
-          </pre>
+          <TerminalBlock className="mt-4 overflow-x-auto rounded-lg bg-black/40 p-3 font-mono text-xs leading-6 text-haze-200" text={"openthunder intent prove\nopenthunder intent conform"} />
         </div>
       </div>
     </section>

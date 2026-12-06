@@ -119,7 +119,7 @@ export function ChangeReader() {
             </button>
           ))}
         </div>
-        <form onSubmit={(e) => { e.preventDefault(); review(before, after, example); }} className="space-y-4">
+        <div role="group" aria-label="Two versions to compare" className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-haze-100">
               Before the change
@@ -133,9 +133,9 @@ export function ChangeReader() {
             </label>
           </div>
           {missing && <p role="alert" className="text-sm text-amber-200">{missing}</p>}
-          <button type="submit" className="btn-primary active:scale-[0.99]">Review the change</button>
+          <button type="button" onClick={() => review(before, after, example)} className="btn-primary active:scale-[0.99]">Review the change</button>
           <p className="text-xs text-haze-400">Compared in your browser, with no AI. Your code is not sent anywhere.</p>
-        </form>
+        </div>
       </section>
 
       <section aria-labelledby="change-output" aria-live="polite" className="space-y-4">

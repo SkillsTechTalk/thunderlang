@@ -77,7 +77,7 @@ class Account:
 
 Printed as Core:
 
-```text
+```thunder
 To Account set up with self, owner and balance:
   Set self's owner to owner
   Set self's balance to balance
@@ -129,7 +129,7 @@ class Cart:
 
 Printed as Core:
 
-```text
+```thunder
 To Cart set up with self:
   Set self's items to []
 
@@ -235,7 +235,7 @@ Calculate discount
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To calculate discount:
   Receive total and member
   When member is true and total is at least 100:
@@ -247,7 +247,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To calculate discount with total and member:
   Give total * 0.2 when member and total is at least 100
   Give 0
@@ -276,7 +276,7 @@ Greet
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To greet:
   Receive name
   say "Hello, {name}!"
@@ -286,7 +286,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To greet with name:
   say "Hello, {name}!"
 ```
@@ -325,7 +325,7 @@ Total paid
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To total paid:
   Receive orders
   Set total to 0
@@ -339,7 +339,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To total paid with orders:
   Set total to 0
   For each o in orders:
@@ -374,7 +374,7 @@ Is adult: a rule
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To check adult:
   Receive age
   Give age is at least 18
@@ -384,7 +384,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To is_adult with age:
   Give age is at least 18
 ```
@@ -425,7 +425,7 @@ Biggest
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To biggest:
   Receive x, y and z
   When x is at least y and x is at least z:
@@ -440,7 +440,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To biggest with x, y and z:
   Give x when x is at least y and x is at least z
   Give y when y is at least z
@@ -492,7 +492,7 @@ Fizzbuzz
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To fizzbuzz:
   Receive n
   For each i from 1 to n:
@@ -510,7 +510,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 8.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To fizzbuzz with n:
   For each i from 1 to n:
     When (i mod 15) is 0:
@@ -546,7 +546,7 @@ Average
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To average:
   Receive numbers
   Give the sum of numbers / the count of numbers
@@ -556,7 +556,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To average with numbers:
   Give (the sum of numbers) / (the count of numbers)
 ```
@@ -591,7 +591,7 @@ Count words
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To count words:
   Receive text
   Set counts to an empty map
@@ -604,7 +604,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 4.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To count words with text:
   Set counts to an empty map
   For each word in the parts of (the lowercase of text):
@@ -637,7 +637,7 @@ Apply tax
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 Keep tax at 7%
 
 To apply tax:
@@ -649,7 +649,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 Keep TAX at 0.07
 
 To apply tax with price:
@@ -692,7 +692,7 @@ Shipping cost: a rule
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To shipping cost:
   Receive weight
   When weight is more than 10:
@@ -707,7 +707,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To shipping cost with weight:
   Give 15 when weight is more than 10
   Give 10 when weight is more than 5
@@ -743,7 +743,7 @@ Safe divide
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To safe divide:
   Receive x and y
   Give x / y
@@ -755,7 +755,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 1 of 4.
 
 Printed as Core by `thunder read --as-core` (compiles; some lines not translated):
 
-```text
+```thunder
 To safe divide with x and y:
   # Not translated (line 2): Core has no step for a Python try (an error handler that names its error kinds) yet
   Stop with "Line 2 of the Python was not translated: try:"
@@ -786,7 +786,7 @@ Withdraw
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To withdraw:
   Receive balance and amount
   When amount is more than balance:
@@ -798,7 +798,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To withdraw with balance and amount:
   Stop with "Insufficient funds" when amount is more than balance
   Give balance - amount
@@ -832,7 +832,7 @@ Countdown
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To countdown:
   Receive n
   Repeat while n is more than 0:
@@ -844,7 +844,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 3.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To countdown with n:
   Repeat while n is more than 0:
     say n
@@ -881,7 +881,7 @@ Sum up
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To sum up:
   Receive n
   Set total to 0
@@ -894,7 +894,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 4.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To sum up with n:
   Set total to 0
   For each i from 1 to n:
@@ -925,7 +925,7 @@ Paid orders
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To paid orders:
   Receive orders
   Give orders where paid is true
@@ -935,7 +935,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To paid orders with orders:
   Give orders where paid
 ```
@@ -963,7 +963,7 @@ Cheapest first
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To cheapest first:
   Receive items
   Give items sorted by price
@@ -973,7 +973,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To cheapest first with items:
   Give items sorted by price
 ```
@@ -1019,7 +1019,7 @@ Grade: a rule
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To grade:
   Receive score
   When score is at least 90:
@@ -1035,7 +1035,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 7.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To grade with score:
   Give "A" when score is at least 90
   Give "B" when score is at least 80
@@ -1066,7 +1066,7 @@ Full name
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To full name:
   Receive first and last
   Give "{first} {last}"
@@ -1076,7 +1076,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To full name with first and last:
   Give "{first} {last}"
 ```
@@ -1104,7 +1104,7 @@ Is empty cart
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To check empty cart:
   Receive cart
   Give cart is empty
@@ -1114,7 +1114,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 1.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To is_empty_cart with cart:
   Give (the count of cart) is 0
 ```
@@ -1154,7 +1154,7 @@ Clamp
 
 Thunder Core a person would write (compiles):
 
-```text
+```thunder
 To clamp:
   Receive value, low and high
   When value is less than low:
@@ -1168,7 +1168,7 @@ Reader's text compiles as Core: no. Step lines that parse as Core: 0 of 5.
 
 Printed as Core by `thunder read --as-core` (exact):
 
-```text
+```thunder
 To clamp with value, low and high:
   Give low when value is less than low
   Give high when value is more than high

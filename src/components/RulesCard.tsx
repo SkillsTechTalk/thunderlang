@@ -1,5 +1,6 @@
 // A rules card: what a piece of code decides, in plain words. Used for the preview before sharing and on /rules.
 // Every word comes from a link anyone could have made, so it is only ever shown as text.
+import { HighlightedSentence } from "@/lib/reading";
 export type Card = { v: 1; language: string; decisions: { name: string; rules: { when: string; result: string }[]; otherwise: string | null }[] };
 
 export const LANGUAGE_NAMES: Record<string, string> = { typescript: "TypeScript", javascript: "JavaScript", python: "Python", csharp: "C#", java: "Java", go: "Go", rust: "Rust", kotlin: "Kotlin", php: "PHP", ruby: "Ruby", swift: "Swift", c: "C", cpp: "C++", sql: "SQL", r: "R", scala: "Scala", elixir: "Elixir" };
@@ -16,7 +17,7 @@ export function RulesCard({ card }: { card: Card }) {
             <ul className="mt-1.5 space-y-1 text-sm text-haze-200">
               {d.rules.map((r, j) => (
                 <li key={j}>
-                  <span className="text-haze-400">{j === 0 ? "If" : "Else if"}</span> {r.when}{" "}
+                  <span className="text-haze-400">{j === 0 ? "If" : "Else if"}</span> <HighlightedSentence text={r.when} />{" "}
                   <span aria-hidden className="text-haze-400">→</span><span className="sr-only">, the answer is</span>{" "}
                   <strong className="font-semibold text-gold-200">{r.result}</strong>
                 </li>

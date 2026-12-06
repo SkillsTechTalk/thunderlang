@@ -17,7 +17,7 @@ export const THUNDER_KEYWORDS = [
 const KEYWORDS = new Set(THUNDER_KEYWORDS);
 // Words that open a line inside a block (the same set the VS Code grammar colors). Only at the start of a line: in the
 // middle of a sentence ("the default is", "this rule") they are ordinary words.
-const LINE_WORDS = new Set(["inputs", "outputs", "rule", "default", "return", "scenario", "expect", "outcome", "lifecycle", "state", "transition", "terminal", "command", "persona", "capability", "owner", "scope", "include", "exclude", "unknown", "question"]);
+const LINE_WORDS = new Set(["use", "inputs", "outputs", "rule", "default", "return", "scenario", "expect", "outcome", "lifecycle", "state", "transition", "terminal", "command", "persona", "capability", "owner", "scope", "include", "exclude", "unknown", "question"]);
 // Words that reliably open a ThunderLang file or block (used to detect unlabeled code blocks).
 const LEAD_WORDS = new Set(["mission", "contract", "decision", "goal", "guarantee", "guarantees", "never", "service", "api", "event", "test", "examples", "purpose", "requires", "verify", "target", "architecture", "database", "use"]);
 // Thunder Core: the words that start a statement (written with a capital at the start of a line), and the small

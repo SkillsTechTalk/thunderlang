@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TerminalBlock } from "@/components/TerminalBlock";
 import { PageHero, Section } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
 import { NPM_PACKAGE, PUBLISHED_VERSION } from "@/lib/facts";
@@ -11,9 +12,7 @@ export const metadata = pageMeta({
 });
 function Code({ children }: { children: string }) {
   return (
-    <pre className="mt-3 overflow-x-auto rounded-xl border border-white/12 bg-ink-900 p-4 font-mono text-sm leading-7">
-      <code>{children}</code>
-    </pre>
+    <TerminalBlock text={children} className="mt-3 overflow-x-auto rounded-xl border border-white/12 bg-ink-900 p-4 font-mono text-sm leading-7" />
   );
 }
 export default function InstallPage() {

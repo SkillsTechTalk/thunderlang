@@ -143,7 +143,7 @@ export function PasteReader({ id = "try-code" }: { id?: string }) {
 
   return (
     <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
-      <form autoComplete="off" onSubmit={(e) => { e.preventDefault(); read(); }}>
+      <div role="group" aria-label="Paste code to read">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <label htmlFor={id} className="text-base font-semibold text-white">Paste code in any language</label>
           <span className="flex items-center gap-2 text-xs text-haze-300">
@@ -167,7 +167,8 @@ export function PasteReader({ id = "try-code" }: { id?: string }) {
           <textarea
             id={id} ref={box} name="thunder-code" value={source} rows={rows} wrap="off" spellCheck={false}
             autoComplete="off" autoCorrect="off" autoCapitalize="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
-            placeholder={"name = input(\"Your name? \")\nif name == \"\":\n    print(\"Please enter a name\")"}
+            placeholder={"total = 0\nfor price in prices:\n    total += price"}
+            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); read(); } }}
             onChange={(e) => { setSource(e.target.value); setResult(null); setStatus("idle"); }}
             onScroll={(e) => { if (layer.current) { layer.current.scrollTop = e.currentTarget.scrollTop; layer.current.scrollLeft = e.currentTarget.scrollLeft; } }}
             aria-describedby={`${id}-note`}
@@ -176,10 +177,10 @@ export function PasteReader({ id = "try-code" }: { id?: string }) {
           />
         </div>
         <p id={`${id}-note`} className="mt-2 text-xs text-haze-400">Read in your browser, with no AI. Your code is not sent anywhere.</p>
-        <button type="submit" disabled={status === "reading"} className="btn-primary mt-4 w-full active:scale-[0.99]">
+        <button type="button" onClick={() => read()} disabled={status === "reading"} className="btn-primary mt-4 w-full active:scale-[0.99]">
           {status === "reading" ? "Reading…" : "Read what it does"}
         </button>
-      </form>
+      </div>
 
       <div className="mt-4">
         <p className="text-xs text-haze-300">Or try one:</p>

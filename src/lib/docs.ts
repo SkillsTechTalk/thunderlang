@@ -3,7 +3,7 @@ import path from "path";
 import { marked, Marked } from "marked";
 import { thunderCodeRenderer } from "./thunder-tokens";
 import { terminalCodeRenderer } from "./terminal-tokens";
-import { docCodeRenderer, slugger } from "./doc-code";
+import { docCodeRenderer, docCodespanRenderer, slugger } from "./doc-code";
 import { docHref } from "./doc-links.mjs";
 
 /**
@@ -381,6 +381,7 @@ export function getDoc(slug: string): { label: string; html: string; headings: D
     walkTokens: (token) => { if (token.type === "link") token.href = docHref(token.href); },
     renderer: {
       code: (block) => docCodeRenderer(block),
+      codespan: (span) => docCodespanRenderer(span),
       heading({ tokens, depth }) {
         const inner = this.parser.parseInline(tokens);
         const text = inner.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");

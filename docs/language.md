@@ -40,7 +40,7 @@ def calculate_discount(total, member):
 
 and prints it as Thunder Core you can edit and run, with every assumption said out loud:
 
-```text
+```thunder
 To calculate discount:
   Receive total and member
   When member is true and total is at least 100:
