@@ -1,0 +1,11 @@
+Mission: Refund desk
+
+Goal: One answer for every refund request.
+
+To decide refund:
+  Receive amount and days since purchase and member
+  Give Review when amount is more than 500 (large)
+  Give Deny when days since purchase is more than 30 (late)
+  Give Approve when amount is at most 100 (small)
+  Give Approve when member is true (members)
+  Give Review

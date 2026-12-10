@@ -36,7 +36,7 @@ npx @skillstech/thunderlang help           # or run without installing
 ```bash
 # Author & check
 thunder init [Name]           # scaffold a runnable starter mission
-thunder check <file|dir>      # semantic diagnostics (exit 1 on error); a dir gates the repo
+thunder check <file|dir>      # semantic diagnostics (exit 1 on error); a dir gates the repo; tries every case of a decision
 thunder fmt <file|dir> -w     # canonical formatting (whitespace only; comments preserved)
 thunder build <file>          # docs, contract graph, test plan, .intent-proof.json
 thunder graph <file>          # the canonical Intent Graph (intent-graph-v1)

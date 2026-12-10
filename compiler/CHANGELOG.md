@@ -1,3 +1,21 @@
+# 2.3.0
+
+**`thunder check` tries every case of a decision.** When each condition compares an input with a fixed value, the
+answer can only change at those values, so Thunder tries each one, a value on each side, a value between each pair and a
+name no rule uses, then reports with a real example: a rule that lets through a case a later rule would refuse
+(`IL-DEC-005`, warning), a rule that never applies (`IL-DEC-006`), a case no rule covers when there is no default
+(`IL-DEC-007`), and, as a quiet note, the overlaps where rule order decides the answer (`IL-DEC-009`). An overlap a test
+already pins is a note naming that test, not a warning. A condition that does arithmetic or compares two inputs says
+so (`IL-DEC-008`) instead of claiming every case was tried. Every example is run again through the decision runtime
+before it is shown, and missions written in sentences are quoted back in their own words. New: `findDecisionCases`.
+
+**Break my rule, on thunderlang.dev/try.** Edit a refund rule, or make one of three mistakes people and AI assistants
+really make (move the member rule to the top, delete the default, add a rule below one that already covers it), press
+Check, and Thunder shows the case that breaks it. It runs the same check as `thunder check`, in the browser.
+
+**Tutorial.** "Check, test, and verify" now teaches that `thunder check` finds the case that breaks a decision, with a
+new question whose answer the compiler works out.
+
 # 2.2.0
 
 **Experiences and patterns in sentences; kinds read as in programs.** `Experience: Upload study material` (with

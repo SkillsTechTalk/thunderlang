@@ -265,6 +265,17 @@ export function analyzeDistributed(ast: IntentAst): Array<{ code: string; target
 
 // Decisions + rules (Gap 4)
 export function analyzeDecision(dec: IntentAst['decisions'][number]): Array<{ code: string; message: string }>;
+/** Try every case that can change a decision's answer: risky overlaps, rules that never apply, uncovered cases. */
+export function findDecisionCases(dec: IntentAst['decisions'][number]): {
+  decision: string;
+  /** How many cases were tried. */
+  tried: number;
+  /** True when every case was covered, so "never applies" findings are certain. */
+  complete: boolean;
+  /** Why the decision was not checked, when it was not. */
+  skipped?: string;
+  findings: Array<{ code: string; message: string; rule?: string; rules?: string[]; example?: Record<string, unknown> }>;
+};
 
 // Governance: waivers (Gap 5)
 export interface Waiver {

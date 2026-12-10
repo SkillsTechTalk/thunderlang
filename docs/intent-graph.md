@@ -282,6 +282,25 @@ condition but different results (`IL-DEC-002`, ambiguous), redundant rules
 graph. OpenThunder verifies rule coverage and that the implementation matches the
 decision. See `examples/CertificationEligibility.thunder`.
 
+It also tries every case that can change the answer. When each condition compares an input
+with a fixed value (`amount > 100`, `status == active`, `approved`), the answer can only
+change at those values, so Thunder tries each named value, a value on each side of it, a
+value between each pair, and a name no rule uses. That covers every case, so "never
+applies" is a real claim, and every example shown is run again through the decision
+runtime before it is reported:
+
+- `IL-DEC-005` (warning): an earlier rule lets through a case a later rule would refuse.
+  A test that gives that case and expects the first answer says it is on purpose, so
+  then it is only a note.
+- `IL-DEC-006` (warning): a rule never applies.
+- `IL-DEC-007` (warning): a case no rule covers, with no default.
+- `IL-DEC-009` (info): rule order decides some overlapping cases.
+- `IL-DEC-008` (info): a condition does arithmetic or compares two inputs, or there are
+  too many cases. The overlaps and gaps reported are still real, but a rule that never
+  applies may be missed.
+
+This is trying cases, not a proof about code that implements the decision.
+
 ## Design system
 
 The design profile connects the experience layer to the concrete design system, so a

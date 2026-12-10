@@ -9,7 +9,7 @@ the contract: editors, CI, and OpenThunder key off them, and they never change m
 across versions. Warnings and info never fail a build; errors and blockers do. Get the
 same data as JSON with `thunder rules --json`, or one rule with `thunder explain <CODE>`.
 
-84 canonical diagnostics across 22 areas.
+89 canonical diagnostics across 22 areas.
 
 ## AI implementation
 
@@ -54,6 +54,11 @@ same data as JSON with `thunder rules --json`, or one rule with `thunder explain
 | `IL-DEC-002` | blocker | `implementation` | Two rules fire on the same condition with different results. |
 | `IL-DEC-003` | info | — | Redundant rule, identical to another (dead). |
 | `IL-DEC-004` | warning | — | Decision has no rules. |
+| `IL-DEC-005` | warning | — | An earlier rule lets through a case that a later rule would refuse. |
+| `IL-DEC-006` | warning | — | A rule never applies: earlier rules catch every case it matches, or its condition can never be true. |
+| `IL-DEC-007` | warning | — | A case no rule covers, with no default (shown with an example). |
+| `IL-DEC-008` | info | — | Not every case was tried (a condition does arithmetic or compares two inputs, or there are too many cases). |
+| `IL-DEC-009` | info | — | Rule order decides some cases (two rules match with different results; the first one wins). |
 
 ## Distributed & failure
 

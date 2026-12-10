@@ -71,6 +71,7 @@ export { composeConstraints, detectConflicts } from './conflict.mjs';
 export { buildLifecycle, analyzeLifecycle } from './lifecycle.mjs';
 export { analyzeDistributed } from './distributed.mjs';
 export { analyzeDecision } from './decision.mjs';
+export { findDecisionCases } from './decision-cases.mjs';
 // Governance: waivers , governed exceptions to blocking diagnostics (Gap 5)
 export { applyWaivers, governanceDiagnostics, GOVERNANCE_SCHEMA } from './governance.mjs';
 // Data purpose + privacy , purpose limitation on declared data elements (Gap 6)

@@ -447,6 +447,8 @@ export function parseIntent(source) {
   const items = (node) => node.children.filter((c) => !isNote(c));
   // A mission written in Thunder's sentences (`Mission: …`) is read as the same rows, line for line.
   const sentences = isSentenceMission(source) ? sentenceRows(source) : null;
+  // Kept off the JSON: checks that quote the mission back (decision-cases.mjs) use the author's words when it was in sentences.
+  if (sentences) Object.defineProperty(ast, 'writtenInSentences', { value: true, enumerable: false });
   for (const p of sentences?.problems ?? []) ast.diagnostics.push({ level: 'error', code: 'mission-sentence', message: `line ${p.line}: ${p.message}`, line: p.line });
   for (const node of buildTree(sentences ? sentences.rows : toRows(source))) {
     const kw = firstWord(node.text);

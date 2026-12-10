@@ -4,6 +4,9 @@
 // this file. Every quiz answer is worked out by the compiler (`check`) when the lessons are built: if the compiler
 // ever disagrees with what a lesson expects, the build fails (see learn.mjs and test/learn-export.test.mjs).
 
+import { parseIntent } from './parse.mjs';
+import { findDecisionCases } from './decision-cases.mjs';
+
 /**
  * @typedef {{ language: string, label: string, code: string }} LessonFile
  * @typedef {{
@@ -607,6 +610,18 @@ def test_a_45_dollar_order_pays_shipping():
     assert shipping_fee(45) == 5.99
 `;
 
+/** A refund rule whose order skips a refusal (the check-test-verify quiz; same mistake as "Break my rule" on /try). */
+const REFUND_ORDER = `Mission: Refund desk
+
+Goal: One answer for every refund request.
+
+To decide refund:
+  Receive days since purchase and member
+  Give Approve when member is true (members)
+  Give Deny when days since purchase is more than 30 (late)
+  Give Review
+`;
+
 export const WRITE_LESSONS = [
   {
     slug: "first-program",
@@ -722,7 +737,7 @@ export const WRITE_LESSONS = [
     part: "write",
     concept: "Evidence: checking, testing, and verifying promise different things",
     title: "Check, test, and verify",
-    idea: "thunder check reads your program before it runs and finds mistakes like a name that does not exist. thunder test runs your examples (Test blocks) and says which ones fail. thunder verify checks a change to the code, by a person or an AI, against the rules that must stay true. Each answers a different question; none replaces the others.",
+    idea: "thunder check reads your program before it runs and finds mistakes like a name that does not exist. For a decision it also tries every case that can change the answer and shows you one that goes wrong, with no examples to write. thunder test runs your examples (Test blocks) and says which ones fail. thunder verify checks a change to the code, by a person or an AI, against the rules that must stay true. Each answers a different question; none replaces the others.",
     picture: "A spell-checker (check), a practice exam (test), and an inspector who signs off on a renovation (verify).",
     commands: ["thunder check hello", "thunder test hello"],
     files: [{ language: "thunder", label: "hello/src/fee.thunder", code: FEE_TESTS }],
@@ -734,6 +749,13 @@ export const WRITE_LESSONS = [
       { prompt: "Which test fails?", choices: ["small orders pay for delivery", "orders of $20 or more are free", "neither"], expect: "small orders pay for delivery",
         explain: "The program gives $3.99 for a $5 order, but the test expected $2.99. thunder test shows both numbers and the line. Either the test or the program is wrong: a person decides which.",
         check: ({ testCore }) => { const m = testCore(FEE_TESTS).stdout.match(/^FAIL {2}(.+?) \(/m); return m ? m[1] : 'neither'; } },
+      { prompt: "A refund rule says Give Approve when member is true, and only after that, Give Deny when days since purchase is more than 30. What does thunder check say?", choices: ["A member asking on day 31 is approved: the refusal is skipped", "Nothing: each line is fine on its own", "It can't tell without a test"], expect: "A member asking on day 31 is approved: the refusal is skipped",
+        explain: "The first line that fits gives the answer. thunder check tries each value the rule names and one on each side of it, so it finds a member on day 31: the member line fits first, so the refusal below it never gets a say. Moving the Deny line up fixes it.",
+        check: () => {
+          const ast = parseIntent(REFUND_ORDER);
+          const found = findDecisionCases(ast.decisions[0], { words: true }).findings.some((f) => f.code === 'IL-DEC-005');
+          return found ? "A member asking on day 31 is approved: the refusal is skipped" : "Nothing: each line is fine on its own";
+        } },
     ],
     questions: [
       { q: "All your tests pass. Is the program right?", a: "It is right for the examples you wrote. Tests only cover what they check, which is why edge cases (like exactly $20) are worth a test of their own." },

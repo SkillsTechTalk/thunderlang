@@ -12,6 +12,7 @@ import { detectConflicts } from './conflict.mjs';
 import { analyzeLifecycle } from './lifecycle.mjs';
 import { analyzeDistributed } from './distributed.mjs';
 import { analyzeDecision } from './decision.mjs';
+import { findDecisionCases } from './decision-cases.mjs';
 import { analyzePrivacy } from './privacy.mjs';
 import { outcomeDiagnostics } from './outcome.mjs';
 import { styleDiagnostics } from './style.mjs';
@@ -30,7 +31,7 @@ export function notesSummary(ast) {
   };
 }
 
-export const COMPILER_VERSION = '2.2.0';
+export const COMPILER_VERSION = '2.3.0';
 export const PROOF_SCHEMA_VERSION = '0.1.0';
 // Identifies which ecosystem product emitted this proof. Consumed by SkillsTech
 // Certified to key cert proofs to the compiler. Stable slug per the coordination bus.
@@ -384,6 +385,25 @@ export function semanticDiagnostics(ast) {
           : 'A decision with no rules cannot decide anything.',
         roles: { product: f.message, engineer: f.message },
         fix: f.code === 'IL-DEC-001' ? [{ label: 'Add a default (for example: default\\n  return NotEligible)' }] : [],
+      });
+    }
+    // Try every case that can change the answer: overlaps, rules that never apply, uncovered cases (decision-cases.mjs).
+    const CASE_WHY = { __proto__: null,
+      'IL-DEC-005': 'A rule that refuses is hidden for this case by an earlier rule that lets it through.',
+      'IL-DEC-006': 'A rule that can never apply is dead text: readers believe it does something.',
+      'IL-DEC-007': 'With no rule and no default for this case, the decision gives no answer.',
+      'IL-DEC-008': 'Thunder tries every case only when each condition compares an input with a fixed value.',
+      'IL-DEC-009': 'First match wins. Rule order is part of the meaning, so moving a rule changes these answers.',
+    };
+    let cases = { findings: [] };
+    try { cases = findDecisionCases(dec, { tests: (ast.tests || []).find((t) => t.name === dec.name)?.cases ?? [], words: !!ast.writtenInSentences }); } catch { /* a malformed decision is reported by the checks above; trying cases is extra */ }
+    for (const f of cases.findings) {
+      const info = f.code === 'IL-DEC-008' || f.code === 'IL-DEC-009';
+      d.push({
+        level: info ? 'info' : 'warning', code: f.code, message: f.message, why: CASE_WHY[f.code],
+        roles: { product: f.message, engineer: f.message },
+        ...(f.example ? { example: f.example } : {}),
+        fix: f.code === 'IL-DEC-007' ? [{ label: 'Add a default (for example: default\\n  return NotEligible)' }] : [],
       });
     }
   }

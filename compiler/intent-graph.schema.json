@@ -404,6 +404,51 @@
     {
       "owner": "IL",
       "phase": "author",
+      "ruleId": "IL-DEC-005",
+      "area": "decision",
+      "severity": "warning",
+      "blocks": [],
+      "summary": "An earlier rule lets through a case that a later rule would refuse."
+    },
+    {
+      "owner": "IL",
+      "phase": "author",
+      "ruleId": "IL-DEC-006",
+      "area": "decision",
+      "severity": "warning",
+      "blocks": [],
+      "summary": "A rule never applies: earlier rules catch every case it matches, or its condition can never be true."
+    },
+    {
+      "owner": "IL",
+      "phase": "author",
+      "ruleId": "IL-DEC-007",
+      "area": "decision",
+      "severity": "warning",
+      "blocks": [],
+      "summary": "A case no rule covers, with no default (shown with an example)."
+    },
+    {
+      "owner": "IL",
+      "phase": "author",
+      "ruleId": "IL-DEC-008",
+      "area": "decision",
+      "severity": "info",
+      "blocks": [],
+      "summary": "Not every case was tried (a condition does arithmetic or compares two inputs, or there are too many cases)."
+    },
+    {
+      "owner": "IL",
+      "phase": "author",
+      "ruleId": "IL-DEC-009",
+      "area": "decision",
+      "severity": "info",
+      "blocks": [],
+      "summary": "Rule order decides some cases (two rules match with different results; the first one wins)."
+    },
+    {
+      "owner": "IL",
+      "phase": "author",
       "ruleId": "IL-DIST-001",
       "area": "distributed",
       "severity": "blocker",
