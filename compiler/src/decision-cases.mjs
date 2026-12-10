@@ -16,6 +16,8 @@ import { evaluateDecision } from './runtime.mjs';
 import { nameWords, titleWords, exprToCondition } from './mission-sentences.mjs';
 
 export const MAX_CASES = 20000;
+// Cases times rules with a condition: about 100 ms at most. The editor's language server checks on every keystroke.
+export const MAX_WORK = 400000;
 const OTHER = '\u0000something else';
 // A result that stops the action: Deny, Rejected, RefuseUnverified, Throttle, NotEligible, Halt ...
 const isRefusal = (r) => {
@@ -139,6 +141,10 @@ export function findDecisionCases(dec, { tests = [], words = false } = {}) {
   const total = lists.reduce((n, l) => n * l.length, 1);
   if (total > MAX_CASES) {
     return { ...base, skipped: 'too many cases', findings: [{ code: 'IL-DEC-008', message: `Decision "${D}": not every case was tried (${total} cases, the limit is ${MAX_CASES}). Splitting it into smaller decisions lets Thunder check each one.` }] };
+  }
+  const conditioned = rules.filter((r) => r.when).length;
+  if (total * conditioned > MAX_WORK) {
+    return { ...base, skipped: 'too many cases', findings: [{ code: 'IL-DEC-008', message: `Decision "${D}": not every case was tried (${total} cases for ${conditioned} rules is more than Thunder tries at once). Splitting it into smaller decisions lets Thunder check each one.` }] };
   }
   // The runtime's own rule semantics (runtime.mjs evaluateDecision): a rule with no condition never matches, and a
   // condition that throws does not match. Each condition is compiled once.

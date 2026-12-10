@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseIntent } from '../src/parse.mjs';
 import { semanticDiagnostics } from '../src/emit.mjs';
 import { evaluateDecision } from '../src/runtime.mjs';
-import { findDecisionCases, MAX_CASES } from '../src/decision-cases.mjs';
+import { findDecisionCases, MAX_CASES, MAX_WORK } from '../src/decision-cases.mjs';
 
 const decision = (lines) => parseIntent(['mission M', ...lines].join('\n')).decisions[0];
 const codes = (r) => r.findings.map((f) => f.code).sort();
@@ -176,4 +176,16 @@ test('a mission written in sentences is quoted back in its own words, and its te
   const d = semanticDiagnostics(ast).find((x) => x.code === 'IL-DEC-005');
   assert.ok(d, 'unpinned: a warning');
   assert.match(d.message, /Decision "invoice for key": rule "replay" lets through a case that rule "unapproved" would refuse\. When key seen is true and order approved is false/);
+});
+
+test('many rules over many cases: stops at a work budget so the editor stays fast', () => {
+  const lines = ['decision Wide', '  inputs', '    a', '    b', '    c'];
+  for (let i = 0; i < 100; i++) lines.push(`  rule r${i}`, `    when a > ${i % 7} and b <= ${(i % 7) * 10} or c == ${i % 7}`, '    return Yes');
+  const dec = decision([...lines, '  default', '    return No']);
+  const t = performance.now();
+  const r = findDecisionCases(dec);
+  assert.ok(performance.now() - t < 200, 'returns quickly');
+  assert.equal(r.skipped, 'too many cases');
+  assert.match(r.findings[0].message, /more than Thunder tries at once/);
+  assert.ok(MAX_WORK >= MAX_CASES);
 });

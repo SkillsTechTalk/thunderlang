@@ -1,3 +1,9 @@
+# 2.3.1
+
+**The decision case check stays fast.** It now stops at a work budget (cases times rules, about 100 ms) and says so
+(`IL-DEC-008`), because the editor's language server checks on every keystroke: a 300-rule decision took about half a
+second per check before. Ordinary decisions are unaffected.
+
 # 2.3.0
 
 **`thunder check` tries every case of a decision.** When each condition compares an input with a fixed value, the
