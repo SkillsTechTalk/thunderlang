@@ -133,6 +133,9 @@ export class PyPrinter extends FunctionPrinter {
     if (d === this.bodyDepth) this.stepStart = this.lines.length;
     if (isInner(s)) return this.innerFunction(s, d);
     const e = s.expr;
+    // (a, = pair takes the one value out; written without the comma it would be the whole pair.)
+    const alone = (t) => t?.kind === 'array' && (t.items.length === 1 || t.items.some(alone));
+    if ((e?.kind === 'assign' && alone(e.target)) || (e?.kind === 'loop' && (e.targets ?? []).some(alone)) || this.takesOne(s.line)) nt('takes the one value out of a list by its place (a, = xs)');
     if (e?.kind === 'declare') { if (e.scope === 'nonlocal') return undefined; nt(`${e.scope} lets the function change a value of the file, which Core cannot do`); }
     if (e?.kind === 'jump' || s.kind === 'jump') {
       if (e.jump === 'break') return this.emit(d, 'Leave the loop');
@@ -154,6 +157,16 @@ export class PyPrinter extends FunctionPrinter {
     return super.step(s, d);
   }
 
+  /** for a, in xs (also inside [… for a, in xs]): each item is taken apart into one value. */
+  takesOne(line) {
+    let t = '', n = 0;
+    for (let i = line - 1; i >= 0 && i < this.src.length && i < line + 60; i++) {
+      const l = this.src[i].replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, ''); t += `${l} `;
+      for (const c of l) { if ('([{'.includes(c)) n++; else if (')]}'.includes(c)) n--; }
+      if (n <= 0) break;
+    }
+    return /\bfor\s+(?:\w+\s*,|\(\s*\w+\s*,\s*\)|\[\s*\w+\s*,?\s*\])\s*in\b/.test(t);
+  }
   innerFunction(s, d) {
     const f = this.scope.funcs.get(s.expr.name);
     const sig = signature(this.src, s.line);

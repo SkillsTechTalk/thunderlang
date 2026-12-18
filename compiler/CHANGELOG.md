@@ -1,3 +1,18 @@
+# 2.4.1
+
+**Fixed: three kinds of code were translated wrongly without a warning.** They are now right, or refused with the
+reason:
+
+- **An order that was passed in** was replaced by the plain order: in Java `by.compare(a, b) > 0`,
+  `new PriorityQueue<>(by)`, and `new TreeSet<>(by)`; in C# `new PriorityQueue<…>(by)`, `OrderBy(x => x, by)`, and
+  `Contains(x, comparer)`. These are refused now.
+- **One value taken out of a list by its place** gave the whole list. In TypeScript and JavaScript `const [a] = p`,
+  `for (const [a] of ps)`, and `ps.map(([a]) => a)` now give the first value. In Python `[a] = p`, `(a,) = p`, and
+  `for a, in ps` are refused.
+- **C# sets made with a comparer** (`new HashSet<string>(xs, StringComparer.OrdinalIgnoreCase)`) lost it. Refused now.
+
+If you translated code like this with 2.4.0, translate it again.
+
 # 2.4.0
 
 **Real programs translate.** `thunder read <file> --as-core` now translates whole programs in Python, Java, C#, and

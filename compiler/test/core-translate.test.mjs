@@ -129,3 +129,21 @@ test('what is refused names the line of the source, and shows it as it is writte
   refuses('java', 'class T { static boolean same(Integer a, Integer b) { return a == b; } }\n', /same object/);
   refuses('typescript', 'function run(f: (n: number) => number, n: number): number { return f(n) }\n', /function/);
 });
+
+// Each of these was once translated into something else without a word. It is right, or it is refused.
+test('a comparator that was given is never replaced by the plain order', () => {
+  const java = (body) => `import java.util.*;\nclass A { ${body} }\n`, cs = (body) => `using System; using System.Linq; using System.Collections.Generic;\nclass A { ${body} }\n`;
+  refuses('java', java('static int f(int a, int b, Comparator<Integer> by) { return by.compare(a, b) > 0 ? a : b; }'), /compare\(\)/);
+  refuses('java', java('static void f(List<Integer> xs, Comparator<Integer> by) { xs.sort((a, b) -> by.compare(b, a)); }'), /order/);
+  refuses('java', java('static int f(Comparator<Integer> by) { PriorityQueue<Integer> q = new PriorityQueue<>(by); q.add(3); return q.poll(); }'), /order or a comparer/);
+  refuses('java', java('static int f(Comparator<Integer> by) { PriorityQueue<Integer> q = new PriorityQueue<>(10, by); q.add(3); return q.poll(); }'), /order or a comparer/);
+  refuses('java', java('static Set<Integer> f(Comparator<Integer> by) { TreeSet<Integer> m = new TreeSet<>(by); m.add(3); return m; }'), /order or a comparer/);
+  refuses('csharp', cs('static int F(IComparer<int> by) { var q = new PriorityQueue<int, int>(by); q.Enqueue(1, 2); return q.Dequeue(); }'), /order or a comparer/);
+  refuses('csharp', cs('static List<int> F(List<int> xs, IComparer<int> by) { return xs.OrderBy(x => x, by).ToList(); }'), /comparer/);
+  refuses('csharp', cs('static bool F(List<string> xs, string b) { return xs.Contains(b, StringComparer.OrdinalIgnoreCase); }'), /comparer/);
+  refuses('csharp', cs('static HashSet<string> F(List<string> xs) { return new HashSet<string>(xs, StringComparer.OrdinalIgnoreCase); }'), /comparer/);
+});
+test('one value taken out of a list by its place is that value, not the whole list', () => {
+  prints('typescript', 'function first(p: number[]): number { const [a] = p; return a }\nfunction again(p: number[]): number { let a = 0; [a] = p; return a }\nfunction firsts(ps: number[][]): number[] { return ps.map(([a]) => a) }\nfunction total(ps: number[][]): number { let t = 0; for (const [a] of ps) t += a; return t }\nconsole.log(first([7]), again([8]), firsts([[1], [2]]), total([[3], [4]]));\n', ['7 8 [1, 2] 7']);
+  for (const line of ['    [a] = p\n    return a', '    (a,) = p\n    return a', '    return [a for a, in p]', '    for (a,) in p:\n        print(a)', '    b, (a,) = p\n    return a', '    for b, (a,) in p:\n        print(a)']) refuses('python', `def f(p):\n${line}\n`, /takes the one value out of a list/);
+});

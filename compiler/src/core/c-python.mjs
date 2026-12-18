@@ -52,6 +52,7 @@ export function cToPython(source, lang) {
   return new Writer(file, lang, String(source).split('\n')).run();
 }
 
+const COMPARED = { OrderBy: 1, OrderByDescending: 1, ThenBy: 1, ThenByDescending: 1, Contains: 1, SequenceEqual: 1, Order: 0, OrderDescending: 0, Distinct: 0, ToHashSet: 0, ToDictionary: 2 };
 class Writer {
   constructor(file, lang, src) {
     this.file = file; this.lang = lang; this.src = src; this.js = lang === 'typescript' || lang === 'javascript'; this.cs = lang === 'csharp';
@@ -414,9 +415,10 @@ class Writer {
     let text, first = null;
     if (targets) {
       const ts = et.k === 'tuple' ? et.items : targets.map(() => et.of ?? ANY);
-      const one = (n, t) => (n === null || n === '_' ? this.fresh('unused') : Array.isArray(n) ? `(${n.map((m, i) => one(m, t?.items?.[i] ?? t?.of ?? ANY)).join(', ')})` : this.declare(n, t ?? ANY).py);
+      const one = (n, t) => (n === null || n === '_' ? this.fresh('unused') : Array.isArray(n) ? n.length === 1 ? no('one value taken out of a list inside another') : `(${n.map((m, i) => one(m, t?.items?.[i] ?? t?.of ?? ANY)).join(', ')})` : this.declare(n, t ?? ANY).py);
       const names = targets.map((n, i) => one(n, ts[i])).join(', ');
-      if (this.longer(et, rootName(it), targets.length)) { const row = this.fresh('row'); text = row; first = `${names} = ${row}[:${targets.length}]`; }
+      if (targets.length === 1) { const row = this.fresh('row'); text = row; first = `${names} = ${row}[0]`; }
+      else if (this.longer(et, rootName(it), targets.length)) { const row = this.fresh('row'); text = row; first = `${names} = ${row}[:${targets.length}]`; }
       else { if (et.k !== 'tuple') this.note('each item taken apart here has exactly as many parts as there are names'); text = names; }
     } else if (et.k === 'tuple' && et.names?.includes('Key') && !some(s.body, (x) => x.k === 'name' && x.v === s.target && !x.keep) === false && this.onlyParts(s.body, s.target)) {
       // for (var e : m.entrySet()): its key and value under names of their own.
@@ -485,6 +487,7 @@ class Writer {
       const x = this.e(v.init); const ts = v.types ? v.types.map((t) => this.t(t)) : x.t.k === 'tuple' ? x.t.items : v.target.map(() => x.t.of ?? ANY);
       const cut = this.longer(x.t, rootName(v.init), v.target.length) ? `[:${v.target.length}]` : '';
       if (x.t.k !== 'tuple' && !cut) this.note('what is taken apart has exactly as many parts as there are names');
+      if (v.target.length === 1) { this.note('positions are inside the list (JavaScript gives undefined outside it; Core stops)'); const n = v.target[0]; return `${n === null || n === '_' ? this.fresh('unused') : this.declare(n, ts[0]?.k ? ts[0] : x.t.items?.[0] ?? ANY).py} = ${atom(x.s)}[0]`; }
       return `${v.target.map((n, i) => (n === null || n === '_' ? this.fresh('unused') : this.declare(n, ts[i]?.k ? ts[i] : x.t.items?.[i] ?? ANY).py)).join(', ')} = ${cut ? atom(x.s) : x.s}${cut}`;
     }
     let t = v.type ? this.t(v.type) : ANY;
@@ -542,7 +545,7 @@ class Writer {
       const v = strip(e.value); if (e.op !== '=') no('this step');
       const ps = tg.items.map((x) => this.place(x));
       if (['list', 'tuple'].includes(v.k) && v.items.length === ps.length && !v.items.some((x) => x.k === 'spread')) return `${ps.join(', ')} = ${v.items.map((x, i) => this.give(x, this.typeOf(tg.items[i]))).join(', ')}`;
-      const x = this.e(v); return `${ps.join(', ')} = ${x.s}`;
+      const x = this.e(v); return ps.length === 1 ? `${ps[0]} = ${atom(x.s)}[0]` : `${ps.join(', ')} = ${x.s}`;
     }
     // StringBuilder and friends are text here.
     if (tg.k === 'member' && tg.name === 'length' && this.js) no('a list made shorter by setting its length');
@@ -611,6 +614,8 @@ class Writer {
       default: return x.t.opt ? `${atom(x.s)} is not None` : no('a value of a kind Thunder cannot tell, used as yes or no');
     }
   }
+  /** Integer.compare, String.Compare: the language's own order, not a comparator that was given (by.compare). */
+  ownOrder(o) { o = strip(o); return o.k === 'name' && !this.look(o.v) && /^(?:Integer|Long|Double|Float|Short|Byte|Character|Boolean|String|string)$/.test(o.v); }
   nn(e) { return this.nonneg(e, new Set()); }
   nonneg(e, busy) {
     e = strip(e);
@@ -754,7 +759,7 @@ class Writer {
     if (['==', '!='].includes(op) && !(numOf(e.r) === 0 && strip(e.l).k === 'call' && strip(e.l).f.k === 'member' && /^(compareTo|CompareTo|CompareOrdinal|compare)$/.test(strip(e.l).f.name))) return this.equal(e);
     const cmp = strip(e.l);
     if (['<', '>', '<=', '>=', '==', '!='].includes(op) && numOf(e.r) === 0 && cmp.k === 'call' && cmp.f.k === 'member') {
-      const two = ['compareTo', 'CompareTo'].includes(cmp.f.name) && cmp.args.length === 1 ? [cmp.f.o, cmp.args[0]] : ['CompareOrdinal', 'compare', 'Compare'].includes(cmp.f.name) && cmp.args.length === 2 && strip(cmp.f.o).k === 'name' && !(this.cs && cmp.f.name === 'Compare') ? cmp.args : null;
+      const two = ['compareTo', 'CompareTo'].includes(cmp.f.name) && cmp.args.length === 1 ? [cmp.f.o, cmp.args[0]] : ['CompareOrdinal', 'compare', 'Compare'].includes(cmp.f.name) && cmp.args.length === 2 && this.ownOrder(cmp.f.o) && !(this.cs && cmp.f.name === 'Compare') ? cmp.args : null;
       if (two) { const a = this.e(two[0]), b = this.e(two[1]); if (isNum(a.t) && isNum(b.t)) return { s: `${atom(this.asInt(a))} ${op} ${atom(this.asInt(b))}`, t: YES }; if (a.t.k === 'text' && b.t.k === 'text') { if (this.cs && cmp.f.name === 'CompareTo') no('an order of text by the reader\'s language (CompareTo)'); this.units(); return { s: `${atom(a.s)} ${op} ${atom(b.s)}`, t: YES }; } if (!a.t.k && !b.t.k) return { s: `${atom(a.s)} ${op} ${atom(b.s)}`, t: YES }; }
       if (cmp.f.name === 'CompareOrdinal' && cmp.args.length === 5 && (op === '==' || op === '!=')) { const [t1, i, t2, j, l1] = cmp.args, c = atom(this.int(l1)), part = (tx, at) => { const p = this.int(at); return `${atom(this.e(tx).s)}[${p}:${atom(p)} + ${c}]`; }; this.note('both parts that are compared are there'); return { s: `${part(t1, i)} ${op} ${part(t2, j)}`, t: YES }; }
     }
@@ -950,6 +955,9 @@ class Writer {
       if (this.js && l.k === 'call' && l.f.k === 'member' && l.f.name === 'map' && l.args[0]?.k === 'lambda') { const r = this.over1(l.f.o, l.args[0], (b) => { b = strip(b); if (b.k === 'cast') b = strip(b.e); if (b.k !== 'list' || b.items.length !== 2) no('a map made this way'); const k = this.e(b.items[0], t.key), v = this.e(b.items[1], t.of); return { s: `${k.s}: ${v.s}`, t: [k.t, v.t] }; }); return { s: `{${r.s} ${r.loop}}`, t: { ...t, key: t.key?.k ? t.key : r.t[0], of: t.of?.k ? t.of : r.t[1] } }; }
       return no('a map made this way');
     }
+    // new TreeSet<>(by), new PriorityQueue<>(10, by): an order or a comparer that is given is never left out.
+    if (!this.js && ['set', 'pq'].includes(t.k)) for (const x of a) { const s = strip(x), y = this.typeOf(x); if (!isNum(y) && !['list', 'set', 'map', 'deque', 'stack', 'queue', 'pq', 'text'].includes(y.k) && !(t.k === 'pq' && ['lambda', 'ref', 'call'].includes(s.k))) no('an order or a comparer given by its name'); }
+    if (!this.js && t.k === 'set' && a.length > 1) no('a set made with a comparer');
     if (t.k === 'set') { if (e.init?.length) return { s: `{${e.init.map((x) => this.give(x.value, t.of)).join(', ')}}`, t }; if (!a.length || isNum(one)) return { s: 'set()', t }; const x = this.e(a[0], this.js && strip(a[0]).k === 'list' ? list(t.of) : null); return { s: x.s === '[]' ? 'set()' : `set(${x.t.k === 'map' ? `${x.s}.items()` : x.s})`, t: { ...t, of: t.of?.k ? t.of : x.t.k === 'text' ? STR : x.t.of ?? ANY } }; }
     if (t.k === 'pq') { if (e.init?.length) no('a priority queue that starts with items'); if (one && !isNum(one) && one.k && strip(a[0]).k !== 'lambda') { const x = this.e(a[0]); if (x.t.k === 'list' && !(t.how ?? want?.how)?.keys) { this.heap = true; const n = this.fresh('heap'); this.pre.push(`${n} = list(${x.s})`, `heapq.heapify(${n})`); return { s: n, t: { ...t, how: t.how ?? want?.how ?? { natural: true } } }; } no('a priority queue made from another one'); } return { s: '[]', t: { ...t, how: want?.how ?? t.how } }; }
     if (LISTS.has(t.k)) {
@@ -1001,6 +1009,8 @@ class Writer {
   generic(f, args) { void args; return f.ret; }
   pick(fs, n) { const fit = fs.length === 1 && fs[0].m.params.at(-1)?.rest && n >= fs[0].m.params.length - 1 ? fs : fs.filter((f) => f.m.params.length === n || (f.m.params.length > n && f.m.params.slice(n).every((p) => p.dflt))); if (fit.length !== 1) no(fit.length ? 'a call to one of several functions with the same name and number of inputs' : 'a call with a different number of inputs'); return fit[0]; }
   call(e, asStep) {
+    // (xs.OrderBy(x => x, comparer), xs.Contains(b, comparer): the comparer would change the answer.)
+    if (this.cs && some(e, (x) => x.k === 'call' && x.f.k === 'member' && Object.hasOwn(COMPARED, x.f.name) && x.args.length > COMPARED[x.f.name] && !((y) => y.k === 'member' && y.name === 'Ordinal' && named(y.o, 'StringComparer'))(strip(x.args.at(-1))))) no('a comparer given to a step over a list');
     const f = strip(e.f), a = e.args;
     if (f.k === 'name') {
       const v = this.look(f.v); if (v?.f) return this.own(v.f, null, a); if (v?.t?.k === 'func') no(`calls ${f.v}, a function kept in a value`);
@@ -1056,6 +1066,7 @@ class Writer {
     if (lam.k === 'name') { const f = this.look(lam.v)?.f ?? this.top.get(lam.v)?.[0]; if (!f) no('a function given as a value'); lam = { k: 'lambda', params: [{ name: 'x' }], body: { k: 'call', f: lam, args: [{ k: 'name', v: 'x' }] } }; }
     if (lam.k === 'lambda' && lam.params[0]?.parts) {
       const ps = lam.params[0].parts, items = et.k === 'tuple' ? et.items : ps.map(() => et.of ?? ANY); if (lam.params.length > 1 || lam.body.k === 'block') no('a function given as a value that has steps of its own');
+      if (ps.length === 1) return this.scoped(() => { const row = this.fresh('row'); if (ps[0]) this.scopes.at(-1).set(ps[0], { n: ps[0], py: `${row}[0]`, t: items[0] ?? ANY }); const n = this.pre.length, b = fn(lam.body); if (this.pre.length > n) no('a change made inside a list that is being made'); return { ...b, v: null, loop: `for ${row} in ${src}` }; });
       return this.scoped(() => { const v = ps.map((p, i) => (p ? this.declare(p, items[i] ?? ANY).py : this.fresh('unused'))).join(', '); const n = this.pre.length, b = fn(lam.body); if (this.pre.length > n) no('a change made inside a list that is being made'); return { ...b, v: null, loop: `for ${v} in ${src}` }; });
     }
     if (lam.k !== 'lambda' || lam.params.length > 2 || lam.body.k === 'block') no('a function given as a value that has steps of its own');
@@ -1108,7 +1119,7 @@ class Writer {
       if (e.k === 'bin' && e.op === '-') return [one(e.l, e.r)];
       if (e.k === 'un' && e.op === '-') return read(e.e).map((p) => ({ ...p, desc: !p.desc }));
       if (e.k === 'bin' && e.op === '||' && this.js) return [...read(e.l), ...read(e.r)];
-      if (e.k === 'call' && e.f.k === 'member' && ['compare', 'Compare'].includes(e.f.name) && e.args.length === 2 && strip(e.f.o).k === 'name') return [one(e.args[0], e.args[1])];
+      if (e.k === 'call' && e.f.k === 'member' && ['compare', 'Compare'].includes(e.f.name) && e.args.length === 2 && this.ownOrder(e.f.o)) return [one(e.args[0], e.args[1])];
       if (e.k === 'call' && e.f.k === 'member' && ['compareTo', 'CompareTo'].includes(e.f.name) && e.args.length === 1) return [one(e.f.o, e.args[0])];
       if (e.k === 'call' && e.f.k === 'member' && e.f.name === 'localeCompare') no('an order of text by the reader\'s language (localeCompare)');
       if (e.k === 'cond') {
@@ -1152,6 +1163,7 @@ class Writer {
     if (this.cs) { if (init?.k === 'new' && init.args.some((a) => ['call', 'lambda'].includes(strip(a).k))) { const ps = this.orderOf(init.args.find((a) => ['call', 'lambda'].includes(strip(a).k)), t.by); return { cs: true, neg: ps.length === 1 && ps[0].desc, refuse: ps.length > 1 ? 'a priority queue with an order of its own' : null }; } return { cs: true }; }
     if (init?.k !== 'new') return { natural: true, guess: true };
     const cmp = init.args.find((a) => { const s = strip(a); return ['lambda', 'ref'].includes(s.k) || (s.k === 'call' && !isNum(this.typeOf(s))); });
+    if (!cmp && init.args.some((a) => { const y = this.typeOf(a); return !isNum(y) && !['list', 'set', 'pq', 'deque', 'stack', 'queue'].includes(y.k); })) return { refuse: 'an order or a comparer given by its name' };
     if (!cmp) { if (t.of?.k === 'rec') return { refuse: 'a priority queue of objects ordered by their own compareTo' }; return { natural: true }; }
     try {
       const ps = this.orderOf(cmp, t.of);
