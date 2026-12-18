@@ -9,7 +9,7 @@ import { LEVELS, THUNDER_VISUAL } from "../../../compiler/src/visual.mjs";
 import { explainPlain } from "../../../compiler/src/plain-contract.mjs";
 import { runtimeOverlay, fromTrace, explainError } from "../../../compiler/src/running.mjs";
 import type { RuntimeOverlay, MemberRun, ErrorExplanation } from "../../../compiler/src/running.d.mts";
-import { Symbol, ThingCard, DataCard, ResourceCard, PermissionList, SettingList, FlowBlocks, HEX, focus, runWords, type SymbolId } from "./ThunderParts";
+import { Symbol, ThingCard, DataCard, ResourceCard, PermissionList, SettingList, FlowBlocks, HEX, tint, focus, runWords, type SymbolId } from "./ThunderParts";
 import { sourceLines } from "../../lib/source-tokens.mjs";
 import { ChangeThis } from "./ChangeThis";
 import { HighlightedReading } from "@/lib/reading";
@@ -25,8 +25,8 @@ export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
   const [values, setValues] = useState<Record<string, number | boolean>>(() => Object.fromEntries(rule.inputs.map((i) => [i.id, i.kind === "yesno" ? true : 0])));
   const run = useMemo(() => { try { return explainPlain(rule as never, values) as { outcome: string; ruleIndex: number }; } catch { return null; } }, [rule, values]);
   return (
-    <div className="rounded-2xl border border-[#7FB2FF]/40 bg-[#7FB2FF]/[0.05] p-5">
-      <h3 className="text-sm font-semibold uppercase tracking-wider text-[#A9C9FF]">Try the rule</h3>
+    <div className="rounded-2xl border border-hl-blue/40 bg-hl-blue/[0.05] p-5">
+      <h3 className="text-sm font-semibold uppercase tracking-wider text-hl-sky">Try the rule</h3>
       <div className="mt-3 flex flex-wrap items-end gap-4">
         {rule.inputs.map((i) => i.kind === "number" ? (
           <label key={i.id} className="flex flex-col gap-1 text-sm text-haze-300">{i.label}
@@ -34,11 +34,11 @@ export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
           </label>
         ) : (
           <div key={i.id} role="group" aria-label={i.label} className="flex gap-1">
-            {[true, false].map((b) => <button key={String(b)} type="button" aria-pressed={values[i.id] === b} onClick={() => setValues((v) => ({ ...v, [i.id]: b }))} className={`rounded-lg border px-3 py-2 text-sm ${focus} ${values[i.id] === b ? "border-[#FCD34D]/60 text-[#FCD34D]" : "border-white/15 text-haze-300"}`}>{b ? i.yes : i.no}</button>)}
+            {[true, false].map((b) => <button key={String(b)} type="button" aria-pressed={values[i.id] === b} onClick={() => setValues((v) => ({ ...v, [i.id]: b }))} className={`rounded-lg border px-3 py-2 text-sm ${focus} ${values[i.id] === b ? "border-hl-amber/60 text-hl-amber" : "border-white/15 text-haze-300"}`}>{b ? i.yes : i.no}</button>)}
           </div>
         ))}
       </div>
-      {run && <p className="mt-4 text-[17px] text-white">The rule answers <span className="rounded-full border border-[#67E8F9]/60 px-3 py-1 text-[#67E8F9]">{answerWords(run.outcome)}</span> <span className="text-sm text-haze-400">({run.ruleIndex < 0 ? "no rule matched, so the otherwise answer" : `rule ${run.ruleIndex + 1} matched`})</span></p>}
+      {run && <p className="mt-4 text-[17px] text-white">The rule answers <span className="rounded-full border border-hl-cyan/60 px-3 py-1 text-hl-cyan">{answerWords(run.outcome)}</span> <span className="text-sm text-haze-400">({run.ruleIndex < 0 ? "no rule matched, so the otherwise answer" : `rule ${run.ruleIndex + 1} matched`})</span></p>}
       <p className="mt-2 text-xs text-haze-400">This runs the rule exactly as the Thunder compiler read it from the code.</p>
     </div>
   );
@@ -64,7 +64,7 @@ function WhenList({ when }: { when: When[] }) {
     <ul aria-label="When" className="mt-1.5 flex flex-wrap gap-1.5">
       {when.map((w, i) => (
         <li key={i} className="flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1 text-xs text-haze-300">
-          <span className="text-[#A9C9FF]">{w.question}</span><span aria-hidden="true" className="text-haze-500">→</span><span className="font-semibold text-white">{w.answer}</span>
+          <span className="text-hl-sky">{w.question}</span><span aria-hidden="true" className="text-haze-500">→</span><span className="font-semibold text-white">{w.answer}</span>
         </li>
       ))}
     </ul>
@@ -78,7 +78,7 @@ function LineButton({ line, showLine }: { line: number | null; showLine: (l: num
 
 function Card({ title, children, tone }: { title: string; children: React.ReactNode; tone?: "stop" }) {
   return (
-    <section className={`rounded-2xl border p-5 ${tone === "stop" ? "border-[#FDBA74]/30" : "border-white/10"}`}>
+    <section className={`rounded-2xl border p-5 ${tone === "stop" ? "border-hl-orange/30" : "border-white/10"}`}>
       <h4 className="text-xs font-semibold uppercase tracking-wider text-haze-400">{title}</h4>
       <div className="mt-3">{children}</div>
     </section>
@@ -94,7 +94,7 @@ function RunPanel({ run, on, setOn, memberRun, label, crash }: { run: RecordedRu
     <div className="mt-5 rounded-2xl border border-white/10 bg-ink-850/40 p-4">
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px] text-white">
-          <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={(e) => setOn(e.target.checked)} className={`h-5 w-5 accent-[#FCD34D] ${focus}`} />
+          <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={(e) => setOn(e.target.checked)} className={`h-5 w-5 accent-hl-amber ${focus}`} />
           What happened when it ran
         </label>
         <span aria-hidden="true" className="text-sm text-haze-400">{on ? "showing a sample run" : "off"}</span>
@@ -104,7 +104,7 @@ function RunPanel({ run, on, setOn, memberRun, label, crash }: { run: RecordedRu
           <p className="text-haze-300"><Chip dashed>Sample run</Chip> <span className="ml-1">{run.label}. Counts come only from this run; a step with no count was not observed, which is not the same as never.</span></p>
           {memberRun?.says ? <p className="text-[15px] text-white">{memberRun.says}</p> : <p className="text-haze-300">This sample run never reached {label}.</p>}
           {memberRun && memberRun.hotPath.length > 1 && <p className="text-haze-300"><span className="font-semibold text-haze-200">Most often: </span>{memberRun.hotPath.map((h) => (h.side ? `${h.text.replace(/\?$/, "")}? ${h.side}` : h.text)).join(" → ")}</p>}
-          {crash?.matched && <p className="rounded-xl border border-[#FDBA74]/40 px-3 py-2 text-haze-100"><span className="font-semibold text-[#FDBA74]">One run crashed (not one of its Stops):</span> {crash.text}</p>}
+          {crash?.matched && <p className="rounded-xl border border-hl-orange/40 px-3 py-2 text-haze-100"><span className="font-semibold text-hl-orange">One run crashed (not one of its Stops):</span> {crash.text}</p>}
         </div>
       )}
     </div>
@@ -132,7 +132,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
             <ol className="space-y-2">
               {view.answers.map((a, i) => (
                 <li key={i} className="flex flex-wrap items-baseline gap-2 text-[15px]">
-                  <span className="rounded-full border border-[#67E8F9]/50 px-2.5 py-0.5 font-medium text-[#67E8F9]">{a.answer}</span>
+                  <span className="rounded-full border border-hl-cyan/50 px-2.5 py-0.5 font-medium text-hl-cyan">{a.answer}</span>
                   <span className="text-haze-200">{a.when === "otherwise" ? "otherwise (when no rule above fits)" : `when ${a.when}`}</span>
                 </li>
               ))}
@@ -146,7 +146,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               {view.limits.ranges.map((r, i) => (
                 <li key={i} className={`flex-1 px-3 py-3 text-center ${i ? "border-l border-white/15" : ""}`}>
                   <p className="font-mono text-sm text-white">{view.limitWords?.[i] ?? rangeText(r)}</p>
-                  <p className="mt-1 text-sm font-medium text-[#67E8F9]">{r.answer}</p>
+                  <p className="mt-1 text-sm font-medium text-hl-cyan">{r.answer}</p>
                 </li>
               ))}
             </ol>
@@ -161,7 +161,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               {view.stops!.map((st, i) => (
                 <li key={`s${i}`}>
                   <div className="flex items-start gap-2">
-                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px]" style={{ color: stopColor, borderColor: `${stopColor}66` }}>■</span>
+                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px]" style={{ color: stopColor, borderColor: tint(stopColor) }}>■</span>
                     <p className="text-[15px] text-white"><span className="font-semibold" style={{ color: stopColor }}>Stops: {st.error}</span>{st.message && <span className="text-haze-200">, and the person sees “{st.message}”</span>}</p>
                     {runAt("stop", st.line)}
                     <LineButton line={st.line} showLine={showLine} />
@@ -172,7 +172,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               {view.givesBack!.map((g, i) => (
                 <li key={`g${i}`}>
                   <div className="flex items-start gap-2">
-                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#67E8F9]/40 text-[12px] sm:text-[11px] text-[#67E8F9]">⇥</span>
+                    <span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-hl-cyan/40 text-[12px] sm:text-[11px] text-hl-cyan">⇥</span>
                     <p className="text-[15px] text-white">{g.text}</p>
                     {runAt("end", g.line, g.text)}
                     <LineButton line={g.line} showLine={showLine} />
@@ -181,7 +181,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
                 </li>
               ))}
               {!view.givesBack!.some((g) => !g.when.length) && (
-                <li className="flex items-start gap-2 text-[15px] text-haze-200"><span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-[#86EFAC]/40 text-[12px] sm:text-[11px] text-[#86EFAC]">✓</span>Finishes after its last step{view.stops!.length ? ", when none of the stops above happen" : ""}.{runAt("end", null)}</li>
+                <li className="flex items-start gap-2 text-[15px] text-haze-200"><span aria-hidden="true" className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border border-hl-green/40 text-[12px] sm:text-[11px] text-hl-green">✓</span>Finishes after its last step{view.stops!.length ? ", when none of the stops above happen" : ""}.{runAt("end", null)}</li>
               )}
             </ul>
           </Card>
@@ -205,7 +205,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
             <ul className="space-y-2">
               {view.inputs!.map((inp) => (
                 <li key={inp.label} className="flex flex-wrap items-center gap-2 text-[15px]">
-                  <span className="text-[#FCD34D]">{inp.label}</span>
+                  <span className="text-hl-amber">{inp.label}</span>
                   <span className="text-sm text-haze-400">{inp.lines.length ? <>used on {inp.lines.map((l, i) => <span key={l}>{i ? ", " : ""}<button type="button" onClick={() => showLine(l)} className={`rounded font-mono text-xs hover:text-white ${focus}`}>line {l}</button></span>)}</> : "not used in any step Thunder read"}</span>
                 </li>
               ))}
@@ -226,7 +226,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               ))}
             </ul>
           ) : <p className="text-sm text-haze-300">Nothing else Thunder could link.</p>}
-          {view.usedBy!.length > 0 && <p className="mt-3 text-sm text-haze-300">Used by {view.usedBy!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-[#A9C9FF] hover:underline ${focus}`}>{u.label}</button>{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</p>}
+          {view.usedBy!.length > 0 && <p className="mt-3 text-sm text-haze-300">Used by {view.usedBy!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-hl-sky hover:underline ${focus}`}>{u.label}</button>{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</p>}
           {(view.notLinked?.length ?? 0) > 0 && <ul className="mt-3 space-y-1 text-sm text-haze-400">{view.notLinked!.map((x, i) => <li key={i}>Not linked{x.line ? `, line ${x.line}` : ""}: {x.call ? `${x.call}: ` : ""}{x.why}</li>)}</ul>}
         </Card>
 
@@ -251,7 +251,7 @@ function DetailsSheet({ view, member, thingLabel, file, open, showLine, memberRu
               return (
                 <li key={s.id} style={{ paddingLeft: `${s.depth * 1.1}rem` }} className="flex items-start gap-2 text-sm">
                   {s.via && <span className="mt-0.5 shrink-0 text-[12px] sm:text-[11px] font-semibold uppercase tracking-wider text-haze-400">{s.via}</span>}
-                  <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] font-semibold ${s.notExplained ? "border-dashed border-white/30 text-haze-400" : ""}`} style={s.notExplained ? undefined : { color, borderColor: `${color}66` }}>{s.mark}</span>
+                  <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] font-semibold ${s.notExplained ? "border-dashed border-white/30 text-haze-400" : ""}`} style={s.notExplained ? undefined : { color, borderColor: tint(color) }}>{s.mark}</span>
                   <span className={s.notExplained ? "font-mono text-haze-300" : "text-haze-100"}>{s.text}</span>
                   <LineButton line={s.line} showLine={showLine} />
                 </li>
@@ -347,7 +347,7 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
         {view.needsFocus && (
           <div className="rounded-2xl border border-white/10 p-5">
             <p className="text-haze-200">{view.says}</p>
-            <ul className="mt-3 grid gap-2 sm:grid-cols-2">{view.choose!.map((c) => <li key={c.id}><button type="button" onClick={() => { setFocusId(c.id); }} className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-3 text-left text-white hover:border-white/30 ${focus}`}><Symbol id={c.symbol as SymbolId} size={22} />{c.label}{c.route && <span className="font-mono text-xs text-[#FCD34D]">{c.route}</span>}</button></li>)}</ul>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">{view.choose!.map((c) => <li key={c.id}><button type="button" onClick={() => { setFocusId(c.id); }} className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-3 text-left text-white hover:border-white/30 ${focus}`}><Symbol id={c.symbol as SymbolId} size={22} />{c.label}{c.route && <span className="font-mono text-xs text-hl-amber">{c.route}</span>}</button></li>)}</ul>
           </div>
         )}
 
@@ -359,7 +359,7 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
               {(view.loose!.length > 0 || (view.scope === "app" && (view.actions!.some((a) => !model.members.find((m) => m.id === a.id)?.owner) || view.rules!.some((r) => !model.members.find((m) => m.id === r.id)?.owner)))) && (
                 <section aria-labelledby="lv-loose" className="rounded-3xl border border-white/12 p-6">
                   <h3 id="lv-loose" className="text-lg font-semibold text-white">What this file can do</h3>
-                  <ul className="mt-3 grid gap-2">{[...view.actions!, ...view.rules!, ...view.loose!].filter((x) => !model.members.find((m) => m.id === x.id)?.owner).map((x) => <li key={x.id}><button type="button" onClick={() => open(x.id)} className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-3 text-left hover:border-white/30 ${focus}`}><Symbol id={x.symbol as SymbolId} size={24} /><span className="text-[15px] font-medium text-white">{x.label}</span>{x.route && <span className="font-mono text-xs text-[#FCD34D]">{x.route}</span>}<span aria-hidden="true" className="ml-auto text-haze-400">→</span></button></li>)}</ul>
+                  <ul className="mt-3 grid gap-2">{[...view.actions!, ...view.rules!, ...view.loose!].filter((x) => !model.members.find((m) => m.id === x.id)?.owner).map((x) => <li key={x.id}><button type="button" onClick={() => open(x.id)} className={`flex min-h-11 w-full items-center gap-3 rounded-xl border border-white/10 bg-ink-850/60 px-3 text-left hover:border-white/30 ${focus}`}><Symbol id={x.symbol as SymbolId} size={24} /><span className="text-[15px] font-medium text-white">{x.label}</span>{x.route && <span className="font-mono text-xs text-hl-amber">{x.route}</span>}<span aria-hidden="true" className="ml-auto text-haze-400">→</span></button></li>)}</ul>
                 </section>
               )}
             </div>
@@ -388,19 +388,19 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
               <Symbol id={view.symbol as SymbolId} size={40} label={THUNDER_VISUAL.symbols[view.symbol as SymbolId]?.name} />
               <div><p className="text-xs text-haze-400">{thing ? `${thing.label} ${member.kind === "rule" ? "has a rule" : "can"}` : member.kind === "action" ? "An action" : "In this file"}</p>
                 <h3 id="lv-title" className="text-2xl font-bold text-white">{view.title}</h3></div>
-              {member.route && <span className="rounded-lg border border-[#FCD34D]/40 px-2 py-1 font-mono text-sm text-[#FCD34D]">{member.route}</span>}
+              {member.route && <span className="rounded-lg border border-hl-amber/40 px-2 py-1 font-mono text-sm text-hl-amber">{member.route}</span>}
               <span className="ml-auto flex items-center gap-2"><Chip>From code</Chip><span className="font-mono text-xs text-haze-400">lines {member.lines[0]}–{member.lines[1]}</span></span>
             </header>
             {member.doc && <p className="mt-3 text-[17px] text-haze-100"><span className="mr-2"><Chip>Author&apos;s note</Chip></span>{member.doc}</p>}
             <div className="mt-4 flex flex-wrap gap-3">
-              {member.youGive.length > 0 && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You give it</span><span className="text-[#FCD34D]">{member.youGive.join(", ")}</span></div>}
-              {member.youGetBack && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You get back</span><span className="text-[#67E8F9]">{member.youGetBack}</span></div>}
+              {member.youGive.length > 0 && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You give it</span><span className="text-hl-amber">{member.youGive.join(", ")}</span></div>}
+              {member.youGetBack && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You get back</span><span className="text-hl-cyan">{member.youGetBack}</span></div>}
             </div>
 
             {level === "big-picture" && (
               <div className="mt-5 space-y-2 text-sm text-haze-200">
-                <p>{view.uses!.length ? <>It uses {view.uses!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-[#A9C9FF] hover:underline ${focus}`}>{u.label}</button>{u.service && <span className="text-haze-400"> ({u.service})</span>}{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</> : "It doesn't use anything else Thunder could link."}</p>
-                <p>{view.usedBy!.length ? <>It is used by {view.usedBy!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-[#A9C9FF] hover:underline ${focus}`}>{u.label}</button>{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</> : "Nothing else Thunder read uses it."}</p>
+                <p>{view.uses!.length ? <>It uses {view.uses!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-hl-sky hover:underline ${focus}`}>{u.label}</button>{u.service && <span className="text-haze-400"> ({u.service})</span>}{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</> : "It doesn't use anything else Thunder could link."}</p>
+                <p>{view.usedBy!.length ? <>It is used by {view.usedBy!.map((u, i) => <span key={u.id}>{i ? ", " : ""}<button type="button" onClick={() => open(u.id)} className={`rounded text-hl-sky hover:underline ${focus}`}>{u.label}</button>{u.crossFile && <span className="text-haze-400"> (in {u.file})</span>}</span>)}.</> : "Nothing else Thunder read uses it."}</p>
                 <button type="button" onClick={() => setLevel("flow")} className={`mt-2 min-h-11 rounded-xl border border-white/20 px-4 text-haze-100 hover:text-white ${focus}`}>See how it goes: Flow →</button>
               </div>
             )}
@@ -409,7 +409,7 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
             {overlay && (level === "flow" || level === "details") && <RunPanel run={run!} on={showRun} setOn={setShowRun} memberRun={overlay.members[member.id]} label={view.title} crash={crash?.member?.id === member.id ? crash : null} />}
 
             {level === "flow" && <div className="mt-6 overflow-x-auto"><FlowBlocks blocks={member.flow.blocks} flow={member.flow} onOpen={open} onLine={showLine} model={model} runs={showRun ? overlay?.members[member.id]?.nodes : undefined} calls={overlay?.members[member.id]?.calls} /></div>}
-            {level === "flow" && showRun && (() => { const done = member.flow.nodes.find((n) => n.kind === "end" && n.line == null); const w = done ? runWords(overlay?.members[member.id]?.nodes[done.id], overlay?.members[member.id]?.calls) : null; return w ? <p className="mt-3 text-sm text-haze-200"><span className="font-semibold text-[#67E8F9]">Done</span> (it finished after its last step): {w}</p> : null; })()}
+            {level === "flow" && showRun && (() => { const done = member.flow.nodes.find((n) => n.kind === "end" && n.line == null); const w = done ? runWords(overlay?.members[member.id]?.nodes[done.id], overlay?.members[member.id]?.calls) : null; return w ? <p className="mt-3 text-sm text-haze-200"><span className="font-semibold text-hl-cyan">Done</span> (it finished after its last step): {w}</p> : null; })()}
 
             {level === "details" && <DetailsSheet view={view} member={member} thingLabel={thing?.label} file={file} open={open} showLine={showLine} memberRun={showRun ? overlay?.members[member.id] : undefined} change={canChange ? { source, onUse: onSourceChange } : undefined} />}
           </article>

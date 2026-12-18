@@ -89,11 +89,11 @@ export function paintHelp(text, on = useColor()) {
 }
 
 // ── Thunder Core in the terminal: the same roles as the editor and the site ─────────────────────────────────────
-const CORE_LEADS = new Set(['Set', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
+const CORE_LEADS = new Set(['Set', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'Insert', 'Leave', 'Skip', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
 // Words that open a line of a rule or mission (decision, rule, when, return, ...): the set the editors color.
 const CONTRACT_LEADS = new Set(['mission', 'goal', 'why', 'because', 'decision', 'inputs', 'input', 'outputs', 'output', 'rule', 'when', 'return', 'default', 'otherwise', 'examples', 'case', 'scenario', 'given', 'expect', 'test', 'verify', 'guarantees', 'guarantee', 'never', 'requires', 'constraints', 'assumptions', 'risks', 'target', 'style', 'owner', 'ownership', 'contract', 'purpose', 'note', 'service', 'event', 'api', 'database', 'lifecycle', 'state', 'transition']);
-const CORE_JOIN = new Set(['to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
-const CORE_VALUES = new Set(['yes', 'no', 'nothing', 'true', 'false']);
+const CORE_JOIN = new Set(['any', 'every', 'down', 'up', 'taken', 'rounded', 'remainder', 'reversed', 'numbered', 'paired', 'shifted', 'bits', 'to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
+const CORE_VALUES = new Set(['infinity', 'yes', 'no', 'nothing', 'true', 'false']);
 const CORE_KINDS = new Set(['text', 'money', 'number', 'whole', 'date', 'optional', 'list', 'map']);
 const TOKENS = /("(?:[^"\\]|\\.)*"?)|((?<=\s)#.*$)|(-?\$\d[\d,]*(?:\.\d+)?|\d+(?:\.\d+)?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
 const ansi = (code, s, on) => (on ? `\x1b[${code}m${s}\x1b[0m` : s);

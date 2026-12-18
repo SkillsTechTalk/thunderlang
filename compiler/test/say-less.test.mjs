@@ -178,3 +178,27 @@ test('a C `static` local is set once (lz4), Python yield is not "hands control t
   const py = thunderText('a.py', 'async def empty():\n    for _ in ():\n        yield\n');
   assert.doesNotMatch(py, /given block/);
 });
+
+test('a negated "contains" question is explained: "xs does not contain x" (2.3.1 showed it as code)', () => {
+  const branch = (src) => flat(readCode(src, { language: 'typescript' }).items[0].steps).find((s) => s.kind === 'branch');
+  const neg = branch('function f(x: string) {\n  if (!list.includes(x)) {\n    return;\n  }\n  save(x);\n}\n');
+  assert.equal(neg.says, 'If list does not contain x');
+  assert.equal(neg.explained, true);
+  const both = branch('function done(repo: string) {\n  if (repo && !current.repos.includes(repo)) {\n    return;\n  }\n  save(repo);\n}\n');
+  assert.equal(both.says, 'If repo is set and current.repos does not contain repo');
+  assert.equal(both.explained, true);
+  const plain = branch('function f(x: string) {\n  if (list.includes(x)) {\n    return;\n  }\n  save(x);\n}\n');
+  assert.equal(plain.says, 'If list contains x');
+  assert.equal(plain.explained, true);
+});
+
+test('the summary words a guard with the checked words of its question step, not as code', () => {
+  const it = readCode('function done(repo: string) {\n  if (repo && !current.repos.includes(repo)) {\n    return;\n  }\n  save(repo);\n}\n', { language: 'typescript' }).items[0];
+  assert.match(it.says, /It checks 1 condition first: Stops early if repo is set and current\.repos does not contain repo\./);
+  assert.doesNotMatch(it.says, /`/);
+  assert.equal(it.guards[0].says.replace(/\.$/, ''), 'Stops early if repo is set and current.repos does not contain repo');
+  // A question the steps could not word stays as code in the summary too.
+  const odd = readCode('function f(o: any) {\n  if (o.a?.[k] ?? o.b) {\n    return;\n  }\n  save(o);\n}\n', { language: 'typescript' }).items[0];
+  const q = flat(odd.steps).find((s) => s.kind === 'branch');
+  if (q && q.explained === false) assert.match(odd.says, /`/);
+});

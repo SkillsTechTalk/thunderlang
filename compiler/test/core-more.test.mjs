@@ -1,0 +1,193 @@
+// The parts of Core that real programs lean on: lists built from other lists, inner functions, sets, parts of lists,
+// groups, queues, leaving a loop, several names at once. Every program runs on every engine and target, with the same
+// output and the same errors (core-engines.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { runBoth, csharpAgrees } from './core-engines.mjs';
+
+const lines = (src) => { const r = runBoth(src); assert.equal(r.err, ''); return r.out.split('\n'); };
+const stops = (src, why) => { const r = runBoth(src); assert.notEqual(r.status, 0); assert.match(r.err, why); };
+
+test('a list made from other lists; "for any" and "for every" ask instead', () => {
+  assert.deepEqual(lines([
+    'Set nums to [5, 3, 8, 1]',
+    'say x * 2 for each x in nums where x is more than 2',
+    'say (x, y) for each x from 1 to 3 for each y from 1 to x',
+    'say ((r * c) for each c from 1 to 3) for each r from 1 to 2',
+    'say x is more than 7 for any x in nums',
+    'say x is more than 7 for every x in nums',
+    'say the sum of (x for each x in nums)',
+    'say a map of ((x, x * x) for each x in nums)',
+    'say a set of (x mod 2 for each x in nums)',
+    'say nums where it is more than 3',
+    'say "big" when the count of nums is more than 3 otherwise "small"',
+  ].join('\n')), ['[10, 6, 16]', '[[1, 1], [2, 1], [2, 2], [3, 1], [3, 2], [3, 3]]', '[[1, 2, 3], [2, 4, 6]]', 'yes', 'no', '17', '{5: 25, 3: 9, 8: 64, 1: 1}', '{1, 0}', '[5, 8]', 'big']);
+});
+
+test('parts of a list or text, and where something is', () => {
+  assert.deepEqual(lines([
+    'Set nums to [5, 3, 8, 1]',
+    'say items 2 to 3 of nums',
+    'say items 2 to the end of nums',
+    'say the first 2 of nums',
+    'say the last 2 of "hello"',
+    'say the first 9 of nums',
+    'say items 4 to 2 of nums',
+    'say nums reversed',
+    'say "abc" reversed',
+    'say nums numbered',
+    'say nums numbered from 0',
+    'say nums paired with ["p", "q", "r"]',
+    'say the position of 8 in nums',
+    'say the count of 1 in [1, 1, 2]',
+    'say "word" at 1',
+    'say [0] * 3',
+    'say nums at 9 otherwise 0',
+  ].join('\n')), ['[3, 8]', '[3, 8, 1]', '[5, 3]', 'lo', '[5, 3, 8, 1]', '[]', '[1, 8, 3, 5]', 'cba', '[[1, 5], [2, 3], [3, 8], [4, 1]]', '[[0, 5], [1, 3], [2, 8], [3, 1]]', '[[5, p], [3, q], [8, r]]', '3', '2', 'w', '[0, 0, 0]', '0']);
+  stops('say [1, 2] at 3', /There is no item 3: the list has 2 items\./);
+  stops('say "ab" at 3', /There is no item 3: the text has 2 letters\./);
+  stops('say the position of 9 in [1, 2]', /./);
+});
+
+test('taking items out, putting them in, and queues', () => {
+  assert.deepEqual(lines([
+    'Set nums to [5, 3, 8, 1, 9]',
+    'say the first taken from nums',
+    'say the last taken from nums',
+    'say the smallest taken from nums',
+    'say item 2 taken from nums',
+    'say nums',
+    'Insert 7 at 1 in nums',
+    'Add each of [4, 4] to nums',
+    'Remove the first from nums',
+    'Remove item 1 from nums',
+    'say nums',
+    'Set heap to [(3, "c"), (1, "a"), (2, "b")]',
+    'say the smallest taken from heap',
+    'say heap sorted',
+  ].join('\n')), ['5', '9', '1', '8', '[3]', '[4, 4]', '[1, a]', '[[2, b], [3, c]]']);
+  stops('Set xs to [1]\nRemove the first from xs\nsay the first taken from xs', /./);
+});
+
+test('sets, and groups and lists as keys', () => {
+  assert.deepEqual(lines([
+    'Set seen to an empty set',
+    'Add 3 to seen', 'Add (1, 2) to seen', 'Add (1, 2) to seen', 'Add "x" to seen',
+    'say the count of seen',
+    'say seen',
+    'say "in" when (1, 2) is in seen',
+    'Remove 3 from seen',
+    'say 3 is in seen',
+    'Set best to {(0, 0): 1}',
+    'Set best at (2, 3) to 5',
+    'say best at (2, 3)',
+    'say best at (9, 9) otherwise 0',
+    'say (1, 2) is less than (1, 3)',
+    'say [1, 5] is more than [1, 4]',
+    'say the count of (a map of [(["a,sb"], 1), (["a", "b"], 2)])',
+  ].join('\n')), ['3', '{3, [1, 2], x}', 'in', 'no', '5', '0', 'yes', 'yes', '2']);
+});
+
+test('several names at once, leaving a loop, skipping, counting down', () => {
+  assert.deepEqual(lines([
+    'Set a1, b1 to 1, 2',
+    'Set a1, b1 to b1, a1',
+    'say "{a1} {b1}"',
+    'Set c, d to [7, 8]',
+    'say c + d',
+    'For each i from 10 down to 1 by 3:', '  say i',
+    'For each p, q, r in [(1, 2, 3), (4, 5, 6)]:', '  say p + q + r',
+    'For each i from 1 to 9:', '  Skip to the next one when i is 2', '  Leave the loop when i is 4', '  say i',
+  ].join('\n')), ['2 1', '15', '10', '7', '4', '1', '6', '15', '1', '3']);
+  stops('Set p, q to [1, 2, 3]', /./);
+});
+
+test('a function inside a function sees and changes the names around it', () => {
+  assert.deepEqual(lines([
+    'To count up with n:',
+    '  Set total to 0',
+    '  Set seen to []',
+    '  To go:',
+    '    Receive k',
+    '    Give 0 when k is 0',
+    '    Increase total by k',
+    '    Add k to seen',
+    '    Give go with k - 1',
+    '  Set ignored to go with n',
+    '  Give (total, seen)',
+    '',
+    'To shout with words:',
+    '  To louder with w:',
+    '    Give w + "!"',
+    '  Give (louder with w) for each w in words',
+    '',
+    'say count up with 4',
+    'say shout with ["a", "b"]',
+  ].join('\n')), ['[10, [4, 3, 2, 1]]', '[a!, b!]']);
+});
+
+test('records that point at each other, and the same one', () => {
+  assert.deepEqual(lines([
+    'A Node has:', '  val is anything', '  next is a Node or nothing', '',
+    'To make list with nums:', '  Set head to nothing', '  For each n in nums reversed:', '    Set head to a Node with val n and next head', '  Give head', '',
+    'To total:', '  Receive head as Node or nothing', '  Set t to 0', '  Set cur to head', '  Repeat while cur is not nothing:', '    Set t to t + cur\'s val', '    Set cur to cur\'s next', '  Give t', '',
+    'Set first to make list with [1, 2, 3]',
+    'say total with first',
+    'say total with nothing',
+    'Set other to a Node with val 1 and next nothing',
+    'Set twin to a Node with val 1 and next nothing',
+    'Set again to other',
+    'say other is the same one as twin',
+    'say other is the same one as again',
+    'say other is not the same one as twin',
+    'Set pair to [other, twin]',
+    'Set (pair at 1)\'s val to 9',
+    'say again\'s val',
+  ].join('\n')), ['6', '0', 'no', 'yes', 'yes', '9']);
+});
+
+test('numbers: infinity, powers, bits; letters and their codes', () => {
+  assert.deepEqual(lines([
+    'say infinity', 'say the smallest of [infinity, 3]', 'say -infinity is less than 0',
+    'say 2 ** 10', 'say 2 ** 100', 'say (-3) ** 3', 'say 2 ** -1',
+    'say 6 bits and 3', 'say 6 bits or 3', 'say 6 bits xor 3', 'say 1 shifted left by 70', 'say 300 shifted right by 4', 'say -5 bits and 3',
+    'say the whole part of 3.7', 'say the whole part of -3.7',
+    'say "7" is a digit', 'say "x" is a letter', 'say "7" is a letter',
+    'say the code of "a"', 'say the character of 98',
+  ].join('\n')), ['infinity', '3', 'yes', '1024', '1267650600228229401496703205376', '-27', '0.5', '2', '7', '5', '1180591620717411303424', '18', '3', '3', '-3', 'yes', 'yes', 'no', '97', 'b']);
+  stops('say 1 shifted left by -1', /./);
+  stops('say the code of "ab"', /./);
+  stops('say the whole part of infinity', /Infinity has no whole part\./);
+});
+
+test('sorting by something worked out from each item', () => {
+  assert.deepEqual(lines([
+    'A Point has:', '  x is whole number', '  y is whole number', '',
+    'say ["bb", "a", "ccc"] sorted by (the count of it) descending',
+    'say [(1, "b"), (1, "a"), (0, "z")] sorted by (it at 1, it at 2)',
+    'say [3, 1, 2] sorted by (-it)',
+    'Set ps to [a Point with x 3 and y 1, a Point with x 1 and y 2]',
+    'say p\'s x for each p in (ps sorted by (it\'s y * -1))',
+  ].join('\n')), ['[ccc, bb, a]', '[[0, z], [1, a], [1, b]]', '[3, 2, 1]', '[1, 3]']);
+});
+
+test('the remainder keeps the sign of what is divided; sorted downward; positions from the end', () => {
+  assert.deepEqual(lines([
+    'say the remainder of 7 / 2',
+    'say the remainder of -7 / 2',
+    'say -7 mod 2',
+    'say the remainder of 7 / -2',
+    'say the remainder of -6 / 3',
+    'say [2.5 rounded down, -2.5 rounded down, 2.5 rounded up, -2.5 rounded up]',
+    'say [7 / 2 rounded up, -7 / 2 rounded up, 6 / 3 rounded up, 3 rounded down, 2 * 1.4 rounded up, 0.1 rounded down]',
+    'Set xs to [3, 1, 2]',
+    'Sort xs descending',
+    'say xs',
+    'Set grid to [[1, 2], [3, 4]]',
+    'say grid at (the count of grid) at 2',
+  ].join('\n')), ['1', '-1', '1', '1', '0', '[2, -3, 3, -2]', '[4, -3, 2, 3, 3, 0]', '[3, 2, 1]', '4']);
+  stops('say the remainder of 1 / 0', /./);
+  stops('To f with x:\n  Give x rounded down\n\nsay f with ("a" as text)', /Only a number can be rounded down/);
+});
+
+csharpAgrees(test);

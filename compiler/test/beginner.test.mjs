@@ -74,3 +74,40 @@ test('yes and no share a color; word comparisons color like symbols; arithmetic 
     assert.ok(CODE_MEANINGS.some(m => m.classes.includes(cls(line, word))), `${word} has a legend entry`);
   }
 });
+
+test('a single correct result cannot hide an incorrect branch or an off-by-one threshold', () => {
+  const lesson = BEGINNER_LESSONS.find(l => l.id === 'when');
+  for (const [source, value, expected] of [
+    [lesson.solution.replace('Order', 'Enough'), 29, 'Order'],
+    [lesson.solution.replace('< 30', '< 31'), 30, 'Enough'],
+  ]) {
+    const result = beginnerJob({ lessonId: 'when', source });
+    assert.equal(result.output, 'Enough');
+    assert.equal(result.complete, false);
+    assert.match(result.feedback, new RegExp('stock at ' + value));
+    assert.equal(result.cases.find(c => !c.passed).expected, expected);
+  }
+  const correct = beginnerJob({ lessonId: 'when', source: lesson.solution });
+  assert.equal(correct.complete, true);
+  assert.deepEqual(correct.cases.map(c => [c.value, c.actual]), [[29, 'Order'], [30, 'Enough'], [40, 'Enough']]);
+});
+
+test('checks the calculation with other inputs without rewriting the draft or the original result', () => {
+  const source = '# Keep boxes at 5\nKeep boxes at (5)\nSay boxes + 15';
+  const result = beginnerJob({ lessonId: 'keep', source });
+  assert.equal(result.output, '20');
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.cases.map(c => c.actual), ['16', '18', '20']);
+  assert.match(result.feedback, /boxes at 1/);
+  const correct = beginnerJob({ lessonId: 'keep', source: source.replace('+ 15', '* 4') });
+  assert.equal(correct.complete, true);
+  assert.deepEqual(correct.cases.map(c => c.actual), ['4', '12', '20']);
+  assert.equal(beginnerJob({ lessonId: 'keep', source: 'Say 20' }).cases, undefined);
+});
+
+test('if a second input cannot run, explain the failure and withhold completion', () => {
+  const result = beginnerJob({ lessonId: 'keep', source: 'Keep boxes at 5\nSay 80 / (boxes - 1)' });
+  assert.equal(result.cases[0].actual, null);
+  assert.equal(result.complete, false);
+  assert.match(result.feedback, /stopped with boxes at 1/);
+});

@@ -218,6 +218,13 @@ def int_div(a, b):
     return q if (a < 0) == (b < 0) else -q
 
 
+def remainder(a, b):
+    """What is left of a / b, with the sign of a: -7 / 2 leaves -1."""
+    _whole_parts(a, b, "with its remainder")
+    r = abs(a) % abs(b)
+    return -r if a < 0 else r
+
+
 def floor_div(a, b):
     """a / b rounded down: -7 / 2 is -4, as Python's //."""
     _whole_parts(a, b, "rounded down")
@@ -233,6 +240,10 @@ def modulo(a, b):
         raise DividedByZero("You divided by zero.")
     if isinstance(a, int) and isinstance(b, int):
         return int(a) % int(b)
+    if x.is_infinite():
+        raise KindMismatch("Infinity has no remainder.")
+    if y.is_infinite():
+        return a if x == 0 or (x < 0) == (y < 0) else b
     with localcontext() as exact:  # the remainder needs as many digits as the numbers have
         exact.prec = max(28, _digits(x, y))
         r = x % y
@@ -259,6 +270,8 @@ def _places(places):
 
 
 def _rounded(d, places):
+    if d.is_infinite():
+        raise KindMismatch("Infinity can't be rounded.")
     with localcontext() as exact:
         exact.prec = max(28, d.adjusted() + places + 3)
         return d.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
@@ -275,6 +288,24 @@ def round_to(x, places=0):
     return int(d) if places == 0 else d
 
 
+def _whole_near(x, way):
+    if not _is_number(x):
+        raise KindMismatch(f"Only a number can be rounded {way}, but this is {_describe(x)}.")
+    return round_to(x)
+
+
+def round_down(x):
+    """The whole number below: 2.5 -> 2, -2.5 -> -3."""
+    n = _whole_near(x, "down")
+    return n - 1 if n > x else n
+
+
+def round_up(x):
+    """The whole number above: 2.5 -> 3, -2.5 -> -2."""
+    n = _whole_near(x, "up")
+    return n + 1 if n < x else n
+
+
 # ---------------------------------------------------------------- showing values
 
 def show(v):
@@ -286,11 +317,15 @@ def show(v):
     if v is False:
         return "no"
     if isinstance(v, Decimal):
+        if v.is_infinite():
+            return "infinity" if v > 0 else "-infinity"
         text = format(v, "f")
         text = text.rstrip("0").rstrip(".") if "." in text else text
         return "0" if text == "-0" else text  # zero has no sign
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(show(x) for x in v) + "]"
+    if isinstance(v, ThunderSet):
+        return "{" + ", ".join(show(x) for x in v) + "}"
     if isinstance(v, dict):
         return "{" + ", ".join("%s: %s" % (show(k), show(x)) for k, x in v.items()) + "}"
     if is_dataclass(v) and not isinstance(v, type):
@@ -318,7 +353,7 @@ def _describe(v):
         return "the number %s" % show(v)
     if isinstance(v, Money):
         return str(v)
-    return "a value (%s)" % type(v).__name__
+    return "a value (%s)" % ("set" if isinstance(v, ThunderSet) else "list" if isinstance(v, list) else type(v).__name__)
 
 
 # ---------------------------------------------------------------- conversions
@@ -465,6 +500,8 @@ def _json_ready(v):
         raise KindMismatch("Money has no JSON form of its own: use its amount, for example price's amount.")
     if isinstance(v, (list, tuple)):
         return [_json_ready(x) for x in v]
+    if isinstance(v, ThunderSet):
+        return [_json_ready(x) for x in v]
     if isinstance(v, dict):
         out = {}
         for k, x in v.items():
@@ -579,7 +616,12 @@ def item_at(items, position, *default):
         return items[position - 1]
     if default:
         return default[0]
-    raise MissingValue("There is no item %d: the list has %d item%s." % (position, len(items), "" if len(items) == 1 else "s"))
+    raise MissingValue("There is no item %d: the %s." % (position, _size(items)))
+
+
+def _size(items):
+    n = len(items)
+    return "%s has %d %s%s" % (("text", n, "letter", "" if n == 1 else "s") if isinstance(items, str) else ("list", n, "item", "" if n == 1 else "s"))
 
 
 def set_item(items, position, value):
@@ -592,7 +634,7 @@ def set_entry(container, key, value):
     if isinstance(container, list):
         set_item(container, key, value)
     elif isinstance(container, dict):
-        container[key] = value
+        container[keyed(key)] = value
     elif container is None:
         raise MissingValue("This value is nothing, so it has no entry for %s." % show(key))
     else:
@@ -600,9 +642,10 @@ def set_entry(container, key, value):
 
 
 def entry(container, key, *default):
-    if isinstance(container, (list, tuple)):
+    if isinstance(container, (list, tuple, str)):
         return item_at(container, key, *default)
     if isinstance(container, dict):
+        key = keyed(key)
         if key in container:
             return container[key]
         if default:
@@ -618,6 +661,7 @@ def _field_names(key):
     yield key.replace(" ", "_")
     yield key.lower()
     yield key.lower().replace(" ", "_")
+    yield key.lower().replace(" ", "_") + "_"
 
 
 def get_field(obj, key):
@@ -655,13 +699,17 @@ def add_to(target, value):
     if isinstance(target, list):
         target.append(value)
         return target
+    if isinstance(target, ThunderSet):
+        target[keyed(value)] = True
+        return target
     return num(target) + num(value)
 
 
 def remove_from(target, value):
     if isinstance(target, dict):
+        value = keyed(value)
         if value not in target:
-            raise MissingValue("There is no entry for %s to remove." % show(value))
+            raise MissingValue(("%s is not in the set, so it can't be removed." if isinstance(target, ThunderSet) else "There is no entry for %s to remove.") % show(value))
         del target[value]
         return
     if value not in target:
@@ -670,7 +718,7 @@ def remove_from(target, value):
 
 
 def pairs_of(container):
-    if isinstance(container, dict):
+    if isinstance(container, dict) and not isinstance(container, ThunderSet):
         return list(container.items())
     return list(container)
 
@@ -683,6 +731,269 @@ def read_file(path):
         raise MissingValue('There is no file "%s" (looked in the folder the program runs in).' % path) from None
     except IsADirectoryError:
         raise MissingValue('"%s" is a folder, not a file. Read a file inside it, like "%s/name.txt".' % (path, path.rstrip("/\\"))) from None
+
+
+# ---------------------------------------------------------------- parts of lists, sets, whole-number work
+
+class ListKey(list):
+    """A list used as a map key or kept in a set: compared by what is in it, and kept as it was then."""
+
+    def __init__(self, items):
+        super().__init__(keyed(x) for x in items)
+        self._hash = hash(tuple(self))
+
+    def __hash__(self):
+        return self._hash
+
+
+def keyed(v):
+    """What a map or set uses to find v (a Python list can't be a key)."""
+    return ListKey(v) if isinstance(v, (list, tuple)) and not isinstance(v, ListKey) else v
+
+
+class ThunderSet(dict):
+    """A set: each item once, in the order they were added."""
+
+    def __eq__(self, other):
+        return isinstance(other, ThunderSet) and dict.__eq__(self, other)
+
+    def __ne__(self, other):
+        return not self == other
+
+    __hash__ = None
+
+
+def _whole_for(v, what):
+    if not isinstance(v, int) or isinstance(v, bool):
+        raise KindMismatch("%s a whole number, not %s." % (what, _describe(v)))
+    return v
+
+
+def _changeable(v, what):
+    if not isinstance(v, list):
+        raise KindMismatch("%s a list, but it is %s." % (what, _describe(v)))
+    return v
+
+
+def _sliced(v, start, end, what):
+    if not isinstance(v, (list, tuple, str)):
+        raise KindMismatch("%s a list or text, but it is %s." % (what, _describe(v)))
+    start = max(start, 1)
+    end = len(v) if end is None else min(end, len(v))
+    part = v[start - 1:end] if end >= start else v[:0]
+    return part if isinstance(v, str) else list(part)
+
+
+def items_between(start, end, v):
+    """Items start to end of v, positions from 1; what is not there is left out."""
+    what = '"items \u2026 to \u2026 of"'
+    return _sliced(v, _whole_for(start, what + " starts at"), None if end is None else _whole_for(end, what + " ends at"), what + " needs")
+
+
+def first_items(n, v):
+    return _sliced(v, 1, _whole_for(n, '"the first \u2026 of" takes'), '"the first \u2026 of" needs')
+
+
+def last_items(n, v):
+    _whole_for(n, '"the last \u2026 of" takes')
+    if not isinstance(v, (list, tuple, str)):
+        _sliced(v, 1, None, '"the last \u2026 of" needs')
+    return _sliced(v, len(v) - n + 1 if n > 0 else 1, None if n > 0 else 0, '"the last \u2026 of" needs')
+
+
+def items_reversed(v):
+    return v[::-1] if isinstance(v, str) else list(v)[::-1]
+
+
+def items_numbered(v, start):
+    _whole_for(start, '"numbered from" starts at')
+    return [[i, x] for i, x in enumerate(v, start)]
+
+
+def items_paired(a, b):
+    return [[x, y] for x, y in zip(a, b)]
+
+
+def whole_numbers(start, end, step, down):
+    for v in (start, end, step):
+        _whole_for(v, '"from \u2026 to \u2026 by" counts with')
+    if step < 1:
+        raise KindMismatch('"by" needs a whole number of at least 1, not %d.' % step)
+    return list(range(start, end - 1, -step) if down else range(start, end + 1, step))
+
+
+def _taking(v, which):
+    if not isinstance(v, ThunderSet):
+        _changeable(v, "Items are taken from")
+    if not v:
+        raise MissingValue("The list is empty, so there is no %s item to take." % which)
+    return v
+
+
+def _take(v, x):
+    del v[x]
+    return x
+
+
+def take_first(v):
+    _taking(v, "first")
+    return _take(v, next(iter(v))) if isinstance(v, dict) else v.pop(0)
+
+
+def take_last(v):
+    _taking(v, "last")
+    return _take(v, next(reversed(v))) if isinstance(v, dict) else v.pop()
+
+
+def take_smallest(v):
+    best = min(_taking(v, "smallest"))
+    return _take(v, best) if isinstance(v, dict) else v.pop(v.index(best))
+
+
+def take_largest(v):
+    best = max(_taking(v, "largest"))
+    return _take(v, best) if isinstance(v, dict) else v.pop(v.index(best))
+
+
+def take_at(key, v):
+    if isinstance(v, dict):
+        key = keyed(key)
+        if key not in v:
+            raise MissingValue("There is no entry for %s to take." % show(key))
+        return v.pop(key)
+    item_at(_changeable(v, "Items are taken from"), key)
+    return v.pop(key - 1)
+
+
+def insert_at(v, position, x):
+    _changeable(v, "Items are inserted into")
+    _whole_for(position, "A position in a list is")
+    if not 1 <= position <= len(v) + 1:
+        raise MissingValue("Nothing can be inserted at %d: the list has %d item%s." % (position, len(v), "" if len(v) == 1 else "s"))
+    v.insert(position - 1, x)
+
+
+def position_of(x, v):
+    if isinstance(v, str):
+        i = v.find(x) if isinstance(x, str) else -1
+    else:
+        i = next((i for i, y in enumerate(v) if y is x or y == x), -1)
+    if i < 0:
+        raise MissingValue("%s is not in %s, so it has no position." % (show(x), "the text" if isinstance(v, str) else "the list"))
+    return i + 1
+
+
+def count_in(x, v):
+    return v.count(_text(x, '"the count of \u2026 in" a text')) if isinstance(v, str) else list(v).count(x)
+
+
+def set_of(items):
+    out = ThunderSet()
+    for x in items:
+        out[keyed(x)] = True
+    return out
+
+
+def map_from(pairs):
+    out = {}
+    for pair in pairs_of(pairs):
+        k, v = pair
+        out[keyed(k)] = v
+    return out
+
+
+def unpacked(v, n):
+    if not isinstance(v, (list, tuple, str)):
+        raise KindMismatch("%d names need a list of %d items, but this is %s." % (n, n, _describe(v)))
+    if len(v) != n:
+        raise MissingValue("%d names need a list of %d items, but this one has %d." % (n, n, len(v)))
+    return list(v)
+
+
+def sorted_by(items, keys, descending):
+    return [x for _, x in sorted(zip(keys, items), key=lambda pair: pair[0], reverse=descending)]
+
+
+def sort_keyed(items, keys, descending):
+    _changeable(items, "Only a list can be sorted: this needs")
+    items[:] = sorted_by(items, keys, descending)
+
+
+def to_power(a, b):
+    _whole_for(b, 'The power in "**" is')
+    if isinstance(a, int) and not isinstance(a, bool):
+        return a ** b if b >= 0 else divide(1, a ** -b)
+    out, x, n = Decimal(1), _decimal(a), abs(b)
+    while n:
+        if n & 1:
+            out = out * x
+        n >>= 1
+        if n:
+            x = x * x
+    return out if b >= 0 else divide(1, out)
+
+
+def whole_part(v):
+    """The whole part of 3.7 is 3, and of -3.7 is -3: what is after the point is dropped."""
+    if not _is_number(v):
+        raise KindMismatch('"the whole part of" needs a number, but it is %s.' % _describe(v))
+    if isinstance(v, Decimal) and v.is_infinite():
+        raise KindMismatch("Infinity has no whole part.")
+    return int(v)
+
+
+_BITS = "Work on bits needs"
+
+
+def bits_and(a, b):
+    return _whole_for(a, _BITS) & _whole_for(b, _BITS)
+
+
+def bits_or(a, b):
+    return _whole_for(a, _BITS) | _whole_for(b, _BITS)
+
+
+def bits_xor(a, b):
+    return _whole_for(a, _BITS) ^ _whole_for(b, _BITS)
+
+
+def _places_moved(n):
+    if _whole_for(n, _BITS) < 0:
+        raise KindMismatch("Bits are shifted by a whole number of at least 0, not %d." % n)
+    return n
+
+
+def shifted_left(a, n):
+    return _whole_for(a, _BITS) << _places_moved(n)
+
+
+def shifted_right(a, n):
+    return _whole_for(a, _BITS) >> _places_moved(n)
+
+
+def same_one(a, b):
+    """The very same record, list, or map; for other values (numbers, text), the same value."""
+    return a is b or (not isinstance(a, (list, dict)) and not is_dataclass(a) and a == b)
+
+
+def is_digit(text):
+    return re.fullmatch("[0-9]+", _text(text, '"is a digit"')) is not None
+
+
+def is_letter(text):
+    return _text(text, '"is a letter"').isalpha()
+
+
+def code_of(text):
+    if len(_text(text, '"the code of"')) != 1:
+        raise KindMismatch('"the code of" needs one letter, but it is %s.' % _describe(text))
+    return ord(text)
+
+
+def character_of(code):
+    if not isinstance(code, int) or isinstance(code, bool) or not 0 <= code <= 1114111 or 55296 <= code <= 57343:
+        raise KindMismatch("\"the character of\" needs a letter's number, but it is %s." % _describe(code))
+    return chr(code)
 
 
 # ---------------------------------------------------------------- rules and tests

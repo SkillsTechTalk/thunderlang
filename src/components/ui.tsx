@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { prefetchOf } from "@/lib/prefetch";
 
 export function Section({
   children,
@@ -109,12 +110,12 @@ export function CTAButtons({
   return (
     <div className="flex flex-wrap items-center gap-3">
       {primary && (
-        <Link href={primary.href} className="btn-primary">
+        <Link href={primary.href} prefetch={prefetchOf(primary.href)} className="btn-primary">
           {primary.label}
         </Link>
       )}
       {secondary && (
-        <Link href={secondary.href} className="btn-ghost">
+        <Link href={secondary.href} prefetch={prefetchOf(secondary.href)} className="btn-ghost">
           {secondary.label}
         </Link>
       )}

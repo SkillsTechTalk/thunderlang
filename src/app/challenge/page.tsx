@@ -73,8 +73,8 @@ export default function ChallengePage() {
           <p className="font-semibold text-white">Do the same with your own code</p>
           <p className="mt-1 text-haze-300">Paste a function before and after a change, and see what it now does differently.</p>
           <div className="mt-3 flex flex-wrap gap-3">
-            <Link href="/read?mode=change" className="btn-primary">Compare two versions</Link>
-            <Link href="/read" className="btn-secondary">Read one file</Link>
+            <Link href="/read?mode=change" prefetch={false} className="btn-primary">Compare two versions</Link>
+            <Link href="/read" prefetch={false} className="btn-secondary">Read one file</Link>
           </div>
         </div>
         <p className="mt-6 text-sm text-haze-300">

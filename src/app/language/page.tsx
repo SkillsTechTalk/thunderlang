@@ -6,6 +6,7 @@ import { CodeLegend } from "@/components/CodeLegend";
 import { JsonLd, LANGUAGE_LD } from "@/components/JsonLd";
 import { SITE_STARTER } from "@/lib/site-starter.mjs";
 import { READ_PROGRAMMING } from "@/lib/positioning";
+import { prefetchOf } from "@/lib/prefetch";
 export const metadata = pageMeta({
   title: "The Thunder programming language",
   description:
@@ -125,7 +126,7 @@ export default function LanguagePage() {
               <dt className="text-lg font-semibold text-white">{p.name}</dt>
               <dd className="mt-3 text-sm leading-relaxed text-haze-200">
                 {p.text}
-                <Link href={p.href} className="tap mt-4 block text-gold-200">
+                <Link href={p.href} prefetch={prefetchOf(p.href)} className="tap mt-4 block text-gold-200">
                   {p.cta} →
                 </Link>
               </dd>

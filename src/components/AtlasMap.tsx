@@ -24,18 +24,18 @@ const LANG_LABEL: Record<string, string> = {
 
 // Colors (site dark canvas). Confidence is a separate scale from the violet brand accent.
 const C = {
-  medium: "#efc05a",   // amber
-  low: "#8b93a8",       // muted slate
-  info: "#7f93ff",
-  accent: "#b49bff",
-  fill: "#0d1322",
-  fillHover: "#141b2e",
-  stroke: "rgba(255,255,255,0.10)",
-  strokeStrong: "rgba(255,255,255,0.20)",
-  ink: "#eef1f8",
-  ink2: "#aeb8cc",
-  ink3: "#6d7893",
-  panel2: "#0e1322",
+  medium: "var(--atlas-medium, #efc05a)",   // amber
+  low: "var(--atlas-low, #8b93a8)",       // muted slate
+  info: "var(--atlas-info, #7f93ff)",
+  accent: "var(--atlas-accent, #b49bff)",
+  fill: "var(--atlas-fill, #0d1322)",
+  fillHover: "var(--atlas-fillHover, #141b2e)",
+  stroke: "var(--atlas-stroke, rgba(255,255,255,0.10))",
+  strokeStrong: "var(--atlas-strokeStrong, rgba(255,255,255,0.20))",
+  ink: "var(--atlas-ink, #eef1f8)",
+  ink2: "var(--atlas-ink2, #aeb8cc)",
+  ink3: "var(--atlas-ink3, #6d7893)",
+  panel2: "var(--atlas-panel2, #0e1322)",
 };
 const confColor = (c?: string) => (c === "medium" ? C.medium : c === "low" ? C.low : C.info);
 
@@ -178,7 +178,7 @@ export function AtlasMap({ projects, totals }: { projects: Project[]; totals: To
 
       {/* stage */}
       <div className="relative overflow-hidden">
-      <div ref={stage} className="relative h-[64vh] min-h-[460px] overflow-auto bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] [background-size:30px_30px]">
+      <div ref={stage} className="relative h-[64vh] min-h-[460px] overflow-auto bg-[linear-gradient(rgb(var(--c-white)/0.025)_1px,transparent_1px),linear-gradient(90deg,rgb(var(--c-white)/0.025)_1px,transparent_1px)] [background-size:30px_30px]">
         <div style={{ transform: `scale(${zoom})`, transformOrigin: "0 0", padding: "24px 40px 60px" }}>
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ overflow: "visible", display: "block" }}>
             {links.map(({ a, b }, i) => {
@@ -186,7 +186,7 @@ export function AtlasMap({ projects, totals }: { projects: Project[]; totals: To
               const x2 = b._x!, y2 = b._y! + NODE_H / 2 + 8;
               const mx = (x1 + x2) / 2;
               return <path key={i} d={`M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`} fill="none"
-                stroke={b.kind === "mission" && b.conf === "low" ? "rgba(139,147,168,0.35)" : C.strokeStrong} strokeWidth={1.3} />;
+                strokeWidth={1.3} style={{ stroke: b.kind === "mission" && b.conf === "low" ? "rgba(139,147,168,0.35)" : C.strokeStrong }} />;
             })}
 
             {nodes.map((n) => {
@@ -209,19 +209,19 @@ export function AtlasMap({ projects, totals }: { projects: Project[]; totals: To
                      else if (e.key === "ArrowRight" && hasKids) toggle(n.id);
                    }}>
                   <rect x={x} y={y} width={w} height={NODE_H} rx={9}
-                    fill={isRoot ? "rgba(139,108,242,0.16)" : C.fill}
-                    stroke={isSel ? C.accent : isRoot ? "rgba(139,108,242,0.55)" : C.stroke}
-                    strokeWidth={isSel ? 1.9 : 1.2} />
-                  <rect x={x + 4} y={y + 7} width={STRIPE} height={NODE_H - 14} rx={2} fill={stripe} />
+                   
+                   
+                    strokeWidth={isSel ? 1.9 : 1.2} style={{ fill: isRoot ? "rgba(139,108,242,0.16)" : C.fill, stroke: isSel ? C.accent : isRoot ? "rgba(139,108,242,0.55)" : C.stroke }} />
+                  <rect x={x + 4} y={y + 7} width={STRIPE} height={NODE_H - 14} rx={2} style={{ fill: stripe }} />
                   {(isProject || n.kind === "mission") && (
                     <text x={tx} y={y + 18} fontFamily="ui-monospace, monospace" fontSize={12}
-                      letterSpacing="0.03em" fill={C.ink3}>
+                      letterSpacing="0.03em" style={{ fill: C.ink3 }}>
                       {isProject ? (LANG_LABEL[n.project!.language] ?? n.project!.language).toUpperCase() : clip(n.mission!.fn + "()", w - 36)}
                     </text>
                   )}
                   <text x={tx} y={isProject || n.kind === "mission" ? y + 36 : y + NODE_H / 2 + 4}
                     fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize={isRoot ? 13.5 : 12.5}
-                    fontWeight={isRoot ? 680 : 520} fill={C.ink}>
+                    fontWeight={isRoot ? 680 : 520} style={{ fill: C.ink }}>
                     {n._display}
                   </text>
 
@@ -229,9 +229,9 @@ export function AtlasMap({ projects, totals }: { projects: Project[]; totals: To
                     const barW = 46, bx = x + w - barW - (hasKids ? 46 : 10), by = y + NODE_H - 6, seg = barW / roll.total;
                     return (
                       <g>
-                        <rect x={bx} y={by} width={barW} height={4} rx={2} fill={C.panel2} />
-                        <rect x={bx} y={by} width={seg * roll.med} height={4} rx={1} fill={C.medium} />
-                        <rect x={bx + seg * roll.med} y={by} width={seg * roll.low} height={4} rx={1} fill={C.low} />
+                        <rect x={bx} y={by} width={barW} height={4} rx={2} style={{ fill: C.panel2 }} />
+                        <rect x={bx} y={by} width={seg * roll.med} height={4} rx={1} style={{ fill: C.medium }} />
+                        <rect x={bx + seg * roll.med} y={by} width={seg * roll.low} height={4} rx={1} style={{ fill: C.low }} />
                       </g>
                     );
                   })()}
@@ -242,8 +242,8 @@ export function AtlasMap({ projects, totals }: { projects: Project[]; totals: To
                       <g onClick={(e) => { e.stopPropagation(); toggle(n.id); }} role="button"
                          aria-label={`${open ? "Collapse" : "Expand"} ${n.label}`}>
                         <rect x={cxp - 22} y={y} width={44} height={NODE_H} fill="transparent" />
-                        <rect x={cxp - 16} y={cyp - 12} width={32} height={24} rx={12} fill={C.panel2} stroke={C.strokeStrong} strokeWidth={1.2} />
-                        <text x={cxp} y={cyp + 4.2} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={12} fontWeight={700} fill={C.ink2}>{open ? "−" : `+${n.children!.length}`}</text>
+                        <rect x={cxp - 16} y={cyp - 12} width={32} height={24} rx={12} strokeWidth={1.2} style={{ fill: C.panel2, stroke: C.strokeStrong }} />
+                        <text x={cxp} y={cyp + 4.2} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={12} fontWeight={700} style={{ fill: C.ink2 }}>{open ? "−" : `+${n.children!.length}`}</text>
                       </g>
                     );
                   })()}

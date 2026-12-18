@@ -70,23 +70,23 @@ test('Java: a method that is not static, positions from 0, text joined with +, o
   assert.equal(fn(r, 'times').exact, true);
 });
 
-test('Java: printing a double or a boolean is refused (Java prints 2.0 and true; Core prints 2 and yes)', () => {
+test('Java: printing a double or a boolean is written as an assumption (Java prints 2.0 and true; Core prints 2 and yes)', () => {
   const r = codeToCore(java('  public static void show(double d, boolean b, int n) {\n    System.out.println(n);\n    System.out.println(d);\n    System.out.println(b);\n  }'), 'java');
-  const why = fn(r, 'show').notTranslated.map((n) => n.why).join(' | ');
-  assert.match(why, /prints decimals its own way/);
-  assert.match(why, /as true/);
-  assert.match(r.core, /say n/);
+  assert.equal(fn(r, 'show').exact, true);
+  assert.match(fn(r, 'show').assumptions.map((a) => a.says).join(' | '), /printed is written Thunder's way/);
+  assert.match(r.core, /say n\n  say d\n  say b/);
 });
 
-test('JavaScript: == and === null are refused; % gets its check; a check never moves out of && or else-if', () => {
+test('JavaScript: == is refused; === null and % say what they take for granted; % keeps the sign of what is divided', () => {
   const r = codeToCore('function a(x, y) { return x == y; }\nfunction b(x) {\n  if (x === null) {\n    return 1;\n  }\n  return 2;\n}\nfunction c(x, y) {\n  return x % y;\n}\nfunction d(x, y) {\n  if (y !== 0 && x % y === 1) {\n    return true;\n  }\n  return false;\n}\n', 'javascript');
   assert.equal(fn(r, 'a').exact, false);
-  assert.equal(fn(r, 'b').exact, false);
-  assert.match(fn(r, 'b').notTranslated[0].why, /null from undefined/);
-  assert.equal(fn(r, 'c').exact, true);
-  assert.match(r.core, /Stop with "Line 9 \(JavaScript\): % and Core's mod differ for these signs" when x is negative or y is at most 0\n/);
-  assert.equal(fn(r, 'd').exact, false);
-  assert.match(fn(r, 'd').notTranslated[0].why, /right side of &&/);
+  // JavaScript has null and undefined; Core has one empty value, and the reading says so.
+  assert.equal(fn(r, 'b').exact, true);
+  assert.match(fn(r, 'b').assumptions[0].says, /never undefined/);
+  // -7 % 2 is -1 in JavaScript, and so is "the remainder of -7 / 2" (mod would give 1).
+  assert.match(r.core, /Give the remainder of x \/ y\n/);
+  assert.match(fn(r, 'c').assumptions.map((a) => a.says).join(' | '), /x is a whole number/);
+  assert.match(r.core, /Give true when y is not 0 and \(the remainder of x \/ y\) is 1/);
 });
 
 test('Go: a value receiver that only reads is a function of the struct; several results and range with a position are refused', () => {
@@ -98,10 +98,11 @@ test('Go: a value receiver that only reads is a function of the struct; several 
   assert.ok(compileCore(r.core).ok);
 });
 
-test('C#: interpolated text and instance methods are refused; == on strings is value equality', () => {
+test('C#: interpolated text is joined text; == on strings is value equality', () => {
   const r = codeToCore('public static class P {\n  public static bool Same(string a, string b) {\n    return a == b;\n  }\n  public static void Show(string n) {\n    Console.WriteLine($"hi {n}");\n  }\n}\n', 'csharp');
   assert.equal(fn(r, 'Same').exact, true);
-  assert.equal(fn(r, 'Show').exact, false);
+  assert.equal(fn(r, 'Show').exact, true);
+  assert.match(r.core, /say "hi " \+ n/);
 });
 
 test('Rust: tail expressions give the value; println! with {} becomes text with holes; {:.2} is refused', () => {
@@ -112,9 +113,10 @@ test('Rust: tail expressions give the value; println! with {} becomes text with 
   assert.match(fn(r, 'get').notTranslated[0].why, /Option/);
 });
 
-test('a name made inside a block that hides an outer one is refused (Core has one name per function); loops may reuse i', () => {
+test('a name made inside a block that hides an outer one gets a name of its own in JavaScript and is refused in Go; loops may reuse i', () => {
   const js = codeToCore('function a(xs) {\n  let total = 0;\n  for (const x of xs) {\n    let total = x;\n  }\n  return total;\n}\nfunction b(xs) {\n  let n = 0;\n  for (let i = 0; i < xs.length; i++) {\n    n += 1;\n  }\n  for (let i = 0; i < xs.length; i++) {\n    n += 1;\n  }\n  return n;\n}\n', 'javascript');
-  assert.match(fn(js, 'a').notTranslated[0].why, /hiding the total outside it/);
+  assert.equal(fn(js, 'a').exact, true);
+  assert.match(js.core, /Set total2 to x\n  Give total\n/);
   assert.equal(fn(js, 'b').exact, true);
   const go = codeToCore('package p\n\nfunc F(x int) int {\n\tif x > 0 {\n\t\tx := 5\n\t\t_ = x\n\t}\n\treturn x\n}\n', 'go');
   assert.match(fn(go, 'F').notTranslated[0].why, /hiding the x outside it/);
@@ -174,7 +176,7 @@ test('switch: Go, Java, and C# cases become When / Otherwise when; a case that c
   assert.match(go.core, /Give "one" when n is 1\n  Give "few" when n is 2 or n is 3\n  Give "many"/);
   const java = codeToCore('public class S {\n    public static int f(int n) {\n        int r = 0;\n        switch (n) {\n            case 1:\n                r = 10;\n            case 2:\n                r = r + 1;\n                break;\n        }\n        return r;\n    }\n}\n', 'java');
   assert.equal(fn(java, 'f').exact, false);
-  assert.match(fn(java, 'f').notTranslated[0].why, /break/);
+  assert.match(fn(java, 'f').notTranslated[0].why, /goes on into the next/);
   const text = codeToCore('public class S {\n    public static int t(String s) {\n        switch (s) {\n            case "a":\n                return 1;\n            default:\n                return 0;\n        }\n    }\n}\n', 'java');
   assert.equal(fn(text, 't').exact, true);
   assert.ok(fn(text, 't').assumptions.some((a) => /not null/.test(a.says)));
@@ -209,18 +211,19 @@ test('lists with a small function: where, from, count, any, all, and first, only
   // find gives undefined when nothing matches: a check stops there.
   assert.match(js.core, /Stop with .+ when \(items where name is wanted\) is empty\n/);
   const cs = codeToCore('using System.Linq;\npublic class Order\n{\n    public decimal Price { get; set; }\n    public decimal Total => Price * 2;\n}\npublic static class P\n{\n    public static int A(List<Order> orders, decimal least)\n    {\n        return orders.Count(o => o.Price > least);\n    }\n    public static IEnumerable<Order> B(List<Order> orders)\n    {\n        return orders.Where(o => o.Price > 1);\n    }\n    public static int C(List<Order> orders)\n    {\n        return orders.Count(o => o.Total > 1);\n    }\n    public static List<int> D(List<int> xs)\n    {\n        return xs.Where(x => x > 0).ToList();\n    }\n}\n', 'csharp');
-  assert.match(cs.core, /Give the count of \(orders where Price is more than least\)/);
-  // A query given back unworked would see later changes to the list.
-  assert.match(fn(cs, 'B').notTranslated[0].why, /worked out again each time/);
-  // A property worked out when read is not a stored field.
-  assert.equal(fn(cs, 'C').exact, false);
+  assert.match(cs.core, /Give the count of \(orders where price is more than least\)/);
+  // A query given back unworked would see later changes to the list: the reading says so.
+  assert.match(fn(cs, 'B').assumptions.map((a) => a.says).join(' | '), /worked out once/);
+  // A property worked out when read is a call, not a stored field.
+  assert.match(cs.core, /where \(Order total with o\) is more than 1/);
   assert.match(cs.core, /Give xs where it is more than 0/);
   const sum = codeToCore('export function t(items) {\n  return items.reduce((s, x) => s + x.price, 0);\n}\nexport function u(items) {\n  return items.reduce((s, x) => s * x.price, 1);\n}\n', 'javascript');
   assert.match(sum.core, /Give the sum of \(price from items\)/);
-  assert.equal(fn(sum, 'u').exact, false);
+  assert.equal(fn(sum, 'u').exact, true);
+  assert.match(sum.core, /For each x in items:\n    Set s to s \* x's price/);
   // A name that is not a value of the file would be read as each item's field inside where.
   const imp = codeToCore('import { limit } from "./c.js";\nexport function f(items) {\n  return items.filter((x) => x.price > limit);\n}\n', 'javascript');
-  assert.match(fn(imp, 'f').notTranslated[0].why, /not a value written in this function or file/);
+  assert.match(fn(imp, 'f').notTranslated[0].why, /limit, which is not a name Thunder knows here/);
   const java = codeToCore('class Item {\n  int qty;\n}\npublic class S {\n  static long a(List<Item> items) {\n    return items.stream().filter(i -> i.qty > 0).count();\n  }\n  static boolean b(List<Integer> xs, Integer n) {\n    return xs.stream().anyMatch(x -> x == n);\n  }\n}\n', 'java');
   assert.match(java.core, /Give the count of \(items where qty is more than 0\)/);
   // == on two Integers compares objects in Java.
@@ -273,12 +276,15 @@ test('Swift: methods of a struct or class; a struct method changes its object on
 });
 
 test('found in review: overloads, hand-written record accessors, Go range and reassign, Swift copies before a call', () => {
-  // A field named like an overloaded function is refused inside where (Core would call the function).
+  // A field named like an overloaded function: the functions get other names, so where still means the field.
   const ov = codeToCore('public class P\n{\n    public int Price;\n}\npublic static class T\n{\n    public static int Price() => 100;\n    public static int Price(int a) => a;\n    public static int Over(List<P> ps, int limit) => ps.Count(p => p.Price > limit);\n}\n', 'csharp');
-  assert.equal(fn(ov, 'Over').exact, false);
-  // A Java record whose accessor is written again is not read as its stored field.
+  assert.equal(fn(ov, 'Over').exact, true);
+  assert.match(ov.core, /To price function:/);
+  assert.match(ov.core, /Give the count of \(ps where price is more than limit\)/);
+  // A Java record whose accessor is written again is called, not read as its stored field.
   const rec = codeToCore('record P(int price) { public int price() { return price * 2; } }\nclass T {\n  static int total(List<P> ps) {\n    return ps.stream().mapToInt(p -> p.price()).sum();\n  }\n}\n', 'java');
-  assert.equal(fn(rec, 'total').exact, false);
+  assert.match(rec.core, /Give self's price \* 2/);
+  assert.match(rec.core, /Give the sum of \(\(P_price_2 with p2\) for each p2 in ps\)/);
   // Go: append inside a range over the same slice, and a slice given another slice, are refused.
   const go = codeToCore('package p\n\nfunc Dup(in []int) []int {\n\txs := []int{}\n\tfor _, v := range in {\n\t\txs = append(xs, v)\n\t}\n\tfor _, v := range xs {\n\t\txs = append(xs, v)\n\t}\n\treturn xs\n}\n\nfunc F(in []int) []int {\n\txs := []int{}\n\txs = in\n\txs = append(xs, 9)\n\treturn in\n}\n', 'go');
   assert.match(fn(go, 'Dup').notTranslated[0].why, /range reads it once/);

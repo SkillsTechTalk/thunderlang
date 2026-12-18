@@ -121,7 +121,7 @@ type TargetKey = (typeof TARGETS)[number]["key"];
 
 const tab = (on: boolean) =>
   `rounded-lg px-3 py-1.5 text-sm font-medium transition ${on ? "bg-gold-400/15 text-gold-200 ring-1 ring-gold-300/40" : "text-haze-300 hover:text-white"}`;
-const panel = "rounded-xl border border-white/10 bg-ink-900/80 [scrollbar-color:#394150_#080B14] [scrollbar-width:thin]";
+const panel = "rounded-xl border border-white/10 bg-ink-900/80 [scrollbar-color:var(--scrollbar)_rgb(var(--c-ink-900))] [scrollbar-width:thin]";
 
 /** Thunder's reading of code in another language, from the same model OpenThunder shows. */
 function readAsThunder(source: string, lang: LangKey) {

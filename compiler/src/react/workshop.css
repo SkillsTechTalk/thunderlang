@@ -115,3 +115,9 @@
 @media (pointer: coarse) {
   .tws input, .tws select, .tws textarea, .tws-editor pre, .tws-editor textarea { font-size: 16px; }
 }
+
+.tws-example-checks { margin-top: 18px; }
+.tws-example-checks ul { list-style: none; padding: 0; margin: 0; }
+.tws-example-checks li { display: flex; gap: 6px 12px; align-items: baseline; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid currentColor; font-size: 14px; overflow-wrap: anywhere; }
+.tws-example-checks li span { flex: 1 1 5rem; min-width: 0; white-space: pre-wrap; }
+.tws-example-checks li strong { color: var(--tws-accent); }

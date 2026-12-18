@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
 import { AnalyticsChoices } from "./SiteAnalytics";
+import { ThemeChoice } from "./ThemeChoice";
 import { siteConfig } from "@/lib/site";
 import compiler from "../../compiler/package.json";
 import { NAV_GROUPS, TRUST_LINKS, groupLinks, isExternal, type NavLink } from "@/lib/navigation";
@@ -45,11 +46,12 @@ export function Footer() {
             © {new Date().getFullYear()} {siteConfig.builtBy}. ThunderLang™ is a
             SkillsTech project. Thunder™ and ThunderLang™ are trademarks of Skills Tech Talk, LLC.
           </p>
-          <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <ThemeChoice />
             <AnalyticsChoices />
             <a href="https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md" target="_blank" rel="noreferrer noopener" className="tap inline-flex min-h-[44px] items-center gap-1 underline decoration-white/30 underline-offset-2 hover:text-haze-200 sm:min-h-0">Version {compiler.version}<span aria-label="(opens another site)"> ↗</span></a>
             <span>Read it. Change it. Check it.</span>
-          </p>
+          </div>
         </div>
       </div>
     </footer>

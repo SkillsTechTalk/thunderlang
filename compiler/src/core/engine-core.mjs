@@ -14,7 +14,7 @@ import {
   Dec, Money, PyDate, PyDict, RecordVal, Tuple, NOT_GIVEN, ThunderErr, PyErr, TypeErr,
   Stop, RuleBroken, ExpectationFailed, KindMismatch, ConversionFailed, MissingValue,
   explain, codeOf, asPyErr, describe, show, pyStr, truthy, yesNo, toDec,
-  pyLen, pyIter, pyList, add, sub, mul, neg, intMod, intDiv, floorDiv, divide, modulo, roundTo, eq, compare, contains, pySort,
+  pyLen, pyIter, pyList, add, sub, mul, neg, intMod, intDiv, floorDiv, remainder, divide, modulo, roundTo, roundDown, roundUp, eq, compare, contains, pySort,
   attrErr, strMethod, splitLines, pySplit, pyStrip, jsonParse, jsonText, isInt, isNumber,
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
@@ -26,6 +26,11 @@ import { firstLine } from './target-typescript.mjs';
 export const ENGINES = ['python', 'thunder'];
 
 /** Thrown by Give: carries the value back to the call. */
+/** Leave the loop, and Skip to the next one: they end the steps of the loop they are in. */
+class LoopSignal { constructor(leave) { this.leave = leave; } }
+const LEAVE = new LoopSignal(true), SKIP = new LoopSignal(false);
+const signal = (e) => e instanceof Return || e instanceof LoopSignal;
+
 class Return { constructor(v) { this.v = v; } }
 
 /** JavaScript ran out of stack before Thunder's own limit: the run is retried on a thread with a deeper stack. */
@@ -327,7 +332,7 @@ class Engine {
           const el = seq[i];
           if (b) { const [x, y] = this.unpack2(el); this.assign(a, a.py, x, env); this.assign(b, b.py, y, env); }
           else this.assign(a, a.py, el, env);
-          this.block(s.body, env);
+          if (this.round(s.body, env)) return;
         }
         return;
       }
@@ -335,7 +340,7 @@ class Engine {
         const from = this.x(s.from, env);
         const to = s.to.k === 'num' && s.to.whole ? BigInt(s.to.text.replace(/_/g, '')) + 1n : add(this.x(s.to, env), 1n);
         const lo = this.rangeInt(from), hi = this.rangeInt(to);
-        for (let i = lo; i < hi; i++) { fr.line = L; this.assign(s.v, s.v.py, i, env); this.block(s.body, env); }
+        for (let i = lo; i < hi; i++) { fr.line = L; this.assign(s.v, s.v.py, i, env); if (this.round(s.body, env)) return; }
         return;
       }
       case 'while':
@@ -343,11 +348,11 @@ class Engine {
           fr.line = L;
           const c = this.yn(s.cond, env);
           if (s.until ? c : !c) return;
-          this.block(s.body, env);
+          if (this.round(s.body, env)) return;
         }
       case 'times': {
         const n = this.rangeInt(this.x(s.count, env));
-        for (let i = 0n; i < n; i++) { fr.line = L; this.block(s.body, env); }
+        for (let i = 0n; i < n; i++) { fr.line = L; if (this.round(s.body, env)) return; }
         return;
       }
       case 'expect': return this.expect(s, env);
@@ -381,11 +386,13 @@ class Engine {
         return;
       }
       case 'do': this.x(s.e, env); return;
+      case 'leave': throw LEAVE;
+      case 'skip': throw SKIP;
       case 'open': env.opens = s.name; return;
       case 'tryFail':
         try { this.stmt(s.stmt, env); }
         catch (e) {
-          if (e instanceof Return || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
+          if (signal(e) || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
           if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
           const err = asPyErr(e);
           fr.line = L;
@@ -395,6 +402,11 @@ class Engine {
         return;
       default: return;
     }
+  }
+
+  /** One time round a loop. True when it says to leave the loop. */
+  round(body, env) {
+    try { this.block(body, env); return false; } catch (e) { if (e instanceof LoopSignal) return e.leave; throw e; }
   }
 
   storeAt(t, v, env) { this.store(t, v, env); }
@@ -514,6 +526,8 @@ class Engine {
         if (r.kind === 'elem') return ctx.item;
         return this.lookup(env, r.py ?? e.name.replace(/ /g, '_'));
       }
+      case 'fn': return V[e.fn](...e.args.map(sub2));
+      case 'when': return this.yn(e.cond, env, ctx) ? sub2(e.a) : sub2(e.b);
       case 'call': {
         const fn = this.lookup(env, e.py), args = e.args.map(sub2);
         if (!e.method) return this.call(fn, args);
@@ -568,7 +582,7 @@ class Engine {
         return pySort(pyList(list), this.keyFn(e.field, env), !!e.desc);
       }
       case 'op': return this.op(e.op, sub2(e.arg));
-      case 'round': { const v = sub2(e.e); return e.places ? roundTo(v, sub2(e.places)) : roundTo(v); }
+      case 'round': { const v = sub2(e.e); if (e.mode) return e.mode === 'down' ? roundDown(v) : roundUp(v); return e.places ? roundTo(v, sub2(e.places)) : roundTo(v); }
       case 'readFile': return this.readFile(sub2(e.path));
       case 'neg': return neg(sub2(e.e));
       case 'not': return !this.yn(e.e, env, ctx);
@@ -582,6 +596,7 @@ class Engine {
         if (e.op === '/') return divide(l, r);
         if (e.op === 'div') return intDiv(l, r);
         if (e.op === 'floordiv') return floorDiv(l, r);
+        if (e.op === 'rem') return remainder(l, r);
         if (e.op === 'mod') return e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? intMod(l, r) : modulo(l, r);
         throw new PyErr('NameError', `name '${e.op}' is not defined`);
       }

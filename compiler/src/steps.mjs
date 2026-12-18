@@ -2200,6 +2200,16 @@ function classifyWords(raw, { inner = 0 } = {}) {
       return { kind: 'other', says: clip(flat, 70), code: clip(flat, 90) };
     }
   }
+  // The same in Java, C#, JavaScript, and TypeScript: `for (int x : a) t += x;`.
+  if (/^(?:java|csharp|javascript|typescript)$/.test(LANG) && /^(?:for|foreach)\s*\(/.test(head)) {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    const close = closeOf(flat, flat.indexOf('('));
+    const rest = close > 0 ? flat.slice(close + 1).trim() : '';
+    if (rest && !/^[{;]/.test(rest)) {
+      const loop = classifyStatement(flat.slice(0, close + 1));
+      if (loop.kind === 'loop') return { ...loop, says: loop.says.replace(/ \(\d+ steps? inside\)$/, ''), code: clip(flat.slice(0, close + 1), 90), inline: rest };
+    }
+  }
   // C and C++ read like the rest once `p->x` is `p.x`, C casts are dropped, and `Type *name = v` is `var name = v`.
   if (C_FAMILY.has(LANG)) head = cNormalize(head);
   // `if (x) [[unlikely]] {`: the attribute is a hint to the compiler, not part of the check or the block.
@@ -2455,6 +2465,8 @@ function classifyWords(raw, { inner = 0 } = {}) {
     }
     if (w) return { kind: 'loop', says: `For each ${words(m[1])} in ${w}${innerNote}`, code };
   }
+  // Python names in groups: `for i, (a, b) in enumerate(pairs):`, `for (u, v), w in zip(roads, costs):`.
+  if (LANG === 'python' && (m = head.match(/^for\s+([\w\s,()*]+?)\s+in\s+(.+?)\s*:$/)) && /\(/.test(m[1])) return { kind: 'loop', says: `For each ${m[1].match(/\w+/g).map(words).join(', ')} in ${words(stripTail(m[2]).split('.').pop().replace(/\(\)$/, ''))}${innerNote}`, code };
   // Kotlin ranges: `0..n` has n in it, `0..<n` and `0 until n` do not; others (downTo, step) are shown as code.
   if (LANG === 'kotlin' && (m = head.match(/^for\s*\(\s*(\w+)\s*(?::\s*\w+\s*)?in\s+(.+)\)\s*\{?$/)) && /\.\.|\b(?:until|downTo|step)\b/.test(m[2])) {
     const r = m[2].match(/^(-?\w+)\s*(\.\.<?|\buntil\b)\s*(-?\w+(?:\.\w+)*)$/);
@@ -3188,7 +3200,38 @@ function routeHandler(st, statements) {
   return callee(last) ? 'called' : null;
 }
 
+/**
+ * A Python line that holds more than one statement, as the lines it means: `if x: return 1` is the check with its step
+ * inside, and `a = 1; b = 2` is two steps.
+ */
+function pythonLine(s) {
+  const text = String(s.text ?? '').trim();
+  if (!/[:;]/.test(text) || text.includes('\n') || s.arm != null || /^(?:@|#|case\b|match\b|class\b|def\b|async\s+def\b)/.test(text)) return [s];
+  const cuts = [];
+  let depth = 0, quote = null, colon = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === '\\') i++; else if (text.startsWith(quote, i)) { i += quote.length - 1; quote = null; } continue; }
+    if (c === '"' || c === "'") { quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c; i += quote.length - 1; continue; }
+    if (c === '#') break;
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (depth === 0 && c === ';') cuts.push(i);
+    else if (depth === 0 && c === ':' && colon < 0 && text[i + 1] !== '=' && !/\blambda\b[^:]*$/.test(text.slice(0, i))) colon = i;
+  }
+  const parts = (t, from) => { const out = []; let a = from; for (const c of [...cuts.filter((x) => x >= from), t.length]) { const one = t.slice(a, c).trim(); if (one && !one.startsWith('#')) out.push({ text: one, line: s.line, endLine: s.endLine ?? s.line }); a = c + 1; } return out; };
+  if (/^(?:if|elif|else|for|while|with|try|except|finally)\b/.test(text) && colon > 0 && !s.children?.length) {
+    const inside = parts(text, colon + 1);
+    if (!inside.length) return [s];
+    return [{ ...s, text: text.slice(0, colon + 1), children: inside, inner: inside.length }];
+  }
+  if (!cuts.length || s.children?.length || quote) return [s];
+  const all = parts(text, 0);
+  return all.length > 1 ? all.map((x) => ({ ...s, ...x })) : [s];
+}
+
 export function stepsFrom(statements) {
+  if (LANG === 'python') statements = statements.flatMap(pythonLine);
   const steps = [];
   const skipped = [];
   // After a clause written without its own block (Ruby: a method-level `rescue` or `ensure`), the statements that

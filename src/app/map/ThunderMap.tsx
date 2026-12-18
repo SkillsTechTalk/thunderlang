@@ -27,7 +27,7 @@ function ItemButton({ item, lit, dim, onOpen }: { item: MapItem; lit: boolean; d
   return <button type="button" onClick={onOpen}
     className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition hover:bg-white/[0.06] ${focusRing}
       ${drawable ? "border-white/15" : "border-dashed border-white/25"} ${lit ? "border-gold-300/70 bg-gold-300/10" : ""} ${dim ? "opacity-35" : ""}`}>
-    <Icon className={item.card ? "text-[#7FB2FF]" : item.steps ? "text-[#67E8F9]" : ""} />
+    <Icon className={item.card ? "text-hl-blue" : item.steps ? "text-hl-cyan" : ""} />
     <span className={drawable ? "text-white" : "text-haze-300"}>{item.readable}</span>
     {!drawable && <span className="ml-auto text-[12px] sm:text-[11px] text-haze-400">can&apos;t fully read</span>}
   </button>;
@@ -59,11 +59,11 @@ export function ThunderMap({ map }: { map: TMap }) {
         <div className="mt-2 flex flex-wrap gap-1.5">
           {Object.keys(map.lenses.facts).sort().map(f => <button key={f} type="button" aria-pressed={lens?.key === f}
             onClick={() => setLens(lens?.key === f ? null : { type: "fact", key: f })}
-            className={`rounded-full border px-2.5 py-0.5 tok-id ${lens?.key === f ? "border-[#FCD34D] bg-[#FCD34D]/15" : "border-[#FCD34D]/35"} ${focusRing}`}>{f}</button>)}
+            className={`rounded-full border px-2.5 py-0.5 tok-id ${lens?.key === f ? "border-hl-amber bg-hl-amber/15" : "border-hl-amber/35"} ${focusRing}`}>{f}</button>)}
           <span aria-hidden="true" className="mx-1 text-haze-500">·</span>
           {Object.keys(map.lenses.outcomes).sort().map(o => <button key={o} type="button" aria-pressed={lens?.key === o}
             onClick={() => setLens(lens?.key === o ? null : { type: "outcome", key: o })}
-            className={`rounded-full border px-2.5 py-0.5 tok-type ${lens?.key === o ? "border-[#67E8F9] bg-[#67E8F9]/15" : "border-[#67E8F9]/35"} ${focusRing}`}>{o}</button>)}
+            className={`rounded-full border px-2.5 py-0.5 tok-type ${lens?.key === o ? "border-hl-cyan bg-hl-cyan/15" : "border-hl-cyan/35"} ${focusRing}`}>{o}</button>)}
         </div>
         {lens && <p role="status" className="mt-2 text-xs text-haze-300">{litIds.size} {litIds.size === 1 ? "rule uses" : "rules use"} “{lens.key}”. <button type="button" className="text-gold-300 hover:underline" onClick={() => setLens(null)}>Clear</button></p>}
       </div>

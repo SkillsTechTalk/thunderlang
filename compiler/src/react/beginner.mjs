@@ -2,6 +2,16 @@ import { createElement as h, useEffect, useRef, useState } from 'react';
 import { BEGINNER_COPY as copy, BEGINNER_LESSONS, BEGINNER_VERSION, CODE_MEANINGS, restoreBeginner } from '../beginner.mjs';
 import { Code, CodeEditor, ColorKey, Problem } from './workshop-code.mjs';
 const button = (label, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, label);
+function ExampleChecks({ cases }) {
+  return h('div', { className: 'tws-example-checks' },
+    h('strong', null, 'Try the same code with different inputs'),
+    h('p', { className: 'tws-small' }, 'Thunder changed the input for each check. Your code stays as you wrote it.'),
+    h('ul', { 'aria-label': 'Example checks' }, ...cases.map(c =>
+      h('li', { key: c.value },
+        h('code', null, c.name + ' = ' + c.value),
+        h('span', null, '→ ', c.actual === null ? 'Stopped' : c.actual ? c.actual.slice(0, 80) : 'No output'),
+        h('strong', null, c.passed ? 'Matches' : 'Expected ' + c.expected)))));
+}
 export function BeginnerTutorial({ execute, storageKey = 'thunder-beginner-v1', onOpenApp, appHref = '/playground' }) {
   const [state, setState] = useState({ version: BEGINNER_VERSION, lessonId: BEGINNER_LESSONS[0].id, drafts: {} });
   const [ready, setReady] = useState(false), [saved, setSaved] = useState('');
@@ -41,7 +51,7 @@ export function BeginnerTutorial({ execute, storageKey = 'thunder-beginner-v1', 
         h('div', { className: 'tws-actions' }, button(busy ? 'Running…' : 'Run my code', check, { disabled: busy || !ready, className: 'tws-primary' }), button('Start this lesson again', () => edit(lesson.source, { replace: true })), undo !== null && button('Undo edit', () => { edit(undo, { replace: true }); typing.current = false; setUndo(null); })),
         h('div', { 'aria-live': 'polite', 'aria-busy': busy, className: 'tws-lesson-result' },
           !result && h('p', { className: 'tws-small' }, busy ? 'Running on the Thunder engine…' : 'Your result will appear here.'),
-          result?.ok && h('div', null, h('strong', null, result.complete ? 'Lesson checked' : 'Keep going'), h('pre', { className: 'tws-source', 'aria-label': 'Program result' }, result.output || (result.tests ? result.tests.passed ? 'Test passed' : 'Test failed' : 'Nothing displayed.')), h('p', null, result.feedback), result.tests && !result.tests.passed && h('pre', { className: 'tws-source' }, result.tests.output)),
+          result?.ok && h('div', null, h('strong', null, result.complete ? 'Lesson checked' : 'Keep going'), h('pre', { className: 'tws-source', 'aria-label': 'Program result' }, result.output || (result.tests ? result.tests.passed ? 'Test passed' : 'Test failed' : 'Nothing displayed.')), h('p', null, result.feedback), result.cases?.length > 0 && h(ExampleChecks, { cases: result.cases }), result.tests && !result.tests.passed && h('pre', { className: 'tws-source' }, result.tests.output)),
           result && !result.ok && h(Problem, { problem: result.problem ?? result.error ?? copy.stopped, source })),
         result?.complete && (index < BEGINNER_LESSONS.length - 1 ? button(`Next: ${BEGINNER_LESSONS[index + 1].title}`, () => select(BEGINNER_LESSONS[index + 1].id), { className: 'tws-primary' }) : h('div', null, h('p', null, copy.finished), onOpenApp ? button(copy.openApp, onOpenApp, { className: 'tws-primary' }) : h('a', { href: appHref, className: 'tws-primary' }, copy.openApp))))),
     h('footer', { className: 'tws-footer' }, h('p', { role: 'status' }, saved), h('p', { className: 'tws-small' }, copy.footer)));

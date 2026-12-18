@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHero, Section } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
 import { CONVERSIONS, EXPLAINERS, LANGUAGES } from "@/lib/convert.mjs";
+import { MEASURED, MEASURED_ON } from "@/lib/translation-measured";
 
 type Lang = keyof typeof LANGUAGES;
 
@@ -52,10 +53,34 @@ export default function ConvertHub() {
         </ul>
       </Section>
       <Section className="border-t border-white/8">
+        <h2 className="text-2xl font-semibold text-white">How much real code becomes Thunder</h2>
+        <p className="mt-2 max-w-3xl text-haze-300">Measured on {MEASURED_ON} with a real data structures and algorithms course: 406 coding tasks, and 106 lesson programs in each language. A program counts only when every line of it becomes Thunder.</p>
+        <div className="mt-6 max-w-4xl overflow-x-auto" tabIndex={0} role="region" aria-label="How much real code becomes Thunder, by language">
+          <table className="w-full min-w-[36rem] text-left text-sm">
+            <thead className="text-haze-300">
+              <tr className="border-b border-white/12">
+                {["Language", "Task solutions", "Lesson programs", "Checked by running"].map((h) => <th key={h} scope="col" className="py-2 pr-4 font-medium">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody className="text-haze-200">
+              {MEASURED.map((m) => (
+                <tr key={m.language} className="border-b border-white/8">
+                  <th scope="row" className="py-2 pr-4 font-medium text-white">{m.language}</th>
+                  <td className="py-2 pr-4">{m.whole ?? "Not measured"}</td>
+                  <td className="py-2 pr-4">{m.lessons}</td>
+                  <td className="py-2 pr-4">{m.checked}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-4 max-w-3xl text-haze-300">The rest is refused, never guessed: Thunder names the line and the reason. <Link href="/docs/core" className="text-gold-300 hover:text-gold-200">What converts and what doesn&apos;t</Link></p>
+      </Section>
+      <Section className="border-t border-white/8">
         <h2 className="text-2xl font-semibold text-white">What to expect</h2>
         <ul className="mt-4 max-w-3xl list-disc space-y-2 pl-5 text-haze-200">
           <li>Converted Java, C#, TypeScript, Go, and Rust is generated code. It runs and gives the same results, and it uses a small Thunder runtime file written next to it, so it doesn&apos;t read like code a person would write.</li>
-          <li>Thunder converts from Python and from Thunder today. Code in other languages is explained, not converted.</li>
+          <li>The converters on this page start from Python or Thunder. On your computer, <code className="whitespace-nowrap">thunder read Shop.java --as-core</code> also turns Java, C#, and TypeScript into Thunder.</li>
           <li>Everything runs in your browser. Nothing you paste is sent anywhere. The same conversions run on your computer with the <Link href="/install" className="text-gold-300 hover:text-gold-200">thunder command</Link>.</li>
         </ul>
       </Section>

@@ -3,6 +3,7 @@ import { PageHero, Section, SectionHeading } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
 import { CAPABILITY_ROWS } from "@/lib/positioning";
 import { StatusBadge } from "@/components/StatusBadge";
+import { prefetchOf } from "@/lib/prefetch";
 export const metadata = pageMeta({
   title: "What works today and what comes next",
   description:
@@ -42,6 +43,7 @@ export default function RoadmapPage() {
             <li key={p.href}>
               <Link
                 href={p.href}
+                prefetch={prefetchOf(p.href)}
                 className="block h-full rounded-xl border border-white/12 p-5 hover:border-gold-300/50"
               >
                 <h3 className="font-semibold text-white">{p.name} →</h3>
@@ -80,6 +82,7 @@ export default function RoadmapPage() {
               {r.href && (
                 <Link
                   href={r.href}
+                  prefetch={prefetchOf(r.href)}
                   className="tap mt-3 inline-block text-sm text-gold-200"
                 >
                   {r.cta} →

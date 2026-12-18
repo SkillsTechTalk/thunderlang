@@ -531,7 +531,9 @@ function namesKept(tree, said) {
         // A sum said as one: "the sum of price over items" (`items.reduce((s, i) => s + i.price, 0)`).
         if (name && /^(?:reduce|Aggregate|fold|inject|sum|Sum)$/.test(name) && / sum of /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         // Questions about a collection said in words: "any item in xs matches", "every …", "the first … that matches".
-        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains|starts?|ends?|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
+        // "contain" too: a negated question reads "xs does not contain x" (`!xs.includes(x)`), and the negation words
+        // are taken out above, leaving "xs contain x" (2.3.1 showed such questions as code).
+        if (name && /^(?:any|some|all|every|none|find|first|filter|where|select|detect|find_index|findIndex|includes|include\?|contains|Contains|any\?|all\?|none\?|exists|Any|All|Exists|in_array|has|hasOwnProperty|has_key|key\?|containsKey|ContainsKey|startswith|endswith|startsWith|endsWith|StartsWith|EndsWith|start_with\?|end_with\?)$/.test(name) && / (?:any|every|all|no|first|matches|match|in|has|contains?|starts?|ends?|one of) /.test(sw)) return ok(own) && n.args.every((a) => a.kind === 'lambda' || ok(a));
         if (name && /^(?:len|length|size|count|nrow|NROW|Count|sizeof|strlen|wcslen|mb_strlen|nchar|str_length|lengths|Length)$/.test(name) && howMany) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         if (name && /^(?:isinstance|is_a\??|kind_of\??|instance_of\??|inherits|is)$/.test(name) && isA) return ok(c.kind === 'member' ? c.object : null) && ok(n.args);
         // `x.trim()` as "x is (not) filled in"; `x.toLowerCase()` (and `.trim()` after it) as "(ignoring capitals, …)".
@@ -1656,6 +1658,27 @@ function checkInputs(item, lang, srcLines, known) {
  * Apply the allowlist to a reading (readCode's result): every step is checked and marked explained or not.
  * Returns the same reading.
  */
+// The function's summary ("It checks 1 condition first: Stops early if `x && list.includes(x)`") words its guards on
+// its own, more simply than the steps, so a condition the step reader put into checked words could still be shown as
+// code there. When the question step on the guard's line is explained (its words passed every check above), the
+// summary uses those same words. Only words that already passed are reused; nothing new is written here.
+function wordGuardsFromSteps(it) {
+  if (!it.guards?.length || !it.steps?.length || typeof it.says !== 'string') return;
+  for (const g of it.guards) {
+    if (typeof g.says !== 'string') continue;
+    const m = /^(.*?\bif )`([^`]+)`(.*)$/s.exec(g.says);
+    if (!m) continue;
+    const step = it.steps.find((s) => s.kind === 'branch' && s.line === g.line && s.explained !== false && /^If /.test(s.says ?? '') && !/`/.test(s.says)
+      // ("If is secret" for `isSecret(root, p)` names only the call: in a sentence it reads worse than the code.)
+      && !/^If (?:is|are|has|have|can|does|do|should|was|were)\b/.test(s.says));
+    if (!step) continue;
+    const words = `${m[1]}${step.says.replace(/^If /, '')}${m[3]}`;
+    if (!it.says.includes(g.says.replace(/\.$/, ''))) continue;
+    it.says = it.says.replace(g.says.replace(/\.$/, ''), words.replace(/\.$/, ''));
+    g.says = words;
+  }
+}
+
 export function sayLess(reading, source) {
   const lang = reading?.language;
   if (!reading?.items || !lang) return reading;
@@ -1680,6 +1703,7 @@ export function sayLess(reading, source) {
       collect(it.steps);
       sayLessList(it.steps, { lang, lines, sources, helperExits, ownNames, ownFunctions, singleTop: it.steps.length === 1 }, 0, true);
     }
+    wordGuardsFromSteps(it);
     let total = 0, explained = 0;
     for (const s of everyStep(it.steps)) { total++; if (s.explained !== false) explained++; }
     it.totalSteps = total;

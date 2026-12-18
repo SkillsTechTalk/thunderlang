@@ -1,0 +1,1045 @@
+// Python → Thunder Core, one function at a time. py-kinds.mjs says what each value is (a list, a map, text, …); this
+// prints each step with its meaning, in Core. Browser-safe. Never a guess: what Core cannot say the same way is
+// refused with nt("why"), and what holds only for some inputs is written down as an assumption.
+
+import { parseExpr } from '../meaning.mjs';
+import { RESERVED } from './parser.mjs';
+import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, isBoolish, calleePath, coreName } from './core-printer.mjs';
+import { isInner, signature } from './py-kinds.mjs';
+
+const FLOATS = 'decimal numbers are exact here (28 digits), so a long decimal can differ from Python\'s in its last digits';
+const FROM_ZERO = 'list positions are 0 or more (Python counts a negative one from the end; Core stops)';
+const intOf = (e) => { const l = lit(e); return l?.type === 'number' && /^-?\d[\d_]*$/.test(String(l.raw ?? l.value)) ? Number(String(l.raw ?? l.value).replace(/_/g, '')) : e?.kind === 'unary' && e.op === '-' && intOf(e.value ?? e.operand) !== null ? -intOf(e.value ?? e.operand) : null; };
+const sameExpr = (a, b) => JSON.stringify(a, (k, v) => (k === 'scope' || k === 'line' ? undefined : v)) === JSON.stringify(b, (k, v) => (k === 'scope' || k === 'line' ? undefined : v));
+/** Reading this changes nothing and can be done twice. */
+const pure = (e) => !e || typeof e !== 'object' || (Array.isArray(e) ? e.every(pure) : !(e.kind === 'call' && !(e.callee?.kind === 'name' && PLAIN.has(e.callee.name))) && ![ 'assign', 'comprehension', 'await', 'yield'].includes(e.kind) && Object.values(e).every(pure));
+/** Python's own functions that only work something out. */
+const PLAIN = new Set(['len', 'ord', 'chr', 'abs', 'min', 'max', 'int', 'str', 'float', 'sum', 'bool', 'round']);
+const namesUsed = (ss, out = new Set()) => { for (const s of ss ?? []) { someNode(s.expr, (n) => { if (n.kind === 'name') out.add(n.name); return false; }); namesUsed(s.children, out); namesUsed(s.otherwise, out); } return out; };
+const someNode = (n, fn) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some((x) => someNode(x, fn)) : (n.kind && fn(n)) || Object.entries(n).some(([k, v]) => k !== 'scope' && v && typeof v === 'object' && someNode(v, fn)));
+const inSteps = (steps, fn) => (steps ?? []).some((s) => someNode(s.expr, fn) || inSteps(s.children, fn) || inSteps(s.otherwise, fn));
+
+export class PyPrinter extends FunctionPrinter {
+  constructor(fn, own, src, o = {}) {
+    super(fn, own, src, o);
+    this.k = o.kinds ?? null;
+    this.classes = o.classes ?? new Map(); // class name -> { core, fields: Map(python -> core), init, methods }
+    this.imports = o.imports ?? new Map();
+    this.globalNames = o.globalNames ?? new Set();
+    this.from = o.from ?? null; // Java, C#, or TypeScript written as Python first (c-python.mjs)
+    this.scope = this.k?.scopes.get(fn) ?? null;
+    this.inner = [];
+    if (this.scope) this.nameScope(this.scope, true);
+  }
+
+  // ── names ──
+
+  /** The Core name of each Python name in a function and the functions inside it: no two that Core would read as one. */
+  nameScope(sc, root = false) {
+    sc.names = new Map();
+    const taken = new Set(this.globalNames);
+    for (let p = sc.parent; p; p = p.parent) for (const n of p.names?.values() ?? []) taken.add(n.toLowerCase());
+    const params = new Set(sc.params.map((p) => p.name));
+    const used = new Set();
+    for (const id of sc.vars.keys()) {
+      let n = id === '_' ? 'unused' : coreName(id, root ? this.locals : new Set(sc.vars.keys()));
+      const base = n;
+      // (An input of an inner function may have the name of an outer value: it hides it, as in Python.)
+      const free = (x) => !used.has(x.toLowerCase()) && (params.has(id) ? !this.globalNames.has(x.toLowerCase()) : !taken.has(x.toLowerCase()));
+      for (let k = 2; !free(n); k++) n = `${base.replace(/_$/, '')}${/\d$/.test(base) ? '_' : ''}${k}`;
+      used.add(n.toLowerCase());
+      sc.names.set(id, n);
+    }
+    for (const [id, f] of sc.funcs) {
+      let n = coreName(id); const base = n;
+      for (let k = 2; used.has(n.toLowerCase()) || taken.has(n.toLowerCase()) || this.clashes(f, n); k++) n = k === 2 && /^[A-Za-z]+( [A-Za-z]+)*$/.test(base) ? `${base} step` : `${base.replace(/_$/, '')}${k}`;
+      used.add(n.toLowerCase());
+      sc.names.set(`def ${id}`, n);
+      f.core = n;
+    }
+    for (const f of sc.funcs.values()) this.nameScope(f);
+  }
+  /** Does this function, or one inside it, have a value of this name? */
+  clashes(sc, n) { return [...sc.vars.keys()].some((id) => coreName(id).toLowerCase() === n.toLowerCase()) || [...sc.funcs.values()].some((f) => this.clashes(f, n)); }
+
+  lookupName(id) { for (let s = this.scope; s; s = s.parent) { if (s.names?.has(id) && s.vars.has(id)) return s.names.get(id); } return null; }
+  innerFunc(id) { for (let s = this.scope; s; s = s.parent) { if (s.funcs.has(id)) return s.funcs.get(id); if (s.vars.has(id)) return null; } return null; }
+  named(id) {
+    const n = this.lookupName(id);
+    if (n !== null) return n;
+    return super.named(id);
+  }
+  isLocal(id) { return this.lookupName(id) !== null || !!this.innerFunc(id); }
+  builtin(id) { return !this.isLocal(id) && super.builtin(this.imports.has(id) ? `\u0000${id}` : id); }
+  /** What a called name is: Python's own function, or one from the standard library that this file imports. */
+  library(e) {
+    const c = e.callee;
+    if (c?.kind === 'name') { if (this.isLocal(c.name) || this.own.has(c.name) || this.classes.has(c.name)) return null; if (this.imports.has(c.name)) return this.imports.get(c.name); return this.builtin(c.name) ? c.name : null; }
+    if (c?.kind === 'member' && c.object.kind === 'name' && this.imports.has(c.object.name) && !this.isLocal(c.object.name)) return `${this.imports.get(c.object.name)}.${c.property}`.replace(/^(?:heapq|collections)\./, '');
+    return null;
+  }
+
+  // ── kinds ──
+
+  kindOf(e) { return this.k ? this.k.of(e) : { k: null }; }
+  kind(e) { return this.kindOf(e).k; }
+  isWhole(e) { const k = this.kindOf(e); return k.k === 'num' && !k.dec; }
+  fieldOf(cls, f) { return this.classes.get(cls)?.fields.get(f) ?? null; }
+
+  // ── the function ──
+
+  inputName(p) { return this.lookupName(p) ?? super.inputName(p); }
+  print() {
+    this.bodyDepth = 1;
+    const p = this.fn.ctor ? this.printMaker() : super.print();
+    p.info.inner = this.inner;
+    return p;
+  }
+
+  /** A class's __init__ that does more than fill in fields: a function that gives the new object back. */
+  printMaker() {
+    const { cls } = this.fn.method, c = this.classes.get(cls), self = this.fn.method.self;
+    const sig = signature(this.src, this.fn.line).inputs.slice(1);
+    const name = c.make, ps = [];
+    for (const p of sig) { try { ps.push(`${this.named(p.name)}${p.dflt ? ` (${this.fixedDefault(p)} if not given)` : ''}`); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: this.fn.line, code: (this.src[this.fn.line - 1] ?? '').trim(), why: e.message }); return this.refuseWhole([`To ${name}:`], name); } }
+    const head = [`To ${name}:`, ...(ps.length ? [`  Receive ${ps.length === 1 ? ps[0] : `${ps.slice(0, -1).join(', ')} and ${ps.at(-1)}`}`] : [])];
+    const given = new Map(); // field -> its first value, as Core
+    this.selfFields = given;
+    let made = false;
+    const usesSelf = (x) => someNode(x, (n) => isName(n, self));
+    const record = () => `${/^[AEIOU]/i.test(c.core) ? 'an' : 'a'} ${c.core}${c.fields.size ? ` with ${[...c.fields].map(([f, core]) => `${core} ${given.get(f) ?? 'nothing'}`).join(', ')}` : ''}`;
+    const make = () => { if (made) return; made = true; this.selfFields = null; this.emit(1, `Set ${this.named(self)} to ${record()}`); };
+    for (const st of this.fn.steps) {
+      const e = st.expr;
+      if (!made && e?.kind === 'assign' && e.op === '=' && e.target.kind === 'member' && isName(e.target.object, self) && !given.has(e.target.property) && e.value.kind !== 'assign') {
+        const reads = someNode(e.value, (n) => isName(n, self) && !n.inField);
+        // (self.data = [0] * self.size reads a field that was just given: its value is written there.)
+        let ok = true;
+        const look = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(look); return; } if (n.kind === 'member' && isName(n.object, self)) { if (!given.has(n.property) || !/^[\w .'-]+$/.test(given.get(n.property))) ok = false; return; } if (isName(n, self)) ok = false; for (const [k, v] of Object.entries(n)) if (k !== 'scope') look(v); };
+        if (reads) look(e.value);
+        if (ok) { try { this.line = st.line; given.set(e.target.property, this.item(e.value)); continue; } catch (x) { if (!(x instanceof NotTranslated)) throw x; make(); this.block([st], 1); continue; } }
+      }
+      const names = [...given.values()].join(' ');
+      if (usesSelf(st.expr) || inSteps(st.children, (n) => isName(n, self)) || inSteps(st.otherwise, (n) => isName(n, self)) || (given.size && someNode(st, (n) => n.kind === 'assign' && n.target?.kind === 'name' && names.includes(this.named(n.target.name)))) || isInner(st)) make();
+      this.block([st], 1);
+    }
+    if (made) this.emit(1, `Give ${this.named(self)}`); else this.emit(1, `Give ${record()}`);
+    return { lines: [...head, ...this.lines], info: { name: this.fn.name, coreName: name, line: this.fn.line, exact: !this.notTranslated.length, notTranslated: this.notTranslated, assumptions: this.assumptions } };
+  }
+
+  block(steps, depth) { super.block(steps, depth); }
+
+  step(s, d) {
+    if (d === this.bodyDepth) this.stepStart = this.lines.length;
+    if (isInner(s)) return this.innerFunction(s, d);
+    const e = s.expr;
+    if (e?.kind === 'declare') { if (e.scope === 'nonlocal') return undefined; nt(`${e.scope} lets the function change a value of the file, which Core cannot do`); }
+    if (e?.kind === 'jump' || s.kind === 'jump') {
+      if (e.jump === 'break') return this.emit(d, 'Leave the loop');
+      if (e.jump === 'continue') return this.emit(d, 'Skip to the next one');
+    }
+    if (e?.kind === 'delete') return this.remove(e.target, d);
+    if (e?.kind === 'literal' && e.type === 'text') return undefined; // a docstring
+    if (/^(?:from\s+(?:heapq|math|collections|bisect|typing)\s+)?import\s/.test(String(s.code ?? ''))) return undefined;
+    if (e?.kind === 'return' && e.value) {
+      if (this.fn.ctor) nt('a value given back while an object is set up');
+      return this.emit(d, `Give ${this.value(e.value)}`);
+    }
+    if (e?.kind === 'return' && this.fn.ctor) return this.emit(d, `Give ${this.named(this.fn.method.self)}`);
+    if (e?.kind === 'throw' && e.value) {
+      const v = e.value;
+      if (v.kind === 'name') return this.emit(d, `Stop with "${v.name}"`);
+      if (v.kind === 'call' && v.args?.length === 1 && v.args[0].kind !== 'named') { const x = this.value(v.args[0]); return this.emit(d, `Stop with ${this.kind(v.args[0]) === 'text' ? x : `"{${x}}"`}`); }
+    }
+    return super.step(s, d);
+  }
+
+  innerFunction(s, d) {
+    const f = this.scope.funcs.get(s.expr.name);
+    const sig = signature(this.src, s.line);
+    if (sig.inputs.some((p) => p.name.startsWith('*'))) nt(`${s.expr.name} takes *args or **kwargs, which Core does not have`);
+    for (let i = s.line - 2; i >= 0 && /^\s*@/.test(this.src[i]); i--) nt(`${s.expr.name} has a decorator (${this.src[i].trim()}), which changes what it does`);
+    const missed = this.notTranslated.length;
+    f.uses ??= new Set([...namesUsed(s.children)].filter((n) => !f.names.has(n)));
+    if (d !== this.bodyDepth) {
+      // Written inside a loop or a condition: Core keeps it just before that loop. It means the same there: it
+      // uses the names as they are when it is called, and nothing can call it earlier.
+      const before0 = this.lines.length;
+      const was0 = this.bodyDepth, to = this.stepStart ?? 0, at = was0;
+      this.bodyDepth = d;
+      try { this.innerFunction(s, d); } finally { this.bodyDepth = was0; }
+      const moved = this.lines.splice(before0).map((l) => l.slice(2 * (d - at)));
+      // A name it uses that the loop itself sets first is made before it, with nothing in it yet.
+      const first = [];
+      for (const n of f.uses ?? []) {
+        const core = this.scope.names.get(n);
+        if (!core || !this.lines.slice(to).some((l) => l.trim().startsWith(`Set ${core} to `)) || this.lines.slice(0, to).some((l) => l.trim().startsWith(`Set ${core} to `))) continue;
+        first.push(`${'  '.repeat(at)}Set ${core} to nothing`);
+      }
+      this.lines.splice(to, 0, ...first, ...moved);
+      return undefined;
+    }
+    this.emit(d, `To ${f.core}:`);
+    const ps = sig.inputs.map((p) => `${f.names.get(p.name)}${p.dflt ? ` (${this.fixedDefault(p)} if not given)` : ''}`);
+    if (ps.length) this.emit(d + 1, `Receive ${ps.length === 1 ? ps[0] : `${ps.slice(0, -1).join(', ')} and ${ps.at(-1)}`}`);
+    const was = [this.scope, this.bodyDepth];
+    this.scope = f; this.bodyDepth = d + 1;
+    const before = this.lines.length;
+    try { this.block(s.children, d + 1); } finally { [this.scope, this.bodyDepth] = was; }
+    if (this.lines.length === before) this.emit(d + 1, 'Give nothing');
+    this.inner.push({ name: s.expr.name, coreName: f.core, line: s.line, inside: this.fn.name, exact: this.notTranslated.length === missed, notTranslated: [], assumptions: [] });
+    return undefined;
+  }
+  fixedDefault(p) {
+    const v = parseExpr(p.dflt, 'python');
+    if (!v || !(v.kind === 'literal' || intOf(v) !== null)) nt(`the default for ${p.name} is not a fixed value`);
+    return super.value.call(this, v);
+  }
+
+  blockOrNothing(steps, d) {
+    const before = this.lines.length;
+    this.block(steps, d);
+    if (this.lines.length === before) nt('an empty block (pass) inside a condition or loop, which Core does not have');
+  }
+
+  branch(s, d, isElse) {
+    // if …: pass / else: … means the second part, when the condition is not so.
+    if (!isElse && (s.children ?? []).every((c) => c.expr?.kind === 'pass') && s.otherwise?.length && !s.otherwise[0].elseIf && !s.negate) return super.branch({ ...s, negate: true, children: s.otherwise, otherwise: [] }, d, isElse);
+    return super.branch(s, d, isElse);
+  }
+
+  // ── setting values ──
+
+  assign(e, d) {
+    let v = e.value;
+    const targets = [e.target];
+    while (v?.kind === 'assign' && v.op === '=') { targets.push(v.target); v = v.value; } // a = b = 0
+    if (e.op !== '=') return this.augmented(e, d);
+    if (targets.length > 1) {
+      if (targets.some((t) => t.kind !== 'name')) {
+        if ((v.kind === 'literal' || (v.kind === 'name' && ['num', 'text', 'bool'].includes(this.kind(v)) && !targets.some((t) => isName(t, v.name)))) && targets.every(pure)) { for (const t of targets) this.emit(d, `Set ${this.place(t)} to ${this.value(v)}`); return undefined; }
+        if (!targets.every((t) => ['name', 'member'].includes(t.kind) && pure(t))) nt('several values set at once that are not all plain names or fields');
+        const places = targets.map((t) => this.place(t));
+        this.emit(d, `Set ${places[0]} to ${this.value(v)}`);
+        for (const p of places.slice(1)) this.emit(d, `Set ${p} to ${places[0]}`);
+        return undefined;
+      }
+      const simple = v.kind === 'literal' || (pure(v) && ['num', 'text', 'bool'].includes(this.kind(v)));
+      const names = targets.map((t) => this.named(t.name));
+      if (simple) return this.emit(d, `Set ${names.join(', ')} to ${names.map(() => this.item(v)).join(', ')}`);
+      this.emit(d, `Set ${names[0]} to ${this.value(v)}`);
+      for (const n of names.slice(1)) this.emit(d, `Set ${n} to ${names[0]}`); // the same list, not a copy
+      return undefined;
+    }
+    const t = e.target;
+    if (v.kind === 'call' && v.callee?.kind === 'member' && v.callee.property === 'setdefault' && v.args.length === 2 && this.kind(v.callee.object) === 'map' && pure(v.args[0]) && pure(v.callee.object)) {
+      const M = this.owner(v.callee.object), k0 = paren(this.value(v.args[0]));
+      this.emit(d, `When not (${k0} is in ${M}):`);
+      this.emit(d + 1, `Set ${this.entry(M, k0)} to ${this.value(v.args[1])}`);
+      return this.emit(d, `Set ${this.place(t)} to ${this.entry(M, k0)}`);
+    }
+    if (t.kind === 'array' || t.kind === 'list') return this.unpack(t, v, d);
+    if (t.kind === 'index' && t.index?.kind === 'slice') return this.setPart(t, v, d);
+    if (t.kind === 'name' && v.kind === 'call' && this.library(v) === 'heappop') return this.emit(d, `Set ${this.named(t.name)} to ${this.value(v)}`);
+    return this.emit(d, `Set ${this.place(t)} to ${this.value(v)}`);
+  }
+  /** xs[:] = ys, xs[k:] = ys, and xs[j:j + 1] = [a, b]: the same list, with other items. */
+  setPart(t, v, d) {
+    const { start, end, step } = t.index, o = this.owner(t.object);
+    if (step || this.kind(t.object) !== 'list' || !pure(t.object) || !pure(start) || !pure(end)) nt('setting this part of a list has no Core form yet');
+    if (!end) {
+      const n = this.freshName('new items');
+      this.emit(d, `Set ${n} to ${paren(this.value(v))} as list`);
+      this.emit(d, `Repeat while (the count of ${o}) is more than ${start ? paren(this.value(start)) : '0'}:`);
+      this.emit(d + 1, `Remove the last from ${o}`);
+      return this.emit(d, `Add each of ${n} to ${o}`);
+    }
+    const from = start ?? { kind: 'literal', type: 'number', value: 0, raw: '0' };
+    const width = sameExpr(from, end) ? 0 : intOf(from) !== null && intOf(end) !== null && intOf(from) >= 0 && intOf(end) >= 0 ? Math.max(0, intOf(end) - intOf(from)) : end.kind === 'binary' && end.op === '+' && sameExpr(end.left, from) && intOf(end.right) > 0 ? intOf(end.right) : null;
+    if (width === 0 && v.kind !== 'array' && this.kind(v) === 'list') { const n = this.freshName('item'); this.emit(d, `For each ${n} in ${paren(this.value(v))} reversed:`); return this.emit(d + 1, `Insert ${n} at ${paren(this.plus(from, 1))} in ${o}`); }
+    const base = t.object.kind === 'name' ? t.object.name : null;
+    if ((width === null || v.kind !== 'array') && base && this.kind(v) === 'list' && !someNode([from, end], (n) => isName(n, base))) {
+      // Any other part: the old items go, and the new ones come in at the same place.
+      const n = this.freshName('new items'), x = this.freshName('item'), A = paren(this.plus(from, 1));
+      this.assume('the part of the list that is set is there, its start not after its end (Core stops if it is not)');
+      this.emit(d, `Set ${n} to ${paren(this.value(v))} as list`);
+      this.emit(d, `Repeat ${paren(`${paren(this.value(end))} - ${paren(this.value(from))}`)} times:`);
+      this.emit(d + 1, `Remove item ${A} from ${o}`);
+      this.emit(d, `For each ${x} in ${n} reversed:`);
+      return this.emit(d + 1, `Insert ${x} at ${A} in ${o}`);
+    }
+    if (width === null || v.kind !== 'array' || v.items.some((x) => x.kind === 'spread' || !pure(x))) nt('setting this part of a list has no Core form yet');
+    this.assume('the part of the list that is set is there (Core stops if it is not)');
+    const at = (i) => paren(this.plus(from, i + 1));
+    v.items.forEach((x, i) => this.emit(d, i < width ? `Set ${this.entry(o, at(i))} to ${this.value(x)}` : `Insert ${this.item(x)} at ${at(i)} in ${o}`));
+    for (let i = v.items.length; i < width; i++) this.emit(d, `Remove item ${at(v.items.length)} from ${o}`);
+    return undefined;
+  }
+  unpack(t, v, d) {
+    const items = t.items ?? [];
+    if (items.some((x) => x.kind === 'spread')) nt('a name that takes all the rest (*rest) has no Core form yet');
+    let values = (v.kind === 'array' && v.form === 'tuple') || (v.kind === 'array' && v.items.length === items.length) ? v.items : null;
+    if (v.kind === 'call' && this.library(v) === 'divmod' && v.args.length === 2) values = [{ kind: 'binary', op: '//', left: v.args[0], right: v.args[1], of: 1 }, { kind: 'binary', op: '%', left: v.args[0], right: v.args[1], of: 1 }];
+    // A nested group, (a, b), c = …: it gets a name of its own first.
+    const later = [];
+    const places = items.map((x) => {
+      if (x.kind !== 'array') return this.place(x);
+      const n = this.freshName('pair');
+      later.push(() => this.emit(d, `Set ${x.items.map((y) => (y.kind === 'array' ? nt('a name list inside a name list inside another') : this.place(y))).join(', ')} to ${n}`));
+      return n;
+    });
+    if (values && values.length !== items.length) nt('a different number of names and values');
+    this.emit(d, `Set ${places.join(', ')} to ${values ? values.map((x) => this.item(x)).join(', ') : (() => { const x = this.value(v); return /,/.test(x) ? paren(x) : x; })()}`);
+    later.forEach((f) => f());
+    return undefined;
+  }
+  freshName(base) { const all = new Set(this.globalNames); for (let s = this.scope; s; s = s.parent) for (const n of s.names.values()) all.add(n.toLowerCase()); this.made ??= new Set(); let n = base; for (let k = 2; all.has(n) || this.made.has(n); k++) n = `${base}${k}`; this.made.add(n); return n; }
+
+  augmented(e, d) {
+    const t = e.target, op = e.op.slice(0, -1), k = this.kind(t);
+    const target = t.kind === 'index' && !pure(t.index) ? '' : this.place(t);
+    const v = this.value(e.value);
+    if (op === '+' && k === 'list') return this.emit(d, `Add each of ${paren(v)} to ${target}`);
+    if ((op === '+' || op === '-') && k === 'num' && t.kind !== 'index') { this.floats(e.value, t); return this.emit(d, `${op === '+' ? 'Increase' : 'Decrease'} ${target} by ${v}`); }
+    if (k === 'set') nt(`${e.op} changes a set in place, which has no Core form yet`);
+    if (t.kind === 'index' && !pure(t.index)) {
+      if (!pure(t.object)) nt('a position worked out by a call, used twice');
+      const n = this.freshName('place');
+      this.emit(d, `Set ${n} to ${this.value(t.index)}`);
+      this.scope.names.set(n, n); this.scope.vars.set(n, this.kindOf(t.index));
+      const t2 = this.k.adopt({ ...t, index: this.k.adopt({ kind: 'name', name: n }, this.kindOf(t.index)) }, this.kindOf(t));
+      return this.augmented({ ...e, target: t2 }, d);
+    }
+    if (op === '+' && !k) { this.assume(`${target} is a number or text here; for a list, Python adds to the same list`); }
+    return this.emit(d, `Set ${target} to ${this.value({ kind: 'binary', op, left: t, right: e.value })}`);
+  }
+
+  place(t) {
+    if (t.kind === 'name') return this.named(t.name);
+    if (t.kind === 'member') return this.member(t);
+    if (t.kind === 'index') return this.indexed(t, null, true);
+    return super.place(t);
+  }
+
+  remove(t, d) {
+    if (t?.kind === 'index' && t.index.kind === 'slice' && !t.index.end && !t.index.step && t.index.start && pure(t) && this.kind(t.object) === 'list') {
+      const n = this.freshName('kept'), o = this.owner(t.object);
+      this.assume('slice positions are 0 or more (Python counts a negative one from the end)');
+      this.emit(d, `Set ${n} to ${this.value(t.index.start)}`);
+      this.emit(d, `Repeat while (the count of ${o}) is more than ${n}:`);
+      return this.emit(d + 1, `Remove the last from ${o}`);
+    }
+    if (t?.kind !== 'index' || t.index.kind === 'slice') nt('del of this has no Core form');
+    const o = this.owner(t.object);
+    if (this.kind(t.object) === 'map') return this.emit(d, `Remove ${paren(this.value(t.index))} from ${o}`);
+    if (this.kind(t.object) === 'list') return this.emit(d, `Remove ${this.itemWords(t.object, t.index)} from ${o}`);
+    nt('Thunder cannot tell whether this removes a list item or a map entry');
+    return undefined;
+  }
+  /** "the first", "the last", or "item 3": which item is taken from a list. */
+  itemWords(obj, idx) { const n = intOf(idx); if (n === 0) return 'the first'; if (n === -1) return 'the last'; return `item ${paren(this.position(obj, idx))}`; }
+
+  callStatement(e, d) {
+    const args = e.args ?? [], c = e.callee, lib = this.library(e);
+    const pos = args.filter((a) => a.kind !== 'named');
+    if (this.from && c?.kind === 'name' && c.name === '__not_read__') nt(String(pos[0]?.value ?? 'this step'));
+    if (lib === 'heappush' && pos.length === 2) return this.emit(d, `Add ${this.item(pos[1])} to ${this.owner(pos[0])}`);
+    if (['heapreplace', 'heappushpop'].includes(lib) && pos.length === 2) { const h = this.owner(pos[0]); const two = [`Remove the smallest from ${h}`, `Add ${this.item(pos[1])} to ${h}`]; if (lib === 'heappushpop') two.reverse(); two.forEach((l) => this.emit(d, l)); return undefined; }
+    if (lib === 'heapify') return undefined; // (the smallest is looked for when it is taken)
+    if (lib === 'heappop' && pos.length === 1) return this.emit(d, `Remove the smallest from ${this.owner(pos[0])}`);
+    if (c?.kind === 'member' && !lib && ['append', 'add', 'extend', 'appendleft', 'update'].includes(c.property)) {
+      // m.setdefault(key, []).append(x), or m[key].append(x) on a defaultdict: the entry first, when it is missing.
+      const o = c.object, sd = o.kind === 'call' && o.callee?.kind === 'member' && o.callee.property === 'setdefault' && o.args.length === 2;
+      const mp = sd ? o.callee.object : o.kind === 'index' && ['list', 'set'].includes(this.kindOf(o.object).zero) ? o.object : null;
+      if (mp) {
+        const key = sd ? o.args[0] : o.index;
+        if (!pure(mp) || (!sd && !pure(key))) nt('an entry worked out by a call, used twice');
+        const M = this.owner(mp);
+        let k0 = paren(this.value(key));
+        if (!pure(key)) { const n = this.freshName('key'); this.emit(d, `Set ${n} to ${this.value(key)}`); this.scope.names.set(n, n); this.scope.vars.set(n, this.kindOf(key)); k0 = n; return this.withKey(e, mp, k0, M, o, d, n); }
+        this.emit(d, `When not (${k0} is in ${M}):`);
+        this.emit(d + 1, `Set ${this.entry(M, k0)} to ${sd ? this.value(o.args[1]) : this.kindOf(mp).zero === 'set' ? 'an empty set' : '[]'}`);
+        if (sd) return this.callStatement({ ...e, callee: { ...c, object: this.k.adopt({ kind: 'index', object: mp, index: key, sure: true }, this.kindOf(o)) } }, d);
+      }
+    }
+    // self.append(x) is the class's own append, when it has one.
+    const ownMethod = c?.kind === 'member' && isName(c.object, this.fn.method?.self) && this.classMethods?.has(c.property);
+    if (c?.kind === 'member' && !ownMethod && !this.methodOf(e) && !lib) {
+      const o = c.object, k = this.kind(o), m = c.property, own = () => this.owner(o);
+      if (args.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
+      if (m === 'append' && pos.length === 1) {
+        return this.emit(d, `Add ${this.item(pos[0])} to ${own()}`);
+      }
+      if (k === 'list') {
+        if (m === 'appendleft') return this.emit(d, `Insert ${this.item(pos[0])} at 1 in ${own()}`);
+        if (m === 'extend') return this.emit(d, `Add each of ${paren(this.value(pos[0]))} to ${own()}`);
+        if (m === 'popleft') return this.emit(d, `Remove the first from ${own()}`);
+        if (m === 'pop') return this.emit(d, `Remove ${pos.length ? this.itemWords(o, pos[0]) : 'the last'} from ${own()}`);
+        if (m === 'insert') { const n = intOf(pos[0]); if (n === null || n < 0) this.assume('insert() is given a position that is in the list, or just after it (Core stops for any other; Python moves it into range)'); return this.emit(d, `Insert ${this.item(pos[1])} at ${paren(this.position(o, pos[0], true))} in ${own()}`); }
+        if (m === 'reverse') return this.emit(d, `Reverse ${own()}`);
+        if (m === 'remove') return this.emit(d, `Remove ${this.item(pos[0])} from ${own()}`);
+        if (m === 'sort') return this.sortStatement(e, d);
+        if (m === 'clear' && o.kind === 'name') { const r = this.freshName('each item'); void r; return this.clear(o, d); }
+      }
+      if (k === 'set') {
+        if (m === 'add') return this.emit(d, `Add ${this.item(pos[0])} to ${own()}`);
+        if (m === 'remove') return this.emit(d, `Remove ${this.item(pos[0])} from ${own()}`);
+        if (m === 'discard') { if (!pure(pos[0])) nt('discard() of a computed value'); const v = this.item(pos[0]); this.emit(d, `When ${own()} contains ${v}:`); return this.emit(d + 1, `Remove ${v} from ${own()}`); }
+        if (m === 'update') return this.emit(d, `Add each of ${paren(this.value(pos[0]))} to ${own()}`);
+        if (m === 'clear' && o.kind === 'name') return this.clear(o, d);
+      }
+      if (k === 'map') {
+        if (m === 'pop' && pos.length === 1) return this.emit(d, `Remove ${paren(this.value(pos[0]))} from ${own()}`);
+        if (m === 'pop' && pos.length === 2 && pure(pos[0])) { const v = paren(this.value(pos[0])); this.emit(d, `When ${own()} contains ${v}:`); return this.emit(d + 1, `Remove ${v} from ${own()}`); }
+        if (m === 'setdefault' && pos.length === 2 && pure(pos[0])) { const key = paren(this.value(pos[0])); this.emit(d, `When not (${key} is in ${own()}):`); return this.emit(d + 1, `Set ${own()} at ${key} to ${this.value(pos[1])}`); }
+      }
+    }
+    const called = this.callOwnFunction(e);
+    if (called) return this.emit(d, called);
+    if (c?.kind === 'name' && this.isLocal(c.name)) nt(`calls ${c.name}, which is a value here, not a function Core knows`);
+    return super.callStatement(e, d);
+  }
+  withKey(e, mp, k0, M, o, d, n) {
+    this.emit(d, `When not (${k0} is in ${M}):`);
+    this.emit(d + 1, `Set ${this.entry(M, k0)} to ${this.value(o.args[1])}`);
+    const key = this.k.adopt({ kind: 'name', name: n }, this.kindOf(o.args[0]));
+    return this.callStatement({ ...e, callee: { ...e.callee, object: this.k.adopt({ kind: 'index', object: mp, index: key, sure: true }, this.kindOf(o)) } }, d);
+  }
+  clear(o, d) { this.emit(d, `Repeat while ${this.named(o.name)} is not empty:`); return this.emit(d + 1, `Remove the last from ${this.named(o.name)}`); }
+  sortStatement(e, d) {
+    const o = this.owner(e.callee.object);
+    const rev = (e.args ?? []).find((a) => a.kind === 'named' && a.name === 'reverse');
+    if (rev && lit(rev.value)?.type !== 'bool' && this.kind(rev.value) === 'bool') {
+      const { key } = this.sortParts(e.args.filter((a) => a !== rev), this.kindOf(e.callee.object).of), by = key ? ` by ${key}` : '';
+      this.emit(d, `When ${this.condition(rev.value)}:`); this.emit(d + 1, `Sort ${o}${by} descending`);
+      this.emit(d, 'Otherwise:'); return this.emit(d + 1, `Sort ${o}${by}`);
+    }
+    const { key, down } = this.sortParts(e.args ?? [], this.kindOf(e.callee.object).of);
+    return this.emit(d, `Sort ${o}${key ? ` by ${key}` : ''}${down ? ' descending' : ''}`);
+  }
+
+  // ── loops ──
+
+  loop(s, e, d) {
+    if (s.otherwise?.length) nt('the else of this loop runs only when the loop ends without break, which Core cannot say');
+    if (e.form === 'while') {
+      const t = e.test ?? e.condition;
+      this.emit(d, lit(t)?.type === 'bool' && t.value ? 'Repeat while true:' : `Repeat while ${this.condition(t, s.line)}:`);
+      return this.loopBody(s, d, []);
+    }
+    const targets = e.targets ?? [], it = e.iterable;
+    // A list that grows or shrinks while a loop goes through it: Python sees the change, Core goes through a copy.
+    const over = it?.kind === 'name' ? it.name : null;
+    if (over && ['list', null].includes(this.kind(it)) && inSteps(s.children, (n) => n.kind === 'call' && n.callee?.kind === 'member' && isName(n.callee.object, over) && ['append', 'pop', 'insert', 'remove', 'extend', 'popleft', 'appendleft', 'clear'].includes(n.callee.property))) {
+      if (targets.length !== 1 || targets[0].kind !== 'name' || inSteps(s.children, (n) => n.kind === 'assign' && isName(n.target, over))) nt(`the loop changes ${over} while going through it, which Core does on a copy`);
+      // Items added on the way are visited too, as Python does: go by position.
+      const p = this.freshName('place');
+      this.emit(d, `Set ${p} to 1`);
+      this.emit(d, `Repeat while ${p} is at most (the count of ${this.named(over)}):`);
+      return this.loopBody(s, d, [`Set ${this.named(targets[0].name)} to ${this.named(over)} at ${p}`, `Increase ${p} by 1`]);
+    }
+    const unpacked = [];
+    const names = targets.map((t) => {
+      if (t.kind === 'name') return this.named(t.name);
+      if (t.kind !== 'array') nt('this loop keeps each item in something other than a name');
+      const n = this.freshName('pair');
+      unpacked.push(`Set ${t.items.map((y) => (y.kind === 'name' ? this.named(y.name) : nt('a name list inside a name list'))).join(', ')} to ${n}`);
+      return n;
+    });
+    this.emit(d, `For each ${names.length === 2 ? names.join(' and ') : names.join(', ')} ${this.over(it, targets.length)}:`);
+    return this.loopBody(s, d, unpacked);
+  }
+  loopBody(s, d, first) {
+    if (!s.children?.length) nt('the steps inside this loop were not read');
+    const before = this.lines.length;
+    for (const l of first) this.emit(d + 1, l);
+    const was = this.bodyDepth;
+    this.block(s.children, d + 1);
+    this.bodyDepth = was;
+    if (this.lines.length === before) { if ((s.children ?? []).every((c) => c.expr?.kind === 'pass')) this.emit(d + 1, 'Skip to the next one'); else nt('an empty loop'); }
+    return undefined;
+  }
+  /** "in xs" or "from 1 to n": what a loop goes through. */
+  over(it, names = 1) {
+    const lib = it?.kind === 'call' ? this.library(it) : null;
+    if (lib === 'range') return this.range(it.args);
+    if (lib === 'reversed' && it.args[0]?.kind === 'call' && this.library(it.args[0]) === 'range' && it.args[0].args.length < 3) {
+      const a = it.args[0].args;
+      return `from ${this.less(a.at(-1))} down to ${a.length === 2 ? this.value(a[0]) : '0'}`;
+    }
+    if (it?.kind === 'call' && it.callee?.kind === 'member' && it.callee.property === 'items' && this.kind(it.callee.object) === 'map' && names === 2) return `in ${this.owner(it.callee.object)}`;
+    const v = this.value(it);
+    if (this.kindOf(it).heap) nt('goes through a heap in the order Python happens to keep it');
+    if (names > 1 && it.kind !== 'call' && this.kind(it) === 'map') nt('a map gives only its keys here');
+    if (this.kind(it) === 'set') this.assume('a set gives its items in the order they were added (Python promises no order)');
+    const plain = /^the (?:parts|lines|words|keys|values) of (?:\w+|\([^()]*\))$/.test(v); // "in the parts of line" needs no brackets
+    return `in ${plain || (it.kind === "call" && ["enumerate", "zip"].includes(lib)) ? v : paren(v)}`;
+  }
+  range(args) {
+    if (args.length === 3) {
+      const step = intOf(args[2]);
+      if (step === null) { this.assume(`the step ${this.value(args[2])} is at least 1 (Core stops if it is not)`); return `from ${this.bound(args[0])} to ${this.less(args[1])} by ${paren(this.value(args[2]))}`; }
+      if (step === 0) nt('a range with a step of 0 is an error in Python');
+      if (step < 0) return `from ${this.bound(args[0])} down to ${this.plus(args[1], 1)}${step === -1 ? '' : ` by ${-step}`}`;
+      return `from ${this.bound(args[0])} to ${this.less(args[1])}${step === 1 ? '' : ` by ${step}`}`;
+    }
+    return `from ${args.length === 2 ? this.bound(args[0]) : '0'} to ${this.less(args.at(-1))}`;
+  }
+  bound(e) { const v = this.value(e); return /^-?\d+$/.test(v) ? v : paren(v); }
+  less(e) { const v = this.plus(e, -1); return v; }
+
+  /** A whole number moved by n: i + 1, n - 1, with what is already added taken into account (i - 1 + 1 is i). */
+  plus(e, n) {
+    const i = intOf(e);
+    if (i !== null) return String(i + n);
+    if (e.kind === 'binary' && (e.op === '+' || e.op === '-') && intOf(e.right) !== null) {
+      const c = (e.op === '+' ? 1 : -1) * intOf(e.right) + n;
+      const l = e.left;
+      if (c === 0) return this.value(l);
+      const lv = l.kind === 'binary' && (l.op === '+' || l.op === '-') ? this.value(l) : paren(this.value(l));
+      return `${lv} ${c > 0 ? '+' : '-'} ${Math.abs(c)}`;
+    }
+    if (n === 0) return this.value(e);
+    const v = this.value(e);
+    const loose = e.kind === 'binary' && ['+', '-'].includes(e.op);
+    return `${loose ? v : paren(v)} ${n > 0 ? '+' : '-'} ${Math.abs(n)}`;
+  }
+  /** A Python position (from 0) as Core's (from 1). */
+  position(obj, idx) {
+    const n = intOf(idx);
+    if (n !== null && n < 0) return n === -1 ? `the count of ${paren(this.value(obj))}` : `(the count of ${paren(this.value(obj))}) - ${-n - 1}`;
+    // xs[len(xs) - 1] is the last one.
+    if (n === null && !(idx.kind === 'binary' && idx.op === '-' && idx.left?.kind === 'call' && this.library(idx.left) === 'len')) this.assume(FROM_ZERO);
+    if (!['num', null].includes(this.kind(idx)) || this.kindOf(idx).dec) nt('this position is not a whole number');
+    return this.plus(idx, 1);
+  }
+
+  // ── conditions ──
+
+  condition(e, line, item = null) {
+    if (e?.kind === 'logic') return this.logic(e, item);
+    if (e?.kind === 'not') return this.negated(e.value ?? e.operand ?? e.expr, item);
+    if (e?.kind === 'unary' && e.op === 'not') return this.negated(e.value ?? e.operand, item);
+    if (isBoolish(e) || e?.kind === 'chain') return this.value(e, item);
+    const t = this.truth(e, true, item);
+    if (t) return t;
+    return super.condition(e, line, item);
+  }
+  negated(e, item) {
+    const t = e?.kind === 'compare' || e?.kind === 'logic' || e?.kind === 'chain' || e?.kind === 'not' ? null : this.truth(e, false, item);
+    if (t) return t;
+    return `not ${paren(this.condition(e, null, item))}`;
+  }
+  /** What "if x" asks of a value of a known kind: is it not empty, not 0, not nothing? Null when the kind is not known. */
+  truth(e, yes, item = null) {
+    const k = this.kindOf(e);
+    if (k.k === 'bool' && !k.opt) { const v = this.value(e, item); const c = e.kind === 'name' || e.kind === 'member' ? v : ['call', 'index'].includes(e.kind) && !/ for (any|every) | is | contains | starts with | ends with /.test(v) ? `${paren(v)} is true` : v; return yes ? c : `not ${paren(c)}`; }
+    const not = yes ? ' not' : '';
+    if (k.k === 'record') return `${paren(this.value(e, item))} is${not} nothing`;
+    if (k.opt && ['list', 'map', 'set', 'text', 'num'].includes(k.k) && pure(e)) { const v = paren(this.value(e, item)), w = k.k === 'num' ? '0' : 'empty'; return yes ? `(${v} is not nothing and ${v} is not ${w})` : `(${v} is nothing or ${v} is ${w})`; }
+    if (k.opt) { if (k.k) nt('this value can be nothing as well as empty or 0, and Python treats them the same here'); return null; }
+    if (['list', 'map', 'set', 'text'].includes(k.k)) return `${paren(this.value(e, item))} is${not} empty`;
+    if (k.k === 'num') return `${paren(this.value(e, item))} is${not} 0`;
+    return null;
+  }
+  logic(e, item) {
+    const ops = e.operands ?? [];
+    return ops.map((x) => { const t = this.condition(x, null, item); return (x.kind === 'logic' && x.op !== e.op) || x.kind === 'chain' || / for (any|every) /.test(t) ? paren(t) : t; }).join(e.op === 'and' ? ' and ' : ' or ');
+  }
+
+  // ── values ──
+
+  /** A value among others (an item of a list, one of several values, an input): put in parentheses when it is not one thing. */
+  item(e, item = null) { const v = this.value(e, item); return /^(?:nothing|true|false|infinity)$/.test(v) ? v : paren(v); }
+  itemValue(e, item = null) { return this.item(e, item); }
+
+  floats(...es) { if (es.some((e) => this.kindOf(e).dec)) this.assume(FLOATS); }
+
+  value(e, item = null) {
+    if (!e) nt('a value Thunder did not read');
+    switch (e.kind) {
+      case 'name':
+        if (this.innerFunc(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
+        if (this.itemName && e.name === this.itemName) return 'it';
+        if (this.classes.has(e.name) && !this.isLocal(e.name)) nt(`uses the class ${e.name} itself as a value`);
+        if (this.lookupName(e.name) !== null) return this.lookupName(e.name);
+        return super.value(e, item);
+      case 'literal':
+        if (e.type === 'number') return this.number(e);
+        return super.value(e, item);
+      case 'member': return this.member(e, item);
+      case 'binary': return this.binary(e, item);
+      case 'unary': {
+        const v = e.value ?? e.operand;
+        if (e.op === '-') return `-${paren(this.value(v, item))}`;
+        if (e.op === '+') return this.value(v, item);
+        if (e.op === '~') return `-${paren(this.value(v, item))} - 1`;
+        return super.value(e, item);
+      }
+      case 'not': return this.negated(e.value ?? e.operand ?? e.expr, item);
+      case 'chain': {
+        const ops = e.ops, xs = e.operands;
+        for (const x of xs.slice(1, -1)) if (!pure(x)) nt('a chained comparison whose middle value is worked out by a call (it would be worked out twice)');
+        return ops.map((op, i) => this.compare({ kind: 'compare', op, left: xs[i], right: xs[i + 1] }, item)).join(' and ');
+      }
+      case 'conditional': {
+        const a = this.item(e.then, item), b = e.else.kind === 'conditional' ? this.value(e.else, item) : this.item(e.else, item);
+        const c = this.condition(e.test, null, item);
+        return `${a} when ${/ (?:for (?:each|any|every)|when) /.test(c) ? paren(c) : c} otherwise ${b}`;
+      }
+      case 'logic': {
+        // a or b gives back one of the two values, so it is a yes/no only when both are.
+        const ops = e.operands;
+        if (ops.every((x) => isBoolish(x) || x.kind === 'chain' || x.kind === 'logic' || this.kind(x) === 'bool')) return this.logic(e, item);
+        if (ops.length === 2 && pure(ops[0])) { const t = this.condition(ops[0], null, item); const [a, b] = [this.item(ops[0], item), this.item(ops[1], item)]; return e.op === 'or' ? `${a} when ${t} otherwise ${b}` : `${b} when ${t} otherwise ${a}`; }
+        return super.value(e, item);
+      }
+      case 'array': case 'list': {
+        const items = e.items ?? [];
+        if (items.some((x) => x.kind === 'spread')) {
+          const parts = []; let run = [];
+          for (const x of items) if (x.kind === 'spread') { if (run.length) parts.push(`[${run.join(', ')}]`); run = []; parts.push(paren(`${paren(this.value(x.value, item))} as list`)); } else run.push(this.item(x, item));
+          if (run.length) parts.push(`[${run.join(', ')}]`);
+          if (e.form === 'set') return `a set of (${parts.join(' + ')})`;
+          return parts.join(' + ');
+        }
+        const vs = items.map((x) => this.item(x, item));
+        if (e.form === 'set') return vs.length ? `{${vs.join(', ')}}` : 'an empty set';
+        if (e.form === 'tuple' && vs.length > 1) return `(${vs.join(', ')})`;
+        return `[${vs.join(', ')}]`;
+      }
+      case 'object': {
+        const es = e.entries ?? [];
+        if (!es.length) return 'an empty map';
+        return `{${es.map((x) => `${this.item(x.key, item)}: ${this.item(x.value, item)}`).join(', ')}}`;
+      }
+      case 'comprehension': return this.comprehension(e);
+      case 'lambda': return nt('a function made on the spot (lambda) has no Core form here');
+      case 'assign': return nt('a value set inside another value (:=) has no Core form');
+      default: return super.value(e, item);
+    }
+  }
+  number(e) {
+    const raw = String(e.raw ?? e.value).replace(/_/g, '');
+    if (/^0x[0-9a-f]+$/i.test(raw) || /^0b[01]+$/i.test(raw) || /^0o[0-7]+$/i.test(raw)) return BigInt(raw).toString();
+    const m = /^(-?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(raw);
+    if (!m) nt(`the number ${raw} has no Core form`);
+    if (!m[4] && m[2] && m[3] !== '') return raw;
+    const digits = (m[2] || '') + (m[3] ?? ''), p = (m[2] || '').length + Number(m[4] ?? 0);
+    const whole = p <= 0 ? '0' : digits.padEnd(p, '0').slice(0, p).replace(/^0+(?=\d)/, '');
+    const part = p <= 0 ? '0'.repeat(-p) + digits : digits.slice(p);
+    return `${m[1]}${whole}${/[1-9]/.test(part) ? `.${part.replace(/0+$/, '')}` : ''}`;
+  }
+
+  member(e, item = null) {
+    const o = this.kindOf(e.object);
+    if (e.object.kind === 'name' && this.imports.get(e.object.name) === 'math' && !this.isLocal(e.object.name)) { if (e.property === 'inf') return 'infinity'; nt(`math.${e.property} has no Core form`); }
+    if (o.k === 'record') {
+      const prop = this.classes.get(o.cls)?.methods.get(e.property);
+      if (prop?.method?.isProperty) return `(${prop.coreName} with ${this.item(e.object, item)})`; // a @property is worked out each time it is read
+      const f = this.fieldOf(o.cls, e.property); if (item && isName(e.object, item)) return f;
+      if (this.selfFields && isName(e.object, this.fn.method?.self) && this.selfFields.has(e.property)) return this.selfFields.get(e.property);
+      if (!f) nt(`${e.property} is not a field of ${o.cls} that this file sets in __init__`);
+      if (o.guessed) this.assume(`${this.value(e.object, item)} is a ${o.cls}`);
+      return `${this.holder(e.object, item)}'s ${f}`;
+    }
+    if (item && isName(e.object, item)) return e.property;
+    return `${this.holder(e.object, item)}'s ${e.property}`;
+  }
+  holder(e, item) { return e.kind === 'name' || e.kind === 'member' ? this.value(e, item) : paren(this.value(e, item)); }
+  owner(e, item = null) {
+    if (e.kind === 'name' || e.kind === 'member') return this.value(e, item);
+    if (e.kind === 'index' && !['slice'].includes(e.index?.kind)) return this.value(e, item); // grid at (r + 1) at (c + 1)
+    return paren(this.value(e, item));
+  }
+
+  binary(e, item) {
+    const { op, left, right } = e, l = this.kindOf(left), r = this.kindOf(right);
+    const L = () => paren(this.value(left, item)), R = () => paren(this.value(right, item));
+    // a + b - c and a * b * c need no parentheses on the left.
+    const loose = (ops) => { const v = this.value(left, item); return left.kind === 'binary' && ops.includes(left.op) && !this.special(left) ? v : paren(v); };
+    if (op === '//') {
+      if (l.dec || r.dec || [left, right].some((x) => lit(x)?.type === 'text')) nt('// on a value that is not a whole number gives a decimal in Python, which Core says differently');
+      if (!this.sure(left) || !this.sure(right)) this.assume(`${this.value(left, item)} and ${this.value(right, item)} are whole numbers when divided with // (Core stops if either is not)`);
+      return `${L()} / ${R()} rounded down`;
+    }
+    if (l.k === 'set' && r.k === 'set') {
+      const n = this.freshName('item');
+      if (op === '|') return `a set of ((${L()} as list) + (${R()} as list))`;
+      if (op === '&') return `a set of (${n} for each ${n} in ${L()} where ${n} is in ${R()})`;
+      if (op === '-') return `a set of (${n} for each ${n} in ${L()} where not (${n} is in ${R()}))`;
+    }
+    if (['&', '|', '^'].includes(op)) {
+      if (l.k === 'bool' && r.k === 'bool') nt(`${op} between two yes/no values has no Core form yet`);
+      return `${L()} bits ${{ '&': 'and', '|': 'or', '^': 'xor' }[op]} ${R()}`;
+    }
+    const tight = (w) => (/'s /.test(w) && !/^\(/.test(w) ? `(${w})` : w);
+    if (op === '<<' || op === '>>') return `${tight(L())} shifted ${op === '<<' ? 'left' : 'right'} by ${R()}`;
+    if (op === '**') {
+      if (r.dec) nt('a power that is not a whole number (a root) has no exact answer');
+      this.floats(left);
+      return `${L()} ** ${R()}`;
+    }
+    if (op === '%' && l.k === 'text') nt('% formats text here, which has no Core form yet');
+    if (op === '*' && [l.k, r.k].some((k) => k === 'list' || k === 'text' || k === 'tuple')) return `${L()} * ${R()}`;
+    if (op === '/') this.assume(FLOATS); else if (l.dec || r.dec) this.assume(FLOATS);
+    if (op === '+' && (l.k === 'bool' || r.k === 'bool')) nt('adds a yes/no as if it were 0 or 1');
+    if (op === '+' || op === '-') return `${loose(['+', '-'])} ${op} ${R()}`;
+    if (op === '*') return `${loose(['*'])} * ${R()}`;
+    if (op === '/') return `${L()} / ${R()}`;
+    if (op === '%') return `${L()} mod ${R()}`;
+    return super.value(e, item);
+  }
+  special(e) { return ['//', '&', '|', '^', '<<', '>>', '**'].includes(e.op) || this.kind(e.left) === 'set'; }
+  /** Known to be a whole number: not only used as if it were one. */
+  sure(e) { const k = this.kindOf(e); return k.k === 'num' && !k.dec; }
+
+  indexed(e, item = null, setting = false) {
+    const obj = e.object, key = e.index, k = this.kindOf(obj);
+    if (key.kind === 'slice') return this.slice(e, item);
+    const o = this.owner(obj, item);
+    if (k.k === 'map') { if (this.kindOf(key).k === 'record') nt('an object used as a map key'); const at = this.entry(o, paren(this.value(key, item))); if (k.zero && !setting && !e.sure) { if (k.zero === 'other') nt('a defaultdict of this kind'); if (k.zero !== 'num') { this.assume('a missing entry stays missing when it is only read (a defaultdict would add it)'); return `(${at} otherwise ${k.zero === 'set' ? 'an empty set' : '[]'})`; } return `(${at} otherwise 0)`; } return at; }
+    if (!['list', 'text', 'tuple'].includes(k.k)) {
+      if (k.k === 'mixed' || k.k) nt(`takes an entry of a value that is not always the same kind`);
+      return super.indexed({ ...e }, item);
+    }
+    if (k.heap && intOf(key) === 0 && !setting) return `the smallest of ${o}`;
+    if (k.heap) nt('reads inside a heap, whose order is Python\'s own');
+    if (k.guessed && intOf(key) === null) this.assume(`${o} is a list (Python's position 0 is Core's position 1)`);
+    const n = intOf(key);
+    if (k.guessed && n !== null && n >= 0) this.assume(`${o} is read as a list (or tuple), so Python's position ${n} is Core's position ${n + 1}; a map with number keys would mean something else`);
+    if (n === -1 && !setting) return `the last of ${o}`;
+    return this.entry(o, paren(this.position(obj, key)));
+  }
+  /** grid at (r + 1) at (c + 1); when the first position is a plain name, (grid at r) at c, so it is never read as r at c. */
+  entry(o, key) { if (/^the /.test(o)) return `(${o}) at ${key}`; return / at [A-Za-z_][\w ']*$/.test(o) ? `(${o}) at ${key}` : `${o} at ${key}`; }
+  slice(e, item) {
+    const { start, end, step } = e.index, o = paren(this.value(e.object, item)), k = this.kindOf(e.object);
+    if (!['list', 'text', 'tuple'].includes(k.k)) nt('takes part of a value that Thunder cannot tell is a list or text');
+    if (k.heap) nt('takes part of a heap, whose order is Python\'s own');
+    const st = step ? intOf(step) : 1;
+    if (st === -1 && !start && !end) return `${o} reversed`;
+    if (st !== 1) nt('a slice with a step has no Core form yet');
+    const a = start ? intOf(start) : 0, b = end ? intOf(end) : null;
+    const count = `(the count of ${o})`;
+    if (!pure(e.object) && ((a !== null && a < 0) || (b !== null && b < 0))) nt('a slice counted from the end of a computed list');
+    for (const p of [start, end]) if (p && intOf(p) === null && !(p.kind === 'call' && this.library(p) === 'len')) this.assume('slice positions are 0 or more (Python counts a negative one from the end)');
+    if (a !== null && a < 0 && !end) return `the last ${-a} of ${o}`;
+    const from = a !== null && a < 0 ? `${count} - ${-a - 1}` : start ? this.plus(start, 1) : '1';
+    const to = !end ? 'the end' : b !== null && b < 0 ? `${count} - ${-b}` : this.value(end, item);
+    if (!end && from === '1') return k.k === 'text' ? o : `${o} as list`;
+    if (end && from === '1' && !(b !== null && b < 0)) return `the first ${/^(?:count|length|size|total|sum|average|smallest|largest|first|last|keys|values|parts|lowercase|uppercase|trimmed|code|character)$/i.test(to) ? `(${to})` : paren(to)} of ${o}`;
+    return `items ${paren(from)} to ${end ? paren(to) : to} of ${o}`;
+  }
+
+  compare(e, item) {
+    const l = this.kindOf(e.left), r = this.kindOf(e.right), none = lit(e.right)?.type === 'null';
+    if (!none) {
+      const shared = (k) => ['record', 'list', 'map', 'set'].includes(k.k);
+      const byId = ['==', '!='].includes(e.op) && l.k === 'record' && r.k === 'record' && !this.classes.get(l.cls)?.methods.has('__eq__');
+      if (byId || (['is', 'is not'].includes(e.op) && lit(e.right)?.type !== 'bool')) {
+        if (!shared(l) && !shared(r)) nt('"is" asks whether two names hold the very same object, and Thunder cannot tell what these are');
+        return `${this.item(e.left, item)} is${['is not', '!='].includes(e.op) ? ' not' : ''} the same one as ${this.item(e.right, item)}`;
+      }
+      if (['==', '!='].includes(e.op) && l.k === 'record') nt('== between two objects calls their own __eq__');
+      // x in ('a', 'b'): a list of choices.
+      if (['in', 'not in'].includes(e.op) && e.right.kind === 'array' && e.right.form === 'tuple') return this.compare({ ...e, right: this.k.adopt({ ...e.right, form: 'list' }, this.k.of(e.right) ?? r) }, item);
+      if (['in', 'not in'].includes(e.op) && l.k === 'record') nt('looks for the same object, which Core cannot say');
+      if (['in', 'not in'].includes(e.op) && r.k === 'record') nt('"in" on an object calls its own method');
+      if (r.heap && r.k === 'list' && !['in', 'not in'].includes(e.op)) nt('compares a heap, whose order is Python\'s own');
+    }
+    if (e.op === 'in' || e.op === 'not in') { const R = e.right.kind === 'call' && e.right.callee?.property === 'keys' ? this.owner(e.right.callee.object, item) : paren(this.value(e.right, item)); const c = `${this.item(e.left, item)} is in ${R}`; return e.op === 'in' ? c : `not (${c})`; }
+    if (e.op === 'is' && lit(e.right)?.type === 'bool') e = { ...e, op: '==' };
+    if (e.op === 'is not' && lit(e.right)?.type === 'bool') e = { ...e, op: '!=' };
+    return super.compare(e, item);
+  }
+
+  template(e, item) {
+    for (const p of e.parts ?? []) if (typeof p !== 'string') {
+      const k = this.kindOf(p.expr ?? p);
+      if (['bool', 'list', 'map', 'set', 'tuple', 'nothing', 'record'].includes(k.k) || k.opt) nt('Python writes this kind of value in text differently than Core does (True, None, or text in quotes)');
+      if (k.dec) nt('Python may write this decimal differently in text than Core does');
+    }
+    return super.template(e, item);
+  }
+
+  // ── building lists ──
+
+  /** "x * 2 for each x in xs where …": its names are its own. mode is each, any, or every. */
+  clauses(e, mode, print) {
+    const was = this.scope;
+    const names = new Map();
+    const sc = { parent: was, vars: this.k?.compScopes.get(e)?.vars ?? new Map(), funcs: new Map(), names };
+    this.scope = sc;
+    try {
+      const out = [];
+      for (const c of e.clauses) {
+        const over = this.over(c.iter, c.targets.length);
+        if (c.targets.some((t) => t.kind !== 'name')) nt('a name list inside the names of a comprehension');
+        const ids = c.targets.map((t) => { let n = t.name === '_' ? 'unused' : coreName(t.name); const base = n; const outer = new Set(this.globalNames); for (const x of names.values()) outer.add(x.toLowerCase()); for (let k = 2; outer.has(n.toLowerCase()); k++) n = `${base.replace(/_$/, '')}${k}`; names.set(t.name, n); sc.vars.set(t.name, sc.vars.get(t.name)); return n; });
+        const conds = (c.conds ?? []).map((q) => this.condition(q));
+        out.push(`for ${mode} ${ids.join(', ')} ${over}${conds.length ? ` where ${conds.map((q) => (conds.length > 1 || / for (?:each|any|every) /.test(q) ? paren(q) : q)).join(' and ')}` : ''}`);
+      }
+      return `${print(sc)} ${out.join(' ')}`;
+    } finally { this.scope = was; }
+  }
+  comprehension(e) {
+    const c0 = e.clauses[0], short = this.fieldFrom(e); if (short) return short;
+    // [x for x in xs] and [x for x in xs if …] keep the items themselves.
+    if (e.form !== 'dict' && e.form !== 'set' && e.clauses.length === 1 && c0.targets.length === 1 && isName(e.item) && isName(c0.targets[0], e.item.name) && !(c0.conds ?? []).length && !(c0.iter.kind === 'call' && this.library(c0.iter) === 'range')) return `${paren(this.value(c0.iter))} as list`;
+    if (e.form !== 'dict' && e.form !== 'set' && e.clauses.length === 1 && c0.targets.length === 1 && isName(e.item) && isName(c0.targets[0], e.item.name) && (c0.conds ?? []).length === 1) {
+      // [o for o in orders if o.paid]: orders where paid.
+      const kept = this.kept(c0, e.item.name);
+      if (kept) return kept;
+    }
+    const body = this.clauses(e, 'each', () => (e.form === 'dict' ? `(${this.item(e.key)}, ${this.item(e.item)})` : this.item(e.item)));
+    if (e.form === 'dict') return `a map of (${body})`;
+    if (e.form === 'set') return `a set of (${body})`;
+    return body;
+  }
+  recordOf(iter) { const k = this.elementKind(iter); return k?.k === 'record' ? this.classes?.get(k.cls) : null; }
+  /** May this field be said by its name alone? (One that is also a function of the file would be read as that function.) */
+  plainField(iter, f) {
+    const rec = this.recordOf(iter), core = rec ? rec.fields.get(f) : f;
+    return !!core && !rec?.methods.has(f) && ![...this.own.values()].some((o) => String(o?.core ?? o).toLowerCase() === core.toLowerCase());
+  }
+  /** [o.name for o in orders]: name from orders. */
+  fieldFrom(e) {
+    const c0 = e.clauses[0], it = e.item;
+    if (e.form === 'dict' || e.form === 'set' || e.clauses.length !== 1 || c0.targets.length !== 1 || it?.kind !== 'member' || !isName(it.object) || !isName(c0.targets[0], it.object.name) || (c0.conds ?? []).length > 1) return null;
+    if (!this.plainField(c0.iter, it.property) || (c0.iter.kind === 'call' && this.library(c0.iter) === 'range')) return null;
+    const from = c0.conds?.length ? this.kept(c0, it.object.name) : this.value(c0.iter); if (!from) return null;
+    return `${this.recordOf(c0.iter)?.fields.get(it.property) ?? it.property} from ${paren(from)}`;
+  }
+  /** "orders where paid", "xs where it is more than 3": shorter than naming each item, when the test is a plain one. */
+  kept(c0, name) {
+    const q = c0.conds[0], left = q.kind === 'compare' ? q.left : q;
+    const field = left?.kind === 'member' && isName(left.object, name) && this.plainField(c0.iter, left.property), rec = this.recordOf(c0.iter);
+    if (!field && !(q.kind === 'compare' && isName(left, name))) return null;
+    if (q.kind === 'compare' && !(['<', '<=', '>', '>=', '==', '!='].includes(q.op) && ((q.right.kind === 'literal' && q.right.type !== 'null') || (rec && isName(q.right) && this.locals.has(q.right.name) && q.right.name !== name && ![...rec.fields.values()].some((f) => f.toLowerCase() === this.named(q.right.name).toLowerCase()))))) return null;
+    if (c0.iter.kind === 'call' && this.library(c0.iter) === 'range') return null;
+    const list = paren(this.value(c0.iter)), was = [this.itemName, this.scope];
+    this.scope = { parent: this.scope, vars: new Map(), funcs: new Map(), names: new Map() };
+    if (!field) this.itemName = name;
+    try { return `${list} where ${this.condition(q, null, name)}`; } finally { [this.itemName, this.scope] = was; }
+  }
+  yesFor(e, mode) { return this.clauses(e, mode, () => { const c = this.condition(e.item); return / (and|or|when) /.test(c) ? paren(c) : c; }); }
+
+  sortParts(args, of) {
+    const named = Object.fromEntries(args.filter((a) => a.kind === 'named').map((a) => [a.name, a.value]));
+    const rev = named.reverse;
+    if (rev && lit(rev)?.type !== 'bool') nt('reverse= with a computed value has no Core form');
+    if (!named.key || lit(named.key)?.type === 'null') return { key: null, down: !!rev?.value };
+    return { key: this.keyWords(named.key, of), down: !!rev?.value };
+  }
+  /** lambda x: (x[1], -x[0]) → (it at 2, -(it at 1)) */
+  keyWords(k, of) {
+    if (k.kind === 'name' && k.name === 'len' && this.builtin('len')) return '(the count of it)';
+    if (k.kind !== 'lambda') nt('a sort key that is a function\'s name has no Core form yet');
+    const ps = (k.params ?? []).map((p) => (typeof p === 'string' ? p : p.name));
+    if (ps.length !== 1) nt('a sort key with more than one input');
+    const body = k.body;
+    const el = of?.at;
+    if (body.kind === 'member' && isName(body.object, ps[0]) && el?.k !== 'record') return body.property;
+    // "it" is the item: its kind is the list's, so positions and fields read the same way.
+    const was = [this.itemName, this.scope];
+    this.scope = { parent: this.scope, vars: new Map(), funcs: new Map(), names: new Map() };
+    this.itemName = ps[0];
+    try { const v = this.value(body); return /^\(.*\)$/.test(paren(v)) && paren(v) !== v ? paren(v) : /^\(/.test(v) && body.kind === 'array' ? v : `(${v})`; } finally { [this.itemName, this.scope] = was; }
+  }
+
+  // ── calls ──
+
+  /** A method of a class in this file, called on an object of that class. */
+  methodOf(e) {
+    const c = e.callee;
+    if (c?.kind !== 'member') return null;
+    const o = this.kindOf(c.object);
+    if (o.k !== 'record') return null;
+    const cls = this.classes.get(o.cls);
+    const m = cls?.methods.get(c.property);
+    if (!m) nt(`calls ${c.property}(), which is not a method written in ${o.cls} here${isName(c.object, this.fn.method?.self) ? ' (it may come from a parent class)' : ''}`);
+    return { cls: o.cls, m, self: c.object };
+  }
+  callOwnFunction(e, item = null) {
+    const c = e.callee, args = e.args ?? [];
+    const write = (name, sig, first = []) => {
+      const args = (e.args ?? []).flatMap((a) => (a.kind === 'spread' ? this.spread(a) : [a]));
+      if (args.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
+      const given = args.filter((a) => a.kind !== 'named').map((a) => this.item(a, item));
+      const byName = args.filter((a) => a.kind === 'named');
+      for (let i = given.length; byName.length && i < sig.length; i++) {
+        const k = byName.findIndex((a) => a.name === sig[i].name);
+        if (k >= 0) { given.push(this.item(byName[k].value, item)); byName.splice(k, 1); } else if (byName.length) { if (!sig[i].dflt) nt(`the input ${sig[i].name} is missing`); given.push(paren(this.fixedDefault(sig[i]))); }
+      }
+      if (byName.length) nt(`an input named ${byName[0].name} that the function does not have`);
+      const vs = [...first, ...given];
+      return vs.length ? `${name} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}` : name;
+    };
+    const meth = this.methodOf(e);
+    if (meth) {
+      const { m, self, cls } = meth;
+      if (m.method.decorated) nt(`calls ${cls}.${m.name}(), whose decorator changes what it is`);
+      if (this.fn.method?.self && isName(self, this.fn.method.self)) this.assume(`${this.fn.method.self}.${m.name}() is read as ${cls}'s own ${m.name}; a subclass that replaces it would run its own version`);
+      return write(m.coreName, signature(this.src, m.line).inputs.slice(m.method.isStatic ? 0 : 1), m.method.isStatic ? [] : [this.item(self, item)]);
+    }
+    if (c?.kind !== 'name') return null;
+    const inner = this.innerFunc(c.name);
+    if (inner) return write(inner.core, signature(this.src, inner.line).inputs);
+    if (this.isLocal(c.name)) return null;
+    if (this.classes.has(c.name)) return this.construct(c.name, args, item);
+    const top = this.k?.tops.get(c.name);
+    if (this.own.has(c.name) && top) return write(this.own.get(c.name), signature(this.src, top.line).inputs);
+    return null;
+  }
+  /** f(*pair), when the pair is known to have two items: f(pair[0], pair[1]). */
+  spread(a) {
+    const k = this.kindOf(a.value);
+    if (k.k !== 'tuple' || !pure(a.value)) nt('*args in a call has no Core form');
+    return k.items.map((_, i) => this.k.adopt({ kind: 'index', object: a.value, index: { kind: 'literal', type: 'number', value: i, raw: String(i) } }, k.items[i]));
+  }
+  /** Node(3, left): a record with its fields, or the function that sets one up. */
+  construct(name, args, item) {
+    const cls = this.classes.get(name);
+    if (cls.why) nt(cls.why);
+    if (args.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
+    const sig = cls.init ? signature(this.src, cls.init.line).inputs.slice(1) : [];
+    const given = new Map();
+    args.filter((a) => a.kind !== 'named').forEach((a, i) => { if (!sig[i]) nt(`${name} takes ${sig.length} values`); given.set(sig[i].name, a); });
+    for (const a of args) if (a.kind === 'named') given.set(a.name, a.value);
+    const vs = sig.map((p) => (given.has(p.name) ? this.item(given.get(p.name), item) : p.dflt ? paren(this.fixedDefault(p)) : nt(`${name} is made without ${p.name}`)));
+    if (!cls.simple) return vs.length ? `${cls.make} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}` : cls.make;
+    const fs = cls.simple.map(({ core, value }) => `${core} ${value.kind === 'name' && sig.some((p) => p.name === value.name) ? vs[sig.findIndex((p) => p.name === value.name)] : paren(this.value(value))}`);
+    return fs.length ? `${/^[AEIOU]/i.test(cls.core) ? 'an' : 'a'} ${cls.core} with ${fs.length === 1 ? fs[0] : `${fs.slice(0, -1).join(', ')} and ${fs.at(-1)}`}` : `a ${cls.core}`;
+  }
+
+  callValue(e, item) {
+    const args = e.args ?? [], pos = args.filter((a) => a.kind !== 'named');
+    if (this.from && e.callee?.kind === 'name' && /^__(not_read|quot|rem)__$/.test(e.callee.name)) {
+      if (e.callee.name === '__not_read__') nt(String(pos[0]?.value ?? 'this step'));
+      const [a, b] = pos.map((p) => paren(this.value(p, item)));
+      return e.callee.name === '__quot__' ? `${a} / ${b} without the remainder` : `the remainder of ${a} / ${b}`;
+    }
+    const own = this.callOwnFunction(e, item);
+    if (own) return own;
+    const c = e.callee;
+    if (c?.kind === 'name' && this.isLocal(c.name)) nt(`calls ${c.name}, which is a value here, not a function Core knows`);
+    if (pos.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
+    const lib = this.library(e), v = (i) => paren(this.value(pos[i], item)), k = (i) => this.kindOf(pos[i]);
+    const gen = pos.length === 1 && pos[0].kind === 'comprehension';
+    if (lib) {
+      const named = Object.fromEntries(args.filter((a) => a.kind === 'named').map((a) => [a.name, a.value]));
+      const n = pos.length;
+      switch (lib) {
+        case 'len': if (n === 1) { if (k(0).k === 'record') nt('len() of an object calls its own method'); if (k(0).k === 'text') this.assume('text is counted in letters as people see them by both'); return `the count of ${v(0)}`; } break;
+        case 'range': return `(unused for each unused ${this.range(pos)})`.replace(/unused/g, this.freshName('number'));
+        case 'int':
+          if (n !== 1) break;
+          if (pos[0].kind === 'binary' && pos[0].op === '/' && this.sure(pos[0].left) && this.sure(pos[0].right)) return `${paren(this.value(pos[0].left, item))} / ${paren(this.value(pos[0].right, item))} without the remainder`;
+          if (k(0).k === 'text') return `${v(0)} as whole number`;
+          if (!k(0).k) { this.assume(`${v(0)} is a whole number, or text that reads as one (Core stops for any other)`); return `${v(0)} as whole number`; }
+          if (k(0).k === 'bool') return `1 when ${this.condition(pos[0], null, item)} otherwise 0`;
+          if (this.sure(pos[0])) return this.value(pos[0], item);
+          this.assume(FLOATS); if (k(0).k && k(0).k !== 'num') nt('int() of this value'); return `the whole part of ${v(0)}`;
+        case 'float': if (n === 1) { const t = lit(pos[0]); if (t?.type === 'text' && /^\s*\+?inf(inity)?\s*$/i.test(t.value)) return 'infinity'; if (t?.type === 'text' && /^\s*-inf(inity)?\s*$/i.test(t.value)) return '-infinity'; this.assume(FLOATS); if (k(0).k === 'text') return `${v(0)} as number`; if (k(0).k === 'num') return this.value(pos[0], item); if (!k(0).k) { this.assume(`${v(0)} is a number`); return this.value(pos[0], item); } } break;
+        case 'str': if (n === 1) { if (k(0).k === 'text') return this.value(pos[0], item); if (this.sure(pos[0])) return `${v(0)} as text`; if (!k(0).k) { this.assume(`${v(0)} is a whole number or text (Core writes other values in its own way)`); return `${v(0)} as text`; } return nt('str() of this value writes it differently in Python than Core does'); } break;
+        case 'bool': if (n === 1) return this.condition(pos[0], null, item); break;
+        case 'ord': return `the code of ${v(0)}`;
+        case 'chr': return `the character of ${v(0)}`;
+        case 'abs': return `the absolute value of ${v(0)}`;
+        case 'pow': if (n === 2) return this.binary({ kind: 'binary', op: '**', left: pos[0], right: pos[1] }, item); if (n === 3) return `(${v(0)} ** ${v(1)}) mod ${v(2)}`; break;
+        case 'Counter': { if (!n) return 'an empty map'; if (!pure(pos[0])) nt('Counter() of a computed value'); const x = this.freshName('item'); return `a map of ((${x}, (the count of ${x} in ${v(0)})) for each ${x} in ${v(0)})`; }
+        case 'defaultdict': return 'an empty map';
+        case 'divmod': return `(${v(0)} / ${v(1)} rounded down, ${v(0)} mod ${v(1)})`;
+        case 'sum':
+          if (n === 2) return `${v(1)} + (the sum of ${v(0)})`;
+          if (this.kindOf(pos[0]).k === 'list' && this.kindOf(pos[0]).of.at.k === 'bool') { if (gen) return `the count of (${this.clauses({ ...pos[0], clauses: pos[0].clauses.map((q, i) => (i === pos[0].clauses.length - 1 ? { ...q, conds: [...(q.conds ?? []), pos[0].item] } : q)) }, 'each', () => '1')})`; nt('sum() of yes/no values counts the yeses'); }
+          if (k(0).of?.at.dec) this.assume(FLOATS);
+          return `the sum of ${v(0)}`;
+        case 'min': case 'max': {
+          const word = lib === 'max' ? 'largest' : 'smallest';
+          if (named.key) { if (n !== 1) nt(`${lib}() of several values with key=`); const of = this.elementKind(pos[0]); return `the first of (${v(0)} sorted by ${this.keyWords(named.key, of)}${lib === 'max' ? ' descending' : ''})`; }
+          if (named.default !== undefined) { if (!pure(pos[0])) { nt(`${lib}() with default= of a computed list has no Core form yet`); } return `(the ${word} of ${v(0)}) when ${v(0)} is not empty otherwise ${this.item(named.default, item)}`; }
+          if (n === 1) return `the ${word} of ${v(0)}`;
+          return `the ${word} of [${pos.map((a) => this.item(a, item)).join(', ')}]`;
+        }
+        case 'any': case 'all': {
+          const mode = lib === 'any' ? 'any' : 'every';
+          if (gen && pos[0].form !== 'dict') return this.yesFor(pos[0], mode);
+          const of = this.elementKind(pos[0]);
+          if (of?.k === 'bool') { const x = this.freshName('answer'); return `${x} for ${mode} ${x} in ${v(0)}`; }
+          break;
+        }
+        case 'sorted': { const { key, down } = this.sortParts(args, this.elementKind(pos[0])); return `${v(0)} sorted${key ? ` by ${key}` : ''}${down ? ' descending' : ''}`; }
+        case 'reversed': return `${v(0)} reversed`;
+        case 'list': case 'tuple': case 'deque':
+          if (named.maxlen || n > 1) nt('a deque with a longest length has no Core form');
+          if (!n) return '[]';
+          if (gen && pos[0].form !== 'dict' && pos[0].form !== 'set') return this.comprehension({ ...pos[0], form: 'list' });
+          if (pos[0].kind === 'call' && ['range', 'sorted', 'reversed', 'zip', 'enumerate'].includes(this.library(pos[0])) && k(0).k === 'list') return this.value(pos[0], item);
+          if (pos[0].kind === 'array' && (pos[0].form ?? 'list') !== 'set') return this.value({ ...pos[0], form: 'list' }, item);
+          if (k(0).k === 'set') this.assume('a set gives its items in the order they were added (Python promises no order)');
+          if (k(0).heap) nt('copies a heap, whose order is Python\'s own');
+          if (pos[0].kind === 'call' && ['keys', 'values'].includes(pos[0].callee?.property)) return this.value(pos[0], item);
+          return `${v(0)} as list`;
+        case 'set': case 'frozenset': if (!n) return 'an empty set'; return gen ? `a set of ${paren(this.comprehension({ ...pos[0], form: 'list' }))}` : `a set of ${v(0)}`;
+        case 'dict': if (!n && !args.length) return 'an empty map'; if (n === 1 && ['map', 'list'].includes(k(0).k)) return `a map of ${v(0)}`; break;
+        case 'enumerate': return `${v(0)} numbered from ${n > 1 ? v(1) : named.start ? paren(this.value(named.start, item)) : '0'}`;
+        case 'map': {
+          if (n !== 2) break;
+          const x = { kind: 'name', name: 'x' }, f = pos[0];
+          this.k.adopt(x, this.elementKind(pos[1]) ?? { k: null });
+          const ps = f.kind === 'lambda' ? (f.params ?? []).map((p) => (typeof p === 'string' ? p : p.name)) : null;
+          if (ps) { if (ps.length !== 1) break; return this.comprehension({ kind: 'comprehension', form: 'list', item: f.body, clauses: [{ targets: [{ kind: 'name', name: ps[0] }], iter: pos[1], conds: [] }] }); }
+          if (f.kind !== 'name') break;
+          return this.comprehension({ kind: 'comprehension', form: 'list', item: { kind: 'call', callee: f, args: [x] }, clauses: [{ targets: [x], iter: pos[1], conds: [] }] });
+        }
+        case 'next': if (n === 1 && gen) return `the first of (${this.comprehension(pos[0])})`; break;
+        case 'bisect.bisect_left': case 'bisect.bisect_right': case 'bisect.bisect': {
+          if (n !== 2 || Object.keys(named).length) nt('bisect with more than a list and a value');
+          const x = this.freshName('item');
+          this.assume('the list is in order (bisect counts on it too)');
+          return `the count of (${x} for each ${x} in ${v(0)} where ${x} is ${lib.endsWith('left') ? 'less than' : 'at most'} ${v(1)})`;
+        }
+        case 'zip': if (n === 2) return `${v(0)} paired with ${v(1)}`; return nt('zip() of more than two lists has no Core form yet');
+        case 'heappop': return `the smallest taken from ${this.owner(pos[0], item)}`;
+        case 'heappush': case 'heapify': case 'heapreplace': case 'heappushpop': return nt(`${lib}() used as a value has no Core form`);
+        case 'math.floor': if (pos[0].kind === 'binary' && pos[0].op === '/') return `${paren(this.value(pos[0].left, item))} / ${paren(this.value(pos[0].right, item))} rounded down`; return `${paren(v(0))} rounded down`;
+        case 'math.ceil': return `${paren(v(0))} rounded up`; case 'math.trunc': return `the whole part of ${v(0)}`;
+        case 'round': if (n === 1 && this.sure(pos[0])) return this.value(pos[0], item); break;
+        default:
+      }
+    }
+    if (c?.kind === 'member' && !lib) {
+      const o = c.object, m = c.property, ok = this.kindOf(o), obj = () => this.owner(o, item);
+      if (args.some((a) => a.kind === 'named')) return super.callValue(e, item);
+      if (m === 'pop' && ok.k === 'list') { const w = pos.length ? this.itemWords(o, pos[0]) : 'the last'; return `${w} taken from ${obj()}`; }
+      if (m === 'popleft') return `the first taken from ${obj()}`;
+      if (m === 'pop' && ok.k === 'map' && pos.length === 1) return `item ${v(0)} taken from ${obj()}`;
+      if (m === 'pop' && ok.k === 'set') nt('takes any one item of a set; Python promises no order');
+      if (m === 'get' && pos.length === 1) return `(${obj()} at ${v(0)} otherwise nothing)`;
+      if (m === 'keys' && ok.k === 'map') return `the keys of ${obj()}`;
+      if (m === 'values' && ok.k === 'map') return `the values of ${obj()}`;
+      if (m === 'items' && ok.k === 'map') { const [a, b] = [this.freshName('key'), this.freshName('value')]; return `(${a}, ${b}) for each ${a}, ${b} in ${obj()}`; }
+      if (m === 'copy' && ok.k === 'list') return `${obj()} as list`;
+      if (m === 'copy' && ok.k === 'set') return `a set of ${obj()}`;
+      if (m === 'copy' && ok.k === 'map') return `a map of ${obj()}`;
+      if (m === 'count' && ['list', 'text'].includes(ok.k)) return `the count of ${v(0)} in ${obj()}`;
+      if (m === 'index' && ['list', 'text'].includes(ok.k) && pos.length === 1) return `(the position of ${v(0)} in ${obj()}) - 1`;
+      if (ok.k === 'text') {
+        if (m === 'isdigit') { this.assume('the digits are 0 to 9 (Python also counts other scripts\' digits)'); return `${obj()} is a digit`; }
+        if (m === 'find' && pos.length === 1 && pure(o) && pure(pos[0])) return `((the position of ${v(0)} in ${obj()}) - 1) when ${obj()} contains ${v(0)} otherwise -1`;
+        if (m === 'isalnum') { if (!pure(o)) nt('isalnum() of a computed value'); this.assume('isalnum() is asked of one letter, and the digits are 0 to 9'); return `(${obj()} is a letter or ${obj()} is a digit)`; }
+        if (m === 'isalpha') return `${obj()} is a letter`;
+        if (m === 'join') return `${v(0)} joined with ${obj()}`;
+      }
+      if (m === 'join' && pos.length === 1) return `${v(0)} joined with ${obj()}`;
+      if (['union', 'intersection', 'difference'].includes(m) && ok.k === 'set' && pos.length === 1 && k(0).k === 'set') return this.binary({ kind: 'binary', op: { union: '|', intersection: '&', difference: '-' }[m], left: o, right: pos[0] }, item);
+      if (['append', 'add', 'extend', 'sort', 'reverse', 'insert'].includes(m)) nt(`.${m}() gives back nothing, so it is not a value`);
+      if (ok.k === 'map' && m === 'setdefault') nt('setdefault() used as a value has no Core form yet');
+    }
+    return super.callValue(e, item);
+  }
+  elementKind(e) { const a = this.kindOf(e); return (a.k === 'list' || a.k === 'set' ? a.of : a.k === 'map' ? a.key : null)?.at ?? (a.k === 'text' ? a : null); }
+}
+void RESERVED; void calleePath; void NotTranslated;

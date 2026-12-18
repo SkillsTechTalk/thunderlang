@@ -10,11 +10,11 @@
 //   money    $200, $0.10                                                { t: 'money', text }
 //   percent  20%, 12.5%                                                 { t: 'percent', text }
 //   str      "Hello, {name}!"  (parts: strings and { tokens } holes)    { t: 'str', parts }
-//   sym      + - * / ( ) [ ] , : . = == != <> < <= > >= ?                { t: 'sym', text }  (? is a hole: ?number)
+//   sym      + - * / ** ( ) [ ] { } , : . = == != <> < <= > >= ?                { t: 'sym', text }  (? is a hole: ?number)
 
 import { diag, CoreError } from './diagnostics.mjs';
 
-const SYMS = ['==', '!=', '<>', '<=', '>=', '+', '-', '*', '/', '(', ')', '[', ']', ',', ':', '.', '=', '<', '>', '?'];
+const SYMS = ['**', '==', '!=', '<>', '<=', '>=', '+', '-', '*', '/', '(', ')', '[', ']', '{', '}', ',', ':', '.', '=', '<', '>', '?'];
 const WORD_START = /[\p{L}_]/u;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
@@ -66,6 +66,8 @@ export function tokenizeLine(text, line, colOffset = 0) {
       }
       continue;
     }
+    // (update at 1)'s next: a field of a value in parentheses.
+    if ((c === "'" || c === '’') && toks.length && toks.at(-1).t === 'sym' && [')', ']'].includes(toks.at(-1).text) && /^s(?![\w])/i.test(text.slice(i + 1))) { toks.push({ t: 'poss', col, line }); i += 2; continue; }
     // (× and ÷, as a person writes them, are * and /.)
     if (c === '×' || c === '÷') { toks.push({ t: 'sym', text: c === '×' ? '*' : '/', col, line }); i++; continue; }
     const sym = SYMS.find((s) => text.startsWith(s, i));
@@ -73,6 +75,16 @@ export function tokenizeLine(text, line, colOffset = 0) {
     throw new CoreError(diag('TC105', line, `I can't read the character "${c}" (column ${col}).`, 'Text goes inside double quotes: "like this".'));
   }
   return toks;
+}
+
+/** Where the hole that opens at `i` closes: a map written inside it ({"a": 1}) has braces of its own. */
+function holeEnd(text, i) {
+  let depth = 0;
+  for (let k = i; k < text.length; k++) {
+    if (text[k] === '{') depth++;
+    else if (text[k] === '}' && --depth === 0) return k;
+  }
+  return -1;
 }
 
 function readString(text, start, line, colOffset) {
@@ -94,7 +106,7 @@ function readString(text, start, line, colOffset) {
     if (c === '{' && text[i + 1] === '{') { buf += '{'; i += 2; continue; }
     if (c === '}' && text[i + 1] === '}') { buf += '}'; i += 2; continue; }
     if (c === '{') {
-      const end = text.indexOf('}', i);
+      const end = holeEnd(text, i);
       if (end < 0) throw new CoreError(diag('TC107', line, 'A "{" inside text has no closing "}".', 'Write {{ for a brace that is just text.'));
       if (buf) parts.push(buf);
       buf = '';

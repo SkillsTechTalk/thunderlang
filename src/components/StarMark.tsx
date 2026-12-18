@@ -19,12 +19,12 @@ export function StarMark({
     >
       <defs>
         <linearGradient id="tlBoltGrad" x1="30" y1="6" x2="70" y2="94">
-          <stop offset="0%" stopColor="#EDE9FE" />
-          <stop offset="45%" stopColor="#B49BFF" />
-          <stop offset="100%" stopColor="#22D3EE" />
+          <stop offset="0%" style={{ stopColor: "var(--bolt-a, #EDE9FE)" }} />
+          <stop offset="45%" style={{ stopColor: "var(--bolt-b, #B49BFF)" }} />
+          <stop offset="100%" style={{ stopColor: "var(--bolt-c, #22D3EE)" }} />
         </linearGradient>
         <radialGradient id="tlBoltGlow" cx="50%" cy="50%" r="55%">
-          <stop offset="0%" stopColor="rgba(124,92,240,0.55)" />
+          <stop offset="0%" style={{ stopColor: "var(--bolt-glow, rgba(124,92,240,0.55))" }} />
           <stop offset="100%" stopColor="rgba(124,92,240,0)" />
         </radialGradient>
       </defs>

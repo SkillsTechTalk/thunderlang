@@ -45,7 +45,7 @@ export default function GalleryPage() {
             <span className="font-medium text-haze-200">They improve on their own.</span> The readings aren&apos;t written down anywhere: the
             site reads these files with the current Thunder compiler at every build. Want one of your own?{" "}
             <Link href="/r" className="font-medium text-gold-300 hover:text-gold-200">Open any public GitHub file</Link> or{" "}
-            <Link href="/read" className="font-medium text-gold-300 hover:text-gold-200">paste your code</Link>.
+            <Link href="/read" prefetch={false} className="font-medium text-gold-300 hover:text-gold-200">paste your code</Link>.
           </p>
         </div>
       </Section>

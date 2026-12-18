@@ -18,6 +18,7 @@ import { SITE_STARTER } from "@/lib/site-starter.mjs";
 import { encodeProgram } from "./playground/core-playground.mjs";
 import { compileCore } from "../../compiler/src/core/index.mjs";
 import { runInProcess } from "../../compiler/src/core/engine-core.mjs";
+import { prefetchOf } from "@/lib/prefetch";
 
 // The preview and its editable link use one source. A broken example fails the site build.
 const compiled = compileCore(SITE_STARTER, { file: "boxes.thunder" });
@@ -166,6 +167,7 @@ export default function HomePage() {
             <Link
               key={p.n}
               href={p.href}
+              prefetch={prefetchOf(p.href)}
               className="group flex min-w-0 flex-col rounded-2xl border border-white/12 bg-ink-900/60 p-6 transition hover:border-gold-300/50 active:bg-white/5"
             >
               <span className="font-mono text-sm text-gold-200">{p.n}</span>
@@ -199,7 +201,7 @@ export default function HomePage() {
         />
         <div className="mt-8"><ThunderedTabs samples={SAMPLES} /></div>
         <p className="mt-6 text-sm text-haze-300">
-          <Link href="/read" className="tap font-medium text-gold-300 hover:text-gold-200">Read your own code in Thunder →</Link>{" "}
+          <Link href="/read" prefetch={false} className="tap font-medium text-gold-300 hover:text-gold-200">Read your own code in Thunder →</Link>{" "}
           <Link href="/gallery" className="tap ml-4 font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>
         </p>
       </Section>

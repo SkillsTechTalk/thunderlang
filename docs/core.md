@@ -431,6 +431,85 @@ no JSON form of its own: write its amount.
 `the words of` splits text at spaces and removes punctuation at either end of each word, so `"dog."` is
 `dog`. An apostrophe inside a word stays (`don't`).
 
+### Lists made from lists, parts of a list, and sets
+
+Every example here gives the same answer on every target.
+
+| Write | Gives |
+| --- | --- |
+| `x * 2 for each x in nums where x is more than 2` | a new list: the answer for each item that fits |
+| `(x, y) for each x from 1 to 3 for each y from 1 to x` | one list, from two loops |
+| `nums where it is more than 3`, `orders where price is more than 10` | the items that fit |
+| `price from orders` | one field of each item |
+| `x is more than 7 for any x in nums`, `… for every x in nums` | yes/no |
+| `the sum of (x * x for each x in nums)` | any of the `the … of` words work on a list made this way |
+| `items 2 to 3 of nums`, `items 2 to the end of nums`, `the first 2 of nums`, `the last 2 of "hello"` | part of a list or text (both ends are kept; past the end gives fewer, never an error) |
+| `nums reversed`, `nums numbered`, `nums numbered from 0`, `nums paired with names` | a new list; `numbered` gives groups such as `(1, "a")` |
+| `the position of 8 in nums` | where it is, from 1; it stops when it is not there |
+| `the count of 1 in nums` | how many times it is there |
+| `nums sorted by (it * -1)`, `names sorted by (the count of it) descending` | sorted by something worked out from each item; by two things: `sorted by (it at 1, it at 2)` |
+| `[0] * 3` | `[0, 0, 0]` |
+
+A **group** is a few values that belong together, in round brackets: `(1, "b")`. `Set name, age to person` takes it
+apart, and so does `For each name, age in people:`. A group with the wrong number of parts stops.
+
+A **set** holds each value once, in the order they were added: `an empty set`, `a set of nums`. `Add 3 to seen`,
+`Remove 3 from seen`, and `3 is in seen` work as they do on a list. Numbers, text, groups, and lists can be keys of a
+map and members of a set.
+
+Changing a list in place:
+
+```thunder
+Set waiting to [5, 3, 8]
+Insert 7 at 1 in waiting
+Add each of [4, 4] to waiting
+Sort waiting descending
+Set next one to the first taken from waiting
+say next one
+say waiting
+```
+
+`the first taken from`, `the last taken from`, `the smallest taken from`, `the largest taken from`, and
+`item 2 taken from` give the item and take it out, so a list can be a queue, a stack, or a priority queue. An empty
+list stops.
+
+### Loops that stop early, and functions inside functions
+
+`Leave the loop` ends a loop, and `Skip to the next one` goes on to the next item. Both can take `when`. A loop can
+count down and in steps: `For each i from 10 down to 1 by 3:`.
+
+A function written inside another one sees the names around it, and can change them:
+
+```thunder
+To count up with n:
+  Set total to 0
+  To go with k:
+    Give nothing when k is 0
+    Increase total by k
+    go with (k - 1)
+  go with n
+  Give total
+
+say count up with 4
+```
+
+`a is the same one as b` asks whether two names mean the same list or record. `is` compares what is in them.
+
+### More numbers
+
+| Write | Gives |
+| --- | --- |
+| `x rounded down`, `x rounded up` | the whole number below or above: `-2.5 rounded down` is `-3`, `-2.5 rounded up` is `-2` |
+| `the whole part of x` | what is left without the part after the point: `the whole part of -3.7` is `-3` |
+| `the remainder of a / b` | what is left over, with the sign of `a`, as `%` in Java, C#, and JavaScript: `the remainder of -7 / 2` is `-1`. `-7 mod 2` is `1`, as `%` in Python |
+| `2 ** 10` | a power: `1024` |
+| `infinity`, `-infinity` | more than, or less than, every number |
+| `6 bits and 3`, `bits or`, `bits xor`, `1 shifted left by 4`, `300 shifted right by 4` | whole numbers, bit by bit |
+| `the code of "a"`, `the character of 98`, `x is a digit`, `x is a letter` | letters |
+
+`rounded down` and `rounded up` right after a division belong to it: `7 / 2 rounded up` is `4`. After a product they
+round the whole product. Put brackets around anything else: `(a + b) rounded down`.
+
 These words belong to Thunder and cannot be part of a name: `is are and or not to at of with from where by in as
 than the a an plus minus times divided mod true false yes no nothing otherwise sorted descending ascending
 equals contains between joined split replacing starts ends`. A yes/no function therefore cannot be called `is adult`. Write `check adult`.
@@ -1167,6 +1246,26 @@ thunder read pricing.txt --as-core --from go # or say it
 for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
 guess.
 
+**Whole programs in Java, C#, TypeScript, and JavaScript.** Lists, maps, sets, queues, priority queues, classes, orders, and
+the lines a file runs when it starts are translated too. Thunder first writes the program with its types spelled out,
+then prints it as Core; every line number, name, and reason you see is from your own file.
+
+**How much of real code this covers, measured on December 18, 2026** with a data structures and algorithms course that
+Thunder's authors did not write for Thunder: 406 coding tasks, and 106 lesson programs in each language.
+
+| Language | Translated whole | Checked by running |
+| --- | --- | --- |
+| Python | 381 of 406 task solutions, 71 of 106 lesson programs | same answers in 362 of 365 solutions with known answers; same printed output in all 55 lesson programs that print |
+| Java | 382 of 406 task solutions, 72 of 106 lesson programs | same answers in 361 of 363 solutions with known answers |
+| TypeScript | 71 of 106 lesson programs | same printed output in all 55 that print |
+| C# | 67 of 106 lesson programs | same printed output in all 67 |
+
+The answers that differ are the last digits of a decimal (Core's decimals are exact, binary floats are not), and one
+Python function that uses `1` as yes: Core stops there instead of guessing. Some lesson programs are parts of a longer
+one and use a class from an earlier lesson, so they cannot be translated alone. The rest use something Core does not
+have yet, and the file says which line and why: functions kept in a value, values given one at a time (`yield`),
+logarithms and `exp`, bit counts, number formats, and text read from the keyboard.
+
 **Checks written in front of a line.** Some lines mean the same in Core only for some inputs. Thunder writes a
 check in front of such a line, so any other input stops with a message instead of giving a different answer:
 
@@ -1206,8 +1305,7 @@ To area:
 
 The limits are kept once at the top of the file, and every check on one line is one `When` with one message.
 Inputs keep the kind their language gave them (`as whole number`, `as text`, `as list of whole number`), and Core
-checks those kinds. Core has no word for whole-number division yet, so `(total - total mod items) / items` is
-written out.
+checks those kinds.
 
 A check is never moved out of the right side of `&&` or `||`, an else-if condition, a loop condition, or one side
 of `a ? b : c`. Those places run only sometimes, so a division there is not translated.

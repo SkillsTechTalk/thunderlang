@@ -172,7 +172,7 @@ export function PasteReader({ id = "try-snippet" }: { id?: string }) {
             onChange={(e) => { setSource(e.target.value); setResult(null); setStatus("idle"); }}
             onScroll={(e) => { if (layer.current) { layer.current.scrollTop = e.currentTarget.scrollTop; layer.current.scrollLeft = e.currentTarget.scrollLeft; } }}
             aria-describedby={`${id}-note`}
-            style={{ colorScheme: "dark" }}
+           
             className={`relative block w-full resize-y bg-transparent text-transparent caret-haze-100 placeholder:text-haze-500 selection:bg-gold-400/35 selection:text-transparent focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-gold-300 ${text}`}
           />
         </div>
@@ -258,7 +258,7 @@ export function PasteReader({ id = "try-snippet" }: { id?: string }) {
 
             {result.functions.slice(0, 2).map((f) => (
               <div key={f.id}>
-                <p className="text-sm font-semibold text-white">{f.top ? "What it does, step by step" : <>What <code className="font-mono text-[#67E8F9]">{f.name}</code> does, step by step</>} <span className="font-normal text-haze-400">· line {f.line}</span></p>
+                <p className="text-sm font-semibold text-white">{f.top ? "What it does, step by step" : <>What <code className="font-mono text-hl-cyan">{f.name}</code> does, step by step</>} <span className="font-normal text-haze-400">· line {f.line}</span></p>
                 <div className="mt-2 rounded-xl border border-white/10 bg-ink-950/50 p-3">
                   <StepsView steps={toSteps(f.steps).slice(0, 14)} more={Math.max(0, (f.steps?.length ?? 0) - 14) + (f.stepsMore ?? 0)} lang={result.language ?? ""} />
                 </div>
@@ -271,10 +271,10 @@ export function PasteReader({ id = "try-snippet" }: { id?: string }) {
                 <ul className="mt-2 space-y-1.5 text-sm text-haze-200">
                   {result.declares.map((d) => (
                     <li key={d.name + d.line}>
-                      <code className="font-mono text-[#C4B5FD]">{d.name}</code>{" "}
+                      <code className="font-mono text-hl-violet">{d.name}</code>{" "}
                       {d.kind === "choices"
                         ? <>is one of: {d.choices!.map((c, i) => <span key={i}>{i > 0 && ", "}<span className="text-gold-200">{c}</span></span>)}</>
-                        : <>holds {d.fields!.map((f, i) => <span key={i}>{i > 0 && (i === d.fields!.length - 1 ? " and " : ", ")}<span className="text-[#67E8F9]">{f.name}</span> <span className="text-haze-400">({f.type})</span></span>)}</>}
+                        : <>holds {d.fields!.map((f, i) => <span key={i}>{i > 0 && (i === d.fields!.length - 1 ? " and " : ", ")}<span className="text-hl-cyan">{f.name}</span> <span className="text-haze-400">({f.type})</span></span>)}</>}
                       <span className="text-xs text-haze-400"> line {d.line}</span>
                     </li>
                   ))}

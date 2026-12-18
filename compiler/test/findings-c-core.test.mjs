@@ -39,9 +39,12 @@ const roundTrip = (src, name, inputs) => {
 // ── Python read as Core ──
 
 test('F179: two Python names that differ only in case are never one Core name', () => {
-  for (const src of ['def f(x, X):\n    return x + X\n', 'def f(a):\n    item = a\n    Item = 2\n    return item\n', 'Rate = 1\nRATE = 2\ndef f(a):\n    return RATE\n', 'def f(tax_rate):\n    tax__rate = 1\n    return tax_rate\n']) {
-    assert.equal(fnOf(src, 'f').exact, false, src);
-  }
+  assert.match(pythonToCore('def f(x, X):\n    return x + X\n').core, /Give x \+ X2\n/); // each keeps a name of its own
+  assert.equal(roundTrip('def f(a):\n    item = a\n    Item = 2\n    return item\n', 'f', ['5']).cases[0].same, true);
+  assert.equal(roundTrip('def f(tax_rate):\n    tax__rate = 1\n    return tax_rate\n', 'f', ['5']).cases[0].same, true);
+  assert.equal(fnOf('Rate = 1\nRATE = 2\ndef f(a):\n    return RATE\ndef g(a):\n    return Rate\n', 'f').exact, false);
+  // Only one of them is read by a function: that one is the value of the file, and the other is a step.
+  assert.equal(roundTrip('Rate = 1\nRATE = 2\ndef f(a):\n    return RATE\n', 'f', ['0']).cases[0].same, true);
   assert.equal(fnOf('def f(a, b):\n    item = a\n    item = b\n    return item\n', 'f').exact, true);
 });
 

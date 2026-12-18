@@ -89,7 +89,7 @@ test('Python calls whose meaning differs are still refused', () => {
     ['def f(t):\n    return t.startswith(("a", "b"))\n', /tuple of choices/],
     ['def f(t):\n    return t.split(",", 1)\n', /maximum number of parts/],
     ['def f(t):\n    return t.replace("a", "b", 1)\n', /with a count/],
-    ['def f(xs):\n    return max(xs, key=len)\n', /calls max\(\)|key= or default=/],
+    ['def f(xs):\n    return max((x + 1 for x in xs), default=0)\n', /default= of a computed list/],
     ['def f(t):\n    return json.loads(t)\n', /calls json\.loads/], // json was not imported: it could be anything
     ['import json\n\ndef f(v):\n    return json.dumps(v, indent=2)\n', /name=value inputs/],
   ];

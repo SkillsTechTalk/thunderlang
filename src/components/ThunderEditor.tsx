@@ -52,7 +52,7 @@ export function ThunderEditor({
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
-        style={{ colorScheme: "dark", scrollbarWidth: "thin", scrollbarColor: "#394150 #080B14" }}
+        style={{ scrollbarWidth: "thin", scrollbarColor: "var(--scrollbar) rgb(var(--c-ink-900))" }}
         className={`relative block w-full resize-y overflow-auto bg-transparent text-transparent caret-haze-100 selection:bg-gold-400/35 selection:text-transparent focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-gold-300 ${text}`}
       />
     </div>

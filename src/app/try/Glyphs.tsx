@@ -17,7 +17,7 @@ export const ExampleGlyph = ({ className = "" }: Props) => (
 );
 /** Outcome: a rounded label in the outcome color (cyan), never green or red, so it never reads as pass/fail. */
 export const Outcome = ({ children }: { children: React.ReactNode }) => (
-  <span className="inline-flex items-center rounded-full border border-[#67E8F9]/45 bg-[#67E8F9]/[0.08] px-3 py-0.5 text-sm font-semibold text-[#67E8F9]">{children}</span>
+  <span className="inline-flex items-center rounded-full border border-hl-cyan/45 bg-hl-cyan/[0.08] px-3 py-0.5 text-sm font-semibold text-hl-cyan">{children}</span>
 );
 
 // Architecture and integration shapes (same grammar, one level up).

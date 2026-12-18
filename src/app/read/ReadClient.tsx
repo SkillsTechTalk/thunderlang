@@ -270,7 +270,7 @@ function FileReader({ know }: { know: CodeLang }) {
                   autoFocus
                   aria-describedby="read-summary"
                   className="relative block max-h-[560px] w-full resize-y bg-transparent p-4 font-mono text-[13px] leading-6 text-transparent caret-haze-100 selection:bg-gold-400/35 selection:text-transparent focus:outline focus:outline-2 focus:-outline-offset-2 focus:outline-gold-300"
-                  style={{ colorScheme: "dark" }}
+                 
                 />
               </div>
             ) : (

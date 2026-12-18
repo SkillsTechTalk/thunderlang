@@ -24,8 +24,9 @@ test('a Python function prints as Core that compiles, from its meaning (not its 
   assert.equal(r.core, 'To calculate discount with total and member:\n  Give total * 0.2 when member and total is at least 100\n  Give 0\n');
   assert.equal(r.compiles, true);
   assert.equal(r.f.exact, true);
-  assert.deepEqual(r.f.assumptions.map((a) => a.line), [2]);
+  assert.deepEqual(r.f.assumptions.map((a) => a.line), [2, 3]);
   assert.match(r.f.assumptions[0].says, /member is read as yes\/no/);
+  assert.match(r.f.assumptions[1].says, /decimal numbers are exact here/);
 });
 
 test('loops, fields, increases, range, else-if chains, f-strings, and raise', () => {
@@ -65,10 +66,9 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
   assert.equal(r.f.exact, true);
 });
 
-test('// on whole numbers is Core\'s "rounded down", with the assumption that both sides are whole', () => {
+test('// is Core\'s "rounded down"', () => {
   const r = fn('def f(a, b):\n    return a // b\n');
   assert.match(r.core, /Give a_ \/ b rounded down/);
-  assert.match(r.f.assumptions.map((a) => a.says).join(' | '), /are whole numbers when divided with \/\//);
   assert.equal(r.compiles, true);
 });
 
@@ -78,12 +78,10 @@ test('a meaning Core cannot say is refused, marked, and stops loudly if it runs:
     ['def f(x):\n    return round(x, 2)\n', /rounds halves to even; Thunder rounds halves away from zero/],
     ['def f(a):\n    return a // 2.5\n', /not a whole number gives a decimal/],
     ['def f(x, y):\n    try:\n        return x / y\n    except ZeroDivisionError:\n        return None\n', /Python try/],
-    ['def f(xs):\n    return sorted(xs, key=len)\n', /sort key other than lambda/],
-    ['def f(xs, i):\n    return xs[i]\n', /list position \(Python counts from 0, Core from 1\) or a map key/],
+    ['def by(x):\n    return x\n\ndef f(xs):\n    return sorted(xs, key=by)\n', /sort key that is a function's name/],
     ['def f(a, b=[]):\n    return a\n', /a list or a dict, which Python makes once/],
-    ['def f(a, b, c):\n    return a < b < c\n', /chained comparison/],
+    ['def g():\n    return 2\n\ndef f(a, c):\n    return a < g() < c\n', /chained comparison whose middle value is worked out by a call/],
     ["def f(s):\n    return s in (b'no', b'0')\n", /bytes value/],
-    ['def f(a, b):\n    return (a, b)\n', /a tuple is not a list/],
     ['import functools\n\n@functools.lru_cache\ndef f(n):\n    return n\n', /a decorator changes what this function is/],
     ['def g():\n    return 1\n\ndef f():\n    return g\n', /passes the function g itself/],
   ];
@@ -100,7 +98,7 @@ test('a meaning Core cannot say is refused, marked, and stops loudly if it runs:
 test('module values become kept values; list positions shift to count from 1; names keep Thunder words out', () => {
   const r = fn('TAX = 0.07\n\ndef first_with_tax(prices):\n    return prices[0] * (1 + TAX)\n');
   assert.equal(r.core, 'Keep TAX at 0.07\n\nTo first_with_tax with prices:\n  Give (prices at 1) * (1 + TAX)\n');
-  assert.match(r.f.assumptions[0].says, /prices is read as a list \(or tuple\), so Python's position 0 is Core's position 1/);
+  assert.match(r.f.assumptions.map((a) => a.says).join(' | '), /prices is read as a list \(or tuple\), so Python's position 0 is Core's position 1/);
   assert.equal(r.compiles, true);
   assert.equal(coreName('tax_rate'), 'tax rate');
   assert.equal(coreName('is_adult'), 'is_adult'); // "is" belongs to Thunder
@@ -220,29 +218,29 @@ const ACCOUNT = `class Account:
 test('a method is a Core function that receives the object first; self.other() is a written-down assumption', () => {
   const r = pythonToCore(ACCOUNT);
   assert.equal(compileCore(r.core).ok, true);
-  assert.match(r.core, /To Account set up with self, owner and balance:\n {2}Set self's owner to owner\n {2}Set self's balance to balance\n/);
-  assert.match(r.core, /To Account withdraw with self and amount:\n {2}Stop with "insufficient" when not \(\(Account can withdraw with self and amount\) is true\)\n {2}Set self's balance to self's balance - amount\n/);
-  assert.match(r.core, /To Account add tag with self and tag:\n {2}Add tag to self's tags\n/);
+  assert.match(r.core, /^An Account has:\n {2}owner is anything\n {2}balance is whole number\n/);
+  assert.match(r.core, /To Account withdraw with self and amount:\n {2}Stop with "insufficient" when not \(\(Account can withdraw with self and amount\) is true\)\n {2}Decrease self's balance by amount\n/);
   assert.match(r.core, /To Account fee with amount:\n {2}Give amount \* 0\.01\n/); // a static method has no self
   const by = Object.fromEntries(r.functions.map((f) => [f.name, f]));
   assert.equal(by.withdraw.exact, true);
   assert.match(by.withdraw.assumptions.map((a) => a.says).join(' | '), /self\.can_withdraw\(\) is read as Account's own can_withdraw; a subclass that replaces it would run its own version/);
   assert.equal(by.fee.exact, true);
-  assert.equal(by.rich.exact, false);
-  assert.match(by.rich.notTranslated[0].why, /decorator/);
+  assert.equal(by.rich.exact, true); // (a @property is a function of the object)
+  assert.match(by.add_tag.notTranslated[0].why, /tags is not a field of Account that this file sets/);
   assert.equal(by.__repr__.exact, false);
   assert.match(by.__repr__.notTranslated[0].why, /special method/);
   assert.match(by.helper_from_parent.notTranslated[0].why, /not a method written in Account here \(it may come from a parent class\)/);
 });
 
-test('an inner function, a method of a nested class, and a multi-line signature with a default are not exact', () => {
+test('an inner function is a To inside a To; a method of a nested class and a multi-line signature with a default are not exact', () => {
   const r = pythonToCore('def outer(x):\n    def inner(y):\n        return y\n    return x\n\nclass A:\n    class B:\n        def m(self):\n            return 1\n\n    def n(self, a,\n          b=[]):\n        return a\n');
   const by = Object.fromEntries(r.functions.map((f) => [f.name, f]));
-  assert.equal(by.inner.exact, false);
+  assert.equal(by.inner.exact, true);
+  assert.match(r.core, /To outer with x:\n {2}To inner:\n {4}Receive y\n {4}Give y\n {2}Give x\n/);
   assert.equal(by.m.exact, false);
   assert.equal(by.n.exact, false);
   assert.match(by.n.notTranslated[0].why, /a list or a dict/);
-  assert.match(r.core, /# Not translated: 2 inner functions or methods of a nested class/);
+  assert.match(r.core, /# Not translated: 1 inner function or method of a nested class/);
   assert.equal(compileCore(r.core).ok, true);
 });
 
@@ -252,7 +250,7 @@ test('round trip for methods compares the object afterwards too', { skip }, () =
   assert.equal(v.ran, true, v.error);
   assert.deepEqual(v.cases.map((c) => c.same), [true, true]);
   assert.deepEqual(v.cases[0].core.after, { record: { balance: { number: '6', float: false }, owner: 'a' } });
-  const wrong = r.core.replace("Set self's balance to self's balance - amount", "Set self's balance to self's balance + amount");
+  const wrong = r.core.replace("Decrease self's balance by amount", "Increase self's balance by amount");
   const w = verifyRoundTrip({ python: ACCOUNT, core: wrong, name: 'withdraw', coreFunction: 'Account withdraw', kind: 'method', cls: 'Account', inputs: ['Account("a", 10), 4'] });
   assert.deepEqual(w.cases.map((c) => [c.same, c.why]), [[false, 'the object is different afterwards']]);
   const s = verifyRoundTrip({ python: ACCOUNT, core: r.core, name: 'fee', coreFunction: 'Account fee', kind: 'static', cls: 'Account', inputs: ['100', '3.3'] });
@@ -306,7 +304,8 @@ test('code that runs at the top level of a Python file is named, never dropped q
     'os.environ["A"] = \\', '"1"', "'''", 'print(1)', "'''", 'if __name__ == "__main__":', '    f(3)', ''].join('\n');
   const r = pythonToCore(src);
   const lines = r.module.notTranslated.map((n) => n.line).filter((n) => n !== 7); // (line 7, a list over several lines, is named on its own)
-  assert.deepEqual(lines, [14, 15, 19, 20, 25], JSON.stringify(r.module.notTranslated));
+  assert.match(r.core, /^Keep SIZE at 4$/m);
+  assert.deepEqual(lines, [14, 15, 20, 25], JSON.stringify(r.module.notTranslated));
   for (const n of lines) assert.match(r.core, new RegExp(`Not translated \\(line ${n}\\)`));
   assert.ok(compileCore(r.core).ok, r.core);
   assert.deepEqual(pythonToCore('"""One."""\nRATE = 2\n\ndef f(a):\n    return a * RATE\n').module.notTranslated, []);

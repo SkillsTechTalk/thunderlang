@@ -10,7 +10,7 @@ import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
 import { LANGUAGES, convert, explain } from "@/lib/convert.mjs";
 
 type Lang = keyof typeof LANGUAGES;
-const panel = "rounded-xl border border-white/10 bg-ink-900/80 [scrollbar-color:#394150_#080B14] [scrollbar-width:thin]";
+const panel = "rounded-xl border border-white/10 bg-ink-900/80 [scrollbar-color:var(--scrollbar)_rgb(var(--c-ink-900))] [scrollbar-width:thin]";
 
 export function ConvertTool({ mode, from, to, example }: { mode: "convert" | "explain"; from: Lang; to?: Lang; example: string }) {
   const [code, setCode] = useState(example);

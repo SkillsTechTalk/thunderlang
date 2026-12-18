@@ -1,3 +1,25 @@
+# 2.4.0
+
+**Real programs translate.** `thunder read <file> --as-core` now translates whole programs in Python, Java, C#, and
+TypeScript: lists, maps, sets, queues, priority queues, classes, orders, inner functions, and the lines a file runs when
+it starts. On a real course of 406 coding tasks, 381 Python and 382 Java solutions translate whole, up from 9 and 10.
+Of its 106 lesson programs per language, 71 in TypeScript and 67 in C# do. Every one that can run was run beside the
+original. What Core cannot say is still refused, with the line and the reason. [The numbers, and what is
+refused](../docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
+
+**New words in Thunder Core**, the same on Python, TypeScript, C#, Java, Go, Rust, and the Thunder engine:
+
+- lists made from lists (`x * 2 for each x in nums where x is more than 2`), `for any` and `for every`, parts of a list
+  (`items 2 to 4 of nums`, `the last 2 of nums`), `reversed`, `numbered`, `paired with`, `sorted by (…)`, `Sort nums descending`
+- sets (`a set of nums`), groups (`(1, "b")`), and several names at once (`Set a, b to b, a`)
+- taking items out: `the first taken from nums`, `the smallest taken from nums`
+- `Leave the loop`, `Skip to the next one`, and loops that count down or in steps
+- functions inside functions, and `is the same one as`
+- `x rounded down`, `x rounded up`, `the whole part of x`, `the remainder of a / b`, powers, bits, `infinity`
+
+**Fixed.** A list used as a key could be mistaken for another list when an item's text looked like the join of two
+others.
+
 # 2.3.1
 
 **The decision case check stays fast.** It now stops at a work budget (cases times rules, about 100 ms) and says so

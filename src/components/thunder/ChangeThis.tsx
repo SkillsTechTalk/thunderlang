@@ -65,7 +65,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
         <div className="flex flex-wrap gap-2">
           {([["limit", "Change a limit"], ["stop", "Add a Stop"]] as const).map(([k, label]) => (
             <label key={k} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm ${kind === k ? "border-gold-300/60 bg-gold-400/[0.10] text-white" : "border-white/15 text-haze-200"} ${focus}`}>
-              <input type="radio" name="change-kind" value={k} checked={kind === k} onChange={() => { setKind(k); setResult(null); }} className="accent-[#FCD34D]" />{label}
+              <input type="radio" name="change-kind" value={k} checked={kind === k} onChange={() => { setKind(k); setResult(null); }} className="accent-hl-amber" />{label}
             </label>
           ))}
         </div>
@@ -104,7 +104,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
         {result && (
           <div className="mt-5 space-y-4">
             <p className="flex items-start gap-2 text-[15px]">
-              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] ${ok ? "border-[#86EFAC]/50 text-[#86EFAC]" : "border-[#FDBA74]/50 text-[#FDBA74]"}`}>{ok ? "✓" : "!"}</span>
+              <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md border text-[12px] sm:text-[11px] ${ok ? "border-hl-green/50 text-hl-green" : "border-hl-orange/50 text-hl-orange"}`}>{ok ? "✓" : "!"}</span>
               <span className="text-white"><span className="font-semibold">{ok ? "Written and checked." : result.status === "needs-ai" ? "Needs an AI coding agent." : "Not changed."}</span> <span className="text-haze-200">{result.says}</span></span>
             </p>
             {edit && <p className="text-sm text-haze-300"><span className="font-semibold text-haze-200">The Thunder edit:</span> <code className="break-all font-mono text-xs text-haze-200">{JSON.stringify(edit)}</code></p>}
@@ -113,15 +113,15 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
                 <figcaption className="mb-1 text-sm text-haze-300">The code change (every other line stays exactly as it was)</figcaption>
                 <pre className="max-h-80 overflow-auto rounded-xl border border-white/10 bg-black/40 p-3 font-mono text-[12.5px] leading-relaxed">
                   {result.patch.split("\n").filter((l) => !/^(---|\+\+\+) /.test(l)).map((l, i) => (
-                    <div key={i} className={l.startsWith("+") ? "text-[#86EFAC]" : l.startsWith("-") ? "text-[#FDA4AF]" : l.startsWith("@@") ? "text-haze-400" : "text-haze-300"}>{l || " "}</div>
+                    <div key={i} className={l.startsWith("+") ? "text-hl-green" : l.startsWith("-") ? "text-hl-rosepink" : l.startsWith("@@") ? "text-haze-400" : "text-haze-300"}>{l || " "}</div>
                   ))}
                 </pre>
               </figure>
             )}
             {ok && result.proof && (
               <ul aria-label="Proof" className="space-y-1.5 text-sm">
-                {result.proof.edited.checks.map((c) => <li key={c.member} className="flex gap-2 text-haze-200"><span aria-hidden="true" className="text-[#86EFAC]">✓</span>Read again: {c.member} now reads exactly as the edit says.</li>)}
-                <li className="flex gap-2 text-haze-200"><span aria-hidden="true" className="text-[#86EFAC]">✓</span>{result.proof.unchanged.checked ? `Every other function (${result.proof.unchanged.checked}) means the same, step for step.` : "No other function in the file."}</li>
+                {result.proof.edited.checks.map((c) => <li key={c.member} className="flex gap-2 text-haze-200"><span aria-hidden="true" className="text-hl-green">✓</span>Read again: {c.member} now reads exactly as the edit says.</li>)}
+                <li className="flex gap-2 text-haze-200"><span aria-hidden="true" className="text-hl-green">✓</span>{result.proof.unchanged.checked ? `Every other function (${result.proof.unchanged.checked}) means the same, step for step.` : "No other function in the file."}</li>
                 <li className="flex gap-2 text-haze-400"><span aria-hidden="true">·</span>Not run here: in your project, <code className="font-mono text-xs">thunder write --test</code> also runs your tests on the change.</li>
               </ul>
             )}

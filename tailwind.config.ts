@@ -1,4 +1,9 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
+
+const v = (name: string) => `rgb(var(--c-${name}) / <alpha-value>)`;
+const scale = (name: string, steps: number[]) =>
+  Object.fromEntries(steps.map((step) => [step, v(`${name}-${step}`)]));
 
 /**
  * ThunderLang re-skin. The palette KEY `gold` is retained so the many existing
@@ -9,37 +14,30 @@ const config: Config = {
   content: ["./src/**/*.{ts,tsx,mdx}"],
   theme: {
     extend: {
+      // Every color is a CSS variable (src/app/globals.css) so one class works in both appearances: the dark values
+      // are the original palette, and [data-theme="light"] swaps in the light set. `white` is the foreground and
+      // overlay color (headings, hairlines, tints), so it turns near-black in light mode; `snow` is always white.
       colors: {
-        // Deep navy canvas.
-        ink: {
-          950: "#05070E",
-          900: "#080B14",
-          850: "#0A0E1A",
-          800: "#0E1322",
-          700: "#141B2E",
-          600: "#1B2438",
-        },
+        white: v("white"),
+        // Code wells and scrims (bg-black/40): a soft grey tint in light mode.
+        black: v("black"),
+        snow: "#FFFFFF",
+        // Deep navy canvas (light: the page and its raised surfaces).
+        ink: scale("ink", [950, 900, 850, 800, 700, 600]),
         // Electric-violet "bolt" accent (retains the `gold` key for compatibility).
-        gold: {
-          100: "#EDE9FE",
-          200: "#D6CCFF",
-          300: "#B49BFF",
-          400: "#9A7CF7",
-          500: "#7C5CF0",
-          600: "#6538D9",
-        },
-        // Cyan spark used for the wordmark gradient tail.
-        rose: {
-          200: "#A5F3FC",
-          300: "#67E8F9",
-        },
-        haze: {
-          100: "#EAF0FA",
-          200: "#C7D1E2",
-          300: "#9AA6BD",
-          400: "#6B778D",
-          500: "#4A5468",
-        },
+        gold: scale("gold", [100, 200, 300, 400, 500, 600]),
+        // Cyan spark used for the wordmark gradient tail (400 is the default rose).
+        rose: scale("rose", [200, 300, 400]),
+        haze: scale("haze", [100, 200, 300, 400, 500]),
+        // Status colors: light mode uses darker shades of the same hue so text stays readable on white.
+        red: scale("red", [100, 200, 300, 400]),
+        emerald: scale("emerald", [100, 200, 300, 400]),
+        amber: scale("amber", [100, 200, 300, 400]),
+        violet: scale("violet", [200, 300]),
+        sky: scale("sky", [200, 300, 400]),
+        neutral: scale("neutral", [400, 500]),
+        // Highlight hues for code parts and diagrams (were one-off hex classes); darker in light mode.
+        hl: Object.fromEntries(["amber", "cyan", "orange", "blue", "violet", "green", "red", "sky", "pink", "magenta", "lightblue", "rosepink", "lime", "bolt", "muted", "cyan2", "mint"].map((k) => [k, v(`hl-${k}`)])),
       },
       opacity: {
         8: "0.08",
@@ -54,12 +52,12 @@ const config: Config = {
         prose: "760px",
       },
       boxShadow: {
-        glow: "0 0 80px -20px rgba(124, 92, 240, 0.45)",
-        panel: "0 24px 60px -30px rgba(0, 0, 0, 0.9)",
+        glow: "0 0 80px -20px var(--shadow-glow)",
+        panel: "0 24px 60px -30px var(--shadow-panel)",
       },
       backgroundImage: {
         "grid-faint":
-          "linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px)",
+          "linear-gradient(to right, rgb(var(--c-white) / 0.035) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--c-white) / 0.035) 1px, transparent 1px)",
       },
       keyframes: {
         "fade-up": {
@@ -78,7 +76,8 @@ const config: Config = {
       },
     },
   },
-  plugins: [],
+  // `light:` styles one element for the light appearance only (html[data-theme="light"]).
+  plugins: [plugin(({ addVariant }) => addVariant("light", ':is([data-theme="light"] &)'))],
 };
 
 export default config;

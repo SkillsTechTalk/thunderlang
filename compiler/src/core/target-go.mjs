@@ -40,6 +40,7 @@ const RESERVED = new Set(('break case chan const continue default defer else fal
 export const id = (py) => (RESERVED.has(py) || /^_/.test(py) ? `${py}_` : py);
 
 const KNOWN_BOOL = new Set(['cmp', 'contains', 'between', 'adj', 'isNothing', 'not', 'bool']);
+const BOOL_FN = new Set(['isDigit', 'isLetter', 'sameOne']); // these runtime functions give a Go bool
 
 /** Thunder modules a program uses that only Python has (Use): compiled Go cannot call them. */
 export function pythonOnlyUses(info) {
@@ -62,6 +63,7 @@ class Gen {
     this.file = `file_${module}`;
     this.scope = new Set(); // the names of the function being written (its inputs and locals)
     this.closures = []; // the "If this fails" closures a Give is inside (innermost last): { ret, flag, isVoid }
+    this.around = []; // the loops (null) and "If this fails" closures a step is inside, innermost last
   }
   emit(text, line) { this.out.push(`${'\t'.repeat(this.ind)}${text}${line ? `  // thunder:${line}` : ''}`); }
   blank() { if (this.out.length && this.out[this.out.length - 1] !== '') this.out.push(''); }
@@ -235,6 +237,16 @@ class Gen {
     return isVoid ? `${c.flag} = true; return` : `${c.ret} = ${valueCode}; ${c.flag} = true; return`;
   }
 
+  /** The body of a loop. */
+  loop(body, isVoid) { this.around.push(null); this.block(body, isVoid); this.around.pop(); }
+  /** Leave the loop, or skip to the next one: from inside an "If this fails" closure, leave that first. */
+  jumpCode(word) {
+    const c = this.around[this.around.length - 1];
+    if (!c) return word;
+    c.jumps.add(word);
+    return `${c.jump} = ${goStr(word)}; return`;
+  }
+
   /** Check a watched name's Never rules on its new value, then store it. */
   assign(s, name, valueCode) {
     const target = this.nameOf(name);
@@ -304,21 +316,21 @@ class Gen {
           this.assign({ rules: b.rules, line: L }, b.py, y);
         } else if (b) this.emit(`F.Line = ${L}; ${this.nameOf(a.py)}, ${this.nameOf(b.py)} = T.Unpack2(${el})`, L);
         else this.assign({ rules: a.rules, line: L }, a.py, el);
-        this.block(s.body, isVoid);
+        this.loop(s.body, isVoid);
         this.ind--;
         this.emit('}');
         return;
       }
       case 'range': {
-        const lo = this.fresh('from'), hi = this.fresh('to'), n = this.fresh('n');
+        const all = this.fresh('all'), n = this.fresh('n');
         const to = s.to.k === 'num' && s.to.whole ? this.wholeLit(BigInt(s.to.text.replace(/_/g, '')) + 1n) : `T.Add(${this.x(s.to)}, T.I(1))`;
         const a = this.fresh('a'), b = this.fresh('b');
-        this.line(L, `{ ${a} := ${this.x(s.from)}; ${b} := ${to}; ${lo} := T.RangeInt(${a}); ${hi} := T.RangeInt(${b})`);
+        this.line(L, `{ ${a} := ${this.x(s.from)}; ${b} := ${to}; ${all} := T.RangeOf(${a}, ${b})`);
         this.ind++;
-        this.emit(`for ${n} := ${lo}; ${n} < ${hi}; ${n}++ {`);
+        this.emit(`for ${n} := int64(0); ${n} < ${all}.N; ${n}++ {`);
         this.ind++;
-        this.assign({ rules: s.v.rules, line: L }, s.v.py, `T.I(${n})`);
-        this.block(s.body, isVoid);
+        this.assign({ rules: s.v.rules, line: L }, s.v.py, `${all}.At(${n})`);
+        this.loop(s.body, isVoid);
         this.ind--;
         this.emit('}');
         this.ind--;
@@ -329,7 +341,7 @@ class Gen {
         this.emit('for {', L);
         this.ind++;
         this.emit(`F.Line = ${L}; if !(${s.until ? `!(${this.yn(s.cond)})` : this.yn(s.cond)}) { break }`, L);
-        this.block(s.body, isVoid);
+        this.loop(s.body, isVoid);
         this.ind--;
         this.emit('}');
         return;
@@ -340,7 +352,7 @@ class Gen {
         this.emit(`for ${k} := int64(0); ${k} < ${count}; ${k}++ {`);
         this.ind++;
         this.emit(`F.Line = ${L}`, L);
-        this.block(s.body, isVoid);
+        this.loop(s.body, isVoid);
         this.ind--;
         this.emit('}');
         this.ind--;
@@ -363,18 +375,25 @@ class Gen {
       }
       case 'reverse': this.line(L, `T.ReverseInPlace(${this.x(s.target)})`); return;
       case 'do': this.line(L, `_ = ${this.x(s.e)}`); return;
+      case 'leave': this.line(L, this.jumpCode('break')); return;
+      case 'skip': this.line(L, this.jumpCode('continue')); return;
       case 'tryFail': {
         const ret = this.fresh('ret'), flag = this.fresh('gave'), failure = this.fresh('failure');
+        const closure = { ret, flag, jump: this.fresh('jump'), jumps: new Set() }, top = this.out.length;
         this.emit(`{ var ${ret} T.V; ${flag} := false; _ = ${ret}`, L);
         this.ind++;
         this.emit(`${failure} := T.Try(func() {`, L);
         this.ind++;
-        this.closures.push({ ret, flag });
+        this.closures.push(closure);
+        this.around.push(closure);
         this.stmt(s.stmt, isVoid);
+        this.around.pop();
         this.closures.pop();
         this.ind--;
         this.emit('})');
         this.emit(`if ${flag} { ${this.giveCode(ret, isVoid)} }`);
+        if (closure.jumps.size) this.out[top] = this.out[top].replace('{ var ', `{ ${closure.jump} := ""; var `);
+        for (const word of closure.jumps) this.emit(`if ${closure.jump} == ${goStr(word)} { ${this.jumpCode(word)} }`);
         this.emit(`if ${failure} != nil {`);
         this.ind++;
         this.line(L, `${this.nameOf(s.errPy)} = T.Explain(${failure})`);
@@ -459,7 +478,7 @@ class Gen {
   /** A value used as yes/no: a Go condition. Values that are not known to be yes/no are checked when it runs. */
   yn(e, ctx = {}) {
     const c = this.x(e, ctx);
-    const known = KNOWN_BOOL.has(e.k) || (e.k === 'bin' && (e.op === 'and' || e.op === 'or'));
+    const known = KNOWN_BOOL.has(e.k) || (e.k === 'fn' && BOOL_FN.has(e.fn)) || (e.k === 'bin' && (e.op === 'and' || e.op === 'or'));
     return known ? c : `T.YesNo(${c})`;
   }
 
@@ -491,6 +510,8 @@ class Gen {
         const name = this.nameOf(r.py ?? e.name.replace(/ /g, '_'));
         return e.maybeUnset ? `T.WasSet(${name}, ${goStr(r.py)})` : name;
       }
+      case 'fn': return `T.${e.fn[0].toUpperCase()}${e.fn.slice(1)}(${e.args.map(sub).join(', ')})`;
+      case 'when': return `T.When(${this.yn(e.cond, ctx)}, func() T.V { return ${sub(e.a)} }, func() T.V { return ${sub(e.b)} })`;
       case 'call': {
         const args = e.args.map(sub);
         const n = this.ns.params(e.py);
@@ -524,14 +545,14 @@ class Gen {
         return `T.PySort(T.PyList(${sub(e.list)}), T.KeyAt(F, func(item T.V) T.V { return ${this.fieldGet('item', e.field)} }), ${!!e.desc})`;
       }
       case 'op': return `T.ApplyOp(${goStr(e.op)}, ${sub(e.arg)})`;
-      case 'round': return `T.RoundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
+      case 'round': if (e.mode) return `T.${e.mode === 'down' ? 'RoundDown' : 'RoundUp'}(${sub(e.e)})`; return `T.RoundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
       case 'readFile': return `T.ReadText(${sub(e.path)})`;
       case 'neg': return `T.Neg(${sub(e.e)})`;
       case 'not': return `!${this.yn(e.e, ctx)}`;
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T.Add', '-': 'T.Sub', '*': 'T.Mul', '/': 'T.Divide', div: 'T.IntDiv', floordiv: 'T.FloorDiv' }[e.op]
+        const fn = { __proto__: null, '+': 'T.Add', '-': 'T.Sub', '*': 'T.Mul', '/': 'T.Divide', div: 'T.IntDiv', floordiv: 'T.FloorDiv', rem: 'T.Remainder' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.IntMod' : 'T.Modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'nil';
       }

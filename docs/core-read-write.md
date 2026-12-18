@@ -41,7 +41,7 @@ Each method is run next to the original, and the object afterwards is compared t
 | Class | Methods printed exactly | Same results as the original (object afterwards included) |
 | --- | --- | --- |
 | `Account` | 6 of 6 | <!-- round trip: run by the script when Python 3.10+ is installed --> 6 of 6 methods, 12 of 12 inputs (1 within 1e-9: Python float, Core exact) <!-- /round trip --> |
-| `Cart` | 4 of 5 (not: `__len__`) | <!-- round trip: run by the script when Python 3.10+ is installed --> 4 of 4 methods, 7 of 7 inputs <!-- /round trip --> |
+| `Cart` | 4 of 5 (not: `__len__`) | <!-- round trip: run by the script when Python 3.10+ is installed --> 3 of 3 methods, 6 of 6 inputs <!-- /round trip --> |
 
 ### `Account`
 
@@ -78,13 +78,15 @@ class Account:
 Printed as Core:
 
 ```thunder
+# Not translated (line 2): a value in the body of the class Account, which all its objects share, has no Core form
+
 To Account set up with self, owner and balance:
   Set self's owner to owner
   Set self's balance to balance
 
 To Account deposit with self and amount:
   Stop with "amount must be positive" when amount is at most 0
-  Set self's balance to self's balance + amount
+  Increase self's balance by amount
   Give self's balance
 
 To Account can withdraw with self and amount:
@@ -92,7 +94,7 @@ To Account can withdraw with self and amount:
 
 To Account withdraw with self and amount:
   Stop with "insufficient" when not ((Account can withdraw with self and amount) is true)
-  Set self's balance to self's balance - amount
+  Decrease self's balance by amount
 
 To Account interest with self:
   Give self's balance * self's rate
@@ -103,6 +105,7 @@ To Account fee with amount:
 
 - `withdraw` assumes: self.can_withdraw() is read as Account's own can_withdraw; a subclass that replaces it would run its own version.
 - `withdraw` assumes: Account can withdraw with self and amount is read as yes/no (Python would also accept other values here); Core stops with an error if it is not yes/no.
+- `fee` assumes: decimal numbers are exact here (28 digits), so a long decimal can differ from Python's in its last digits.
 
 ### `Cart`
 
@@ -130,8 +133,8 @@ class Cart:
 Printed as Core:
 
 ```thunder
-To Cart set up with self:
-  Set self's items to []
+A Cart has:
+  items is list
 
 To Cart add with self and item:
   Add item to self's items
@@ -848,7 +851,7 @@ Printed as Core by `thunder read --as-core` (exact):
 To countdown with n:
   Repeat while n is more than 0:
     say n
-    Set n to n - 1
+    Decrease n by 1
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->

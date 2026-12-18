@@ -2,9 +2,11 @@
 
 import Editor from "@monaco-editor/react";
 import { tokenizeLine, TOKEN_COLORS } from "../../compiler/src/code-meaning.mjs";
+import { useResolvedTheme } from "./ThemeChoice";
+import { LIGHT_TOKEN_COLORS } from "@/lib/code-colors";
 
 /**
- * Monaco editor for ThunderLang. Syntax highlighting + a dark theme, and inline
+ * Monaco editor for ThunderLang. Syntax highlighting + a dark and a light theme, and inline
  * IntelliSense (completions + hover) that call the compiler through /api/assist.
  * The compiler is the single source of truth; this component only renders it.
  */
@@ -42,6 +44,22 @@ function registerIntent(monaco: any) {
       "editor.lineHighlightBackground": "#ffffff08",
       "editorCursor.foreground": "#EAF0FA",
       "editorIndentGuide.background": "#ffffff10",
+    },
+  });
+
+  // Light: a near-white editor with the darker token hues used across the site's light code blocks.
+  monaco.editor.defineTheme("intent-light", {
+    base: "vs",
+    inherit: true,
+    rules: Object.entries(TOKEN_COLORS).map(([token, color]) => ({token:`${token}.thunder`,foreground:(LIGHT_TOKEN_COLORS[token] ?? color).slice(1)})),
+    colors: {
+      "editor.background": "#FBFBFD",
+      "editorLineNumber.foreground": "#9AA3B5",
+      "editorLineNumber.activeForeground": "#424B5E",
+      "editor.selectionBackground": "#5B3FD033",
+      "editor.lineHighlightBackground": "#0E14240A",
+      "editorCursor.foreground": "#111827",
+      "editorIndentGuide.background": "#0E142414",
     },
   });
 
@@ -121,12 +139,13 @@ export function IntentMonaco({
   onChange: (v: string) => void;
   onEditor?: (editor: any) => void;
 }) {
+  const theme = useResolvedTheme();
   return (
     <div className="h-[460px] overflow-hidden rounded-2xl border border-white/10">
       <Editor
         height="460px"
         language="intent"
-        theme="intent-dark"
+        theme={theme === "light" ? "intent-light" : "intent-dark"}
         value={value}
         onChange={(v) => onChange(v ?? "")}
         beforeMount={registerIntent}

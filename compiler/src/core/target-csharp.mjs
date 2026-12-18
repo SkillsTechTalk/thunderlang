@@ -326,6 +326,8 @@ class Gen {
       }
       case 'reverse': this.line(L, `T.reverseInPlace(${this.x(s.target)});`); return;
       case 'do': this.line(L, `T.discard(${this.x(s.e)});`); return;
+      case 'leave': this.line(L, 'break;'); return;
+      case 'skip': this.line(L, 'continue;'); return;
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;
@@ -441,6 +443,8 @@ class Gen {
         const name = r.kind === 'const' ? this.global(py) : id(py);
         return e.maybeUnset ? `T.wasSet(${name}, ${cs(r.py)})` : name;
       }
+      case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
+      case 'when': return `(${this.yn(e.cond, ctx)} ? (object)(${sub(e.a)}) : ${sub(e.b)})`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into a .NET type, through the boundary (ThunderDotnet.cs).
       case 'dot': return e.args ? `Dotnet.call(${sub(e.obj)}, ${cs(e.attr)}, new object[] { ${e.args.map(sub).join(', ')} })` : `Dotnet.get(${sub(e.obj)}, ${cs(e.attr)})`;
@@ -472,14 +476,14 @@ class Gen {
         return `T.pySort(T.pyList(${sub(e.list)}), T.keyAt(F, ${v} => ${this.fieldGet(v, e.field)}), ${e.desc ? 'true' : 'false'})`;
       }
       case 'op': return `T.applyOp(${cs(e.op)}, ${sub(e.arg)})`;
-      case 'round': return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
+      case 'round': if (e.mode) return `T.${e.mode === 'down' ? 'roundDown' : 'roundUp'}(${sub(e.e)})`; return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
       case 'readFile': return `T.readText(${sub(e.path)})`;
       case 'neg': return `T.neg(${sub(e.e)})`;
       case 'not': return `!${this.yn(e.e, ctx)}`;
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv' }[e.op]
+        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv', rem: 'T.remainder' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.intMod' : 'T.modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'null';
       }

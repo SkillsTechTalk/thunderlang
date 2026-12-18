@@ -6,14 +6,14 @@ import { HighlightedCode } from "@/lib/highlight";
 export type Step = { kind: string; says: string; code?: string; line?: number; children?: Step[]; restates?: boolean };
 
 const MARK: Record<string, { mark: string; cls: string; label: string }> = {
-  check: { mark: "✓", cls: "text-[#F472B6] border-[#F472B6]/40", label: "Check" },
-  branch: { mark: "◇", cls: "text-[#7FB2FF] border-[#7FB2FF]/40", label: "If" },
-  loop: { mark: "↻", cls: "text-[#C4B5FD] border-[#C4B5FD]/40", label: "Repeat" },
-  set: { mark: "=", cls: "text-[#FCD34D] border-[#FCD34D]/40", label: "Set" },
-  call: { mark: "→", cls: "text-[#67E8F9] border-[#67E8F9]/40", label: "Call" },
-  return: { mark: "⇥", cls: "text-[#67E8F9] border-[#67E8F9]/40", label: "Return" },
-  fail: { mark: "✕", cls: "text-[#FDBA74] border-[#FDBA74]/40", label: "Fail" },
-  try: { mark: "⛉", cls: "text-[#C4B5FD] border-[#C4B5FD]/40", label: "Try" },
+  check: { mark: "✓", cls: "text-hl-magenta border-hl-magenta/40", label: "Check" },
+  branch: { mark: "◇", cls: "text-hl-blue border-hl-blue/40", label: "If" },
+  loop: { mark: "↻", cls: "text-hl-violet border-hl-violet/40", label: "Repeat" },
+  set: { mark: "=", cls: "text-hl-amber border-hl-amber/40", label: "Set" },
+  call: { mark: "→", cls: "text-hl-cyan border-hl-cyan/40", label: "Call" },
+  return: { mark: "⇥", cls: "text-hl-cyan border-hl-cyan/40", label: "Return" },
+  fail: { mark: "✕", cls: "text-hl-orange border-hl-orange/40", label: "Fail" },
+  try: { mark: "⛉", cls: "text-hl-violet border-hl-violet/40", label: "Try" },
   other: { mark: "·", cls: "text-haze-400 border-dashed border-white/25", label: "Not read yet" },
 };
 

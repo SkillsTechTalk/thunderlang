@@ -107,7 +107,7 @@ export default function DocPage({ params }: { params: { slug: string } }) {
             <ul className="mt-3 max-h-[calc(100vh-8rem)] space-y-1 overflow-y-auto border-l border-white/8 [scrollbar-width:thin]">
               {doc.headings.map((h) => (
                 <li key={h.id}>
-                  <a href={`#${h.id}`} className="-ml-px block border-l border-transparent py-1 pl-3 text-[13px] leading-snug text-haze-400 hover:border-haze-300 hover:text-haze-100 aria-[current]:border-[#b49bff] aria-[current]:text-white">
+                  <a href={`#${h.id}`} className="-ml-px block border-l border-transparent py-1 pl-3 text-[13px] leading-snug text-haze-400 hover:border-haze-300 hover:text-haze-100 aria-[current]:border-hl-bolt aria-[current]:text-white">
                     {h.text}
                   </a>
                 </li>

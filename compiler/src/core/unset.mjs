@@ -37,6 +37,7 @@ export function markUnset(body, params = []) {
         if (s.target.k !== 'name') { read(s.target, set); return set; }
         return plus(set, s.target.ref?.py);
       case 'give': case 'stop': read(s.e, set); return null;
+      case 'leave': case 'skip': return null;
       case 'if': {
         let end = null;
         for (const b of s.branches) { read(b.cond, set); end = both(end, block(b.body, set)); }

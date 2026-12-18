@@ -51,7 +51,7 @@ export default function SharedReadingPage({ params, searchParams }: Props) {
         <GitHubReading loc={loc} fn={fn} level={level} />
         <p className="mt-8 text-sm text-haze-400">
           New to Thunder? <Link href="/gallery" className="font-medium text-gold-300 hover:text-gold-200">See famous code read in Thunder</Link> or{" "}
-          <Link href="/read" className="font-medium text-gold-300 hover:text-gold-200">read your own code</Link>.
+          <Link href="/read" prefetch={false} className="font-medium text-gold-300 hover:text-gold-200">read your own code</Link>.
         </p>
       </Section>
     </>

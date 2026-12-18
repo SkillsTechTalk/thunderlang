@@ -9,7 +9,7 @@ export function HighlightedReading({ text }: { text: string }) {
         <Fragment key={i}>
           {i > 0 && "\n"}
           {thunderTokens(line).map((t, k) => (t.role
-            ? <span key={k} className={t.role === "structure" || t.role === "question" ? "font-semibold" : undefined} style={{ color: COLORS[t.role].hex }}>{t.text}</span>
+            ? <span key={k} className={t.role === "structure" || t.role === "question" ? "font-semibold" : undefined} style={{ color: `var(--tl-c-${t.role}, ${COLORS[t.role].hex})` }}>{t.text}</span>
             : <Fragment key={k}>{t.text}</Fragment>))}
         </Fragment>
       ))}
@@ -18,7 +18,7 @@ export function HighlightedReading({ text }: { text: string }) {
 }
 
 type Tok = ReturnType<typeof thunderTokens>;
-const spans = (toks: Tok) => toks.map((t, k) => (t.role ? <span key={k} style={{ color: COLORS[t.role].hex }}>{t.text}</span> : <Fragment key={k}>{t.text}</Fragment>));
+const spans = (toks: Tok) => toks.map((t, k) => (t.role ? <span key={k} style={{ color: `var(--tl-c-${t.role}, ${COLORS[t.role].hex})` }}>{t.text}</span> : <Fragment key={k}>{t.text}</Fragment>));
 
 /** One sentence of a reading on its own ("If the total is at least 100"), colored as it is inside a reading. */
 export function HighlightedSentence({ text }: { text: string }) {

@@ -155,7 +155,9 @@ comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is m
              | "is" ( "empty" | "positive" | "negative" | "zero" | "nothing" ) | "is" [ "not" ] alternative-name
              | ( "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" ) sum
 sum          = product { ( "+" | "-" | "plus" | "minus" ) product }
-product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) unary [ "without the remainder" | "rounded down" ] }
+product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) unary [ "without the remainder" | "rounded down" | "rounded up" ]
+             | "rounded" ( "down" | "up" )                 (the whole number below or above what is before it)
+             | "**" unary | "bits" ( "and" | "or" | "xor" ) unary | "shifted" ( "left" | "right" ) "by" unary }
 unary        = [ "-" ] postfix
 postfix      = primary { "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
              | "where" condition | "sorted" [ "by" name ] [ "descending" | "ascending" ]
@@ -170,6 +172,13 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | ( "a" | "an" ) [ "new" ] name [ "with" name expr { "and" name expr } ]      (a record)
              | ( "a" | "an" ) alternative-name name [ "with" name expr { "and" name expr } ] (an alternative)
              | "the" op "of" unary
+             | "the" "remainder" "of" unary "/" unary
+             | "the" ( "first" | "last" ) unary "of" unary | "items" unary "to" ( unary | "the end" ) "of" unary
+             | ( "the" ( "first" | "last" | "smallest" | "largest" ) | "item" unary ) "taken from" name
+             | "the position of" expr "in" unary | "the count of" expr "in" unary
+             | ( "a set of" | "a map of" ) unary | "an empty set" | "infinity"
+             | "(" expr "," expr { "," expr } ")"          (a group)
+             | expr "for" ( "each" | "any" | "every" ) names ( "in" expr | "from" expr [ "down" ] "to" expr ) [ "where" condition ]
              | name "from" unary                        (a field of each item)
              | "round" unary [ "to" unary "places" ]
              | "read file" unary

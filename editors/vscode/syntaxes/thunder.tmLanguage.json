@@ -170,7 +170,7 @@
     },
     "core-keyword": {
       "comment": "Thunder Core statement words at the start of a line.",
-      "match": "^\\s*(Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Test|Expect|Use|Never allow|Mission:|Service:|Event:|API:|Experience:|Pattern:|Goal:|Why:|Needs|Owns|Consumes|Publishes|Published by|Consumed by|Payload:?|Database:|Owner:|Errors|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
+      "match": "^\\s*(Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|Insert|Leave the loop|Skip to the next one|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Test|Expect|Use|Never allow|Mission:|Service:|Event:|API:|Experience:|Pattern:|Goal:|Why:|Needs|Owns|Consumes|Publishes|Published by|Consumed by|Payload:?|Database:|Owner:|Errors|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
       "captures": {
         "1": {
           "name": "keyword.control.thunder"
@@ -179,7 +179,7 @@
     },
     "core-soft": {
       "comment": "Small words that join a statement's parts.",
-      "match": "\\b(to|with|by|from|as|at least|at most|more than|less than|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
+      "match": "\\b(without the remainder|the remainder of|the whole part of|rounded down|rounded up|taken from|paired with|numbered|reversed|the same one as|shifted left|shifted right|bits and|bits or|bits xor|infinity|for any|for every|to|with|by|from|as|at least|at most|more than|less than|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
       "name": "keyword.other.thunder"
     },
     "core-value": {

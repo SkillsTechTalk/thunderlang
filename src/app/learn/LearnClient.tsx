@@ -115,7 +115,7 @@ export function LearnClient() {
           <dl className="mt-6 space-y-3">
             {lesson.words.map((w) => (
               <div key={w.word} className="grid grid-cols-[minmax(7.5rem,auto)_1fr] gap-3 text-sm">
-                <dt className="font-mono text-[#C4B5FD]">{w.word}</dt>
+                <dt className="font-mono text-hl-violet">{w.word}</dt>
                 <dd className="text-haze-300">{w.means}</dd>
               </div>
             ))}

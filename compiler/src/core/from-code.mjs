@@ -24,6 +24,7 @@ import { assumesLine } from './assume-words.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
+import { cToPython } from './c-python.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
 export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'ruby', 'swift'];
@@ -523,6 +524,54 @@ const MODULE_CONST = {
  * { core, language, functions: [{ name, coreName, line, exact, notTranslated, assumptions, inputs }], module }.
  */
 export function codeToCore(source, language) {
+  const first = readAsWritten(source, language);
+  // (A class that holds nothing, like Solution, is no input of its functions.)
+  const empty = [...first.core.matchAll(/^To ([A-Z]\w*) [^\n]*/gm)].some((m) => !new RegExp(`^An? ${m[1]} has:`, 'm').test(first.core) && new RegExp(`\\bclass\\s+${m[1]}\\b`).test(source));
+  // (What the file does when it runs is printed only by the second way: the first would leave it out.)
+  const runs = C_LIKE.has(first.language) && safely(() => topLevelSteps(source, first.language));
+  if (!C_LIKE.has(first.language) || (!empty && !runs && first.functions.length && first.functions.every((f) => f.exact) && !first.module.notTranslated.length)) return first;
+  const second = safely(() => throughPython(source, first.language));
+  if (!second) return first;
+  // What the source says about each function's inputs and answer (types, and the object a method belongs to).
+  for (const f of second.functions) {
+    const o = first.functions.find((x) => x.name === f.name && (x.line === f.line || first.functions.filter((y) => y.name === f.name).length === 1));
+    if (o) for (const k of ['inputs', 'returns', 'returnType', 'object', 'property']) if (o[k] !== undefined && f[k] === undefined) f[k] = o[k];
+  }
+  if (runs) return second;
+  const score = (r) => (r.functions.length ? r.functions.filter((f) => f.exact).length / r.functions.length : 0) + (r.functions.length && r.functions.every((f) => f.exact) && !r.module.notTranslated.length ? 1 : 0);
+  return score(second) > score(first) || (score(second) === 0 && score(first) === 0) || (empty && score(second) === score(first)) ? second : first;
+}
+
+/** A fault in the second way leaves the first one's answer (the tests ask for the fault itself). */
+function safely(fn) { try { return fn(); } catch (e) { if (globalThis.process?.env?.THUNDER_STRICT_TRANSLATE) throw e; return null; } }
+/** Does the file do something when it is loaded (a call, a loop, a printed line), besides naming functions and values? */
+function topLevelSteps(source, lang) { const w = cToPython(source, lang); return !w.error && w.steps; }
+const C_LIKE = new Set(['java', 'csharp', 'typescript', 'javascript']);
+/**
+ * Java, C#, TypeScript, and JavaScript with lists, maps, queues, and classes: written as typed Python first
+ * (c-python.mjs), which the Python translator prints. Every line and name said is the one in the source.
+ */
+export function throughPython(source, lang) {
+  const w = cToPython(source, lang);
+  if (w.error) return null;
+  const r = pythonToCore(w.python, { from: lang }), label = LABEL[lang], src = String(source).split('\n');
+  const at = (n) => (n == null ? n : w.lines[n - 1] ?? n);
+  const say = (t) => String(t).replace(/Python's own/g, 'its own').replace(/Python promises no order/g, `${label} promises no order`).replace(/ \(Python counts a negative one from the end(?:; Core stops)?\)/g, '').replace(/Python/g, label);
+  // The message of a line that was not translated shows the line as it is written in the source.
+  const refused = (_, sp, hash, n, ) => { const line = at(Number(n)), code = (src[line - 1] ?? '').trim(); return `${sp}${hash}Stop with ${coreText(`Line ${line} of the ${label} was not translated${code ? `: ${code}` : ''}`)}`; };
+  const core = r.core.split('\n').map((l) => (/^\s*(?:#\s*)?Stop with "Line \d+ of the /.test(l) ? l.replace(/^(\s*)((?:#\s*)?)Stop with "Line (\d+) of the .*$/, refused)
+    : /^\s*(?:#|Stop with "(?:[^"\\]|\\.)* was not translated)/.test(l) ? say(l.replace(/\(line (\d+)\)/g, (_, n) => `(line ${at(Number(n))})`)) : l)).join('\n');
+  const miss = (m) => { const line = at(m.line); return { ...m, line, code: line ? (src[line - 1] ?? '').trim() : m.code, why: say(m.why) }; };
+  const functions = r.functions.map((f) => {
+    const known = w.functions.get(f.line), seen = new Set();
+    const assumptions = [...f.assumptions.filter((a) => !/^list positions are 0 or more|^slice positions are 0 or more/.test(a.says)).map((a) => ({ ...a, line: at(a.line), says: say(a.says) })), ...(w.assumes.get(f.line) ?? []).map((says) => ({ line: at(f.line), says }))]
+      .filter((a) => !seen.has(`${a.line} ${a.says}`) && seen.add(`${a.line} ${a.says}`));
+    return { ...f, name: known?.name ?? f.name, line: known?.line ?? at(f.line), notTranslated: f.notTranslated.map(miss), assumptions };
+  }).sort((a, b) => a.line - b.line);
+  return { core, language: lang, functions, module: { notTranslated: r.module.notTranslated.map(miss), ...(r.module.steps ? { steps: true, assumptions: [...r.module.assumptions.map((a) => ({ ...a, line: at(a.line), says: say(a.says) })), ...(w.assumes.get(0) ?? []).map((says) => ({ line: null, says }))] } : {}) } };
+}
+
+function readAsWritten(source, language) {
   const lang = String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp');
   if (lang === 'python') return { ...pythonToCore(source), language: 'python' };
   const profile = PROFILES[lang];
@@ -665,7 +714,6 @@ class CPrinter extends FunctionPrinter {
       cw(f.steps);
       this.varies = new Set([...times].filter(([, n]) => n > 1).map(([n]) => n));
     }
-    if (f.stepsMore) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
     if (this.lang === 'ruby') this.rubyTail(f.steps);
     this.block(f.steps, 1);
     if (this.lang === 'ruby' && this.giveAfter) { this.emit(1, `Give ${this.named(this.giveAfter)}`); }

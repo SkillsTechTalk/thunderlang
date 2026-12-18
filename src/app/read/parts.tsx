@@ -34,10 +34,10 @@ export const LANG_LABEL: Record<string, string> = {
 /** Filter chips. "route" and "guard" match items that have a route or checks, whatever their kind. */
 export type ReadFacet = ReadKind | "route" | "guard";
 export const FACETS: { key: ReadFacet; label: string; tone: string }[] = [
-  { key: "route", label: "Routes", tone: "border-[#FCD34D]/40 text-[#FCD34D]" },
-  { key: "decision", label: "Decisions", tone: "border-[#C4B5FD]/40 text-[#C4B5FD]" },
-  { key: "guard", label: "With checks", tone: "border-[#F9A8D4]/40 text-[#F9A8D4]" },
-  { key: "function", label: "Other functions", tone: "border-[#67E8F9]/40 text-[#67E8F9]" },
+  { key: "route", label: "Routes", tone: "border-hl-amber/40 text-hl-amber" },
+  { key: "decision", label: "Decisions", tone: "border-hl-violet/40 text-hl-violet" },
+  { key: "guard", label: "With checks", tone: "border-hl-pink/40 text-hl-pink" },
+  { key: "function", label: "Other functions", tone: "border-hl-cyan/40 text-hl-cyan" },
   { key: "error", label: "Errors", tone: "border-red-300/40 text-red-200" },
   { key: "test", label: "Tests", tone: "border-emerald-300/40 text-emerald-200" },
 ];
@@ -144,7 +144,7 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write,
       <button type="button" onClick={onShow} aria-pressed={selected} title="Highlight it in the code"
         className="flex w-full items-center gap-2 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold-300">
         {card
-          ? <><span aria-hidden="true" className="text-[#7FB2FF]">◇</span><span className="min-w-0 text-base font-semibold tok-fn">{card.question}</span></>
+          ? <><span aria-hidden="true" className="text-hl-blue">◇</span><span className="min-w-0 text-base font-semibold tok-fn">{card.question}</span></>
           : steps
             ? <span className="min-w-0 text-base font-semibold text-white">What <span className="tok-id">{readable(item.name).toLowerCase()}</span> does</span>
             : <><span aria-hidden="true" className="text-haze-400">▭</span><span className="min-w-0 truncate text-base font-semibold text-white">{readable(item.name)}</span></>}
@@ -169,7 +169,7 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write,
           <ul className="mt-1 space-y-1 text-sm text-haze-200">
             {guards.map((g, i) => (
               <li key={i} className="flex gap-2">
-                <span aria-hidden="true" className="text-[#F9A8D4]">•</span>
+                <span aria-hidden="true" className="text-hl-pink">•</span>
                 <span>
                   {g.says}
                   {!g.readable && <span className="text-haze-400"> (condition shown as written)</span>}
@@ -208,8 +208,8 @@ export function ReadCard({ item, know, selected, onShow, compact = false, write,
             <table className="w-full text-left text-sm">
               <caption className="sr-only">Rules for {item.name}, checked top to bottom</caption>
               <tbody className="divide-y divide-white/5">
-                {item.rules.map((r, i) => <tr key={i}><td className="py-1.5 pr-4 text-haze-300">{i ? "Otherwise, if " : "If "}<HighlightedSentence text={r.says} /></td><td className="py-1.5 font-medium text-[#67E8F9]">{r.result}</td></tr>)}
-                <tr><td className="py-1.5 pr-4 text-haze-300">Otherwise</td><td className="py-1.5 font-medium text-[#67E8F9]">{item.otherwise.result}</td></tr>
+                {item.rules.map((r, i) => <tr key={i}><td className="py-1.5 pr-4 text-haze-300">{i ? "Otherwise, if " : "If "}<HighlightedSentence text={r.says} /></td><td className="py-1.5 font-medium text-hl-cyan">{r.result}</td></tr>)}
+                <tr><td className="py-1.5 pr-4 text-haze-300">Otherwise</td><td className="py-1.5 font-medium text-hl-cyan">{item.otherwise.result}</td></tr>
               </tbody>
             </table>
           )}

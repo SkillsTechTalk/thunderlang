@@ -14,7 +14,7 @@ export function CodeLegend() {
         {CODE_MEANINGS.map((m) => (
           <div key={m.id}>
             <dt className="font-medium">
-              <code style={{ color: m.color }}>{m.example}</code> · {m.label}
+              <code style={{ color: `var(--legend-${m.id}, ${m.color})` }}>{m.example}</code> · {m.label}
             </dt>
             <dd className="mt-1 text-haze-300">{m.meaning}</dd>
           </div>

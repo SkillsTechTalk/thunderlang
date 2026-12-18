@@ -54,7 +54,7 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
       <Section>
         <ConvertTool mode="explain" from={e.lang as Lang} example={e.example} />
         <p className="mt-4 text-sm text-haze-300">
-          Need more than one function? <Link href="/read" className="font-medium text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">Open the full reader</Link> to read a whole file or folder, or to compare two versions of a change.
+          Need more than one function? <Link href="/read" prefetch={false} className="font-medium text-gold-300 underline decoration-gold-300/40 underline-offset-4 hover:text-gold-200">Open the full reader</Link> to read a whole file or folder, or to compare two versions of a change.
         </p>
       </Section>
       <Section className="border-t border-white/8">
@@ -70,7 +70,7 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
           <div>
             <h2 className="text-2xl font-semibold text-white">More than an explanation</h2>
             <ul className="mt-4 space-y-3 text-haze-200">
-              <li>Read a file or a whole repository this way in <Link href="/read" className="text-gold-300 hover:text-gold-200">Thunder Code</Link>, and at five levels of detail, from the big picture to the original code, in <Link href="/zoom" className="text-gold-300 hover:text-gold-200">Semantic Zoom</Link>.</li>
+              <li>Read a file or a whole repository this way in <Link href="/read" prefetch={false} className="text-gold-300 hover:text-gold-200">Thunder Code</Link>, and at five levels of detail, from the big picture to the original code, in <Link href="/zoom" className="text-gold-300 hover:text-gold-200">Semantic Zoom</Link>.</li>
               {e.lang === "python" && <li>Python can also be converted: <Link href="/convert/python-to-thunder" className="text-gold-300 hover:text-gold-200">Python to Thunder</Link>, and from there to Java, C#, TypeScript, Go, or Rust.</li>}
             </ul>
           </div>
@@ -90,7 +90,7 @@ export default function ExplainPage({ params }: { params: { lang: string } }) {
           <p className="mt-1 text-haze-300">One free-shipping rule written in Python, TypeScript, Java and Go. One version is different. Find it, then see how Thunder proves which one.</p>
           <div className="mt-3 flex flex-wrap gap-3">
             <Link href="/challenge" className="btn-primary">Take the Challenge</Link>
-            <Link href="/read?mode=change" className="btn-secondary">Compare two versions of your code</Link>
+            <Link href="/read?mode=change" prefetch={false} className="btn-secondary">Compare two versions of your code</Link>
           </div>
         </div>
       </Section>

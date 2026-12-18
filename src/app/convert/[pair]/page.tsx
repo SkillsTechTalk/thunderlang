@@ -133,7 +133,7 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
           <p className="mt-1 text-haze-300">One free-shipping rule written in Python, TypeScript, Java and Go. One version is different. Find it, then see how Thunder proves which one.</p>
           <div className="mt-3 flex flex-wrap gap-3">
             <Link href="/challenge" className="btn-primary">Take the Challenge</Link>
-            <Link href="/read?mode=change" className="btn-secondary">Compare two versions of your code</Link>
+            <Link href="/read?mode=change" prefetch={false} className="btn-secondary">Compare two versions of your code</Link>
           </div>
         </div>
       </Section>

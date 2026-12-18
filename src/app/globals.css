@@ -3,6 +3,272 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Appearance. Every Tailwind palette color is one of these variables (tailwind.config.ts). The dark values are the
+   original ThunderLang palette; the light set is calm and editorial: near-white page, white surfaces, hairlines,
+   darker shades of the same accents so text passes WCAG AA. <html data-theme> holds the resolved appearance, set
+   before the first paint by the head script (src/lib/theme.mjs); without JavaScript the device setting decides. */
+:root {
+  color-scheme: dark;
+  --c-white: 255 255 255;
+  --c-black: 0 0 0;
+  --c-ink-950: 5 7 14;
+  --c-ink-900: 8 11 20;
+  --c-ink-850: 10 14 26;
+  --c-ink-800: 14 19 34;
+  --c-ink-700: 20 27 46;
+  --c-ink-600: 27 36 56;
+  --c-gold-100: 237 233 254;
+  --c-gold-200: 214 204 255;
+  --c-gold-300: 180 155 255;
+  --c-gold-400: 154 124 247;
+  --c-gold-500: 124 92 240;
+  --c-gold-600: 101 56 217;
+  --c-rose-200: 165 243 252;
+  --c-rose-300: 103 232 249;
+  --c-rose-400: 251 113 133;
+  --c-haze-100: 234 240 250;
+  --c-haze-200: 199 209 226;
+  --c-haze-300: 154 166 189;
+  --c-haze-400: 107 119 141;
+  --c-haze-500: 74 84 104;
+  --c-red-100: 254 226 226;
+  --c-red-200: 254 202 202;
+  --c-red-300: 252 165 165;
+  --c-red-400: 248 113 113;
+  --c-emerald-100: 209 250 229;
+  --c-emerald-200: 167 243 208;
+  --c-emerald-300: 110 231 183;
+  --c-emerald-400: 52 211 153;
+  --c-amber-100: 254 243 199;
+  --c-amber-200: 253 230 138;
+  --c-amber-300: 252 211 77;
+  --c-amber-400: 251 191 36;
+  --c-violet-200: 221 214 254;
+  --c-violet-300: 196 181 253;
+  --c-sky-200: 186 230 253;
+  --c-sky-300: 125 211 252;
+  --c-sky-400: 56 189 248;
+  --c-neutral-400: 163 163 163;
+  --c-neutral-500: 115 115 115;
+  --c-hl-amber: 252 211 77;
+  --c-hl-cyan: 103 232 249;
+  --c-hl-orange: 253 186 116;
+  --c-hl-blue: 127 178 255;
+  --c-hl-violet: 196 181 253;
+  --c-hl-green: 134 239 172;
+  --c-hl-red: 252 165 165;
+  --c-hl-sky: 169 201 255;
+  --c-hl-pink: 249 168 212;
+  --c-hl-magenta: 244 114 182;
+  --c-hl-lightblue: 147 197 253;
+  --c-hl-rosepink: 253 164 175;
+  --c-hl-lime: 190 242 100;
+  --c-hl-bolt: 180 155 255;
+  --c-hl-muted: 170 182 200;
+  --c-hl-cyan2: 165 243 252;
+  --c-hl-mint: 110 231 183;
+  --shadow-panel: rgba(0, 0, 0, 0.9);
+  --shadow-glow: rgba(124, 92, 240, 0.45);
+  --body-glow-a: rgba(124, 92, 240, 0.12);
+  --body-glow-b: rgba(34, 211, 238, 0.10);
+  --gradient-word-start: #ffffff;
+  --gradient-word-mid: #b49bff;
+  --gradient-word-end: #22d3ee;
+  --focus-ring: #C4B5FD;
+  --scrollbar: #394150;
+  /* Code surfaces (docs code windows, editors). */
+  --code-bg: #0b0f1a;
+  --code-bg-deep: #070a12;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --c-white: 14 20 36;
+  --c-black: 196 203 218;
+  --c-ink-950: 247 247 250;
+  --c-ink-900: 255 255 255;
+  --c-ink-850: 255 255 255;
+  --c-ink-800: 238 240 245;
+  --c-ink-700: 228 231 238;
+  --c-ink-600: 214 219 228;
+  --c-gold-100: 46 26 135;
+  --c-gold-200: 63 37 168;
+  --c-gold-300: 76 47 192;
+  --c-gold-400: 91 63 208;
+  --c-gold-500: 106 75 224;
+  --c-gold-600: 82 50 196;
+  --c-rose-200: 21 94 117;
+  --c-rose-300: 14 116 144;
+  --c-rose-400: 225 29 72;
+  --c-haze-100: 17 24 39;
+  --c-haze-200: 43 52 70;
+  --c-haze-300: 66 75 94;
+  --c-haze-400: 82 92 112;
+  --c-haze-500: 95 105 125;
+  --c-red-100: 127 29 29;
+  --c-red-200: 153 27 27;
+  --c-red-300: 185 28 28;
+  --c-red-400: 220 38 38;
+  --c-emerald-100: 6 78 59;
+  --c-emerald-200: 6 95 70;
+  --c-emerald-300: 4 120 87;
+  --c-emerald-400: 5 150 105;
+  --c-amber-100: 120 53 15;
+  --c-amber-200: 146 64 14;
+  --c-amber-300: 180 83 9;
+  --c-amber-400: 217 119 6;
+  --c-violet-200: 91 33 182;
+  --c-violet-300: 109 40 217;
+  --c-sky-200: 7 89 133;
+  --c-sky-300: 3 105 161;
+  --c-sky-400: 2 132 199;
+  --c-neutral-400: 82 82 82;
+  --c-neutral-500: 64 64 64;
+  --c-hl-amber: 146 64 14;
+  --c-hl-cyan: 14 116 144;
+  --c-hl-orange: 194 65 12;
+  --c-hl-blue: 29 78 216;
+  --c-hl-violet: 109 40 217;
+  --c-hl-green: 21 128 61;
+  --c-hl-red: 185 28 28;
+  --c-hl-sky: 30 64 175;
+  --c-hl-pink: 190 24 93;
+  --c-hl-magenta: 162 28 175;
+  --c-hl-lightblue: 29 78 216;
+  --c-hl-rosepink: 190 18 60;
+  --c-hl-lime: 77 124 15;
+  --c-hl-bolt: 76 47 192;
+  --c-hl-muted: 75 85 99;
+  --c-hl-cyan2: 21 94 117;
+  --c-hl-mint: 4 120 87;
+  --shadow-panel: rgba(15, 23, 42, 0.16);
+  --shadow-glow: rgba(91, 63, 208, 0.22);
+  --body-glow-a: rgba(124, 92, 240, 0.07);
+  --body-glow-b: rgba(14, 116, 144, 0.05);
+  --gradient-word-start: #2E1A87;
+  --gradient-word-mid: #5B3FD0;
+  --gradient-word-end: #0E7490;
+  --focus-ring: #4C2FC0;
+  --scrollbar: #C5CBD6;
+  --code-bg: #FBFBFD;
+  --code-bg-deep: #F3F4F8;
+  /* The Thunder drawing kit (compiler/src/react/reading.css) light set. */
+  --tl-surface: #ffffff;
+  --tl-surface-raised: #f6f7fb;
+  --tl-border: #dde1ea;
+  --tl-border-strong: #9aa3b5;
+  --tl-text: #111827;
+  --tl-text-body: #1f2937;
+  --tl-text-muted: #4b5563;
+  --tl-text-quiet: #5f6878;
+  --tl-focus: #b45309;
+  --tl-c-structure: #6d28d9;
+  --tl-c-question: #1d4ed8;
+  --tl-c-fact: #92400e;
+  --tl-c-comparison: #be185d;
+  --tl-c-amount: #c2410c;
+  --tl-c-outcome: #0e7490;
+  --tl-c-name: #4d7c0f;
+  --tl-c-failure: #c2410c;
+  --tl-c-pass: #047857;
+  --tl-c-fail: #b91c1c;
+  --tl-c-unread: #6b7280;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    color-scheme: light;
+  --c-white: 14 20 36;
+  --c-black: 196 203 218;
+  --c-ink-950: 247 247 250;
+  --c-ink-900: 255 255 255;
+  --c-ink-850: 255 255 255;
+  --c-ink-800: 238 240 245;
+  --c-ink-700: 228 231 238;
+  --c-ink-600: 214 219 228;
+  --c-gold-100: 46 26 135;
+  --c-gold-200: 63 37 168;
+  --c-gold-300: 76 47 192;
+  --c-gold-400: 91 63 208;
+  --c-gold-500: 106 75 224;
+  --c-gold-600: 82 50 196;
+  --c-rose-200: 21 94 117;
+  --c-rose-300: 14 116 144;
+  --c-rose-400: 225 29 72;
+  --c-haze-100: 17 24 39;
+  --c-haze-200: 43 52 70;
+  --c-haze-300: 66 75 94;
+  --c-haze-400: 82 92 112;
+  --c-haze-500: 95 105 125;
+  --c-red-100: 127 29 29;
+  --c-red-200: 153 27 27;
+  --c-red-300: 185 28 28;
+  --c-red-400: 220 38 38;
+  --c-emerald-100: 6 78 59;
+  --c-emerald-200: 6 95 70;
+  --c-emerald-300: 4 120 87;
+  --c-emerald-400: 5 150 105;
+  --c-amber-100: 120 53 15;
+  --c-amber-200: 146 64 14;
+  --c-amber-300: 180 83 9;
+  --c-amber-400: 217 119 6;
+  --c-violet-200: 91 33 182;
+  --c-violet-300: 109 40 217;
+  --c-sky-200: 7 89 133;
+  --c-sky-300: 3 105 161;
+  --c-sky-400: 2 132 199;
+  --c-neutral-400: 82 82 82;
+  --c-neutral-500: 64 64 64;
+  --c-hl-amber: 146 64 14;
+  --c-hl-cyan: 14 116 144;
+  --c-hl-orange: 194 65 12;
+  --c-hl-blue: 29 78 216;
+  --c-hl-violet: 109 40 217;
+  --c-hl-green: 21 128 61;
+  --c-hl-red: 185 28 28;
+  --c-hl-sky: 30 64 175;
+  --c-hl-pink: 190 24 93;
+  --c-hl-magenta: 162 28 175;
+  --c-hl-lightblue: 29 78 216;
+  --c-hl-rosepink: 190 18 60;
+  --c-hl-lime: 77 124 15;
+  --c-hl-bolt: 76 47 192;
+  --c-hl-muted: 75 85 99;
+  --c-hl-cyan2: 21 94 117;
+  --c-hl-mint: 4 120 87;
+  --shadow-panel: rgba(15, 23, 42, 0.16);
+  --shadow-glow: rgba(91, 63, 208, 0.22);
+  --body-glow-a: rgba(124, 92, 240, 0.07);
+  --body-glow-b: rgba(14, 116, 144, 0.05);
+  --gradient-word-start: #2E1A87;
+  --gradient-word-mid: #5B3FD0;
+  --gradient-word-end: #0E7490;
+  --focus-ring: #4C2FC0;
+  --scrollbar: #C5CBD6;
+  --code-bg: #FBFBFD;
+  --code-bg-deep: #F3F4F8;
+  /* The Thunder drawing kit (compiler/src/react/reading.css) light set. */
+  --tl-surface: #ffffff;
+  --tl-surface-raised: #f6f7fb;
+  --tl-border: #dde1ea;
+  --tl-border-strong: #9aa3b5;
+  --tl-text: #111827;
+  --tl-text-body: #1f2937;
+  --tl-text-muted: #4b5563;
+  --tl-text-quiet: #5f6878;
+  --tl-focus: #b45309;
+  --tl-c-structure: #6d28d9;
+  --tl-c-question: #1d4ed8;
+  --tl-c-fact: #92400e;
+  --tl-c-comparison: #be185d;
+  --tl-c-amount: #c2410c;
+  --tl-c-outcome: #0e7490;
+  --tl-c-name: #4d7c0f;
+  --tl-c-failure: #c2410c;
+  --tl-c-pass: #047857;
+  --tl-c-fail: #b91c1c;
+  --tl-c-unread: #6b7280;
+  }
+}
+
 :root {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
     Roboto, sans-serif;
@@ -20,12 +286,12 @@
     background-image:
       radial-gradient(
         900px circle at 50% -8%,
-        rgba(124, 92, 240, 0.12),
+        var(--body-glow-a),
         transparent 55%
       ),
       radial-gradient(
         700px circle at 88% 4%,
-        rgba(34, 211, 238, 0.10),
+        var(--body-glow-b),
         transparent 45%
       );
     background-repeat: no-repeat;
@@ -34,6 +300,10 @@
   ::selection {
     background: rgba(124, 92, 240, 0.32);
     color: #fff;
+  }
+  [data-theme="light"] ::selection {
+    background: rgba(91, 63, 208, 0.2);
+    color: inherit;
   }
 }
 
@@ -202,7 +472,7 @@
   @apply pl-1;
 }
 .doc-prose blockquote {
-  @apply my-6 rounded-xl border border-[#b49bff]/20 bg-[#b49bff]/[0.05] px-5 py-3 text-haze-200;
+  @apply my-6 rounded-xl border border-gold-300/20 bg-gold-300/[0.05] px-5 py-3 text-haze-200;
 }
 .doc-prose blockquote p {
   @apply my-1;
@@ -217,32 +487,35 @@
 }
 /* Docs code windows (src/lib/doc-code.ts): a title bar saying what the block is, a Copy button, then the code. */
 .doc-prose .code-window {
-  @apply relative my-6 overflow-hidden rounded-xl border border-white/[0.09] bg-[#0b0f1a];
+  @apply relative my-6 overflow-hidden rounded-xl border border-white/[0.09];
+  background: var(--code-bg);
   box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -24px rgba(0, 0, 0, 0.8);
 }
+[data-theme="light"] .doc-prose .code-window { box-shadow: 0 12px 30px -24px rgba(15, 23, 42, 0.25); }
 .doc-prose .code-window.code-thunder {
   border-color: rgba(180, 155, 255, 0.22);
-  background: linear-gradient(180deg, rgba(180, 155, 255, 0.05), rgba(180, 155, 255, 0) 120px), #0b0f1a;
+  background: linear-gradient(180deg, rgba(180, 155, 255, 0.05), rgba(180, 155, 255, 0) 120px), var(--code-bg);
 }
+[data-theme="light"] .doc-prose .code-window.code-thunder { border-color: rgba(91, 63, 208, 0.25); }
 .doc-prose .code-window.code-shell,
-.doc-prose .code-window.code-output { @apply bg-[#070a12]; }
+.doc-prose .code-window.code-output { background: var(--code-bg-deep); }
 .doc-prose .code-bar {
   @apply flex h-9 items-center gap-3 border-b border-white/[0.06] bg-white/[0.025] px-3.5 text-[12px];
 }
 .doc-prose .code-dots { @apply flex gap-1.5; }
 .doc-prose .code-dots i { @apply block h-2.5 w-2.5 rounded-full bg-white/[0.12]; }
 .doc-prose .code-title { @apply font-medium tracking-wide text-haze-300; }
-.doc-prose .code-thunder .code-title { @apply text-[#C4B5FD]; }
-.doc-prose .code-shell .code-title { @apply text-[#67E8F9]; }
+.doc-prose .code-thunder .code-title { @apply text-violet-300; }
+.doc-prose .code-shell .code-title { @apply text-rose-300; }
 .doc-prose .code-copy {
-  @apply ml-auto rounded-md border border-white/10 px-2.5 py-1 text-[12px] font-medium text-haze-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b49bff];
+  @apply ml-auto rounded-md border border-white/10 px-2.5 py-1 text-[12px] font-medium text-haze-300 transition-colors hover:border-white/25 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-300;
 }
-.doc-prose .code-copy[data-state="done"] { @apply border-[#6EE7B7]/40 text-[#6EE7B7]; }
-.doc-prose .code-copy[data-state="failed"] { @apply border-[#FCA5A5]/40 text-[#FCA5A5]; }
+.doc-prose .code-copy[data-state="done"] { @apply border-emerald-300/40 text-emerald-300; }
+.doc-prose .code-copy[data-state="failed"] { @apply border-red-300/40 text-red-300; }
 .doc-prose .code-window pre {
   @apply m-0 rounded-none border-0 bg-transparent px-5 py-4 text-[13px] leading-[1.7];
   scrollbar-width: thin;
-  scrollbar-color: #394150 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .doc-prose .code-window pre code { @apply text-haze-100; }
 .doc-prose .code-diagram pre code { @apply text-haze-300; }
@@ -254,7 +527,7 @@
 }
 .doc-prose :is(h2, h3, h4):hover .heading-anchor,
 .doc-prose .heading-anchor:focus-visible { @apply opacity-100; }
-.doc-prose .heading-anchor:hover { @apply text-[#b49bff] no-underline; }
+.doc-prose .heading-anchor:hover { @apply text-gold-300 no-underline; }
 
 .doc-prose pre code {
   @apply bg-transparent p-0 text-haze-100;
@@ -281,7 +554,7 @@ pre.terminal-code code {
   border-collapse: separate;
   border-spacing: 0;
   scrollbar-width: thin;
-  scrollbar-color: #394150 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 .doc-prose th {
   @apply border-b border-white/10 bg-white/[0.035] px-4 py-2.5 text-left text-[12.5px] font-semibold uppercase tracking-[0.06em] text-haze-300;
@@ -294,7 +567,7 @@ pre.terminal-code code {
 
 /* Gradient wordmark accent used for the "Lang" / highlighted words */
 .text-gradient-gold {
-  background: linear-gradient(100deg, #ffffff 0%, #b49bff 45%, #22d3ee 100%);
+  background: linear-gradient(100deg, var(--gradient-word-start) 0%, var(--gradient-word-mid) 45%, var(--gradient-word-end) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -372,9 +645,99 @@ pre.terminal-code code {
 
 .tok-name { color: #93C5FD; }
 
+/* Light appearance: code keeps a light background, and every token role gets a darker hue of the same family
+   (each >= 4.5:1 on white and on the code background). In the spirit of VS Code Light+. */
+[data-theme="light"] .tok-key, [data-theme="light"] .tok-key-soft { color: #6D28D9 !important; }
+[data-theme="light"] .tok-logic, [data-theme="light"] .tok-op { color: #BE185D !important; }
+[data-theme="light"] :is(.tok-fn, .tok-field, .tok-id, .tok-interp, .tok-name) { color: #1D4ED8 !important; }
+[data-theme="light"] .tok-type { color: #0E7490 !important; }
+[data-theme="light"] .tok-math { color: #92400E !important; }
+[data-theme="light"] .tok-num { color: #C2410C !important; }
+[data-theme="light"] .tok-str { color: #4D7C0F !important; }
+[data-theme="light"] .tok-comment { color: #5F6878 !important; }
+[data-theme="light"] .term-cmd { color: #0E7490; }
+[data-theme="light"] .term-sub { color: #155E75; }
+[data-theme="light"] .term-prog { color: #6D28D9; }
+[data-theme="light"] .term-flag { color: #C2410C; }
+[data-theme="light"] .term-ok { color: #047857; }
+[data-theme="light"] .term-bad { color: #B91C1C; }
+[data-theme="light"] .term-warn { color: #92400E; }
+[data-theme="light"] .syn-kw { color: #0000E0; }
+[data-theme="light"] .syn-ctl { color: #9B00C4; }
+[data-theme="light"] .syn-str { color: #A31515; }
+[data-theme="light"] .syn-com { color: #2F7A1F; }
+[data-theme="light"] .syn-num { color: #07795A; }
+[data-theme="light"] .syn-const { color: #0062A8; }
+[data-theme="light"] .syn-fn { color: #6F5420; }
+[data-theme="light"] .syn-type { color: #1F6F86; }
+[data-theme="light"] .syn-dec { color: #7A5A10; }
+[data-theme="light"] .syn-var { color: #001080; }
+[data-theme="light"] {
+  /* src/components/StarMark.tsx: the bolt is a deeper violet to cyan on a light page. */
+  --bolt-a: #8B6CF5; --bolt-b: #5B3FD0; --bolt-c: #0891B2; --bolt-glow: rgba(124, 92, 240, 0.22);
+  /* Atlas maps (src/components/AtlasMap.tsx, ProofAtlas.tsx) and the blog illustrations. */
+  --atlas-medium: #B45309; --atlas-low: #5F697D; --atlas-info: #3B4FD9; --atlas-accent: #5B3FD0;
+  --atlas-fill: #FFFFFF; --atlas-fillHover: #F3F0FF; --atlas-stroke: rgba(14, 20, 36, 0.14);
+  --atlas-strokeStrong: rgba(14, 20, 36, 0.28); --atlas-ink: #111827; --atlas-ink2: #424B5E; --atlas-ink3: #5F697D;
+  --atlas-panel2: #EEF0F5; --atlas-proven: #047857; --atlas-partial: #B45309; --atlas-drift: #BE123C;
+  --atlas-planned: #5F697D; --atlas-on-status: #FFFFFF;
+  --illus-text: #1F2937; --illus-dim: #5F697D; --illus-bg: #FFFFFF;
+  /* src/components/CodeLegend.tsx: the legend swatches follow the light token hues. */
+  --legend-action: #6D28D9; --legend-name: #1D4ED8; --legend-value: #C2410C; --legend-math: #92400E;
+  --legend-text: #4D7C0F; --legend-decision: #BE185D; --legend-kind: #0E7490; --legend-note: #5F6878;
+}
+[data-theme="light"] .doc-prose .code-dots i { background: rgba(14, 20, 36, 0.14); }
+
+/* The App Workshop (compiler/src/react/workshop.css) is drawn dark by default; give it the light set here. */
+[data-theme="light"] .tws { --tws-accent: #1D4ED8; --tws-muted: #4B5563; color: #111827; background: #FFFFFF; border-color: #DDE1EA; }
+[data-theme="light"] :is(.tws-badge, .tws-panel, .tws-supplies li, .tws th, .tws td, .tws-footer, .tws-recipe-step, .tws-examples li, .tws-test-results li, .tws-picture li) { border-color: #DDE1EA; }
+[data-theme="light"] :is(.tws-source, .tws textarea, .tws-editor) { background: #FBFBFD; border-color: #C9CFDA; color: #1F2937; }
+[data-theme="light"] .tws-editor pre { color: #1F2937; }
+[data-theme="light"] .tws-editor textarea { caret-color: #111827; }
+[data-theme="light"] .tws-editor textarea::selection { background: #C7D7F5; }
+[data-theme="light"] .tws input { color: #111827; background: #FFFFFF; border-color: #AEB6C4; }
+[data-theme="light"] :is(.tws button, .tws a) { color: #1F2937; background: #F3F5F9; border-color: #C9CFDA; }
+[data-theme="light"] .tws-tabs button[aria-pressed=true] { color: #1E3A8A; border-color: #1D4ED8; background: #EAF1FF; }
+[data-theme="light"] .tws-panel { background: #FBFBFD; }
+[data-theme="light"] .tws-problem { color: #92400E; border-left-color: #D97706; }
+[data-theme="light"] .tws-answer { color: #1E40AF; }
+[data-theme="light"] .tws-trace li { border-left-color: #93B4E8; }
+[data-theme="light"] .tws-trace li:before { background: #1D4ED8; }
+[data-theme="light"] .tws-changed { background: #EEF4FF; }
+[data-theme="light"] .tws button[aria-current="step"],
+[data-theme="light"] .tws-recipe-steps button[aria-current=step] { color: #1E3A8A; background: #EAF1FF; }
+[data-theme="light"] :is(.tws button.tws-primary, .tws a.tws-primary) { background: #1D4ED8; color: #FFFFFF; border-color: #1D4ED8; }
+[data-theme="light"] .tws-lesson-select select { color: #111827; background: #FFFFFF; border-color: #AEB6C4; }
+[data-theme="light"] .tws .tok-key, [data-theme="light"] .tws .tok-key-soft { color: #6D28D9 !important; }
+[data-theme="light"] :is(.tws .tok-logic, .tws .tok-op) { color: #BE185D !important; }
+[data-theme="light"] :is(.tws .tok-fn, .tws .tok-field, .tws .tok-id, .tws .tok-interp, .tws .tok-name) { color: #1D4ED8 !important; }
+[data-theme="light"] .tws .tok-type { color: #0E7490 !important; }
+[data-theme="light"] .tws .tok-num { color: #C2410C !important; }
+[data-theme="light"] .tws .tok-str { color: #4D7C0F !important; }
+[data-theme="light"] .tws .tok-math { color: #92400E !important; }
+[data-theme="light"] .tws .tok-comment { color: #5F6878 !important; }
+[data-theme="light"] .tws .tok-punc { color: #4B5563 !important; }
+
+/* Legend swatches the compiler's lesson components color inline (compiler/src/code-meaning.mjs): light hues. */
+[data-theme="light"] code[style*="#C4B5FD" i] { color: #6D28D9 !important; }
+[data-theme="light"] code[style*="#93C5FD" i] { color: #1D4ED8 !important; }
+[data-theme="light"] code[style*="#FDBA74" i] { color: #C2410C !important; }
+[data-theme="light"] code[style*="#FCD34D" i] { color: #92400E !important; }
+[data-theme="light"] code[style*="#BEF264" i] { color: #4D7C0F !important; }
+[data-theme="light"] code[style*="#F9A8D4" i] { color: #BE185D !important; }
+[data-theme="light"] code[style*="#67E8F9" i] { color: #0E7490 !important; }
+[data-theme="light"] code[style*="#AAB6C8" i] { color: #5F6878 !important; }
+
+/* Light: the phone select arrow is darker. */
+@media (pointer: coarse) {
+  [data-theme="light"] select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23424B5E' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+  }
+}
+
 /* Every control has visible keyboard focus; motion is optional. */
 a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible {
-  outline: 2px solid #C4B5FD;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 4px;
 }
 @media (prefers-reduced-motion: reduce) {

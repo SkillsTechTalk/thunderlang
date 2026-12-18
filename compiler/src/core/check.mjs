@@ -8,6 +8,7 @@
 
 import { diag, closest } from './diagnostics.mjs';
 import { PyDate } from './engine-values.mjs';
+import { lowerProgram } from './lower.mjs';
 import { RESERVED, LIST_ACTIONS, STATEMENT_WORDS } from './parser.mjs';
 
 // The kinds of value, as they are written after "as": a record with one of these names could never be received.
@@ -37,6 +38,7 @@ export const typeWords = (t) => {
     case 'record': return `a ${t.text ?? t.name}`;
     case 'optional': return `${typeWords(t.of)} or nothing`;
     case 'module': return 'a library';
+    case 'set': return 'a set';
     case 'secret': return 'a secret';
     default: return 'a value';
   }
@@ -46,7 +48,7 @@ export const typeWords = (t) => {
 const PY_TAKEN = new Set(`False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case
 print len sorted range list dict str int float bool object super isinstance getattr setattr type id input open sum min max any all map filter iter next round abs format repr hash vars dir set tuple
 Decimal date dataclass field main THUNDER_SOURCE THUNDER_TESTS failure
-Money Stop RuleBroken ExpectationFailed ThunderError show divide modulo to_number to_whole to_money to_text to_yes_no to_date total_of average_of smallest_of largest_of first_of last_of item_at set_item entry get_field set_field add_to remove_from round_to read_file never expect_value expect_true expect_failure explain run run_tests pairs_of`.split(/\s+/));
+Money Stop RuleBroken ExpectationFailed ThunderError show divide modulo to_number to_whole to_money to_text to_yes_no to_date total_of average_of smallest_of largest_of first_of last_of item_at set_item entry get_field set_field add_to remove_from round_to read_file never expect_value expect_true expect_failure explain run run_tests pairs_of keyed items_between first_items last_items items_reversed items_numbered items_paired whole_numbers take_first take_last take_smallest take_largest take_at insert_at position_of count_in set_of map_from unpacked sorted_by sort_keyed to_power whole_part bits_and bits_or bits_xor shifted_left shifted_right same_one is_digit is_letter code_of character_of`.split(/\s+/));
 
 export function pyName(key, style = 'snake') {
   const words = key.split(' ').map((w) => w.replace(/[^\p{L}\p{N}_]/gu, '_'));
@@ -71,6 +73,9 @@ export function checkCore(program, { imported = [] } = {}) {
   const c = new Checker(program);
   c.imported = imported;
   c.run();
+  // Inner functions, values made with "for each", and Set with several names become plain functions and steps, so
+  // every target runs the same program. (Only a program without problems is ever run.)
+  if (!program.diagnostics.length && !c.d.length) lowerProgram(program, c.info);
   return { program, diagnostics: [...program.diagnostics, ...c.d].sort((a, b) => a.line - b.line), info: c.info };
 }
 
@@ -469,6 +474,7 @@ class Checker {
       p.rules = this.rulesFor(p.name);
       sc.vars.set(p.name, { kind: 'param', py: p.py, type: p.type ?? UNKNOWN, line: p.line });
     }
+    sc.family = { owner: new Map(f.params.map((p) => [p.py, f])) };
     this.block(f.body, sc, { inFunc: true });
     // The result's kind is known only when every Give gives the same known kind.
     const ts = f.gives;
@@ -478,7 +484,19 @@ class Checker {
     if (entry && this.d.length > before) entry.troubled = true;
   }
 
-  block(body, sc, ctx) { for (const s of body) this.stmt(s, sc, ctx); }
+  block(body, sc, ctx) {
+    // Inner functions are known in the whole block they are written in, so they can call each other.
+    for (const s of body) {
+      if (s.k !== 'func' || !s.nested) continue;
+      if (sc.kind !== 'func' || !sc.family) { this.err('TC402', s.line, 'A "To" block inside another one is a step of that block, not of a When, a loop, or a test.'); continue; }
+      const prev = sc.vars.get(s.name) ?? this.global.vars.get(s.name);
+      if (prev) this.err('TC203', s.line, `"${s.text}" is already the name of ${prev.kind === 'func' || prev.kind === 'innerFunc' ? 'a function' : 'something else'}${prev.line ? ` (line ${prev.line})` : ''}.`, 'Give one of them a different name.');
+      s.py = `${sc.func.py}_${pyName(s.name)}`;
+      sc.vars.set(s.name, { kind: 'innerFunc', line: s.line, name: s.name, text: s.text, py: s.py, stmt: s, ret: UNKNOWN });
+      (sc.family.funcs ??= []).push({ func: s, parent: sc.func });
+    }
+    for (const s of body) this.stmt(s, sc, ctx);
+  }
 
   stmt(s, sc, ctx) {
     const line = s.line;
@@ -520,15 +538,21 @@ class Checker {
         const it = this.ex(s.iter, sc);
         const inner = new Scope(sc, 'loop');
         const [a, b] = s.vars;
+        if (s.vars.length > 2) {
+          this.eachVars(s.vars, it, sc, inner, line);
+          this.round(s, () => this.block(s.body, inner, { ...ctx, inLoop: true }), s.vars.map((v) => v.name));
+          return;
+        }
         let ta = UNKNOWN, tb = UNKNOWN;
-        if (it.k === 'list') { ta = it.of ?? UNKNOWN; if (b && it.of?.k === 'pair') { ta = it.of.a; tb = it.of.b; } }
+        if (it.k === 'set') ta = it.of ?? UNKNOWN;
+        else if (it.k === 'list') { ta = it.of ?? UNKNOWN; if (b && it.of?.k === 'pair') { ta = it.of.a; tb = it.of.b; } else if (b && it.of?.k === 'list') [ta, tb] = partsOf(it.of, 2); }
         else if (it.k === 'map') { ta = it.key ?? UNKNOWN; tb = it.of ?? UNKNOWN; }
         else if (it.k === 'text') ta = T('text');
         else if (known(it) && it.k !== 'optional') this.err('TC305', line, `"For each" goes through a list, a map, or text, but this is ${typeWords(it)}.`);
-        if (b && it.k === 'list' && it.of?.k !== 'pair' && known(it.of)) this.err('TC305', line, `"For each ${a.text} and ${b.text}" needs a map (or a sorted map), but this is ${typeWords(it)}.`);
-        s.iterKind = it.k === 'map' ? 'map' : it.k === 'list' && it.of?.k === 'pair' ? 'pairs' : it.k === 'list' || it.k === 'text' ? 'list' : 'unknown';
+        if (b && it.k === 'list' && it.of?.k !== 'pair' && it.of?.k !== 'list' && known(it.of)) this.err('TC305', line, `"For each ${a.text} and ${b.text}" needs a map (or a sorted map), but this is ${typeWords(it)}.`);
+        s.iterKind = it.k === 'map' ? 'map' : it.k === 'list' && (it.of?.k === 'pair' || (b && it.of?.k === 'list')) ? 'pairs' : it.k === 'list' || it.k === 'text' ? 'list' : 'unknown';
         for (const [v, t] of [[a, ta], [b, tb]]) if (v) { v.py = this.localPy(v.name, sc); v.rules = this.rulesFor(v.name); inner.vars.set(v.name, { kind: 'var', py: v.py, type: t, line }); }
-        this.round(s, () => this.block(s.body, inner, ctx), s.vars.filter(Boolean).map((v) => v.name));
+        this.round(s, () => this.block(s.body, inner, { ...ctx, inLoop: true }), s.vars.filter(Boolean).map((v) => v.name));
         return;
       }
       case 'range': {
@@ -537,20 +561,26 @@ class Checker {
         s.v.py = this.localPy(s.v.name, sc);
         s.v.rules = this.rulesFor(s.v.name);
         inner.vars.set(s.v.name, { kind: 'var', py: s.v.py, type: T('whole'), line });
-        this.round(s, () => this.block(s.body, inner, ctx), [s.v.name]);
+        this.round(s, () => this.block(s.body, inner, { ...ctx, inLoop: true }), [s.v.name]);
         return;
       }
-      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.block(s.body, sc, ctx); }); return;
-      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.round(s, () => this.block(s.body, sc, ctx)); return; }
-      case 'func': case 'record': case 'use': case 'test': this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
+      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.block(s.body, sc, { ...ctx, inLoop: true }); }); return;
+      case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.round(s, () => this.block(s.body, sc, { ...ctx, inLoop: true })); return; }
+      case 'func': if (s.nested && sc.kind === 'func' && sc.family) { this.innerFunc(s, sc, ctx); return; }
+        this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
+      case 'leave': case 'skip':
+        if (!ctx.inLoop) this.err('TC402', line, `"${s.k === 'leave' ? 'Leave the loop' : 'Skip to the next one'}" only means something inside a loop (For each or Repeat).`);
+        return;
+      case 'setMany': return this.checkSetMany(s, sc, ctx);
+      case 'record': case 'use': case 'test': this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
       case 'never': this.err('TC402', line, 'In Thunder Core, "Never allow" is written at the left edge of the file or inside a record ("A … has:").', 'It then watches the value everywhere it is set.'); return;
       case 'expect': return this.checkExpect(s, sc);
       case 'add': case 'remove': {
         const tt = this.ex(s.target, sc);
         const te = this.ex(s.e, sc);
         this.lvalue(s.target, sc, line);
-        s.targetKind = tt.k === 'list' ? 'list' : (numeric(tt) || tt.k === 'money') ? 'number' : tt.k === 'map' && s.k === 'remove' ? 'map' : 'unknown';
-        if (known(tt) && s.targetKind === 'unknown') this.err('TC305', line, `I can only ${s.k} ${s.k === 'add' ? 'to' : 'from'} a list or a number, but this is ${typeWords(tt)}.`);
+        s.targetKind = tt.k === 'list' ? 'list' : (numeric(tt) || tt.k === 'money') ? 'number' : (tt.k === 'map' || tt.k === 'set') && s.k === 'remove' ? 'map' : 'unknown';
+        if (known(tt) && tt.k !== 'set' && s.targetKind === 'unknown') this.err('TC305', line, `I can only ${s.k} ${s.k === 'add' ? 'to' : 'from'} a list or a number, but this is ${typeWords(tt)}.`);
         if (s.targetKind === 'number') this.arith(s.k === 'add' ? '+' : '-', tt, te, line);
         if (s.targetKind === 'list' && known(tt.of) && known(te) && !compatible(tt.of, te)) this.err('TC303', line, `This list holds ${typeWords(tt.of)}, so ${typeWords(te)} can't be added to it.`);
         // An empty list learns what it holds from the first thing added to it.
@@ -578,6 +608,7 @@ class Checker {
         const tt = this.ex(s.target, sc);
         this.notAnInput(s.target, line);
         if (known(tt) && tt.k !== 'list') this.err('TC305', line, `Only a list can be ${s.k === 'sort' ? 'sorted' : 'reversed'}, but this is ${typeWords(tt)}.`);
+        if (s.k === 'sort' && s.key) this.keyOfEach(s.key, tt.of ?? UNKNOWN, sc);
         if (s.k === 'sort' && s.by) s.field = this.fieldOfElem(tt.of ?? UNKNOWN, s.by, s.text, line);
         return;
       }
@@ -732,12 +763,147 @@ class Checker {
     try { check(); } finally { this.path = before; }
   }
 
-  localPy(key, sc) { return pyName(key); }
+  /**
+   * The name a value has in generated code. Inside a function with inner functions, each function's own names are
+   * told apart, because an inner function may also use the outer one's.
+   */
+  localPy(key, sc) {
+    const func = findScope(sc, 'func');
+    const base = pyName(key);
+    if (!func?.family || !func.func) return base;
+    const { owner } = func.family;
+    let n = base;
+    for (let k = 2; owner.has(n) && owner.get(n) !== func.func; k++) n = `${base}_${k}`;
+    owner.set(n, func.func);
+    return n;
+  }
+
+  /** A "To" block inside another one: checked where it is written, seeing the outer one's names. */
+  innerFunc(f, sc, ctx) {
+    const outer = findScope(sc, 'func');
+    const inner = new Scope(sc, 'func');
+    inner.func = f;
+    inner.family = outer.family;
+    f.gives = [];
+    const entry = sc.vars.get(f.name);
+    for (const p of f.params) {
+      if (p.dflt) {
+        const dt = this.ex(p.dflt, this.global, {});
+        if (!['num', 'money', 'percent', 'bool', 'nothing', 'neg'].includes(p.dflt.k) && !(p.dflt.k === 'str' && p.dflt.parts.every((x) => typeof x === 'string'))) this.err('TC404', p.line, `The default for "${p.text}" must be a fixed value: a number, money, a percent, text, yes/no, or nothing.`);
+        else if (p.type && known(p.type) && known(dt) && !compatible(p.type, dt) && dt.k !== 'nothing') this.err('TC303', p.line, `"${p.text}" is ${typeWords(p.type)}, but its default is ${typeWords(dt)}.`);
+      }
+      if (inner.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is received twice.`);
+      if (this.global.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is already the name of ${this.global.vars.get(p.name).kind === 'func' ? 'a function' : 'something else'} (line ${this.global.vars.get(p.name).line}).`, 'Receive it under a different name.');
+      this.resolveType(p.type, p.line);
+      p.py = this.localPy(p.name, inner);
+      p.rules = this.rulesFor(p.name);
+      inner.vars.set(p.name, { kind: 'param', py: p.py, type: p.type ?? UNKNOWN, line: p.line });
+    }
+    this.block(f.body, inner, { ...ctx, inFunc: true, inLoop: false });
+    const ts = f.gives;
+    f.ret = ts.length && ts.every(known) && ts.every((t) => sameKind(t, ts[0])) ? (ts.some((t) => t.k === 'number') ? T('number') : ts[0]) : UNKNOWN;
+    if (entry) entry.ret = f.ret;
+  }
+
+  /** Set a, b to b, a (a value for each) or Set a, b to pair (the items of one list). */
+  checkSetMany(s, sc, ctx) {
+    let ts;
+    if (s.values.length === 1) {
+      const t = this.ex(s.values[0], sc);
+      if (known(t) && t.k !== 'list') this.err('TC305', s.line, `"Set" with several names takes one value for each, or a list that holds them, but this is ${typeWords(t)}.`);
+      ts = t.k === 'list' ? partsOf(t, s.targets.length) : s.targets.map(() => UNKNOWN);
+    } else ts = s.values.map((v) => this.ex(v, sc));
+    // Each is then set as on a line of its own.
+    s.sets = s.targets.map((target, i) => ({ k: 'set', target, e: { k: 'hole', type: ts[i], line: s.line }, line: s.line }));
+    for (const one of s.sets) this.checkSet(one, sc, ctx);
+  }
+  /** For each a, b, c in rows: the names that get each row's items. */
+  eachVars(vars, it, sc, inner, line) {
+    if (known(it) && it.k !== 'list' && it.k !== 'set') this.err('TC305', line, `"For each" with ${vars.length} names goes through a list of lists, but this is ${typeWords(it)}.`);
+    const ts = it.of?.k === 'list' ? partsOf(it.of, vars.length) : vars.map(() => UNKNOWN);
+    vars.forEach((v, i) => { v.py = this.localPy(v.name, sc); v.rules = this.rulesFor(v.name); inner.vars.set(v.name, { kind: 'var', py: v.py, type: ts[i], line }); });
+  }
+  /** The value a list is sorted by, worked out from each item ("it", or one of its fields). */
+  keyOfEach(e, of, sc) {
+    this.elem.push({ type: of });
+    try { return this.ex(e, sc); } finally { this.elem.pop(); }
+  }
+  /**
+   * A value made from each item: x * 2 for each x in xs where x > 1, x > 3 for any x in xs. Its names are its own.
+   */
+  comp(e, sc) {
+    let at = sc;
+    const own = [];
+    for (const c of e.clauses) {
+      const it = this.ex(c.iter, at);
+      const inner = new Scope(at, 'loop');
+      if (known(it) && !['list', 'map', 'set', 'text', 'optional'].includes(it.k)) this.err('TC305', e.line, `"for ${e.mode}" goes through a list, a set, a map, or text, but this is ${typeWords(it)}.`);
+      if (c.vars.length === 1) {
+        const v = c.vars[0];
+        v.py = pyName(v.name);
+        inner.vars.set(v.name, { kind: 'var', py: v.py, type: (it.k === 'map' ? it.key : it.k === 'text' ? T('text') : it.of) ?? UNKNOWN, line: e.line });
+      } else {
+        const ts = it.k === 'map' && c.vars.length === 2 ? [it.key ?? UNKNOWN, it.of ?? UNKNOWN] : it.of?.k === 'pair' ? [it.of.a, it.of.b] : it.of?.k === 'list' ? partsOf(it.of, c.vars.length) : c.vars.map(() => UNKNOWN);
+        c.iterKind = it.k === 'map' ? 'map' : it.k === 'list' ? 'pairs' : 'unknown';
+        c.vars.forEach((v, i) => { v.py = pyName(v.name); inner.vars.set(v.name, { kind: 'var', py: v.py, type: ts[i] ?? UNKNOWN, line: e.line }); });
+      }
+      for (const v of c.vars) { v.entry = inner.vars.get(v.name); own.push(v.entry); if (this.global.vars.has(v.name)) this.err('TC203', e.line, `"${v.text}" is already the name of something else (line ${this.global.vars.get(v.name).line}).`, 'Give the item a different name.'); }
+      at = inner;
+      if (c.cond) this.cond(c.cond, at);
+    }
+    e.own = own;
+    if (e.mode !== 'each') { this.cond(e.item, at); return T('bool'); }
+    return T('list', { of: this.ex(e.item, at) });
+  }
+
+  /** A built-in written in words that every target runs the same way (items 2 to 4 of xs, xs reversed, 2 ** 10, …). */
+  fn(e, sc, o) {
+    const line = e.line;
+    const ts = e.args.map((a) => this.ex(a, sc, o));
+    const bad = (t, words) => this.err('TC305', line, `${words}, but this is ${typeWords(t)}.`);
+    const whole = (t, what) => { if (known(t) && t.k !== 'whole') bad(t, `${what} a whole number`); };
+    const listy = (t, what, kinds = ['list', 'text']) => { if (known(t) && t.k !== 'optional' && !kinds.includes(t.k)) bad(t, what); };
+    const itemOf = (t) => (t.k === 'text' ? T('text') : t.k === 'map' ? t.key ?? UNKNOWN : t.of ?? UNKNOWN);
+    const same = (t) => (t.k === 'list' ? T('list', { of: t.of ?? UNKNOWN }) : t.k === 'text' ? t : UNKNOWN);
+    const changes = (arg) => { const before = this.d.length; this.lvalue(arg.k === 'paren' ? arg.e : arg, sc, line); if (this.d.length > before && this.d[this.d.length - 1].code === 'TC305') this.d[this.d.length - 1].message = 'Items can only be taken from, or put into, a list that has a name, a field, or an entry.'; };
+    switch (e.fn) {
+      case 'slice': whole(ts[0], '"items … to … of" starts at'); if (ts[1].k !== 'nothing') whole(ts[1], '"items … to … of" ends at'); listy(ts[2], '"items … to … of" takes part of a list or text'); return same(ts[2]);
+      case 'firstOf': case 'lastOf': whole(ts[0], `"the ${e.fn === 'firstOf' ? 'first' : 'last'} … of" takes`); listy(ts[1], `"the ${e.fn === 'firstOf' ? 'first' : 'last'} … of" takes part of a list or text`); return same(ts[1]);
+      case 'reversed': listy(ts[0], 'Only a list or text can be reversed'); return same(ts[0]);
+      case 'numbered': whole(ts[1], '"numbered from" starts at'); listy(ts[0], '"numbered" goes through a list or text', ['list', 'text', 'set', 'map']); return T('list', { of: T('list', { of: UNKNOWN, each: [T('whole'), itemOf(ts[0])] }) });
+      case 'paired': for (const t of ts) listy(t, '"paired with" puts two lists side by side', ['list', 'text', 'set', 'map']); return T('list', { of: T('list', { of: UNKNOWN, each: [itemOf(ts[0]), itemOf(ts[1])] }) });
+      case 'counted': for (const t of ts.slice(0, 3)) whole(t, '"from … to" counts in whole numbers; it needs'); return T('list', { of: T('whole') });
+      case 'takeFirst': case 'takeLast': case 'takeSmallest': case 'takeLargest': listy(ts[0], 'An item can only be taken from a list', ['list', 'set']); changes(e.args[0]); return itemOf(ts[0]);
+      case 'takeAt': listy(ts[1], 'An item can only be taken from a list or a map', ['list', 'map']); if (ts[1].k === 'list') whole(ts[0], 'A position in a list is'); changes(e.args[1]); return ts[1].of ?? UNKNOWN;
+      case 'insertAt': listy(ts[0], 'An item can only be inserted into a list', ['list']); whole(ts[1], 'A position in a list is'); changes(e.args[0]); if (ts[0].k === 'list' && known(ts[0].of) && known(ts[2]) && !compatible(ts[0].of, ts[2])) this.err('TC303', line, `This list holds ${typeWords(ts[0].of)}, so ${typeWords(ts[2])} can't be inserted into it.`); return T('nothing');
+      case 'positionOf': listy(ts[1], '"the position of … in" looks in a list or text'); return T('whole');
+      case 'countIn': listy(ts[1], '"the count of … in" counts in a list or text'); return T('whole');
+      case 'setOf': listy(ts[0], 'A set is made from a list', ['list', 'text', 'set', 'map']); return T('set', { of: itemOf(ts[0]) });
+      case 'mapFrom': listy(ts[0], 'A map is made from a list of pairs: (key, value)', ['list', 'map']); return ts[0].k === 'map' ? ts[0] : T('map', { key: UNKNOWN, of: UNKNOWN });
+      case 'mapOf': {
+        const one = (from) => { const xs = ts.filter((_, i) => i % 2 === from); const k = xs.find(known); return k && xs.every((x) => known(x) && sameKind(x, k)) ? k : UNKNOWN; };
+        return T('map', { key: one(0), of: one(1) });
+      }
+      case 'power': {
+        for (const t of ts) if (known(t) && !numeric(t)) bad(t, '"**" raises a number to a power');
+        whole(ts[1], 'The power is');
+        // (A negative power gives a decimal, so only a power written out, or one that cannot be negative, is whole.)
+        return ts[0].k === 'whole' && e.args[1].k === 'num' ? T('whole') : UNKNOWN;
+      }
+      case 'bitAnd': case 'bitOr': case 'bitXor': for (const t of ts) whole(t, '"bits and", "bits or", and "bits xor" work on'); return T('whole');
+      case 'shiftLeft': case 'shiftRight': for (const t of ts) whole(t, '"shifted … by" works on'); return T('whole');
+      case 'isDigit': case 'isLetter': listy(ts[0], `"is a ${e.fn === 'isDigit' ? 'digit' : 'letter'}" asks about text`, ['text']); return T('bool');
+      case 'wholePart': if (known(ts[0]) && !numeric(ts[0])) bad(ts[0], '"the whole part of" needs a number'); return T('whole');
+      case 'sameOne': return T('bool');
+      case 'infinity': return T('number');
+      default: return UNKNOWN;
+    }
+  }
 
   checkSet(s, sc, ctx) {
     const line = s.line;
     const before = this.d.length;
-    const tv = this.ex(s.e, sc);
+    const tv = s.e.k === 'hole' ? s.e.type : this.ex(s.e, sc);
     const troubled = this.d.length > before || this.troubled(s.e);
     const tgt = s.target;
     if (tgt.k === 'name') {
@@ -751,7 +917,7 @@ class Checker {
       if (cur && cur.kind !== 'subject') {
         if (cur.kind === 'param' && cur.type && known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" is ${typeWords(cur.type)}, so it can't be set to ${typeWords(tv)}.`);
         else if (known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" was ${typeWords(cur.type)} (line ${cur.line}); now it is set to ${typeWords(tv)}. A name keeps one kind of value.`, 'Use a new name for the new kind of value.');
-        else if (!known(cur.type) && known(tv)) cur.type = tv;
+        else if (!known(cur.type) && known(tv) && !cur.none) cur.type = tv;
         else if (cur.type?.k === 'whole' && tv.k === 'number') cur.type = tv;
         if (troubled && !known(tv)) cur.troubled = true;
         if (cur.path) cur.path = cur.path.filter((b, i) => b === this.path[i]); // set in other branches too: there from where they part
@@ -760,7 +926,9 @@ class Checker {
         // A new name lives in the nearest function, test, or main program (not only in a loop or a branch).
         let home = sc;
         while (home.kind === 'loop' || home.kind === 'handler') home = home.parent;
-        const entry = { kind: 'var', py: pyName(tgt.name), type: tv, line, path: this.path, troubled };
+        // (Set to nothing first: what it will hold is not known yet, so nothing is claimed about it.)
+        const none = tv.k === 'nothing' && this.setAgain(home, s, tgt.name);
+        const entry = { kind: 'var', py: this.localPy(tgt.name, home), none, type: none ? UNKNOWN : tv, line, path: this.path, troubled };
         home.vars.set(tgt.name, entry);
         tgt.ref = entry; tgt.type = tv;
       }
@@ -771,6 +939,19 @@ class Checker {
       if (known(tt) && known(tv) && !compatible(tt, tv)) this.err('TC303', line, `${tgt.k === 'field' ? `The field "${tgt.text}"` : 'This entry'} holds ${typeWords(tt)}, so it can't be set to ${typeWords(tv)}.`);
     }
     this.afterAssign(s, tgt, sc);
+  }
+  /** Is this name set somewhere else too, in the block (function, test, or main program) that holds it? */
+  setAgain(home, first, name) {
+    const seen = new Set();
+    const visit = (v) => {
+      if (!v || typeof v !== 'object' || seen.has(v)) return false;
+      seen.add(v);
+      if (Array.isArray(v)) return v.some(visit);
+      if (v.k === 'set' && v !== first && v.target.k === 'name' && v.target.name === name) return true;
+      if (v.k === 'setMany' && !v.sets?.includes(first) && v.targets.some((t) => t.k === 'name' && t.name === name)) return true;
+      return [v.body, v.branches, v.otherwise, v.handler, v.stmt].some(visit);
+    };
+    return visit(home.func ? home.func.body : home.kind === 'test' ? this.p.body.filter((x) => x.k === 'test') : this.p.body.filter((x) => x.k !== 'func' && x.k !== 'test'));
   }
   /** A screen's input, or an item of a list it shows, can't be changed there (TC213). True when that was said. */
   notAnInput(e, line) {
@@ -905,10 +1086,32 @@ class Checker {
         return T('date');
       case 'today': return T('date');
       case 'paren': return this.ex(e.e, sc, o);
+      case 'fn': return this.fn(e, sc, o);
+      case 'comp': return this.comp(e, sc);
+      case 'when': {
+        this.cond(e.cond, sc);
+        const a = this.ex(e.a, sc, o), b = this.ex(e.b, sc, o);
+        if (a.k === 'nothing' && known(b) && b.k !== 'nothing') return b.k === 'optional' ? b : T('optional', { of: b });
+        if (b.k === 'nothing' && known(a) && a.k !== 'nothing') return a.k === 'optional' ? a : T('optional', { of: a });
+        if (!known(a) || !known(b)) return UNKNOWN;
+        if (!compatible(a, b)) this.err('TC303', line, `"when … otherwise" gives one of two values of the same kind, but these are ${typeWords(a)} and ${typeWords(b)}.`);
+        return a.k === 'list' && !known(a.of) ? b : a.k === 'whole' && b.k === 'number' ? b : a;
+      }
+      case 'sortedKey': {
+        const lt = this.ex(e.list, sc, o);
+        if (known(lt) && !['list', 'set', 'map', 'text'].includes(lt.k)) this.err('TC305', line, `Only a list can be sorted this way, but this is ${typeWords(lt)}.`);
+        const of = (lt.k === 'map' ? lt.key : lt.k === 'text' ? T('text') : lt.of) ?? UNKNOWN;
+        this.keyOfEach(e.cond, of, sc);
+        return T('list', { of });
+      }
       case 'list': {
         if (!e.items) return T('map', { key: UNKNOWN, of: UNKNOWN });
         const ts = e.items.map((x) => this.ex(x, sc, o));
         if (e.of) { this.resolveType(e.of, line); return T('list', { of: e.of }); }
+        // (3, "a"): each item of its own kind, known by its position.
+        if (e.group) { const k0 = ts[0]; return T('list', { of: ts.length && k0.k !== 'nothing' && ts.every((x) => known(x) && sameKind(x, k0) && compatible(x, k0)) ? k0 : UNKNOWN, each: ts }); }
+        // [nothing] * 5: places to fill in later.
+        if (ts.length && ts.every((x) => x.k === 'nothing')) return T('list', { of: UNKNOWN });
         const kt = ts.find(known);
         if (kt && ts.some((x) => known(x) && !compatible(x, kt))) this.err('TC303', line, 'All items in a list should be the same kind of value.', `This list mixes ${[...new Set(ts.filter(known).map(typeWords))].join(' and ')}.`);
         return T('list', { of: kt ?? UNKNOWN });
@@ -946,12 +1149,16 @@ class Checker {
         return UNKNOWN;
       }
       case 'at': {
+        // grid at r at c, when r is a whole number: the entry of an entry (a number has none of its own).
+        while (e.key.k === 'at' && e.key.obj.k === 'name' && sc.get(e.key.obj.name)?.type?.k === 'whole') { e.obj = { k: 'at', obj: e.obj, key: e.key.obj, dflt: null, line }; e.dflt ??= e.key.dflt; e.key = e.key.key; }
         const ot = this.ex(e.obj, sc, o);
         const kt = this.ex(e.key, sc, o);
         if (e.dflt) this.ex(e.dflt, sc, o);
         e.objKind = ot.k === 'map' ? 'map' : ot.k === 'list' ? 'list' : 'unknown';
-        if (ot.k === 'list') { if (known(kt) && kt.k !== 'whole') this.err('TC305', line, `A position in a list is a whole number (1 is the first item), but this is ${typeWords(kt)}.`); return ot.of ?? UNKNOWN; }
+        if (ot.k === 'list') { if (known(kt) && kt.k !== 'whole') this.err('TC305', line, `A position in a list is a whole number (1 is the first item), but this is ${typeWords(kt)}.`); if (ot.each && e.key.k === 'num') return ot.each[Number(e.key.text) - 1] ?? UNKNOWN; return ot.of ?? UNKNOWN; }
         if (ot.k === 'map') return ot.of ?? UNKNOWN;
+        // word at 1: its first letter.
+        if (ot.k === 'text') { if (known(kt) && kt.k !== 'whole') this.err('TC305', line, `A position in a text is a whole number (1 is the first letter), but this is ${typeWords(kt)}.`); return T('text'); }
         if (known(ot)) this.err('TC305', line, `"at" looks up an entry in a map or a position in a list, but this is ${typeWords(ot)}.`);
         return UNKNOWN;
       }
@@ -968,11 +1175,11 @@ class Checker {
       }
       case 'where': {
         const lt = this.ex(e.list, sc, o);
-        if (known(lt) && lt.k !== 'list') this.err('TC305', line, `"where" picks items from a list, but this is ${typeWords(lt)}.`);
+        if (known(lt) && !['list', 'set'].includes(lt.k)) this.err('TC305', line, `"where" picks items from a list, but this is ${typeWords(lt)}.`);
         this.elem.push({ type: lt.of ?? UNKNOWN });
         this.cond(e.cond, sc);
         this.elem.pop();
-        return lt.k === 'list' ? lt : T('list', { of: UNKNOWN });
+        return lt.k === 'list' ? lt : T('list', { of: lt.of ?? UNKNOWN });
       }
       case 'from': {
         const lt = this.ex(e.list, sc, o);
@@ -1001,12 +1208,12 @@ class Checker {
       case 'op': return this.op(e, sc, o);
       case 'sortedValues': {
         const lt = this.ex(e.list, sc, o);
-        if (known(lt) && lt.k !== 'list') this.err('TC305', line, `Only a list can be sorted this way, but this is ${typeWords(lt)}.`, lt.k === 'map' ? 'A map is sorted by "key" or by "value".' : null);
-        return lt.k === 'list' ? lt : T('list', { of: UNKNOWN });
+        if (known(lt) && !['list', 'set', 'text'].includes(lt.k)) this.err('TC305', line, `Only a list can be sorted this way, but this is ${typeWords(lt)}.`, lt.k === 'map' ? 'A map is sorted by "key" or by "value".' : null);
+        return lt.k === 'list' ? lt : T('list', { of: (lt.k === 'text' ? T('text') : lt.of) ?? UNKNOWN });
       }
       case 'joined': {
         const lt = this.ex(e.list, sc, o), st = this.ex(e.sep, sc, o);
-        if (known(lt) && lt.k !== 'list') this.err('TC305', line, `"joined with" joins the items of a list, but this is ${typeWords(lt)}.`);
+        if (known(lt) && !['list', 'set', 'text'].includes(lt.k)) this.err('TC305', line, `"joined with" joins the items of a list, but this is ${typeWords(lt)}.`);
         if (lt.k === 'list' && known(lt.of) && lt.of.k !== 'text') this.err('TC305', line, `"joined with" joins text, but this list holds ${typeWords(lt.of)}.`, 'Turn each item into text first: (item as text).');
         if (known(st) && st.k !== 'text') this.err('TC305', line, 'What goes between the items is text, for example: joined with ", ".');
         return T('text');
@@ -1027,6 +1234,7 @@ class Checker {
       case 'round': {
         const t = this.ex(e.e, sc, o);
         if (e.places) { const pt = this.ex(e.places, sc, o); if (known(pt) && pt.k !== 'whole') this.err('TC305', line, 'The number of places to round to is a whole number.'); }
+        if (e.mode && known(t) && !numeric(t)) { this.err('TC305', line, `Only a number can be rounded ${e.mode}, but this is ${typeWords(t)}.`); return T('whole'); }
         if (known(t) && !numeric(t) && t.k !== 'money') this.err('TC305', line, `Only a number or money can be rounded, but this is ${typeWords(t)}.`);
         return t.k === 'money' ? t : !e.places && numeric(t) ? T('whole') : known(t) ? T('number') : UNKNOWN;
       }
@@ -1059,13 +1267,13 @@ class Checker {
       case 'between': { const t = this.ex(e.e, sc, o); this.comparable(t, this.ex(e.lo, sc, o), line, '<='); this.comparable(t, this.ex(e.hi, sc, o), line, '<='); return T('bool'); }
       case 'contains': {
         const l = this.ex(e.l, sc, o), r = this.ex(e.r, sc, o);
-        if (known(l) && !['list', 'text', 'map'].includes(l.k)) this.err('TC305', line, `"contains" looks inside a list, a map, or text, but this is ${typeWords(l)}.`);
+        if (known(l) && !['list', 'text', 'map', 'set'].includes(l.k)) this.err('TC305', line, `"contains" looks inside a list, a map, or text, but this is ${typeWords(l)}.`);
         if (l.k === 'text' && known(r) && r.k !== 'text') this.err('TC302', line, `Text can only contain text, but this is ${typeWords(r)}.`);
         return T('bool');
       }
       case 'adj': {
         const t = this.ex(e.e, sc, o);
-        if (e.adj === 'empty') { if (known(t) && !['list', 'text', 'map'].includes(t.k)) this.err('TC305', line, `Only a list, a map, or text can be empty, but this is ${typeWords(t)}.`); }
+        if (e.adj === 'empty') { if (known(t) && !['list', 'text', 'map', 'set'].includes(t.k)) this.err('TC305', line, `Only a list, a map, or text can be empty, but this is ${typeWords(t)}.`); }
         else if (known(t) && !numeric(t) && t.k !== 'money') this.err('TC305', line, `Only numbers and money can be ${e.adj}, but this is ${typeWords(t)}.`);
         return T('bool');
       }
@@ -1090,6 +1298,7 @@ class Checker {
         }
         const f = r.fieldMap.get(e.name); e.ref = { kind: 'elemField', py: f.py }; return f.type;
       }
+      if (e.name === 'it' && !sc.get('it')) { e.ref = { kind: 'elem' }; return el.type; }
       if (!r && !sc.get(e.name) && !el.type.k.match(/^(whole|number|money|text|bool|date)$/)) { e.ref = { kind: 'elemKey', key: e.text }; return UNKNOWN; }
       if (!r && !sc.get(e.name) && e.name === 'it') { e.ref = { kind: 'elem' }; return el.type; }
     }
@@ -1119,8 +1328,11 @@ class Checker {
   }
 
   call(e, sc, o) {
-    const f = this.funcs.get(e.name);
-    const entry = this.global.vars.get(e.name);
+    const near = sc.get(e.name);
+    const inner = near?.kind === 'innerFunc' ? near : null;
+    const f = inner ? inner.stmt : this.funcs.get(e.name);
+    const entry = inner ?? this.global.vars.get(e.name);
+    if (inner) e.inner = f;
     if (!f) { this.err('TC201', e.line, `I don't know a function called "${e.text}".`); return UNKNOWN; }
     e.py = f.py;
     e.args.forEach((a, k) => { if (a.k === 'draftHole' && !a.want && f.params[k]?.type) a.expected = f.params[k].type; });
@@ -1237,13 +1449,15 @@ class Checker {
     const t = this.ex(e.arg, sc, o);
     const line = e.line;
     const need = (kinds, what) => { if (known(t) && !kinds.includes(t.k)) this.err('TC305', line, `"the ${e.word} of" needs ${what}, but this is ${typeWords(t)}.`); };
-    const el = t.k === 'list' ? (t.of ?? UNKNOWN) : UNKNOWN;
+    const el = t.k === 'list' || t.k === 'set' ? (t.of ?? UNKNOWN) : UNKNOWN;
     switch (e.op) {
-      case 'sum': need(['list'], 'a list of numbers or money'); if (known(el) && !numeric(el) && el.k !== 'money') this.err('TC305', line, `Only numbers or money can be added up, but this list holds ${typeWords(el)}.`); return el;
-      case 'average': need(['list'], 'a list of numbers or money'); this.info.usesDecimal = true; return el.k === 'money' ? el : known(el) ? T('number') : UNKNOWN;
-      case 'count': need(['list', 'map', 'text'], 'a list, a map, or text'); return T('whole');
-      case 'length': need(['list', 'map', 'text'], 'text or a list'); return T('whole');
-      case 'min': case 'max': case 'first': case 'last': need(['list'], 'a list'); return el;
+      case 'sum': need(['list', 'set'], 'a list of numbers or money'); if (known(el) && !numeric(el) && el.k !== 'money') this.err('TC305', line, `Only numbers or money can be added up, but this list holds ${typeWords(el)}.`); return el;
+      case 'average': need(['list', 'set'], 'a list of numbers or money'); this.info.usesDecimal = true; return el.k === 'money' ? el : known(el) ? T('number') : UNKNOWN;
+      case 'count': need(['list', 'map', 'text', 'set'], 'a list, a map, or text'); return T('whole');
+      case 'length': need(['list', 'map', 'text', 'set'], 'text or a list'); return T('whole');
+      case 'min': case 'max': case 'first': case 'last': need(['list', 'set', 'text'], 'a list'); return t.k === 'text' ? T('text') : el;
+      case 'code': need(['text'], 'one letter of text'); return T('whole');
+      case 'character': need(['whole'], 'a whole number'); return T('text');
       case 'words': case 'lines': need(['text'], 'text'); return T('list', { of: T('text') });
       case 'lowercase': case 'uppercase': case 'trimmed': need(['text'], 'text'); return T('text');
       case 'parts': need(['text'], 'text'); return T('list', { of: T('text') });
@@ -1269,19 +1483,24 @@ class Checker {
   }
 
   arith(op, l, r, line) {
-    if (op === 'div' || op === 'floordiv') {
+    if (op === 'div' || op === 'floordiv' || op === 'rem') {
       // Whole numbers only: a decimal or money has no remainder to drop in the same sense (round it instead).
-      const words = op === 'div' ? 'without the remainder' : 'rounded down';
-      for (const t of [l, r]) if (known(t) && t.k !== 'whole') { this.err('TC305', line, `"/ … ${words}" divides whole numbers, but this is ${typeWords(t)}.`, 'For other numbers, divide with / and round the answer: round (a / b).'); return UNKNOWN; }
+      const form = op === 'div' ? '/ … without the remainder' : op === 'rem' ? 'the remainder of … / …' : '/ … rounded down';
+      for (const t of [l, r]) if (known(t) && t.k !== 'whole') { this.err('TC305', line, `"${form}" divides whole numbers, but this is ${typeWords(t)}.`, op === 'rem' ? 'For other numbers, use mod: a mod b.' : `For other numbers, divide with / and round the answer: ${op === 'floordiv' ? '(a / b) rounded down' : 'the whole part of (a / b)'}.`); return UNKNOWN; }
       return T('whole');
     }
     const sym = { __proto__: null, '+': 'add', '-': 'subtract', '*': 'multiply', '/': 'divide', mod: 'take the remainder of' }[op];
+    // [0] * 5 repeats the items, "-" * 20 the text.
+    if (op === '*' && ((l.k === 'list' || l.k === 'text') !== (r.k === 'list' || r.k === 'text'))) {
+      const [seq, n] = l.k === 'list' || l.k === 'text' ? [l, r] : [r, l];
+      if (!known(n) || n.k === 'whole') return seq.k === 'list' ? T('list', { of: seq.of ?? UNKNOWN }) : seq;
+    }
     if (!known(l) || !known(r)) {
       if ((l.k === 'text' || r.k === 'text') && op !== '+') this.err('TC305', line, `Text can't be used to ${sym}.`);
       return op === '/' ? (l.k === 'money' || r.k === 'money' ? UNKNOWN : UNKNOWN) : (l.k === 'text' || r.k === 'text') && op === '+' ? T('text') : UNKNOWN;
     }
     if (op === '+' && l.k === 'text' && r.k === 'text') return T('text');
-    if (op === '+' && l.k === 'list' && r.k === 'list') return l;
+    if (op === '+' && l.k === 'list' && r.k === 'list') return known(l.of) && known(r.of) && sameKind(l.of, r.of) ? T('list', { of: l.of }) : T('list', { of: known(l.of) && known(r.of) ? UNKNOWN : known(l.of) ? l.of : r.of ?? UNKNOWN });
     if (l.k === 'text' || r.k === 'text') { this.err('TC305', line, `Text can't be used to ${sym}${op === '+' ? ' with other kinds of values' : ''}.`, op === '+' ? 'To put a value into text, write it in braces: "Total: {total}".' : null); return UNKNOWN; }
     if (numeric(l) && numeric(r)) return op === '/' ? (this.info.usesDecimal = true, T('number')) : l.k === 'whole' && r.k === 'whole' ? T('whole') : T('number');
     if (l.k === 'money' && r.k === 'money') {
@@ -1308,7 +1527,7 @@ class Checker {
       return;
     }
     if (l.k !== r.k && !(l.k === 'optional' || r.k === 'optional')) { this.err('TC302', line, `I can't compare ${typeWords(l)} with ${typeWords(r)}.`); return; }
-    if (order && (l.k === 'bool' || l.k === 'list' || l.k === 'map' || l.k === 'record')) this.err('TC302', line, `${typeWords(l)} can't be more or less than another; only equal or not.`);
+    if (order && ['bool', 'map', 'set', 'record'].includes(l.k)) this.err('TC302', line, `${typeWords(l)} can't be more or less than another; only equal or not.`);
   }
 }
 
@@ -1325,6 +1544,9 @@ export function compatible(a, b) {
   return true;
 }
 
+/** The kinds of a list's first n items: each its own when the list was written as (a, b). */
+function partsOf(t, n) { return Array.from({ length: n }, (_, i) => t.each?.[i] ?? t.of ?? UNKNOWN); }
+
 function findScope(sc, kind) { for (let s = sc; s; s = s.parent) if (s.kind === kind) return s; return null; }
 function findFunc(sc) { for (let s = sc; s; s = s.parent) if (s.func) return s.func; return null; }
 function allNames(sc) { const out = new Set(); for (let s = sc; s; s = s.parent) for (const k of s.vars.keys()) out.add(k); return out; }
@@ -1338,6 +1560,8 @@ function goesOn(body, covered) {
   const take = (more) => { for (const n of more) names.add(n); };
   for (const s of body) {
     if (s.k === 'give' || s.k === 'stop') return { names: new Set(), ends: true };
+    if (s.k === 'leave' || s.k === 'skip') return { names, ends: false };
+    if (s.k === 'setMany') take(s.targets.filter((t) => t.k === 'name').map((t) => t.name));
     if (s.k === 'set' && s.target.k === 'name') names.add(s.target.name);
     if (s.k === 'each') take(s.vars.filter(Boolean).map((v) => v.name));
     if (s.k === 'range') names.add(s.v.name);
@@ -1370,6 +1594,7 @@ function collectMainNames(top, out) {
     for (const s of body) {
       if (s.k === 'func' || s.k === 'test' || s.k === 'record') continue;
       if (s.k === 'set' && s.target.k === 'name' && !out.has(s.target.name)) out.set(s.target.name, s.line);
+      if (s.k === 'setMany') for (const t of s.targets) if (t.k === 'name' && !out.has(t.name)) out.set(t.name, s.line);
       if (s.k === 'each') for (const v of s.vars) if (!out.has(v.name)) out.set(v.name, s.line);
       if (s.k === 'range' && !out.has(s.v.name)) out.set(s.v.name, s.line);
       for (const b of childBlocks(s)) visit(b);
@@ -1387,6 +1612,8 @@ export function walkExpr(e, fn) {
   for (const f of e.fields ?? []) walkExpr(f.e, fn);
   if (e.k === 'str') for (const p of e.parts) if (typeof p !== 'string') walkExpr(p.e, fn);
   if (e.using) walkExpr(e.using.value, fn);
+  if (e.k === 'when') { walkExpr(e.a, fn); walkExpr(e.b, fn); }
+  if (e.k === 'comp') { walkExpr(e.item, fn); for (const c of e.clauses) { walkExpr(c.iter, fn); walkExpr(c.cond, fn); } }
 }
 
 export { RESERVED };

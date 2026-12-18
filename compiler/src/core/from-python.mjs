@@ -12,66 +12,120 @@
 // Assumptions that keep the meaning only for some inputs are written next to the line (`# assumes …`), never hidden:
 // a Python value used as a condition is read as yes/no, and Core checks that it is when the program runs.
 
-import { beautifyCore } from './beautify.mjs';
+
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
-import { RESERVED } from './parser.mjs';
 import { compileCore } from './index.mjs';
+import { NotTranslated, coreName, methodName, finishCore } from './core-printer.mjs';
+import { PyPrinter } from './py-printer.mjs';
+import { inferKinds, ownNames, isInner } from './py-kinds.mjs';
+import { freshStarts, ownCopy } from './py-split.mjs';
 
-export class NotTranslated extends Error {}
-export const nt = (why) => { throw new NotTranslated(String(why).replace(/\s*\n\s*/g, ' ')); }; // one line: it is printed in a # comment
-
-// Statement words Core reads at the start of a line: a name equal to one is kept as its Python spelling.
-const STATEMENT_START = new Set(['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'for', 'repeat', 'to', 'receive', 'expect', 'never', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'round', 'read', 'each', 'until', 'while', 'otherwise', 'has', 'have', 'fails', 'this', 'error']);
-
-/** A Python identifier as a Core name: snake_case becomes words ("tax_rate" → "tax rate") unless a word belongs to Thunder. */
-export function coreName(id, local = false) {
-  const words = String(id).split('_').filter(Boolean);
-  const ok = words.length > 0 && !String(id).startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase()) && !STATEMENT_START.has(w.toLowerCase()));
-  if (ok) return words.join(' ');
-  // (`is_member` is "member": "is" is a Thunder word, and a yes/no reads as its name: `When member`.)
-  // (Not when the function also has a name the shorter one would be: `member` and `is_member` stay two names.)
-  const asked = local && /^is_([a-z][a-z0-9_]*)$/i.exec(String(id));
-  if (asked && local instanceof Set && local.has(asked[1])) return coreName(id);
-  if (asked) { const rest = coreName(asked[1]); if (!/_/.test(rest)) return rest; }
-  // A whole name that is a Thunder word ("a", "to", "say") gets an underscore, so it can never be read as that word.
-  const lower = String(id).toLowerCase();
-  return RESERVED.has(lower) || STATEMENT_START.has(lower) ? `${id}_` : id;
-}
-
-/** A method's Core name: the class, then the method ("Account deposit"); __init__ is "set up". */
-export function methodName(cls, method) {
-  // Inside a name that starts with the class, a word like "add" cannot start a statement; only Thunder's own words
-  // ("is", "of", "to") are kept out.
-  const words = String(method).split('_').filter(Boolean);
-  const m = method === '__init__' ? 'set up' : words.length && !method.startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase())) ? words.join(' ') : coreName(method);
-  const c = coreName(cls);
-  return /^[A-Za-z]+( [A-Za-z]+)*$/.test(`${c} ${m}`) ? `${c} ${m}` : `${cls}_${method.replace(/^_+|_+$/g, '')}`;
-}
-
-/** Text as a Core text literal: quotes, backslashes, and braces escaped ({ starts a hole in Core text). */
-export const coreText = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\{/g, '{{').replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r')
-  .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '\ufffd')}"`; // (other control characters cannot be written in Core text)
-
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-const BOOLISH = new Set(['compare', 'logic', 'not']);
-export const isBoolish = (e) => !!e && (BOOLISH.has(e.kind) || (e.kind === 'literal' && e.type === 'bool') || (e.kind === 'unary' && e.op === 'not'));
-export const isName = (e, n) => e?.kind === 'name' && (n === undefined || e.name === n);
-export const lit = (e) => (e?.kind === 'literal' ? e : null);
-// A value needs no parentheses when it is one thing: a number, a text, a name (words), or a field chain (o's a's b).
-const ATOM = /^(-?\d[\d.]*|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*(?: [A-Za-z_]\w*)*(?:'s [A-Za-z_]\w*)*|\((?:[^()]|\([^()]*\))*\)|\[(?:[^[\]"]|"(?:[^"\\]|\\.)*")*\])$/;
-// (A run of words is one name only when none of them belongs to Thunder: "price of item with tax" is not a name.)
-export const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase()))) ? s : `(${s})`);
+export { NotTranslated, nt, coreName, methodName, coreText, isBoolish, isName, lit, paren, finishCore, FunctionPrinter, calleePath } from './core-printer.mjs';
 
 /**
  * Print Python source as Thunder Core.
  * Gives back { core, functions: [{ name, coreName, line, exact, notTranslated: [{ line, code, why }], assumptions }] }.
  * `exact` means every step was printed with its meaning; only then is the function safe to edit and compile back.
  */
-export function pythonToCore(source) {
+export function pythonToCore(source, { from = null } = {}) {
+  // What the file does when it runs (print(total([1, 2]))) is steps in Core too, after the functions. It is printed as
+  // one function first; only when every line of it has a Core form are its steps put at the top level.
+  const whole = withTopSteps(String(source));
+  const moved = whole && pythonFile(whole.source, from), steps = moved && topSteps(moved, whole);
+  if (steps && !steps.module.notTranslated.length) return steps;
+  const plain = pythonFile(source, from), f = moved?.functions.find((x) => x.name === TOP && !x.inside);
+  if (f && !f.exact && !steps) {
+    // Why each of those lines could not be printed, instead of only that it was not.
+    const why = new Map(f.notTranslated.filter((m) => m.line).map((m) => [whole.lines.get(m.line) ?? m.line, m.why]));
+    const general = new RegExp('^(?:a line that runs when the file is loaded was not translated|what runs when the file is run on its own was not translated|other lines at the top level use \\w+ and may change what is in it)$');
+    for (const m of plain.module.notTranslated) if (why.has(m.line) && general.test(m.why)) { plain.core = plain.core.replace(`# Not translated (line ${m.line}): ${m.why}`, () => `# Not translated (line ${m.line}): ${why.get(m.line)}`); m.why = why.get(m.line); why.delete(m.line); }
+    for (const [line, w] of why) { plain.module.notTranslated.push({ line, code: (String(source).split('\n')[line - 1] ?? '').trim(), why: w }); plain.core = `# Not translated (line ${line}): ${w}\n${plain.core}`; }
+  }
+  return steps && steps.module.notTranslated.length < plain.module.notTranslated.length ? steps : plain;
+}
+
+const TOP = 'steps_at_the_top_level';
+/** The file with its top-level steps moved into a function at the end, and which line each of those lines was. */
+function withTopSteps(source) {
+  const src = source.split('\n'), uses = moduleBindings(src), starts = topStatements(src, uses.inText);
+  if (!starts.length || source.includes(TOP)) return null;
+  const first = new Set(starts.map((s) => s.line - 1)), blocks = [];
+  let depth = 0, at = null, inDef = false; const defText = [];
+  src.forEach((text, i) => {
+    const plain = !uses.inText(i) && depth === 0 && /^[^\s#]/.test(text);
+    if (plain) {
+      if (first.has(i)) { at = { from: i, to: i }; blocks.push(at); inDef = false; }
+      else if (/^(?:elif|else|except|finally)\b/.test(text) && at) at.to = i;
+      else if (!/^[)\]}]/.test(text)) { at = null; inDef = true; }
+    } else if (at && text.trim() && !/^#/.test(text)) at.to = i;
+    if (inDef) defText.push(uses.inText(i) ? '' : text);
+    const bare = uses.inText(i) ? '' : text.replace(/("""|''')(?:.*?\1|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, '');
+    for (const c of bare) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c) && depth) depth--; }
+  });
+  // A value the functions read stays a value of the file ("Keep LIMIT at 3"), and so does what it is made from.
+  const read = readOutside(defText);
+  const valueOf = (b) => (TYPE_LINE.test(src[b.from]) ? '' : /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(src[b.from])?.[1]);
+  const textOf = (b) => src.slice(b.from, b.to + 1).join('\n');
+  for (let more = true; more;) { more = false; for (const b of blocks) { const n = valueOf(b); if (b.keep || n === undefined || !(n === '' || read.has(n))) continue; b.keep = true; more = true; for (const w of textOf(b).match(/[A-Za-z_]\w*/g) ?? []) read.add(w); } }
+  const move = blocks.filter((b) => !b.keep && !/^sys\.setrecursionlimit\(/.test(src[b.from]));
+  if (!move.length) return null;
+  const out = src.slice(), lines = new Map(), end = [`def ${TOP}():`];
+  for (const b of move) {
+    const main = /^if\s+__name__\s*==.*:\s*$/.test(src[b.from]); // (its steps run when the file does)
+    const cut = main ? /^\s*/.exec(src.slice(b.from + 1, b.to + 1).find((t) => t.trim()) ?? '')[0].length : 0;
+    for (let i = b.from; i <= b.to; i++) {
+      out[i] = '';
+      if (main && i === b.from) continue;
+      lines.set(src.length + 1 + end.length, i + 1); end.push(uses.inText(i) ? src[i] : `    ${src[i].slice(cut)}`);
+    }
+  }
+  lines.set(src.length + 1, move[0].from + 1);
+  return { source: [...out, ...end].join('\n'), lines };
+}
+/** The names the functions of a file use that are not their own inputs or values (def f(root): … is another root). */
+function readOutside(text) {
+  const read = new Set(), open = [];
+  const indent = (t) => /^\s*/.exec(t)[0].length;
+  text.forEach((raw, i) => {
+    const t = raw.replace(/#.*$/, ''); if (!t.trim()) return;
+    while (open.length && indent(t) <= open.at(-1).at && !/^\s*[)\]}]/.test(t)) open.pop();
+    const def = /^(\s*)(?:async\s+)?def\s+\w+\s*\(/.exec(t);
+    if (def) {
+      // Its inputs, and the names its own lines give a value (without global).
+      const own = new Set(), shared = new Set(); let head = '';
+      for (let j = i; j < text.length && j < i + 30; j++) { head += ` ${text[j].replace(/#.*$/, '')}`; if (/:\s*$/.test(head) || /\)[^()]*:/.test(head)) break; }
+      for (const m of head.slice(head.indexOf('(') + 1).matchAll(/(?:^|,)\s*\*{0,2}([A-Za-z_]\w*)\s*(?=[:,=)])/g)) own.add(m[1]);
+      for (let j = i + 1; j < text.length && (!text[j].trim() || indent(text[j]) > def[1].length); j++) {
+        for (const n of /^\s*(?:global|nonlocal)\s+(.*)$/.exec(text[j])?.[1].match(/\w+/g) ?? []) shared.add(n);
+        const set = /^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(text[j]); if (set) own.add(set[1]);
+      }
+      for (const n of shared) own.delete(n);
+      open.push({ at: def[1].length, own });
+    }
+    for (const m of t.matchAll(/(?<![\w.])[A-Za-z_]\w*/g)) if (!open.some((o) => o.own.has(m[0]))) read.add(m[0]);
+  });
+  return read;
+}
+/** The reading with the steps of that function at the top level, or null when they are not all in Core. */
+function topSteps(r, { lines }) {
+  const f = r.functions.find((x) => x.name === TOP && !x.inside);
+  if (!f?.exact || !f.coreName) return null;
+  const all = r.core.split('\n'), from = all.indexOf(`To ${f.coreName}:`);
+  if (from < 0) return null;
+  let to = from + 1; while (to < all.length && /^ {2}/.test(all[to])) to++;
+  const body = all.slice(from + 1, to).map((l) => l.slice(2));
+  const at = (n) => lines.get(n) ?? n;
+  const core = `${[...all.slice(0, from), ...all.slice(to)].join('\n').replace(/\n+$/, '')}\n\n${body.join('\n')}\n`.replace(/^\n+/, '');
+  if (!compileCore(core).ok) return null;
+  return { core, functions: r.functions.filter((x) => x !== f), module: { notTranslated: r.module.notTranslated.map((m) => ({ ...m, line: at(m.line) })), assumptions: f.assumptions.map((a) => ({ ...a, line: at(a.line) })), steps: true } };
+}
+
+function pythonFile(source, from) {
   const reading = readCode(source, { language: 'python', allSteps: true, sayEverything: true });
   const srcLines = String(source).split('\n');
-  const all = reading.items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps));
+  // (A copy: the reader keeps its reading, and names are changed here.)
+  const all = ownCopy(reading.items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps)));
   // A method of a top-level class becomes a Core function that receives the object first (Core has functions, not
   // methods): Account.deposit(self, amount) → "To Account deposit:" with "Receive self and amount". An inner function,
   // or a method of a nested class, is not translated: it is listed as a comment.
@@ -100,58 +154,92 @@ export function pythonToCore(source) {
     if (!cls || (!self && !isStatic)) { nested.push(item); continue; }
     // (The reader leaves the object out when it is a bare self or cls, and lists it when it is annotated.)
     const rest = (item.inputs || []).filter((p, i) => !(i === 0 && p.name === self));
-    const m = { ...item, inputs: [...(self ? [{ name: self, type: null }] : []), ...rest], method: { cls: cls.name, bases: cls.bases, self, name: item.name, isStatic, decorated: decorators.some((x) => x !== '@staticmethod') } };
+    const m = { ...item, inputs: [...(self ? [{ name: self, type: null }] : []), ...rest], method: { cls: cls.name, bases: cls.bases, self, name: item.name, isStatic, isProperty: decorators.length === 1 && decorators[0] === '@property', decorated: decorators.some((x) => x !== '@staticmethod' && !(decorators.length === 1 && x === '@property')) } };
     (methodsByClass.get(cls.name) ?? methodsByClass.set(cls.name, new Map()).get(cls.name)).set(item.name, m);
     fns.push(m);
+  }
+  // A class whose fields are set in __init__ is a record in Core, and its methods functions that receive it. A class
+  // that builds on another one, or has more in its body than methods, keeps the older reading (its methods only).
+  const imports = importedNames(srcLines);
+  const { classes, classNotes, skip } = readClasses(srcLines, methodsByClass);
+  for (let i = fns.length - 1; i >= 0; i--) if (fns[i].method && skip.has(fns[i].method.cls)) fns.splice(i, 1);
+  const moduleUses = moduleBindings(srcLines);
+  const moduleValues = new Map();
+  srcLines.forEach((text, i) => { const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)\s*(.+?)\s*$/.exec(text); if (m && !moduleUses.inText(i)) { const v = parseExpr(m[2], 'python'); if (v) moduleValues.set(m[1], v); } });
+  const infer = () => inferKinds(fns, { src: srcLines, classes: new Map([...classes.keys()].map((c) => [c, new Map()])), moduleValues, imports });
+  let kinds = infer();
+  // A name that holds one kind of value and later another: the later use gets a name of its own, when that is safe.
+  const holdsMixed = (k, deep = 0) => { const a = k?.at; return !!a && (a.k === 'mixed' || (deep < 3 && ((['list', 'set', 'map'].includes(a.k) && holdsMixed(a.of, deep + 1)) || (a.k === 'tuple' && a.items.some((i) => holdsMixed(i, deep + 1)))))); };
+  const mixed = () => [...kinds.scopes].flatMap(([f, sc]) => [...sc.vars].filter(([, k]) => holdsMixed(k)).map(([n]) => ({ f, n })));
+  for (let round = 0, bad = mixed(); bad.length && round < 12; round++) {
+    let best = null;
+    for (const { f, n } of bad.slice(0, 12)) {
+      const was = f.steps, count = freshStarts(was, n).length;
+      for (let i = 0; i < count; i++) {
+        f.steps = ownCopy(was);
+        const names = new Set([...ownNames(f.steps).locals, ...(f.inputs ?? []).map((p) => p.name), ...moduleValues.keys()]);
+        let to = `${n}2`; for (let k = 3; names.has(to); k++) to = `${n}${k}`;
+        freshStarts(f.steps, n)[i](to);
+        kinds = infer();
+        const left = mixed().length;
+        if (left < bad.length && (!best || left < best.left)) best = { f, steps: f.steps, left };
+      }
+      f.steps = was;
+    }
+    if (!best) { kinds = infer(); break; }
+    best.f.steps = best.steps;
+    kinds = infer();
+    bad = mixed();
   }
   // Functions and values share one set of names in Core. A function whose name is also a value somewhere in the file
   // (an input, a variable, a module value) is renamed "<name> function", and every call to it follows. Core names
   // ignore case (MARKET and market are one name), so every comparison here is in lower case.
   const lc = (n) => coreName(n).toLowerCase();
   const valueNames = new Set();
-  const collect = (e) => {
-    if (!e || typeof e !== 'object') return;
-    if (Array.isArray(e)) return e.forEach(collect);
-    if (e.kind === 'assign' && e.target?.kind === 'name') valueNames.add(lc(e.target.name));
-    if (e.kind === 'loop') for (const t of e.targets || []) if (t.kind === 'name') valueNames.add(lc(t.name));
-    for (const v of Object.values(e)) if (v && typeof v === 'object') collect(v);
+  // The names each function has of its own, and all the names in it (those of the functions and lists inside it too).
+  const localsOf = new Map(), deepNames = new Set();
+  const deep = (steps, inputs) => {
+    const own1 = ownNames(steps);
+    for (const n of [...inputs, ...own1.locals]) deepNames.add(n);
+    for (const s of own1.inner) deep(s.children, s.expr.params.map((p) => (typeof p === 'string' ? p : p.name)));
+    const visit = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) { e.forEach(visit); return; } if (e.kind === 'comprehension') for (const c of e.clauses ?? []) for (const t of c.targets ?? []) for (const n of t.kind === 'name' ? [t] : t.items ?? []) if (n.kind === 'name') deepNames.add(n.name); for (const v of Object.values(e)) if (v && typeof v === 'object') visit(v); };
+    const all = (ss) => { for (const st of ss ?? []) { if (isInner(st)) continue; visit(st.expr); all(st.children); all(st.otherwise); } };
+    all(steps);
+    return own1.locals;
   };
-  const walk = (ss) => { for (const s of ss || []) { collect(s.expr); walk(s.children); walk(s.otherwise); } };
-  for (const f of fns) { for (const p of f.inputs || []) valueNames.add(lc(p.name)); walk(f.steps); }
+  for (const f of fns) { const ps = (f.inputs || []).map((p) => p.name); localsOf.set(f, new Set([...ps, ...deep(f.steps, ps)])); }
+  for (const n of deepNames) valueNames.add(lc(n));
   for (const text of String(source).split('\n')) { const m = /^([A-Za-z_]\w*)\s*=/.exec(text); if (m) valueNames.add(lc(m[1])); }
   // A module value that a function also uses as its own input or variable is renamed "<name>_module" (Python lets the
   // local hide the module value; Core keeps names distinct). Each function reads the module value by that name only
   // where it has no local of the same name.
-  const localsOf = new Map();
-  for (const f of fns) {
-    const loc = new Set((f.inputs || []).map((p) => p.name));
-    const add = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) return e.forEach(add); if (e.kind === 'assign' && e.target?.kind === 'name') loc.add(e.target.name); if (e.kind === 'loop') for (const t of e.targets || []) if (t.kind === 'name') loc.add(t.name); for (const v of Object.values(e)) if (v && typeof v === 'object') add(v); };
-    const w = (ss) => { for (const st of ss || []) { add(st.expr); w(st.children); w(st.otherwise); } };
-    w(f.steps);
-    localsOf.set(f, loc);
-  }
-  const allLocals = new Set([...localsOf.values()].flatMap((x) => [...x].map(lc)));
-  const moduleUses = moduleBindings(srcLines);
+  const allLocals = new Set([...deepNames].map(lc));
   const moduleNames = new Map();
-  srcLines.forEach((text, i) => { if (moduleUses.inText(i)) return; const m = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(text); if (m && !moduleNames.has(m[1])) moduleNames.set(m[1], allLocals.has(lc(m[1])) ? `${m[1]}_module` : m[1]); });
+  srcLines.forEach((text, i) => { if (moduleUses.inText(i) || TYPE_LINE.test(text)) return; const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(text); if (m && !moduleNames.has(m[1])) moduleNames.set(m[1], allLocals.has(lc(m[1])) ? `${m[1]}_module` : m[1]); });
   const own = new Map();
-  const taken = new Set();
+  const taken = new Set([...classes.values()].map((c) => c.core.toLowerCase()));
   for (const f of fns) {
-    let n = f.method ? methodName(f.method.cls, f.name) : coreName(f.name);
+    let n = f.method ? methodName(f.method.cls.replace(/^_+/, ''), f.name) : coreName(f.name);
+    if (f.method && f.name === '__init__' && classes.has(f.method.cls)) { f.ctor = true; n = `make ${classes.get(f.method.cls).core}`; }
     if (valueNames.has(n.toLowerCase())) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
     // Python lets a later def replace an earlier one; in Core each gets its own name.
     for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
     taken.add(n.toLowerCase());
     if (!f.method) own.set(f.name, n); // (a call means the last one, which replaced the others)
     f.coreName = n;
+    if (f.ctor) { const c = classes.get(f.method.cls); c.make = n; c.init = f; }
   }
+  const globalNames = new Set([...taken, ...[...moduleNames.values()].map((n) => coreName(n).toLowerCase())]);
+  const shared = { kinds, classes, imports, globalNames, from };
+  for (const [name, c] of classes) nameFields(name, c, kinds);
+  for (const c of classes.values()) c.lines = c.lines.map((l) => l.replace(/optional \u0000(\w+)/, (_, k) => `${/^[AEIOU]/i.test(classes.get(k).core) ? 'an' : 'a'} ${classes.get(k).core} or nothing`));
   const lines = String(source).split('\n');
   const out = [];
   const functions = [];
   // Module-level values (TAX = 0.07): "Keep TAX at 0.07". Anything else at the top level is listed, never dropped quietly.
   const kept = [];
   const unread = new Set(); // module values whose value Thunder cannot say: a function that reads one is not translated
-  const top = new FunctionPrinter({ name: '(module)', steps: [], inputs: [] }, own, lines, { moduleNames, moduleUses, unread });
+  const top = new PyPrinter({ name: '(module)', steps: [], inputs: [] }, own, lines, { moduleNames, moduleUses, unread, ...shared });
   for (const n of moduleNames.keys()) {
     const clash = [...moduleNames.keys()].some((o) => o !== n && lc(moduleNames.get(o)) === lc(moduleNames.get(n)));
     const why = clash ? `another module value differs from ${n} only in how it is written, and Core names ignore that` : moduleUses.changed(n);
@@ -163,9 +251,9 @@ export function pythonToCore(source) {
   }
   lines.forEach((text, i) => {
     if (moduleUses.inText(i)) return;
-    const m = /^([A-Za-z_]\w*)\s*=\s*(.+?)\s*$/.exec(text);
-    if (!m || /^\s/.test(text) || unread.has(m[1])) return;
-    try { kept.push(`Keep ${coreName(moduleNames.get(m[1]) ?? m[1])} at ${top.value(parseExpr(m[2], 'python'))}`); }
+    const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)\s*(.+?)\s*$/.exec(text);
+    if (!m || TYPE_LINE.test(text) || /^\s/.test(text) || unread.has(m[1])) return;
+    try { kept.push(`Keep ${coreName(moduleNames.get(m[1]) ?? m[1])} at ${top.value(moduleValues.get(m[1]) ?? null)}`); }
     catch (e) {
       if (!(e instanceof NotTranslated)) throw e;
       unread.add(m[1]);
@@ -175,571 +263,130 @@ export function pythonToCore(source) {
   });
   // Everything else the file does at its top level (a call, a loop, an if, a changed value) is named, not dropped.
   for (const { line, code } of topStatements(srcLines, moduleUses.inText)) {
-    const plain = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(code);
+    if (/^sys\.setrecursionlimit\(\s*[\d_*]+\s*\)\s*(?:#.*)?$/.test(code)) continue; // (how deep Python may go, not what the program means)
+    if (TYPE_LINE.test(code)) continue; // (only Python's type checker reads it)
+    const plain = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(code);
     if (plain && moduleNames.has(plain[1])) continue; // kept, or said above
-    const why = /^if\s+__name__\s*==/.test(code)
+    const said = from && /^__not_read__\((".*")\)$/.exec(code);
+    const why = said ? JSON.parse(said[1]) : /^if\s+__name__\s*==/.test(code)
       ? 'what runs when the file is run on its own was not translated'
       : 'a line that runs when the file is loaded was not translated';
     kept.push(`# Not translated (line ${line}): ${why}`);
     top.notTranslated.push({ line, code, why });
   }
+  for (const n of classNotes) { kept.push(`# Not translated (line ${n.line}): ${n.why}`); top.notTranslated.push(n); }
   if (kept.length) out.push(...kept, '');
-  const printed = fns.map((f) => new FunctionPrinter(f, own, lines, { moduleNames, moduleUses, unread, locals: localsOf.get(f), classMethods: f.method ? methodsByClass.get(f.method.cls) : null }).print());
+  for (const c of classes.values()) if (c.fields.size) out.push(...c.lines, '');
+  const printed = fns.filter((f) => !(f.ctor && classes.get(f.method.cls).simple)).map((f) => new PyPrinter(f, own, lines, { moduleNames, moduleUses, unread, locals: localsOf.get(f), classMethods: f.method ? methodsByClass.get(f.method.cls) : null, ...shared }).print());
   // The printed Core must compile, whatever the Python looked like. A function that does not (a name set only by a
   // line that was not translated, say) keeps what was printed as comments, so a reader still sees it, and its body
   // becomes one Stop line; it is reported as not translated, never as exact.
   let core = finishCore(out, printed, top, 'Python');
+  const inner = new Set(printed.flatMap((p) => (p.info.inner ?? []).map((x) => x.line)));
+  for (let i = nested.length - 1; i >= 0; i--) if (inner.has(nested[i].line)) nested.splice(i, 1);
   if (nested.length) {
-    core += `${core.endsWith('\n') || !core ? '' : '\n'}\n# Not translated: ${nested.length} inner function${nested.length === 1 ? '' : 's'} or method${nested.length === 1 ? '' : 's'} of a nested class (Core has no inner functions yet):\n`
+    core += `${core.endsWith('\n') || !core ? '' : '\n'}\n# Not translated: ${nested.length} inner function${nested.length === 1 ? '' : 's'} or method${nested.length === 1 ? '' : 's'} of a nested class:\n`
       + nested.map((f) => `#   line ${f.line}: ${f.name}`).join('\n') + '\n';
   }
+  // A class that only fills in its fields needs no function: "a Node with val 3 and next nothing" makes one.
+  for (const f of fns) if (f.ctor && classes.get(f.method.cls).simple) functions.push({ name: f.name, coreName: classes.get(f.method.cls).core, line: f.line, exact: true, notTranslated: [], assumptions: [], record: true });
+  for (const p of printed) { for (const x of p.info.inner ?? []) functions.push({ ...x, exact: x.exact && (p.info.exact || x.exact) }); delete p.info.inner; }
   for (const p of printed) functions.push(p.info);
-  for (const f of nested) functions.push({ name: f.name, coreName: null, line: f.line, exact: false, notTranslated: [{ line: f.line, code: (srcLines[f.line - 1] ?? '').trim(), why: 'a function inside another function, or a method of a nested class (Core has no inner functions yet)' }], assumptions: [] });
+  for (const f of nested) functions.push({ name: f.name, coreName: null, line: f.line, exact: false, notTranslated: [{ line: f.line, code: (srcLines[f.line - 1] ?? '').trim(), why: 'a function inside a part that was not translated, or a method of a nested class' }], assumptions: [] });
   functions.sort((a, b) => a.line - b.line);
   return { core, functions, module: { notTranslated: top.notTranslated } };
 }
 
 
-/**
- * The printed Core must compile, whatever the source looked like: the shared last step of every language's printer.
- * `out` is the lines before the functions, `printed` each function's { lines, info }. Gives back the Core text.
- */
-export function finishCore(out, printed, top, label = 'Python') {
-  for (const p of printed) p.lines = beautifyCore(p.lines);
-  const assemble = () => [...out, ...printed.flatMap((p) => [...p.lines, ''])].join('\n').replace(/\n+$/, '\n');
-  for (let round = 0; round <= printed.length + out.length; round++) {
-    const text = assemble();
-    const c = compileCore(text);
-    if (c.ok || !c.diagnostics.length) break;
-    const d = c.diagnostics[0];
-    // Which part holds the line: a kept value at the top, or one of the functions.
-    let at = 1 + out.length + (out.length ? 0 : 0);
-    let owner = null;
-    if (d.line <= out.length) {
-      const i = d.line - 1;
-      top.notTranslated.push({ line: null, code: out[i], why: `the printed Core did not compile: ${d.message}` });
-      out[i] = `# Not translated: ${out[i]} (${d.message})`;
-      continue;
-    }
-    at = out.length + 1;
-    for (const p of printed) { if (d.line >= at && d.line < at + p.lines.length) { owner = p; break; } at += p.lines.length + 1; }
-    if (!owner || owner.commented) break; // nothing more Thunder can do; the diagnostics stay visible
-    const [header, ...rest] = owner.lines;
-    // Keep the Receive line, unless the problem is on it (then it is shown as a comment too).
-    const receive = rest[0]?.startsWith('  Receive ') && d.line !== at + 1 ? [rest.shift()] : [];
-    owner.info.exact = false;
-    owner.info.notTranslated.push({ line: null, code: owner.info.name, why: `the printed Core did not compile (${d.message}), so the function is shown as comments` });
-    owner.lines = [header, ...receive, ...rest.map((l) => `  # ${l.trimStart().startsWith('#') ? l.trim().replace(/^#\s*/, '') : l.slice(2)}`), `  Stop with ${coreText(`${owner.info.name} was not translated from ${label}: the printed Core did not compile`)}`];
-    owner.commented = true;
+// Lines only Python's type checker uses: T = TypeVar("T"), Pair = Tuple[int, int].
+const TYPE_LINE = /^[A-Za-z_]\w*\s*(?::\s*TypeAlias\s*)?=\s*(?:typing\.)?(?:TypeVar|NewType|ParamSpec)\(|^[A-Za-z_]\w*\s*=\s*(?:Optional|Union|List|Dict|Tuple|Set|Callable)\[/;
+
+/** What a file imports that Core has its own words for: name here -> "deque", "heappush", or a module ("heapq", "math"). */
+function importedNames(src) {
+  const out = new Map();
+  for (const t of src) {
+    const whole = /^\s*import\s+(heapq|math|collections|bisect)(?:\s+as\s+(\w+))?\s*(?:#.*)?$/.exec(t);
+    if (whole) { out.set(whole[2] ?? whole[1], whole[1]); continue; }
+    const from = /^\s*from\s+(heapq|math|collections|bisect)\s+import\s+\(?([^#)]*)\)?/.exec(t);
+    if (from) for (const p of from[2].split(',')) { const m = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(p); if (m) out.set(m[2] ?? m[1], ['math', 'bisect'].includes(from[1]) ? `${from[1]}.${m[1]}` : m[1]); }
   }
-  let core = assemble();
-  if (!compileCore(core).ok) {
-    // Last resort, so the promise holds: everything is shown as comments, and nothing is claimed as exact.
-    const why = compileCore(core).diagnostics[0]?.message ?? 'unknown';
-    core = [`# Thunder could not print this file as Core that compiles (${why}). What it printed is below, as comments.`, ...core.split('\n').map((l) => (l ? `# ${l}` : l))].join('\n');
-    for (const p of printed) if (p.info.exact) { p.info.exact = false; p.info.notTranslated.push({ line: null, code: p.info.name, why: 'the file as a whole did not compile as Core, so it is shown as comments' }); }
-  }
-  return core;
+  return out;
 }
 
-export class FunctionPrinter {
-  constructor(fn, own, srcLines, { moduleNames = new Map(), locals = new Set(), classMethods = null, moduleUses = null, unread = new Set() } = {}) {
-    this.label = 'Python';
-    this.fn = fn; this.moduleUses = moduleUses; this.unread = unread; this.used = new Map(); this.own = own; this.src = srcLines; this.moduleNames = moduleNames; this.locals = locals; this.classMethods = classMethods;
-    // json.loads / json.dumps mean the standard library's only when the file imports it under that name.
-    this.importsJson = srcLines.some((l) => /^import\s+json\s*$/.test(l));
-    this.lines = []; this.notTranslated = []; this.assumptions = [];
-    this.kinds = new Map(); // name -> 'number' | 'text' | 'list' | 'map' (what this function set it to)
-  }
-
-  print() {
-    const f = this.fn;
-    const name = f.coreName ?? this.own.get(f.name) ?? coreName(f.name);
-    const params = (f.inputs || []).map((p) => p.name);
-    for (const p of params) { try { this.named(p); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: e.message }); return this.refuseWhole([`To ${name}:`], name); } }
-    const one = (p) => (this.defaults?.has(p) ? `${coreName(p, this.locals ?? true)} (${this.defaults.get(p)} if not given)` : coreName(p, this.locals ?? true));
-    const head = (n, ps) => [`To ${n}:`, ...(ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [])];
-    if (/^\s*async\s/.test(this.src[f.line - 1] ?? '')) this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: 'an async function gives back something to wait for, which Core cannot say' });
-    if (f.stepsMore || (f.totalSteps != null && f.steps.length === 0 && f.totalSteps > 0)) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
-    if (f.method && /^__\w+__$/.test(f.name) && f.name !== '__init__') {
-      this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: `${f.name} is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say` });
-      return this.refuseWhole(head(name, params), name);
+/** The file's classes that become records. skip: classes only a type checker reads (a Protocol). */
+function readClasses(src, methodsByClass) {
+  const classes = new Map(), classNotes = [], skip = new Set(), cores = new Set();
+  src.forEach((text, i) => {
+    const m = /^class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:/.exec(text);
+    if (!m) return;
+    const bases = (m[2] ?? '').replace(/\[[^\]]*\]/g, '').split(',').map((b) => b.trim()).filter((b) => b && b !== 'object' && b !== 'Generic');
+    if (bases.length === 1 && bases[0] === 'Protocol') { skip.add(m[1]); return; }
+    const methods = methodsByClass.get(m[1]) ?? new Map();
+    if (bases.length || !methods.has('__init__') || /^\s*@/.test(src[i - 1] ?? '')) return;
+    // Anything in the class body besides methods, a docstring, and type notes is a value all its objects share.
+    let quote = null, indent = null;
+    for (let j = i + 1; j < src.length; j++) {
+      const t = src[j];
+      if (quote) { if (t.includes(quote)) quote = null; continue; }
+      if (!t.trim() || /^\s*#/.test(t)) continue;
+      const ind = /^\s*/.exec(t)[0].length;
+      if (!ind) break;
+      indent ??= ind;
+      const q = /^\s*[rRuU]?("""|\'\'\')/.exec(t);
+      if (q) { if (!t.slice(t.indexOf(q[1]) + 3).includes(q[1])) quote = q[1]; continue; }
+      if (ind !== indent || /^\s*(?:def|async|@|__slots__|pass\b|\.\.\.|["\'\])}]|[A-Za-z_]\w*\s*:[^=]*$)/.test(t)) continue;
+      classNotes.push({ line: j + 1, code: t.trim(), why: `a value in the body of the class ${m[1]}, which all its objects share, has no Core form` });
+      return;
     }
-    if (!f.method && /^\s/.test(this.src[f.line - 1] ?? '')) {
-      this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: 'a function inside a class or another function (Core has records and functions, not methods or inner functions yet)' });
-      return this.refuseWhole(head(name, params), name);
-    }
-    if (params.some((p) => !/^[A-Za-z_]\w*$/.test(p))) {
-      this.notTranslated.push({ line: f.line, code: this.src[f.line - 1]?.trim() ?? '', why: 'its inputs use *args, **kwargs, or another form Core does not have' });
-      return this.refuseWhole([`To ${name}:`], name);
-    }
-    for (let i = f.line - 2; i >= 0 && /^\s*(@|#)/.test(this.src[i]); i--) {
-      if (/^\s*@/.test(this.src[i]) && !(f.method?.isStatic && this.src[i].trim() === '@staticmethod')) { this.notTranslated.push({ line: i + 1, code: this.src[i].trim(), why: 'a decorator changes what this function is (it may cache it, register it, or replace it), which Core cannot say' }); break; }
-    }
-    // The signature may run over several lines: read it until its parentheses close.
-    let sig = '';
-    for (let i = f.line - 1, depth = 0, started = false; i < this.src.length; i++) {
-      for (const ch of this.src[i]) {
-        if (ch === '(') { depth++; started = true; } else if (ch === ')') depth--;
-        if (started) sig += ch;
-        if (started && depth === 0) break;
-      }
-      if (started && depth === 0) break;
-      sig += ' ';
-    }
-    // Defaults: "rate=0.07" is "rate (0.07 if not given)" when the value is fixed (a number, text, True/False, None,
-    // or a module value). A list, a dict, or a computed default is refused: Python makes it once and shares it.
-    const parts = []; let cur = '', depth = 0;
-    for (const ch of sig.slice(1, -1)) { if ('([{'.includes(ch)) depth++; if (')]}'.includes(ch)) depth--; if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch; }
-    parts.push(cur);
-    this.defaults = new Map();
-    for (const part of parts) {
-      const m = /^\s*([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)\s*([\s\S]+?)\s*$/.exec(part);
-      if (!m) continue;
-      const d = parseExpr(m[2], 'python');
-      if (!d) { this.notTranslated.push({ line: f.line, code: m[0].trim(), why: `the default for ${m[1]} was not read` }); continue; }
-      const fixed = (x) => (x.kind === 'literal' && ['number', 'text', 'bool', 'null'].includes(x.type) && !x.bytes) || (x.kind === 'unary' && x.op === '-' && fixed(x.value)) || (x.kind === 'name' && this.moduleNames.has(x.name));
-      if (!fixed(d)) { this.notTranslated.push({ line: f.line, code: m[0].trim(), why: `the default for ${m[1]} is ${d.kind === 'array' || d.kind === 'object' ? 'a list or a dict, which Python makes once and shares between calls' : 'computed, not a fixed value'}` }); continue; }
-      try { this.defaults.set(m[1], this.value(d)); } catch (e) { if (!(e instanceof NotTranslated)) throw e; this.notTranslated.push({ line: f.line, code: m[0].trim(), why: e.message }); }
-    }
-    this.block(f.steps, 1);
-    const exact = this.notTranslated.length === 0;
-    const body = this.lines.length ? this.lines : ['  Give nothing'];
-    return {
-      lines: [...head(name, params), ...body],
-      info: { name: f.name, coreName: name, line: f.line, exact, notTranslated: this.notTranslated, assumptions: this.assumptions },
-    };
-  }
-
-  /** The whole function is one meaning Core cannot say yet: its body is one Stop line. */
-  refuseWhole(headLines, name) {
-    const n = this.notTranslated[0];
-    return {
-      lines: [...headLines, `  # Not translated (line ${n.line}): ${n.why}`, `  Stop with ${coreText(`${this.fn.name} was not translated from ${this.label} (line ${n.line})`)}`],
-      info: { name: this.fn.name, coreName: name, line: this.fn.line, exact: false, notTranslated: this.notTranslated, assumptions: [] },
-    };
-  }
-
-  emit(depth, text) { this.lines.push(`${'  '.repeat(depth)}${text}`); }
-
-  block(steps, depth) {
-    for (const s of steps || []) {
-      const mark = this.lines.length;
-      this.line = s.line ?? this.line;
-      try { this.step(s, depth); }
-      catch (e) {
-        if (!(e instanceof NotTranslated)) throw e;
-        this.lines.length = mark; // drop anything this step half-printed
-        const code = (s.code || this.src[(s.line ?? 1) - 1] || '').trim();
-        this.notTranslated.push({ line: s.line ?? null, code, why: e.message });
-        this.emit(depth, `# Not translated (line ${s.line}): ${e.message}`);
-        this.emit(depth, `Stop with ${coreText(`Line ${s.line} of the ${this.label} was not translated: ${code}`)}`);
-      }
-    }
-  }
-
-  step(s, d) {
-    const e = s.expr;
-    if (s.kind === 'branch' || e?.kind === 'if') return this.branch(s, d, false);
-    if (!e) nt(`Thunder did not read the meaning of this step (${s.kind})`);
-    switch (e.kind) {
-      case 'assign': return this.assign(e, d);
-      case 'return': return this.emit(d, e.value ? `Give ${this.value(e.value)}` : 'Give nothing');
-      case 'call': return this.callStatement(e, d);
-      case 'loop': return this.loop(s, e, d);
-      case 'throw': {
-        if (!e.value) nt('a bare raise passes on an error that is caught here, which Core cannot say yet');
-        const v = e.value;
-        if (v.kind === 'call' && (v.args || []).length === 1) return this.emit(d, `Stop with ${this.value(v.args[0])}`);
-        if (v.kind === 'call' && !(v.args || []).length) return this.emit(d, `Stop with ${coreText(v.callee?.name ?? 'an error')}`);
-        nt('this raise is not of the form raise SomeError("message")');
-        return undefined;
-      }
-      case 'pass': return undefined;
-      case 'code': nt('Thunder did not read the meaning of this line'); return undefined;
-      default: nt(`Core has no step for a Python ${e.kind}${e.kind === 'try' ? ' (an error handler that names its error kinds)' : ''} yet`);
-    }
-    return undefined;
-  }
-
-  branch(s, d, isElse) {
-    const test = s.expr?.test;
-    if (!test) nt('the condition of this if was not read');
-    let cond = this.condition(test, s.line);
-    if (s.negate) cond = `not ${paren(cond)}`;
-    this.emit(d, `${isElse ? 'Otherwise when' : 'When'} ${cond}:`);
-    this.blockOrNothing(s.children, d + 1);
-    const other = s.otherwise || [];
-    if (other.length === 1 && other[0].elseIf) return this.branch(other[0], d, true);
-    if (other.length) { this.emit(d, 'Otherwise:'); this.blockOrNothing(other, d + 1); }
-    return undefined;
-  }
-
-  blockOrNothing(steps, d) {
-    const before = this.lines.length;
-    this.block(steps, d);
-    if (this.lines.length === before) nt('an empty block (pass) inside a condition or loop, which Core does not have');
-  }
-
-  // ── statements ──
-
-  assign(e, d) {
-    const t = e.target;
-    if (e.op === '=' ) {
-      if (t.kind === 'name') {
-        this.remember(t.name, e.value);
-        const v = this.value(e.value);
-        return this.emit(d, `Set ${this.named(t.name)} to ${v}`);
-      }
-      return this.emit(d, `Set ${this.place(t)} to ${this.value(e.value)}`);
-    }
-    if (e.op === '+=' || e.op === '-=') {
-      const target = t.kind === 'name' ? this.named(t.name) : this.place(t);
-      const v = this.value(e.value);
-      if (t.kind === 'name' && this.kinds.get(t.name) === 'number') return this.emit(d, `${e.op === '+=' ? 'Increase' : 'Decrease'} ${target} by ${v}`);
-      return this.emit(d, `Set ${target} to ${target} ${e.op[0]} ${paren(v)}`);
-    }
-    nt(`Core has no ${e.op} yet`);
-    return undefined;
-  }
-
-  remember(name, v) {
-    const k = v?.kind === 'literal' ? (v.type === 'number' ? 'number' : v.type === 'text' ? 'text' : null)
-      : v?.kind === 'object' ? 'map' : v?.kind === 'array' || v?.kind === 'list' ? 'list' : null;
-    if (k) this.kinds.set(name, k); else this.kinds.delete(name);
-  }
-
-  /** Something that can be set: a field (o's price) or an entry of a map (counts at word). */
-  place(t) {
-    if (t.kind === 'member') return `${this.owner(t.object)}'s ${t.property}`;
-    if (t.kind === 'index') return this.indexed(t);
-    nt('only a name, a field, or a map entry can be set in Core');
-    return '';
-  }
-
-  callStatement(e, d) {
-    const path = calleePath(e.callee);
-    if (path?.length === 1 && path[0] === 'print' && this.builtin('print')) {
-      if ((e.args || []).some((a) => a.kind === 'named' || a.kind === 'spread')) nt('print with sep=, end= or file= has no Core form');
-      const args = e.args || [];
-      if (!args.length) nt('an empty print() prints a blank line, which Core has no form for yet');
-      if (args.length === 1) return this.emit(d, `say ${this.value(args[0])}`);
-      // print(a, b) separates its values with one space; text written in the call is kept as text.
-      return this.emit(d, `say "${args.map((a) => (lit(a)?.type === 'text' && !a.bytes ? this.textOf(a.value).slice(1, -1) : `{${this.value(a)}}`)).join(' ')}"`);
-    }
-    const sm = this.selfCall(e);
-    if (sm) return this.emit(d, sm);
-    if (e.callee?.kind === 'member' && e.callee.property === 'append' && (e.args || []).length === 1 && e.args[0].kind !== 'named') return this.emit(d, `Add ${this.value(e.args[0])} to ${this.owner(e.callee.object)}`);
-    if (path?.length === 1 && this.own.has(path[0]) && !this.locals.has(path[0])) return this.emit(d, this.ownCall(path[0], e.args || []));
-    nt(`calls ${path ? path.join('.') : 'a computed function'}, which Core does not know`);
-    return undefined;
-  }
-
-  loop(s, e, d) {
-    if (s.otherwise?.length) nt('the else of this loop runs only when the loop ends without break, which Core cannot say');
-    if (e.form === 'while') {
-      this.emit(d, `Repeat while ${this.condition(e.test ?? e.condition, s.line)}:`);
-      return this.blockOrNothing(s.children, d + 1);
-    }
-    if (e.form !== 'each') nt(`Core has no ${e.form} loop`);
-    const targets = e.targets || [];
-    const it = e.iterable;
-    if (targets.length === 1 && isName(targets[0]) && it?.kind === 'call' && isName(it.callee, 'range') && this.builtin('range')) {
-      const a = it.args || [];
-      if (a.length === 0 || a.length > 2) nt('range with a step has no Core form yet');
-      const from = a.length === 2 ? this.value(a[0]) : '0';
-      const end = a.length === 2 ? a[1] : a[0];
-      // range stops before its end: range(1, n + 1) counts 1 … n.
-      let to;
-      if (end.kind === 'binary' && end.op === '+' && lit(end.right)?.type === 'number' && Number(lit(end.right).value) === 1) to = this.value(end.left);
-      else if (lit(end)?.type === 'number' && Number.isInteger(Number(lit(end).value))) to = String(Number(lit(end).value) - 1);
-      else to = `${paren(this.value(end))} - 1`;
-      this.kinds.set(targets[0].name, 'number');
-      this.emit(d, `For each ${this.named(targets[0].name)} from ${from} to ${to}:`);
-      return this.blockOrNothing(s.children, d + 1);
-    }
-    if (targets.length === 2 && targets.every((t) => isName(t)) && it?.kind === 'call' && calleePath(it.callee)?.at(-1) === 'items' && !(it.args || []).length) {
-      this.emit(d, `For each ${this.named(targets[0].name)} and ${this.named(targets[1].name)} in ${this.owner(it.callee.object)}:`);
-      return this.blockOrNothing(s.children, d + 1);
-    }
-    if (targets.length !== 1 || !isName(targets[0])) nt('a loop that unpacks several names has no Core form here');
-    this.kinds.delete(targets[0].name);
-    const over = this.value(it);
-    this.emit(d, `For each ${this.named(targets[0].name)} in ${over}:`);
-    return this.blockOrNothing(s.children, d + 1);
-  }
-
-  // ── values ──
-
-  /** A Python name as its Core name. Core names ignore case and underscores, so two Python names that would become
-   * one Core name are never both printed, and a module value Thunder could not read is never read. */
-  named(id) {
-    const ofModule = !this.locals.has(id) && this.moduleNames.has(id);
-    if (ofModule && this.unread.has(id)) nt(`uses ${id}, a module value that was not translated`);
-    const name = ofModule ? coreName(this.moduleNames.get(id)) : coreName(id, this.locals.has(id) && this.locals);
-    const key = name.toLowerCase();
-    const first = this.used.get(key);
-    if (first !== undefined && first !== id) nt(`${first} and ${id} are two names in Python and one name in Core, which ignores how a name is written`);
-    this.used.set(key, id);
-    return name;
-  }
-
-  /** Does this name still mean Python's own (len, print, json), here? Otherwise the file gave it another meaning. */
-  builtin(id) {
-    if (this.locals.has(id) || this.own.has(id) || this.moduleUses?.binds(id)) return false;
-    if (this.moduleUses?.star) this.assume(`${id} is read as Python's own; "from … import *" could replace it`);
-    return true;
-  }
-
-  assume(says) {
-    if (!this.assumptions.some((a) => a.line === (this.line ?? null) && a.says === says)) this.assumptions.push({ line: this.line ?? null, says });
-  }
-
-  /** Text for a Core text literal; a character Core text cannot write is refused, never replaced. */
-  textOf(s) {
-    if (CONTROL.test(String(s))) nt('this text holds a control character that Core text cannot write');
-    return coreText(s);
-  }
-
-  /** A condition: a comparison stays as it is; any other value is read as yes/no (and Core checks that it is). */
-  condition(e, line, item = null) {
-    if (isBoolish(e)) return this.value(e, item);
-    if (e?.kind === 'unary' && e.op === 'not') return `not ${paren(this.condition(e.value ?? e.operand, line, item))}`;
-    const v = this.value(e, item);
-    this.assumptions.push({ line: line ?? this.line ?? null, says: `${v} is read as yes/no (Python would also accept other values here); Core stops with an error if it is not yes/no` });
-    // (A name or a field is the condition itself, `When express`: Core checks it is yes/no there just as it would for
-    // `express is true`, on every target. Anything longer keeps "is true", so how it groups stays plain.)
-    if (e?.kind === 'name' || (e?.kind === 'member' && e.object?.kind === 'name')) return v;
-    return `${paren(v)} is true`;
-  }
-
-  value(e, item = null) {
-    if (!e) nt('a value Thunder did not read');
-    switch (e.kind) {
-      case 'name':
-        if (item && e.name === item) nt('the item itself is used here, which "where" cannot say');
-        if (this.own.has(e.name) && !this.locals.has(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
-        return this.named(e.name);
-      case 'literal': {
-        if (e.type === 'number') { if (!/^-?\d[\d_]*(\.\d+)?$/.test(String(e.raw ?? e.value))) nt(`the number ${e.raw} has no Core form`); return String(e.raw ?? e.value).replace(/_/g, ''); }
-        if (e.type === 'text') { if (e.bytes) nt('a bytes value (b"…") is not text in Python, and Core has no bytes'); return this.textOf(e.value); }
-        if (e.type === 'bool') return e.value ? 'true' : 'false';
-        if (e.type === 'null') return 'nothing';
-        nt(`a ${e.type} value has no Core form`);
-        return '';
-      }
-      case 'template': return this.template(e, item);
-      case 'member':
-        if (item && isName(e.object, item)) return e.property;
-        return `${this.owner(e.object, item)}'s ${e.property}`;
-      case 'index': return this.indexed(e, item);
-      case 'binary': {
-        if (e.op === '//') {
-          // Python's // rounds down; Core's "rounded down" does the same for whole numbers and stops for any other
-          // value (Python would round a float down and keep it a float).
-          if ([e.left, e.right].some((x) => lit(x)?.type === 'text' || (lit(x)?.type === 'number' && !/^-?\d+$/.test(String(x.raw ?? x.value))))) nt('// on a value that is not a whole number gives a decimal in Python, which Core says differently');
-          this.assume(`${this.value(e.left, item)} and ${this.value(e.right, item)} are whole numbers when divided with // (Core stops if either is not)`);
-          return `${paren(this.value(e.left, item))} / ${paren(this.value(e.right, item))} rounded down`;
-        }
-        const op = { __proto__: null, '+': '+', '-': '-', '*': '*', '/': '/', '%': 'mod' }[e.op];
-        if (!op) nt(`Core has no ${e.op} operator`);
-        if (op !== '+' && [e.left, e.right].some((x) => lit(x)?.type === 'text')) nt(`${e.op} with text means something else in Python here (a path, a repeat, or a format), not arithmetic`);
-        return `${paren(this.value(e.left, item))} ${op} ${paren(this.value(e.right, item))}`;
-      }
-      case 'unary':
-        if (e.op === '-') return `-${paren(this.value(e.value ?? e.operand, item))}`;
-        nt(`Core has no unary ${e.op}`);
-        return '';
-      case 'not': return `not ${paren(this.condition(e.value ?? e.operand ?? e.expr, null, item))}`;
-      case 'compare': return this.compare(e, item);
-      case 'chain': nt('a chained comparison (a < b < c) has no Core form yet'); return '';
-      case 'logic': {
-        // Python and/or give back one of their values; in Core they are yes/no, so each side must be yes/no.
-        const ops = e.operands || [];
-        if (ops.length < 2) nt('a logic expression Thunder did not read');
-        // Comparisons bind tighter than and/or in Core, so only a nested and/or of the other kind needs parentheses.
-        return ops.map((x) => { const t = isBoolish(x) ? this.value(x, item) : this.condition(x, null, item); return x.kind === 'logic' && x.op !== e.op ? `(${t})` : t; }).join(e.op === 'and' ? ' and ' : ' or ');
-      }
-      case 'call': return this.callValue(e, item);
-      case 'array': case 'list':
-        // A tuple is not a list in Python (it never equals one); only as the right side of "in" is it the same.
-        if (e.form === 'tuple' && !this.inMembership) nt('a tuple is not a list in Python, and Core has lists only');
-        return `[${(e.items || e.elements || []).map((x) => this.itemValue(x, item)).join(', ')}]`;
-      case 'object':
-        if ((e.entries || []).length) nt('a dictionary written with entries has no Core form yet (an empty one does)');
-        return 'an empty map';
-      case 'comprehension': return this.comprehension(e);
-      default: nt(`Core has no form for a Python ${e.kind}`);
-    }
-    return '';
-  }
-
-  /** A list's item: a call is put in parentheses, so the next item is never read as one more of its inputs. */
-  itemValue(e, item = null) {
-    const v = this.value(e, item);
-    return e?.kind === 'call' ? paren(v) : v;
-  }
-
-  /** The value a field or entry is read from: a name, or another field (Core reads o's a's b). */
-  owner(e, item = null) {
-    if (e.kind === 'name') return this.value(e, item);
-    if (e.kind === 'member') return this.value(e, item);
-    return paren(this.value(e, item));
-  }
-
-  indexed(e, item = null) {
-    const obj = e.object, key = e.index ?? e.property ?? e.key;
-    const kind = obj.kind === 'name' ? this.kinds.get(obj.name) : null;
-    if (lit(key)?.type === 'text' || kind === 'map') return `${this.owner(obj, item)} at ${paren(this.value(key, item))}`;
-    if (lit(key)?.type === 'number' && Number.isInteger(Number(key.value)) && Number(key.value) >= 0) {
-      if (kind !== 'list') this.assumptions.push({ line: this.line ?? null, says: `${this.owner(obj, item)} is read as a list (or tuple), so Python's position ${key.value} is Core's position ${Number(key.value) + 1}; a map with number keys would mean something else` });
-      return `${this.owner(obj, item)} at ${Number(key.value) + 1}`; // Core counts from 1
-    }
-    nt('Thunder cannot tell whether this is a list position (Python counts from 0, Core from 1) or a map key');
-    return '';
-  }
-
-  compare(e, item) {
-    if (e.chain || e.comparators) nt('a chained comparison (a < b < c) has no Core form yet');
-    const l = this.value(e.left, item);
-    const r = e.right;
-    if (r && lit(r)?.type === 'null' && (e.op === 'is' || e.op === '==')) return `${paren(l)} is nothing`;
-    if (r && lit(r)?.type === 'null' && (e.op === 'is not' || e.op === '!=')) return `${paren(l)} is not nothing`;
-    const words = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', in: 'is in' }[e.op];
-    const side = (x) => { this.inMembership = true; try { return this.value(x, item); } finally { this.inMembership = false; } };
-    if (e.op === 'not in') return `not (${paren(l)} is in ${paren(side(r))})`;
-    if (e.op === 'in') return `${paren(l)} is in ${paren(side(r))}`;
-    if (!words) nt(`Core has no ${e.op} comparison`);
-    return `${paren(l)} ${words} ${paren(this.value(r, item))}`;
-  }
-
-  template(e, item) {
-    let out = '"';
-    for (const p of e.parts || []) {
-      if (typeof p === 'string') out += this.textOf(p).slice(1, -1);
-      else {
-        if (p.format || p.spec || p.conversion) nt('a format specification inside an f-string has no Core form yet');
-        out += `{${this.value(p.expr ?? p, item)}}`;
-      }
-    }
-    return `${out}"`;
-  }
-
-  callValue(e, item) {
-    const path = calleePath(e.callee);
-    const args = e.args || [];
-    if ((args).some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
-    const one = args.length === 1 && args[0].kind !== 'named' ? args[0] : null;
-    const sm = this.selfCall(e, item);
-    if (sm) return sm;
-    if (path?.length === 1) {
-      const f = path[0];
-      if (this.locals.has(f)) nt(`calls ${f}, which is a value here, not a function Core knows`);
-      if (this.own.has(f)) return this.ownCall(f, args, item);
-      if (!this.builtin(f)) nt(`calls ${f}(), which this file sets or imports, so it is not Python's own`);
-      if (f === 'len' && one) return `the count of ${paren(this.value(one, item))}`;
-      if (f === 'sum' && one) return `the sum of ${paren(this.value(one, item))}`;
-      if (f === 'min' && one) return `the smallest of ${paren(this.value(one, item))}`;
-      if (f === 'max' && one) return `the largest of ${paren(this.value(one, item))}`;
-      if (f === 'round') nt('Python round() rounds halves to even; Thunder rounds halves away from zero');
-      if (f === 'sorted') return this.sorted(e, item);
-      if (f === 'abs' && one) return `the absolute value of ${paren(this.value(one, item))}`;
-      if ((f === 'max' || f === 'min') && args.length >= 2) {
-        if (args.some((a) => a.kind === 'named' || a.kind === 'spread')) nt(`${f}() with key= or default= has no Core form yet`);
-        return `the ${f === 'max' ? 'largest' : 'smallest'} of [${args.map((a) => this.itemValue(a, item)).join(', ')}]`;
-      }
-      if (f === 'list' && !args.length) return 'an empty list';
-      if (f === 'list' && one) return `${paren(this.value(one, item))} as list`;
-      if (f === 'dict' && !args.length) return 'an empty map';
-      nt(`calls ${f}(), which Core does not know`);
-    }
-    if (e.callee?.kind === 'member' && !(path?.length === 1)) {
-      const m = e.callee.property;
-      const of = (op) => `the ${op} of ${this.owner(e.callee.object, item)}`;
-      if (m === 'lower' && !args.length) return of('lowercase');
-      if (m === 'upper' && !args.length) return of('uppercase');
-      if (m === 'strip' && !args.length) return of('trimmed');
-      if (m === 'get' && args.length === 2) return `(${this.owner(e.callee.object, item)} at ${paren(this.value(args[0], item))} otherwise ${paren(this.value(args[1], item))})`;
-      const pos = args.filter((a) => a.kind !== 'named');
-      if (args.some((a) => a.kind === 'named')) nt(`.${m}() with name=value inputs has no Core form yet`);
-      const obj = () => this.owner(e.callee.object, item);
-      if (m === 'split' && !args.length) return `the parts of ${obj()}`;
-      if (m === 'split' && pos.length === 1) return `${obj()} split at ${paren(this.value(pos[0], item))}`;
-      if (m === 'split') nt('split() with a maximum number of parts has no Core form yet');
-      if (m === 'join' && pos.length === 1) return `${paren(this.value(pos[0], item))} joined with ${obj()}`;
-      if (m === 'replace' && pos.length === 2) {
-        if (lit(pos[0])?.type === 'text' && lit(pos[0]).value === '') nt('replace() of empty text puts text between every letter, which Core cannot say');
-        if (lit(pos[0])?.type !== 'text') this.assume(`${this.value(pos[0], item)} is read as text that is not empty (Python puts text between every letter when it is); Core stops with an error`);
-        return `${obj()} replacing ${paren(this.value(pos[0], item))} with ${paren(this.value(pos[1], item))}`;
-      }
-      if (m === 'replace') nt('replace() with a count has no Core form yet');
-      if ((m === 'startswith' || m === 'endswith') && pos.length === 1) {
-        if (pos[0].kind === 'array') nt(`${m}() with a tuple of choices has no Core form yet`);
-        return `${obj()} ${m === 'startswith' ? 'starts' : 'ends'} with ${paren(this.value(pos[0], item))}`;
-      }
-      if (path?.length === 2 && path[0] === 'json' && this.importsJson && this.builtin('json')) {
-        if (m === 'loads' && pos.length === 1) return `the JSON data in ${paren(this.value(pos[0], item))}`;
-        if (m === 'dumps' && pos.length === 1) return `the JSON text of ${paren(this.value(pos[0], item))}`;
-      }
-    }
-    nt(`calls ${path ? path.join('.') : e.callee?.kind === 'member' ? `.${e.callee.property}()` : 'a computed function'}, which Core does not know`);
-    return '';
-  }
-
-  sorted(e, item) {
-    const args = e.args || [];
-    const list = args.find((a) => a.kind !== 'named');
-    const named = Object.fromEntries(args.filter((a) => a.kind === 'named').map((a) => [a.name, a.value]));
-    if (!list) nt('sorted() without a list');
-    const rev = named.reverse;
-    if (rev && !(lit(rev)?.type === 'bool')) nt('reverse= with a computed value has no Core form');
-    const down = rev && lit(rev).value;
-    if (!named.key) return `${paren(this.value(list, item))} sorted${down ? ' descending' : ''}`;
-    const k = named.key;
-    const p0 = (k.params || [])[0]; const pn = typeof p0 === 'string' ? p0 : p0?.name;
-    const field = k.kind === 'lambda' && (k.params || []).length === 1 && k.body?.kind === 'member' && isName(k.body.object, pn) ? k.body.property : null;
-    if (!field) nt('a sort key other than lambda x: x.field has no Core form yet');
-    return `${paren(this.value(list, item))} sorted by ${field}${down ? ' descending' : ''}`;
-  }
-
-  comprehension(e) {
-    if (e.form !== 'list') nt(`a ${e.form} comprehension has no Core form yet`);
-    const clauses = e.clauses || [];
-    if (clauses.length !== 1) nt('a comprehension with several for clauses has no Core form');
-    const g = clauses[0];
-    const v = (g.targets || []).length === 1 && isName(g.targets[0]) ? g.targets[0].name : null;
-    if (!v || !isName(e.item, v)) nt('only [x for x in items if …] (keeping the items themselves) has a Core form: "items where …"');
-    const conds = g.conds || [];
-    const src = this.value(g.iter);
-    if (!conds.length) return `${paren(src)} as list`; // a new list, never another name for the same one
-    if (conds.length > 1) nt('several if clauses in one comprehension have no Core form yet');
-    return `${paren(src)} where ${this.condition(conds[0], null, v)}`;
-  }
-
-  /** self.other(args) inside a class: the Core function for that method, given the object first. Python picks the
-   * method when it runs, so a subclass could replace it; that is written down as an assumption. */
-  selfCall(e, item = null) {
-    const m = this.fn.method;
-    if (!m || e.callee?.kind !== 'member' || !isName(e.callee.object, m.self)) return null;
-    const target = this.classMethods?.get(e.callee.property);
-    if (!target) nt(`calls ${m.self}.${e.callee.property}(), which is not a method written in ${m.cls} here (it may come from a parent class)`);
-    if ((e.args || []).some((a) => a.kind === 'named' || a.kind === 'spread')) nt('a call with name=value or *args inputs has no Core form yet');
-    if (target.method.decorated) nt(`calls ${m.self}.${e.callee.property}(), whose decorator changes what it is`);
-    this.assumptions.push({ line: this.line ?? null, says: `${m.self}.${e.callee.property}() is read as ${m.cls}'s own ${e.callee.property}; a subclass that replaces it would run its own version` });
-    // A static method does not receive the object.
-    const vs = [...(target.method.isStatic ? [] : [this.named(m.self)]), ...(e.args || []).map((a) => paren(this.value(a, item)))];
-    if (!vs.length) return target.coreName;
-    return `${target.coreName} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}`;
-  }
-
-  ownCall(f, args, item = null) {
-    if (args.some((a) => a.kind === 'named')) nt('a call with name=value inputs has no Core form yet');
-    const name = this.own.get(f);
-    if (!args.length) return name;
-    const vs = args.map((a) => paren(this.value(a, item)));
-    return `${name} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}`;
-  }
+    let core = coreName(m[1].replace(/^_+/, '')); const base = core;
+    for (let k = 2; cores.has(core.toLowerCase()); k++) core = `${base}${k}`;
+    cores.add(core.toLowerCase());
+    classes.set(m[1], { core, methods, fields: new Map(), simple: null, make: null, init: null, lines: [] });
+  });
+  return { classes, classNotes, skip };
 }
+
+/** A class's fields, with their kinds, and whether making one only fills them in. */
+function nameFields(name, c, kinds) {
+  const self = c.init.method.self;
+  const used = new Set();
+  const set = [];
+  const visit = (e) => { if (!e || typeof e !== 'object') return; if (Array.isArray(e)) { e.forEach(visit); return; } if (e.kind === 'assign') { const ts = e.target.kind === 'array' ? e.target.items : [e.target]; for (const t of ts) if (t.kind === 'member' && t.object.kind === 'name' && t.object.name === self) set.push(t.property); } for (const [k, v] of Object.entries(e)) if (k !== 'scope' && v && typeof v === 'object') visit(v); };
+  const walk = (ss) => { for (const s of ss ?? []) { visit(s.expr); walk(s.children); walk(s.otherwise); } };
+  walk(c.init.steps);
+  for (const f of new Set(set)) {
+    let n = coreName(f.replace(/^_+/, '') || f); const base = n;
+    for (let k = 2; used.has(n.toLowerCase()); k++) n = `${base}${k}`;
+    used.add(n.toLowerCase());
+    c.fields.set(f, n);
+  }
+  // (A field first given a value somewhere else: it is nothing until then.)
+  const elsewhere = [...(kinds.fields.get(name)?.keys() ?? [])].filter((f) => !c.fields.has(f) && !c.methods.has(f) && kinds.written.has(`${name}.${f}`));
+  for (const f of elsewhere) { let n = coreName(f.replace(/^_+/, '') || f); const base = n; for (let k = 2; used.has(n.toLowerCase()); k++) n = `${base}${k}`; used.add(n.toLowerCase()); c.fields.set(f, n); }
+  c.late = new Set(elsewhere);
+  // self.val = val, self.next = None, self.items = []: each input kept once, the rest fixed values.
+  const steps = c.init.steps.filter((s) => !(s.expr?.kind === 'literal'));
+  const inputs = (c.init.inputs ?? []).slice(1).map((p) => p.name), seen = new Set();
+  const fixed = (v) => (v.kind === 'literal' && v.type !== 'code') || (v.kind === 'array' && !v.items.length) || (v.kind === 'object' && !v.entries?.length);
+  const flat = steps.map((s) => s.expr).filter(Boolean);
+  const ok = flat.length === steps.length && flat.every((e) => e.kind === 'assign' && e.op === '=' && e.target.kind === 'member' && e.target.object.kind === 'name' && e.target.object.name === self && (fixed(e.value) || (e.value.kind === 'name' && inputs.includes(e.value.name) && !seen.has(e.value.name) && seen.add(e.value.name))));
+  if (ok && seen.size === inputs.length && new Set(flat.map((e) => e.target.property)).size === flat.length) c.simple = [...flat.map((e) => ({ core: c.fields.get(e.target.property), value: e.value })), ...elsewhere.map((f) => ({ core: c.fields.get(f), value: { kind: 'literal', type: 'null', value: null } }))];
+  const words = (k, top = true) => {
+    const a = k?.at;
+    const w = !a?.k ? 'anything' : a.k === 'num' ? (a.dec ? 'number' : 'whole number') : a.k === 'text' ? 'text' : a.k === 'bool' ? 'yes/no' : a.k === 'list' ? (top ? `list of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'list') : a.k === 'map' ? 'map' : 'anything';
+    return a?.opt && w !== 'anything' ? (top ? `${w} or nothing` : 'anything') : w;
+  };
+  const late = c.simple ? c.late : new Set(c.fields.keys());
+  c.lines = [`${/^[AEIOU]/i.test(c.core) ? 'An' : 'A'} ${c.core} has:`, ...[...c.fields].map(([f, core]) => {
+    const k = kinds.fields.get(name)?.get(f)?.at;
+    if (k?.k === 'record' && kinds.fields.has(k.cls)) return `  ${core} is optional ${'\u0000' + k.cls}`;
+    const w = words(k);
+    return `  ${core} is ${w}${late.has(f) && w !== 'anything' && !/ or nothing$/.test(w) && !firstSteps(c, self, f) ? ' or nothing' : ''}`;
+  })];
+  void name;
+}
+/** Is this field given its value straight away, at the start of __init__? */
+function firstSteps(c, self, f) { return c.init.steps.some((s) => s.expr?.kind === 'assign' && s.expr.target.kind === 'member' && s.expr.target.object.name === self && s.expr.target.property === f); }
 
 /**
  * The statements at a file's top level that do something: not a def, a class, a decorator, an import, pass, or a text
@@ -836,9 +483,3 @@ function moduleBindings(src) {
   };
 }
 
-export function calleePath(e) {
-  if (!e) return null;
-  if (e.kind === 'name') return [e.name];
-  if (e.kind === 'member') { const o = calleePath(e.object); return o ? [...o, e.property] : null; }
-  return null;
-}

@@ -31,7 +31,7 @@ const pyType = (t) => {
     case 'bool': return 'bool';
     case 'date': return 'date';
     case 'list': return 'list';
-    case 'map': return 'dict';
+    case 'map': case 'set': return 'dict';
     case 'record': return py(t.py ?? 'object');
     case 'optional': { const inner = pyType(t.of); return inner.startsWith('"') ? `${inner.slice(0, -1)} | None"` : `${inner} | None`; }
     default: return 'object';
@@ -55,7 +55,7 @@ function mayChangeLists(body) {
     if (!v || typeof v !== 'object' || seen.has(v)) return false;
     seen.add(v);
     if (Array.isArray(v)) return v.some(visit);
-    if (['add', 'remove', 'sort', 'reverse', 'do', 'call'].includes(v.k) || (v.k === 'dot' && v.args)) return true;
+    if (['add', 'remove', 'sort', 'reverse', 'do', 'call', 'fn'].includes(v.k) || (v.k === 'dot' && v.args)) return true;
     if ((v.k === 'set' || v.k === 'increase' || v.k === 'decrease') && v.target && v.target.k !== 'name') return true;
     for (const [key, x] of Object.entries(v)) if (key !== 'ref' && key !== 'type' && visit(x)) return true;
     return false;
@@ -64,7 +64,10 @@ function mayChangeLists(body) {
 }
 
 // Expressions that make a new value each time: For each needs no copy of them.
-const FRESH_KINDS = new Set(['list', 'str', 'where', 'sorted', 'from', 'joined', 'replacing']);
+const FRESH_KINDS = new Set(['fn', 'list', 'str', 'where', 'sorted', 'from', 'joined', 'replacing']);
+
+// Runtime names that differ from the operation's own (Python has functions called slice and reversed).
+const FN_NAMES = { slice: 'items_between', firstOf: 'first_items', lastOf: 'last_items', reversed: 'items_reversed', numbered: 'items_numbered', paired: 'items_paired', counted: 'whole_numbers', unpack: 'unpacked', power: 'to_power', bitAnd: 'bits_and', bitOr: 'bits_or', bitXor: 'bits_xor', shiftLeft: 'shifted_left', shiftRight: 'shifted_right' };
 
 class Gen {
   constructor(program, info, source) {
@@ -242,7 +245,7 @@ class Gen {
     }
     if (t.k === 'at') {
       if (t.objKind === 'list') this.emit(`${this.R('set_item')}(${this.x(t.obj).c}, ${this.x(t.key).c}, ${v})`, L);
-      else if (t.objKind === 'map') this.emit(`${wrap(this.x(t.obj), P.atom)}[${this.x(t.key).c}] = ${v}`, L);
+      else if (t.objKind === 'map') this.emit(`${wrap(this.x(t.obj), P.atom)}[${this.key(t.key, this.x(t.key).c)}] = ${v}`, L);
       else this.emit(`${this.R('set_entry')}(${this.x(t.obj).c}, ${this.x(t.key).c}, ${v})`, L);
     }
   }
@@ -354,6 +357,8 @@ class Gen {
       }
       case 'reverse': this.emit(`${wrap(this.x(s.target), P.atom)}.reverse()`, L); return;
       case 'do': this.emit(this.x(s.e).c, L); return;
+      case 'leave': this.emit('break', L); return;
+      case 'skip': this.emit('continue', L); return;
       case 'tryFail':
         this.emit('try:', L);
         this.ind++; this.stmt(s.stmt); this.ind--;
@@ -469,12 +474,14 @@ class Gen {
         if (r.kind === 'elem') return A(ctx.item);
         return A(r.py ?? e.name.replace(/ /g, '_'));
       }
+      case 'fn': return A(this.fnCode(e, ctx));
+      case 'when': return { c: `(${sub(e.a).c} if ${this.yn(e.cond, ctx).c} else ${sub(e.b).c})`, p: P.atom };
       case 'call': return A(e.method ? `${this.R('calling')}(${[e.py, ...e.args.map((a) => sub(a).c)].join(', ')})` : `${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
       case 'new': return A(`${e.py}(${e.fields.map((f) => `${f.py}=${sub(f.e).c}`).join(', ')})`);
       case 'field': return e.static ? A(`${wrap(sub(e.obj), P.atom)}.${e.py}`) : A(`${this.R('get_field')}(${sub(e.obj).c}, ${py(e.text)})`);
       case 'at': {
         const o = sub(e.obj), k = sub(e.key);
-        if (e.objKind === 'map') return A(e.dflt ? `${wrap(o, P.atom)}.get(${k.c}, ${sub(e.dflt).c})` : `${wrap(o, P.atom)}[${k.c}]`);
+        if (e.objKind === 'map') return A(e.dflt ? `${wrap(o, P.atom)}.get(${this.key(e.key, k.c)}, ${sub(e.dflt).c})` : `${wrap(o, P.atom)}[${this.key(e.key, k.c)}]`);
         if (e.objKind === 'list') return A(`${this.R('item_at')}(${o.c}, ${k.c}${e.dflt ? `, ${sub(e.dflt).c}` : ''})`);
         return A(`${this.R('entry')}(${o.c}, ${k.c}${e.dflt ? `, ${sub(e.dflt).c}` : ''})`);
       }
@@ -520,12 +527,14 @@ class Gen {
           case 'abs': return A(`${this.R('absolute')}(${a.c})`);
           case 'jsonText': return A(`${this.R('json_text')}(${a.c})`);
           case 'jsonData': return A(`${this.R('json_data')}(${a.c})`);
+          case 'code': return A(`${this.R('code_of')}(${a.c})`);
+          case 'character': return A(`${this.R('character_of')}(${a.c})`);
           case 'keys': return A(`list(${wrap(a, P.atom)}.keys())`);
           case 'values': return A(`list(${wrap(a, P.atom)}.values())`);
           default: return A(`${e.op}(${a.c})`);
         }
       }
-      case 'round': return A(`${this.R('round_to')}(${sub(e.e).c}${e.places ? `, ${sub(e.places).c}` : ''})`);
+      case 'round': if (e.mode) return A(`${this.R(e.mode === 'down' ? 'round_down' : 'round_up')}(${sub(e.e).c})`); return A(`${this.R('round_to')}(${sub(e.e).c}${e.places ? `, ${sub(e.places).c}` : ''})`);
       case 'readFile': return A(`${this.R('read_file')}(${sub(e.path).c})`);
       case 'neg': return { c: `-${wrap(sub(e.e), P.unary)}`, p: P.unary };
       case 'not': return { c: `not ${wrap(this.yn(e.e, ctx), P.not)}`, p: P.not };
@@ -537,6 +546,7 @@ class Gen {
         if (e.op === '*') { const a = this.numv(e.l, l), b = this.numv(e.r, r); return { c: `${wrap(a, P.mul)} * ${wrap(b, P.mul + 1)}`, p: P.mul }; }
         if (e.op === '/') return A(`${this.R('divide')}(${l.c}, ${r.c})`);
         if (e.op === 'div' || e.op === 'floordiv') return A(`${this.R(e.op === 'div' ? 'int_div' : 'floor_div')}(${l.c}, ${r.c})`);
+        if (e.op === 'rem') return A(`${this.R('remainder')}(${l.c}, ${r.c})`);
         if (e.op === 'mod') {
           if (e.l.type?.k === 'whole' && e.r.type?.k === 'whole') return { c: `${wrap(l, P.mul)} % ${wrap(r, P.mul + 1)}`, p: P.mul };
           return A(`${this.R('modulo')}(${l.c}, ${r.c})`);
@@ -549,7 +559,7 @@ class Gen {
         return { c: `${wrap(this.numv(e.l, l), P.cmp + 1)} ${e.op} ${wrap(this.numv(e.r, r), P.cmp + 1)}`, p: P.cmp };
       }
       case 'between': { const part = (k) => wrap(this.numv(k, sub(k)), P.cmp + 1); return { c: `${part(e.lo)} <= ${part(e.e)} <= ${part(e.hi)}`, p: P.cmp }; }
-      case 'contains': return { c: `${wrap(sub(e.r), P.cmp + 1)} in ${wrap(sub(e.l), P.cmp + 1)}`, p: P.cmp };
+      case 'contains': return { c: `${['list', 'text'].includes(e.l.type?.k) ? wrap(sub(e.r), P.cmp + 1) : this.key(e.r, sub(e.r).c) === sub(e.r).c ? wrap(sub(e.r), P.cmp + 1) : this.key(e.r, sub(e.r).c)} in ${wrap(sub(e.l), P.cmp + 1)}`, p: P.cmp };
       case 'affix': return A(`${this.R(e.end ? 'ends_with' : 'starts_with')}(${sub(e.l).c}, ${sub(e.r).c})`);
       case 'sortedValues': return A(`${this.R('sorted_values')}(${sub(e.list).c}${e.desc ? ', True' : ''})`);
       case 'joined': return A(`${this.R('joined')}(${sub(e.list).c}, ${sub(e.sep).c})`);
@@ -565,6 +575,14 @@ class Gen {
       // "is paid" on a value whose kind is not known (the checker could not say which data type): it stops here, in words.
       default: return A(`None  # not generated: ${e.k}`);
     }
+  }
+  /** A map key, or what is looked for: a list is compared by what is in it (Python can't use a list as a key). */
+  key(e, c) { return ['list', 'unknown', 'optional', 'pair', undefined].includes(e.type?.k) && !['num', 'str'].includes(e.k) ? `${this.R('keyed')}(${c})` : c; }
+  fnCode(e, ctx) {
+    const args = e.args.map((a) => this.x(a, ctx).c);
+    if (e.fn === 'infinity') { this.needDecimal = true; return 'Decimal("Infinity")'; }
+    if (e.fn === 'mapOf') { const out = []; for (let i = 0; i < args.length; i += 2) out.push(`${this.key(e.args[i], args[i])}: ${args[i + 1]}`); return `{${out.join(', ')}}`; }
+    return `${this.R(FN_NAMES[e.fn] ?? e.fn.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`))}(${args.join(', ')})`;
   }
   withItem(v, fn) { (this.stack ??= []).push(v); try { return fn(); } finally { this.stack.pop(); } }
 

@@ -29,9 +29,9 @@ const KIND_LABEL: Record<string, string> = {
 const CLAIM = new Set(["guarantee", "prohibition", "verify"]);
 
 const C = {
-  proven: "#35d39a", partial: "#efc05a", drift: "#fb6f84", planned: "#77839c", info: "#7f93ff",
-  accent: "#b49bff", fill: "#0d1322", stroke: "rgba(255,255,255,0.10)", strokeStrong: "rgba(255,255,255,0.20)",
-  ink: "#eef1f8", ink2: "#aeb8cc", ink3: "#6d7893", panel2: "#0e1322",
+  proven: "var(--atlas-proven, #35d39a)", partial: "var(--atlas-partial, #efc05a)", drift: "var(--atlas-drift, #fb6f84)", planned: "var(--atlas-planned, #77839c)", info: "var(--atlas-info, #7f93ff)",
+  accent: "var(--atlas-accent, #b49bff)", fill: "var(--atlas-fill, #0d1322)", stroke: "var(--atlas-stroke, rgba(255,255,255,0.10))", strokeStrong: "var(--atlas-strokeStrong, rgba(255,255,255,0.20))",
+  ink: "var(--atlas-ink, #eef1f8)", ink2: "var(--atlas-ink2, #aeb8cc)", ink3: "var(--atlas-ink3, #6d7893)", panel2: "var(--atlas-panel2, #0e1322)",
 };
 const stColor = (s: Status) => C[s];
 // Labels are the evidence words (docs/evidence-words.md); a passing test is Tested, never Proven.
@@ -253,13 +253,13 @@ export function ProofAtlas() {
       </div>
 
       <div className="relative overflow-hidden">
-      <div ref={stage} className="relative h-[62vh] min-h-[440px] overflow-auto bg-[linear-gradient(rgba(255,255,255,0.025)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.025)_1px,transparent_1px)] [background-size:30px_30px]">
+      <div ref={stage} className="relative h-[62vh] min-h-[440px] overflow-auto bg-[linear-gradient(rgb(var(--c-white)/0.025)_1px,transparent_1px),linear-gradient(90deg,rgb(var(--c-white)/0.025)_1px,transparent_1px)] [background-size:30px_30px]">
         <div style={{ transform: `scale(${zoom})`, transformOrigin: "0 0", padding: "24px 40px 60px" }}>
           <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ overflow: "visible", display: "block" }}>
             {links.map(({ a, b }, i) => {
               const x1 = a._x! + a._w!, y1 = a._y! + NODE_H / 2 + 8, x2 = b._x!, y2 = b._y! + NODE_H / 2 + 8, mx = (x1 + x2) / 2;
               return <path key={i} d={`M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`} fill="none"
-                stroke={b.status === "drift" ? "rgba(251,111,132,0.45)" : C.strokeStrong} strokeWidth={1.3} />;
+                strokeWidth={1.3} style={{ stroke: b.status === "drift" ? "rgba(251,111,132,0.45)" : C.strokeStrong }} />;
             })}
             {nodes.map((n) => {
               const x = n._x!, y = n._y! + 8, w = n._w!, isRoot = n.kind === "product";
@@ -274,11 +274,11 @@ export function ProofAtlas() {
                    onClick={() => setSelected(n.id)}
                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelected(n.id); } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && hasKids) toggle(n.id); }}>
                   <rect x={x} y={y} width={w} height={NODE_H} rx={9}
-                    fill={isRoot ? "rgba(139,108,242,0.16)" : isPartner ? "rgba(139,108,242,0.10)" : C.fill}
-                    stroke={isSel || isPartner ? C.accent : isRoot ? "rgba(139,108,242,0.55)" : C.stroke} strokeWidth={isSel || isPartner ? 1.9 : 1.2} />
-                  <rect x={x + 4} y={y + 7} width={STRIPE} height={NODE_H - 14} rx={2} fill={stColor(n.status)} />
-                  {kindTxt ? <text x={tx} y={y + 18} fontFamily="ui-monospace, monospace" fontSize={12} letterSpacing="0.03em" fill={C.ink3}>{kindTxt.toUpperCase()}</text> : null}
-                  <text x={tx} y={kindTxt ? y + 36 : y + NODE_H / 2 + 4} fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize={isRoot ? 13.5 : 12.5} fontWeight={isRoot ? 680 : 520} fill={C.ink}>{n._display}</text>
+                   
+                    strokeWidth={isSel || isPartner ? 1.9 : 1.2} style={{ fill: isRoot ? "rgba(139,108,242,0.16)" : isPartner ? "rgba(139,108,242,0.10)" : C.fill, stroke: isSel || isPartner ? C.accent : isRoot ? "rgba(139,108,242,0.55)" : C.stroke }} />
+                  <rect x={x + 4} y={y + 7} width={STRIPE} height={NODE_H - 14} rx={2} style={{ fill: stColor(n.status) }} />
+                  {kindTxt ? <text x={tx} y={y + 18} fontFamily="ui-monospace, monospace" fontSize={12} letterSpacing="0.03em" style={{ fill: C.ink3 }}>{kindTxt.toUpperCase()}</text> : null}
+                  <text x={tx} y={kindTxt ? y + 36 : y + NODE_H / 2 + 4} fontFamily="ui-sans-serif, system-ui, sans-serif" fontSize={isRoot ? 13.5 : 12.5} fontWeight={isRoot ? 680 : 520} style={{ fill: C.ink }}>{n._display}</text>
                   {roll && roll.total ? (() => {
                     const barW = 46, bx = x + w - barW - (hasKids ? 46 : 10), by = y + NODE_H - 6, s = barW / roll.total;
                     let cx = bx;
@@ -287,15 +287,15 @@ export function ProofAtlas() {
                       const val = roll[k as "p" | "q" | "d"];
                       if (val) { parts.push(<rect key={idx} x={cx} y={by} width={s * val} height={4} rx={1} fill={col} />); cx += s * val; }
                     });
-                    return <g><rect x={bx} y={by} width={barW} height={4} rx={2} fill={C.panel2} />{parts}</g>;
+                    return <g><rect x={bx} y={by} width={barW} height={4} rx={2} style={{ fill: C.panel2 }} />{parts}</g>;
                   })() : null}
                   {hasKids ? (() => {
                     const cxp = x + w - 22, cyp = y + NODE_H / 2, open = !collapsed.has(n.id);
                     return (
                       <g onClick={(e) => { e.stopPropagation(); toggle(n.id); }} role="button" aria-label={`${open ? "Collapse" : "Expand"} ${n.label}`}>
                         <rect x={cxp - 22} y={y} width={44} height={NODE_H} fill="transparent" />
-                        <rect x={cxp - 16} y={cyp - 12} width={32} height={24} rx={12} fill={C.panel2} stroke={C.strokeStrong} strokeWidth={1.2} />
-                        <text x={cxp} y={cyp + 4.2} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={12} fontWeight={700} fill={C.ink2}>{open ? "−" : `+${n.children!.length}`}</text>
+                        <rect x={cxp - 16} y={cyp - 12} width={32} height={24} rx={12} strokeWidth={1.2} style={{ fill: C.panel2, stroke: C.strokeStrong }} />
+                        <text x={cxp} y={cyp + 4.2} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize={12} fontWeight={700} style={{ fill: C.ink2 }}>{open ? "−" : `+${n.children!.length}`}</text>
                       </g>
                     );
                   })() : null}
@@ -311,9 +311,9 @@ export function ProofAtlas() {
               return (
                 <g key={`trace-${i}`}>
                   <path d={`M${ax} ${ay} C ${cx} ${ay}, ${cx} ${by}, ${bx} ${by}`} fill="none"
-                    stroke={C.accent} strokeWidth={2} strokeDasharray="5 4" className="tl-trace" opacity={0.9} />
-                  <circle cx={ax} cy={ay} r={3.5} fill={C.accent} />
-                  <circle cx={bx} cy={by} r={3.5} fill={C.accent} />
+                    strokeWidth={2} strokeDasharray="5 4" className="tl-trace" opacity={0.9} style={{ stroke: C.accent }} />
+                  <circle cx={ax} cy={ay} r={3.5} style={{ fill: C.accent }} />
+                  <circle cx={bx} cy={by} r={3.5} style={{ fill: C.accent }} />
                 </g>
               );
             })}
@@ -330,7 +330,7 @@ export function ProofAtlas() {
                   <span className="rounded-full border border-white/15 px-2.5 py-1 font-mono text-[12px] sm:text-[10px] uppercase tracking-wide text-haze-300">{KIND_LABEL[sel.kind] || sel.kind}</span>
                   {(CLAIM.has(sel.kind) || sel.kind === "system" || sel.kind === "event") && (
                     <span className="rounded-full px-2.5 py-1 font-mono text-[12px] sm:text-[10px] font-bold uppercase tracking-wide"
-                      style={{ background: stColor(sel.status), color: sel.status === "drift" || sel.status === "planned" ? "#fff" : "#06121a" }}>{ST_NAME[sel.status]}</span>
+                      style={{ background: stColor(sel.status), color: sel.status === "drift" || sel.status === "planned" ? "#fff" : "var(--atlas-on-status, #06121a)" }}>{ST_NAME[sel.status]}</span>
                   )}
                 </div>
                 <h3 className="text-lg font-semibold leading-tight text-white">{sel.label}</h3>

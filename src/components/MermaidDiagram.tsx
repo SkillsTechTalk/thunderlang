@@ -1,35 +1,51 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useResolvedTheme } from "./ThemeChoice";
 
-// Lazy-load mermaid once (it is a large, browser-only library).
+// Diagram colors for each appearance (dark is the original look).
+const MERMAID_COLORS = {
+  dark: {
+    primaryColor: "#141B2E",
+    primaryTextColor: "#EAF0FA",
+    primaryBorderColor: "#F5C97A",
+    secondaryColor: "#0E1322",
+    tertiaryColor: "#0E1322",
+    lineColor: "#6B778D",
+    textColor: "#C7D1E2",
+    nodeBorder: "#F5C97A",
+    clusterBkg: "#0E1322",
+  },
+  light: {
+    primaryColor: "#F3F0FF",
+    primaryTextColor: "#111827",
+    primaryBorderColor: "#7C5CF0",
+    secondaryColor: "#EEF0F5",
+    tertiaryColor: "#F7F7FA",
+    lineColor: "#5F697D",
+    textColor: "#2B3446",
+    nodeBorder: "#7C5CF0",
+    clusterBkg: "#F7F7FA",
+  },
+};
+
+// Lazy-load mermaid once (it is a large, browser-only library), then set the colors for the current appearance.
 let mermaidPromise: Promise<typeof import("mermaid").default> | null = null;
-function loadMermaid() {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((mod) => {
-      const mermaid = mod.default;
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "loose",
-        theme: "base",
-        themeVariables: {
-          background: "transparent",
-          fontFamily: "ui-sans-serif, system-ui, sans-serif",
-          primaryColor: "#141B2E",
-          primaryTextColor: "#EAF0FA",
-          primaryBorderColor: "#F5C97A",
-          secondaryColor: "#0E1322",
-          tertiaryColor: "#0E1322",
-          lineColor: "#6B778D",
-          textColor: "#C7D1E2",
-          nodeBorder: "#F5C97A",
-          clusterBkg: "#0E1322",
-        },
-      });
-      return mermaid;
+function loadMermaid(theme: "light" | "dark") {
+  if (!mermaidPromise) mermaidPromise = import("mermaid").then((mod) => mod.default);
+  return mermaidPromise.then((mermaid) => {
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "loose",
+      theme: "base",
+      themeVariables: {
+        background: "transparent",
+        fontFamily: "ui-sans-serif, system-ui, sans-serif",
+        ...MERMAID_COLORS[theme],
+      },
     });
-  }
-  return mermaidPromise;
+    return mermaid;
+  });
 }
 
 let seq = 0;
@@ -53,13 +69,14 @@ export function MermaidDiagram({ code }: { code: string }) {
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const theme = useResolvedTheme();
 
   // Inline render.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    loadMermaid()
+    loadMermaid(theme)
       .then(async (mermaid) => {
         const { svg } = await mermaid.render(idRef.current, code);
         if (!cancelled && ref.current) {
@@ -76,14 +93,14 @@ export function MermaidDiagram({ code }: { code: string }) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, theme]);
 
   // Render a fresh (unique-id) copy into the fullscreen modal when opened.
   useEffect(() => {
     if (!expanded) return;
     setZoom(1.5); // sensible default until we can measure and fit
     let cancelled = false;
-    loadMermaid()
+    loadMermaid(theme)
       .then(async (mermaid) => {
         const { svg } = await mermaid.render(`${idRef.current}-modal`, code);
         if (cancelled || !modalRef.current) return;
@@ -99,7 +116,7 @@ export function MermaidDiagram({ code }: { code: string }) {
     return () => {
       cancelled = true;
     };
-  }, [expanded, code]);
+  }, [expanded, code, theme]);
 
   // Esc closes; +/- zoom; lock body scroll while open.
   useEffect(() => {

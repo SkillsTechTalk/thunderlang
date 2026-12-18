@@ -7,8 +7,8 @@ import type { Review, ReviewItem } from "../../../compiler/src/review.d.mts";
 type File = { path: string; source: string };
 
 const SEVERITY: Record<ReviewItem["severity"], { label: string; mark: string; className: string }> = {
-  risk: { label: "Needs a careful look", mark: "!", className: "border-[#FCA5A5]/40 text-[#FCA5A5]" },
-  meaning: { label: "Change in meaning", mark: "≠", className: "border-[#FCD34D]/40 text-[#FCD34D]" },
+  risk: { label: "Needs a careful look", mark: "!", className: "border-hl-red/40 text-hl-red" },
+  meaning: { label: "Change in meaning", mark: "≠", className: "border-hl-amber/40 text-hl-amber" },
   form: { label: "Only the form changed", mark: "=", className: "border-white/20 text-haze-300" },
 };
 

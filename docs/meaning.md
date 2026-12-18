@@ -33,6 +33,9 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 - Money divided by a number is money; money divided by money is a plain number. A plain number divided by money stops
   with "A plain number can't be divided by money." (TC506).
 - Dividing by zero, with `/`, `mod`, or money, stops with "You divided by zero." (TC501).
+- **Rounding to a whole number** one way is said after the number: `-2.5 rounded down` is `-3`, `-2.5 rounded up` is `-2`, and
+  `the whole part of -2.5` is `-2`. `the remainder of -7 / 2` is `-1` (the sign of the left side); `-7 mod 2` is `1` (the
+  sign of the right side). Tested in `core-more.test.mjs`.
 - **Whole-number division** is said in words after the `/`: `7 / 2 without the remainder` is `3` and
   `-7 / 2 without the remainder` is `-3` (toward zero); `-7 / 2 rounded down` is `-4` (toward the smaller number).
   Both need whole numbers: a decimal, money, or text is refused before running (TC305) when the kind is known, and

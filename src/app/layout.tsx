@@ -8,6 +8,7 @@ import { siteConfig } from "@/lib/site";
 import { SiteAnalytics } from "@/components/SiteAnalytics";
 import { EcosystemHandoff } from "@/components/EcosystemHandoff";
 import { JsonLd, SITE_GRAPH } from "@/components/JsonLd";
+import { THEME_COLORS, THEME_SCRIPT } from "@/lib/theme.mjs";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -59,7 +60,12 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#05070E",
+  // Both appearances; the head script points every theme-color tag at the one in use.
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: THEME_COLORS.light },
+    { media: "(prefers-color-scheme: dark)", color: THEME_COLORS.dark },
+  ],
+  colorScheme: "dark light",
   width: "device-width",
   initialScale: 1,
 };
@@ -70,7 +76,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrains.variable}`}>
+    // suppressHydrationWarning: the head script sets data-theme before React loads.
+    <html lang="en" className={`${inter.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+      <head>
+        {/* Appearance before the first paint: the saved choice, else the device's light or dark setting. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-screen font-sans">
         <JsonLd data={SITE_GRAPH} />
         <a

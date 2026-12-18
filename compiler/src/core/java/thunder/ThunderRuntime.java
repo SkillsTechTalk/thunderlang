@@ -5,7 +5,7 @@
 // Values:   whole number -> BigInteger      decimal number -> Dec (exact, like Python's Decimal)
 //           money -> Money                  text -> String      yes/no -> Boolean      nothing -> null
 //           list -> ArrayList (a pair from a map is a Tuple)    map -> PyDict
-//           record -> RecordVal             date -> PyDate
+//           record -> RecordVal             date -> PyDate          set -> PySet (a PyDict whose keys are its items)
 package thunder;
 
 import java.io.ByteArrayOutputStream;
@@ -116,7 +116,10 @@ public class ThunderRuntime {
 
   public static final class Dec {
     final int s; final BigInteger c; final int e; // sign (0 or 1), coefficient >= 0, exponent
-    Dec(int s, BigInteger c, int e) { this.s = s; this.c = c; this.e = e; }
+    final boolean inf; // larger than every number (or, negative, smaller): "infinity"
+    Dec(int s, BigInteger c, int e) { this(s, c, e, false); }
+    private Dec(int s, BigInteger c, int e, boolean inf) { this.s = s; this.c = c; this.e = e; this.inf = inf; }
+    static Dec infinite(int s) { return new Dec(s, BigInteger.ONE, 0, true); }
     static Dec of(Object x) {
       if (x instanceof Dec) return (Dec) x;
       if (x instanceof BigInteger) return Dec.integer((BigInteger) x);
@@ -151,6 +154,7 @@ public class ThunderRuntime {
     }
     BigInteger signed() { return s == 1 ? c.negate() : c; }
     static Dec add(Dec a, Dec b) {
+      if (a.inf || b.inf) { if (a.inf && b.inf && a.s != b.s) throw PyErr("InvalidOperation", "infinity minus infinity has no answer"); return a.inf ? a : b; }
       int e = Math.min(a.e, b.e);
       BigInteger x = a.signed().multiply(pow10(a.e - e)), y = b.signed().multiply(pow10(b.e - e));
       BigInteger sum = x.add(y);
@@ -159,12 +163,17 @@ public class ThunderRuntime {
       else s = sum.signum() < 0 ? 1 : 0;
       return new Dec(s, sum.abs(), e).fix();
     }
-    Dec negated() { return new Dec(s == 1 ? 0 : 1, c, e); }
+    Dec negated() { if (inf) return infinite(s == 1 ? 0 : 1); return new Dec(s == 1 ? 0 : 1, c, e); }
     static Dec sub(Dec a, Dec b) { return Dec.add(a, b.negated()); }
-    static Dec mul(Dec a, Dec b) { return new Dec(a.s ^ b.s, a.c.multiply(b.c), a.e + b.e).fix(); }
+    static Dec mul(Dec a, Dec b) {
+      if (a.inf || b.inf) { if (a.isZero() || b.isZero()) throw PyErr("InvalidOperation", "zero times infinity has no answer"); return infinite(a.s ^ b.s); }
+      return new Dec(a.s ^ b.s, a.c.multiply(b.c), a.e + b.e).fix();
+    }
     /** Python's Decimal division: exact when it can be, else 28 digits. */
     static Dec div(Dec a, Dec b) {
       int s = a.s ^ b.s;
+      if (a.inf) { if (b.inf) throw PyErr("InvalidOperation", "infinity divided by infinity has no answer"); return infinite(s); }
+      if (b.inf) return new Dec(s, BigInteger.ZERO, 0);
       if (a.c.signum() == 0) return new Dec(s, BigInteger.ZERO, a.e - b.e).fix();
       int shift = ndigits(b.c) - ndigits(a.c) + PREC + 1;
       int exp = a.e - b.e - shift;
@@ -177,19 +186,23 @@ public class ThunderRuntime {
     }
     /** Decimal % Decimal: the remainder with the sign of the dividend. */
     static Dec rem(Dec a, Dec b) {
+      if (a.inf) throw PyErr("InvalidOperation", "infinity has no remainder");
+      if (b.inf) return a;
       int e = Math.min(a.e, b.e);
       BigInteger x = a.c.multiply(pow10(a.e - e)), y = b.c.multiply(pow10(b.e - e));
       return new Dec(a.s, x.mod(y), e).fix();
     }
-    Dec neg() { return (c.signum() == 0 ? new Dec(0, BigInteger.ZERO, e) : negated()).fix(); }
-    Dec abs() { return new Dec(0, c, e).fix(); }
+    Dec neg() { if (inf) return negated(); return (c.signum() == 0 ? new Dec(0, BigInteger.ZERO, e) : negated()).fix(); }
+    Dec abs() { if (inf) return infinite(0); return new Dec(0, c, e).fix(); }
     static int cmp(Dec a, Dec b) {
+      if (a.inf || b.inf) return Integer.signum((a.inf ? (a.s == 1 ? -1 : 1) : 0) - (b.inf ? (b.s == 1 ? -1 : 1) : 0));
       int e = Math.min(a.e, b.e);
       BigInteger x = a.signed().multiply(pow10(a.e - e)), y = b.signed().multiply(pow10(b.e - e));
       return Integer.signum(x.compareTo(y));
     }
     /** quantize to exponent `e` rounding half away from zero. */
     Dec quantizeHalfUp(int ne) {
+      if (inf) throw KindMismatch("Infinity can't be rounded.");
       if (ne <= e) return new Dec(s, c.multiply(pow10(e - ne)), ne);
       BigInteger p = pow10(ne - e);
       BigInteger[] qr = c.divideAndRemainder(p);
@@ -197,11 +210,12 @@ public class ThunderRuntime {
       if (qr[1].multiply(TWO).compareTo(p) >= 0) q = q.add(BigInteger.ONE);
       return new Dec(s, q, ne);
     }
-    boolean isIntegral() { if (e >= 0) return true; return c.mod(pow10(-e)).signum() == 0; }
+    boolean isIntegral() { if (inf) return false; if (e >= 0) return true; return c.mod(pow10(-e)).signum() == 0; }
     /** int(d): toward zero. */
     BigInteger toBigInt() { BigInteger v = e >= 0 ? c.multiply(pow10(e)) : c.divide(pow10(-e)); return s == 1 ? v.negate() : v; }
     /** str(Decimal): Python's to-scientific-string. */
     @Override public String toString() {
+      if (inf) return s == 1 ? "-infinity" : "infinity";
       String digits = c.toString();
       int left = e + digits.length();
       int dot = e <= 0 && left > -6 ? left : 1;
@@ -215,6 +229,7 @@ public class ThunderRuntime {
     String toFixed() { return toFixed(null, false); }
     /** format(d, "f") or format(d, ",.Nf"). */
     String toFixed(Integer places, boolean group) {
+      if (inf) return toString();
       Dec d = this;
       if (places != null) d = d.roundHalfEven(-places);
       String digits = d.c.toString();
@@ -237,10 +252,12 @@ public class ThunderRuntime {
     }
     /** A key equal for equal numbers (1 and 1.0 and 1.00 are the same map key, as in Python). */
     String key() {
+      if (inf) return s == 1 ? "-inf" : "inf";
       if (c.signum() == 0) return "0";
-      BigInteger cc = c; int ee = e;
-      while (cc.mod(TEN).signum() == 0) { cc = cc.divide(TEN); ee += 1; }
-      return (s == 1 ? "-" : "") + cc + "e" + ee;
+      String digits = c.toString();
+      int n = digits.length();
+      while (digits.charAt(n - 1) == '0') n--;
+      return (s == 1 ? "-" : "") + digits.substring(0, n) + "e" + (e + digits.length() - n);
     }
   }
 
@@ -307,7 +324,7 @@ public class ThunderRuntime {
   public static Object wasSet(Object v, String py) { if (v == NOT_GIVEN) throw MissingValue("\"" + py.replace('_', ' ').trim() + "\" has no value here: the line that sets it has not run."); return v; }
 
   /** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
-  public static final class PyDict {
+  public static class PyDict {
     final LinkedHashMap<String, Object[]> m = new LinkedHashMap<>();
     static String keyOf(Object k) {
       if (k == null) return "N";
@@ -315,19 +332,30 @@ public class ThunderRuntime {
       if (k instanceof Boolean || k instanceof BigInteger || k instanceof Dec) return "n" + Dec.of(k).key();
       if (k instanceof Money) return "m" + ((Money) k).amount.key();
       if (k instanceof PyDate) return "d" + ((PyDate) k).iso();
-      if (k instanceof Tuple) { StringBuilder b = new StringBuilder("t("); List<Object> it = ((Tuple) k).items; for (int i = 0; i < it.size(); i++) { if (i > 0) b.append(','); b.append(keyOf(it.get(i))); } return b.append(')').toString(); }
+      if (k instanceof Tuple || isList(k)) { // each part's length comes first, so ["a", "b"] and ["a,b"] are two keys
+        StringBuilder b = new StringBuilder("t(");
+        for (Object x : pyIter(k)) { String part = keyOf(x); b.append(part.length()).append(':').append(part); }
+        return b.append(')').toString();
+      }
       if (k == NOT_GIVEN) return "G";
       throw TypeErr("unhashable type: '" + typeName(k) + "'");
     }
     boolean has(Object k) { return m.containsKey(keyOf(k)); }
-    Object get(Object k) { Object[] e = m.get(keyOf(k)); return e == null ? null : e[1]; }
-    void set(Object k, Object v) { String id = keyOf(k); Object[] e = m.get(id); if (e != null) e[1] = v; else m.put(id, new Object[] { k, v }); }
+    /** The entry for a key ({ key, value }), or null when there is none. */
+    Object[] find(Object k) { return m.get(keyOf(k)); }
+    Object get(Object k) { Object[] e = find(k); return e == null ? null : e[1]; }
+    void set(Object k, Object v) { String id = keyOf(k); Object[] e = m.get(id); if (e != null) e[1] = v; else m.put(id, new Object[] { keyCopy(k), v }); }
+    /** A list used as a key is kept as it was then: changing the list later does not change the key. */
+    static Object keyCopy(Object k) { if (!isList(k)) return k; ArrayList<Object> out = new ArrayList<>(); for (Object x : asList(k)) out.add(keyCopy(x)); return out; }
     void delete(Object k) { m.remove(keyOf(k)); }
     int size() { return m.size(); }
     ArrayList<Object> keys() { ArrayList<Object> out = new ArrayList<>(); for (Object[] e : m.values()) out.add(e[0]); return out; }
     ArrayList<Object> values() { ArrayList<Object> out = new ArrayList<>(); for (Object[] e : m.values()) out.add(e[1]); return out; }
     ArrayList<Object> items() { ArrayList<Object> out = new ArrayList<>(); for (Object[] e : m.values()) out.add(new Tuple(new ArrayList<>(Arrays.asList(e[0], e[1])))); return out; }
   }
+
+  /** A set: a map whose keys are its items (each once, in the order they were added). */
+  public static final class PySet extends PyDict {}
 
   /** A field of a record kind: its Python name and its kind. */
   public static final class Field { final String py; final String kind; public Field(String py, String kind) { this.py = py; this.kind = kind; } }
@@ -371,6 +399,7 @@ public class ThunderRuntime {
     if (v instanceof Money) return "Money";
     if (isList(v)) return "list";
     if (v instanceof Tuple) return "tuple";
+    if (v instanceof PySet) return "set";
     if (v instanceof PyDict) return "dict";
     if (v instanceof PyDate) return "datetime.date";
     if (v instanceof RecordVal) return ((RecordVal) v).cls.py;
@@ -397,6 +426,7 @@ public class ThunderRuntime {
     if (v instanceof Dec) { String t = ((Dec) v).toFixed(); t = t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t; return t.equals("-0") ? "0" : t; } // zero has no sign
     if (isList(v)) return "[" + joinShow(asList(v)) + "]";
     if (v instanceof Tuple) return "[" + joinShow(((Tuple) v).items) + "]";
+    if (v instanceof PySet) return "{" + joinShow(((PyDict) v).keys()) + "}";
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(show(e[0])).append(": ").append(show(e[1])); } return b.append('}').toString(); }
     if (v instanceof RecordVal) {
       RecordVal r = (RecordVal) v;
@@ -437,6 +467,7 @@ public class ThunderRuntime {
       if (xs.size() == 1) return "(" + pyRepr(xs.get(0)) + ",)";
       StringBuilder b = new StringBuilder("("); for (int i = 0; i < xs.size(); i++) { if (i > 0) b.append(", "); b.append(pyRepr(xs.get(i))); } return b.append(')').toString();
     }
+    if (v instanceof PySet) { String xs = pyRepr(((PyDict) v).keys()); return "{" + xs.substring(1, xs.length() - 1) + "}"; }
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(pyRepr(e[0])).append(": ").append(pyRepr(e[1])); } return b.append('}').toString(); }
     if (v instanceof PyDate) { PyDate d = (PyDate) v; return "datetime.date(" + d.y + ", " + d.m + ", " + d.d + ")"; }
     if (v instanceof RecordVal) {
@@ -585,6 +616,7 @@ public class ThunderRuntime {
     if (((BigInteger) b).signum() == 0) throw DividedByZero("You divided by zero.");
   }
   public static Object intDiv(Object a, Object b) { wholeParts(a, b, "without the remainder"); return ((BigInteger) a).divide((BigInteger) b); }
+  public static Object remainder(Object a, Object b) { wholeParts(a, b, "with its remainder"); return ((BigInteger) a).remainder((BigInteger) b); }
   public static Object floorDiv(Object a, Object b) {
     wholeParts(a, b, "rounded down");
     BigInteger[] qr = ((BigInteger) a).divideAndRemainder((BigInteger) b);
@@ -615,6 +647,8 @@ public class ThunderRuntime {
       BigInteger n = ((BigInteger) a).remainder((BigInteger) b);
       return n.signum() != 0 && (n.signum() < 0) != (((BigInteger) b).signum() < 0) ? n.add((BigInteger) b) : n;
     }
+    if (x.inf) throw KindMismatch("Infinity has no remainder.");
+    if (y.inf) return x.isZero() || x.s == y.s ? a : b;
     Dec r = Dec.rem(x, y);
     if (!r.isZero() && (r.s == 1) != (y.s == 1 && !y.isZero())) r = Dec.add(r, y);
     if (money) return new Money(r);
@@ -632,6 +666,11 @@ public class ThunderRuntime {
     Dec d = toDec(x).quantizeHalfUp(-p);
     return p == 0 ? d.toBigInt() : d;
   }
+
+  /** The whole number below x or above it. */
+  static BigInteger wholeNear(Object x, String way) { if (!isNumber(x)) throw KindMismatch("Only a number can be rounded " + way + ", but this is " + describe(x) + "."); return (BigInteger) roundTo(x); }
+  public static Object roundDown(Object x) { BigInteger n = wholeNear(x, "down"); return numCmp(n, x) > 0 ? n.subtract(BigInteger.ONE) : n; }
+  public static Object roundUp(Object x) { BigInteger n = wholeNear(x, "up"); return numCmp(n, x) < 0 ? n.add(BigInteger.ONE) : n; }
 
   /** Python ==. */
   public static boolean eq(Object a, Object b) {
@@ -659,7 +698,7 @@ public class ThunderRuntime {
     }
     if (a instanceof PyDict && b instanceof PyDict) {
       PyDict x = (PyDict) a, y = (PyDict) b;
-      if (x.size() != y.size()) return false;
+      if (a instanceof PySet != b instanceof PySet || x.size() != y.size()) return false;
       for (Map.Entry<String, Object[]> e : x.m.entrySet()) { Object[] o = y.m.get(e.getKey()); if (o == null || !eq(e.getValue()[1], o[1])) return false; }
       return true;
     }
@@ -882,6 +921,7 @@ public class ThunderRuntime {
     if (v instanceof Money) throw KindMismatch("Money has no JSON form of its own: use its amount, for example price's amount.");
     if (isList(v)) { ArrayList<Object> out = new ArrayList<>(); for (Object x : asList(v)) out.add(jsonReady(x)); return out; }
     if (v instanceof Tuple) { ArrayList<Object> out = new ArrayList<>(); for (Object x : ((Tuple) v).items) out.add(jsonReady(x)); return out; }
+    if (v instanceof PySet) return jsonReady(((PyDict) v).keys());
     if (v instanceof PyDict) {
       PyDict out = new PyDict();
       for (Object[] e : ((PyDict) v).m.values()) { if (!(e[0] instanceof String)) throw KindMismatch("A JSON object's keys are text, but one is " + describe(e[0]) + "."); out.set(e[0], jsonReady(e[1])); }
@@ -940,8 +980,8 @@ public class ThunderRuntime {
     return items;
   }
 
-  public static List<Object> mapItems(Object m) { if (!(m instanceof PyDict)) throw attrErr(m, "items"); return ((PyDict) m).items(); }
-  public static List<Object> pairsOf(Object c) { return c instanceof PyDict ? ((PyDict) c).items() : pyList(c); }
+  public static List<Object> mapItems(Object m) { if (!(m instanceof PyDict) || m instanceof PySet) throw attrErr(m, "items"); return ((PyDict) m).items(); }
+  public static List<Object> pairsOf(Object c) { return c instanceof PyDict && !(c instanceof PySet) ? ((PyDict) c).items() : pyList(c); }
 
   public static Object itemAt(Object items, Object position) { return itemAt(items, position, false, null); }
   public static Object itemAt(Object items, Object position, Object dflt) { return itemAt(items, position, true, dflt); }
@@ -967,18 +1007,34 @@ public class ThunderRuntime {
     else if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
     else throw KindMismatch(describe(c) + " has no entries that can be changed.");
   }
+  /** word at 1: its first letter. */
+  static Object letterAt(String t, Object position, boolean hasDflt, Object dflt) {
+    if (!(position instanceof BigInteger)) throw KindMismatch("A position in a list is a whole number, not " + describe(position) + ".");
+    BigInteger p = (BigInteger) position;
+    int n = strLen(t);
+    if (p.signum() > 0 && p.compareTo(BigInteger.valueOf(n)) <= 0) return lettersOf(t, n, p.intValue() - 1, p.intValue());
+    if (hasDflt) return dflt;
+    throw MissingValue("There is no item " + p + ": the text has " + n + " letter" + (n == 1 ? "" : "s") + ".");
+  }
+  /** The letters from `from` up to (not including) `to` of a text of `n` letters. */
+  static String lettersOf(String t, int n, int from, int to) {
+    if (n == t.length()) return t.substring(from, to);
+    int start = t.offsetByCodePoints(0, from);
+    return t.substring(start, t.offsetByCodePoints(start, to - from));
+  }
   public static Object entry(Object c, Object k) { return entry(c, k, false, null); }
   public static Object entry(Object c, Object k, Object dflt) { return entry(c, k, true, dflt); }
   static Object entry(Object c, Object k, boolean hasDflt, Object dflt) {
     if (isList(c) || c instanceof Tuple) return itemAt(c, k, hasDflt, dflt);
-    if (c instanceof PyDict) { PyDict d = (PyDict) c; if (d.has(k)) return d.get(k); if (hasDflt) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
+    if (c instanceof String) return letterAt((String) c, k, hasDflt, dflt);
+    if (c instanceof PyDict) { Object[] e = ((PyDict) c).find(k); if (e != null) return e[1]; if (hasDflt) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
     if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
     throw KindMismatch(describe(c) + " has no entries.");
   }
   public static Object mapGet(Object m, Object k) { return mapGet(m, k, false, null); }
   public static Object mapGet(Object m, Object k, Object dflt) { return mapGet(m, k, true, dflt); }
   static Object mapGet(Object m, Object k, boolean hasDflt, Object dflt) {
-    if (m instanceof PyDict) { PyDict d = (PyDict) m; if (d.has(k)) return d.get(k); if (hasDflt) return dflt; throw PyErr("KeyError", pyStr(k), Collections.singletonList(k)); }
+    if (m instanceof PyDict) { Object[] e = ((PyDict) m).find(k); if (e != null) return e[1]; if (hasDflt) return dflt; throw PyErr("KeyError", pyStr(k), Collections.singletonList(k)); }
     if (m == null) throw hasDflt ? attrErr(m, "get") : TypeErr("'NoneType' object is not subscriptable");
     if (hasDflt) throw attrErr(m, "get");
     if (isList(m)) {
@@ -996,7 +1052,7 @@ public class ThunderRuntime {
     throw attrErr(obj, name);
   }
 
-  static String[] fieldNames(String key) { String low = key.toLowerCase(java.util.Locale.ROOT); return new String[] { key, key.replace(' ', '_'), low, low.replace(' ', '_') }; }
+  static String[] fieldNames(String key) { String low = key.toLowerCase(java.util.Locale.ROOT); return new String[] { key, key.replace(' ', '_'), low, low.replace(' ', '_'), low.replace(' ', '_') + "_" }; }
 
   public static Object getField(Object obj, String key) {
     if (obj == null) throw MissingValue("This value is nothing, so it has no " + key + ".");
@@ -1017,11 +1073,11 @@ public class ThunderRuntime {
     throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
   }
 
-  public static Object addTo(Object target, Object value) { if (isList(target)) { asList(target).add(value); return target; } return add(target, value); }
+  public static Object addTo(Object target, Object value) { if (isList(target)) { asList(target).add(value); return target; } if (target instanceof PySet) { ((PyDict) target).set(value, true); return target; } return add(target, value); }
   public static Object copyList(Object target) { if (!isList(target)) throw attrErr(target, "append"); return new java.util.ArrayList<Object>(asList(target)); }
   public static void appendTo(Object target, Object value) { if (!isList(target)) throw attrErr(target, "append"); asList(target).add(value); }
   public static void removeFrom(Object target, Object value) {
-    if (target instanceof PyDict) { PyDict d = (PyDict) target; if (!d.has(value)) throw MissingValue("There is no entry for " + show(value) + " to remove."); d.delete(value); return; }
+    if (target instanceof PyDict) { PyDict d = (PyDict) target; if (!d.has(value)) throw MissingValue(d instanceof PySet ? show(value) + " is not in the set, so it can't be removed." : "There is no entry for " + show(value) + " to remove."); d.delete(value); return; }
     if (!contains(target, value)) throw MissingValue(show(value) + " is not in the list, so it can't be removed.");
     if (!isList(target)) throw attrErr(target, "remove");
     List<Object> xs = asList(target);
@@ -1065,6 +1121,12 @@ public class ThunderRuntime {
       case "jsonData": return jsonParse(textOf(a, "\"the JSON data in\""));
       case "keys": if (!(a instanceof PyDict)) throw attrErr(a, "keys"); return ((PyDict) a).keys();
       case "values": if (!(a instanceof PyDict)) throw attrErr(a, "values"); return ((PyDict) a).values();
+      case "code": { String t = textOf(a, "\"the code of\""); if (strLen(t) != 1) throw KindMismatch("\"the code of\" needs one letter, but it is " + describe(a) + "."); return BigInteger.valueOf(t.codePointAt(0)); }
+      case "character": {
+        int cp = a instanceof BigInteger && ((BigInteger) a).bitLength() < 31 ? ((BigInteger) a).intValue() : -1;
+        if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + ".");
+        return new String(Character.toChars(cp));
+      }
       default: throw PyErr("NameError", "name '" + op + "' is not defined");
     }
   }
@@ -1249,6 +1311,176 @@ public class ThunderRuntime {
     while (j > i && PUNCT.contains(a[j - 1])) j--;
     return new String(a, i, j - i);
   }
+
+  // ── parts of lists, taking and putting items, sets, and whole-number work ──────────────────────────────────────
+  // Positions start at 1. Every runtime has these functions, with the same words when something is wrong.
+
+  static BigInteger wholeFor(Object v, String what) { if (!(v instanceof BigInteger)) throw KindMismatch(what + " a whole number, not " + describe(v) + "."); return (BigInteger) v; }
+  static ArrayList<Object> changeable(Object v, String what) { if (!isList(v)) throw KindMismatch(what + " a list, but it is " + describe(v) + "."); return asList(v); }
+  static Object sliced(Object v, BigInteger lo, BigInteger hi, String what) {
+    if (!(v instanceof String || isList(v) || v instanceof Tuple)) throw KindMismatch(what + " a list or text, but it is " + describe(v) + ".");
+    int n = pyLen(v).intValue();
+    int to = hi == null || hi.compareTo(BigInteger.valueOf(n)) > 0 ? n : Math.max(0, hi.max(BigInteger.ZERO).intValue());
+    int from = lo.signum() <= 0 ? 0 : lo.compareTo(BigInteger.valueOf(to)) > 0 ? to : lo.intValue() - 1;
+    return v instanceof String ? lettersOf((String) v, n, from, to) : new ArrayList<>(pyIter(v).subList(from, to));
+  }
+  /** items lo to hi of xs: what is there (a start before 1 or an end past the last is fine; an end before the start gives none). */
+  public static Object slice(Object lo, Object hi, Object v) { return sliced(v, wholeFor(lo, "\"items … to … of\" starts at"), hi == null ? null : wholeFor(hi, "\"items … to … of\" ends at"), "\"items … to … of\" needs"); }
+  public static Object firstOf(Object n, Object v) { return sliced(v, BigInteger.ONE, wholeFor(n, "\"the first … of\" takes"), "\"the first … of\" needs"); }
+  public static Object lastOf(Object n, Object v) {
+    BigInteger k = wholeFor(n, "\"the last … of\" takes");
+    return k.signum() <= 0 ? sliced(v, BigInteger.ONE, BigInteger.ZERO, "\"the last … of\" needs") : sliced(v, pyLen(v).subtract(k).add(BigInteger.ONE), null, "\"the last … of\" needs");
+  }
+  public static Object reversed(Object v) {
+    if (v instanceof String) { int[] a = ((String) v).codePoints().toArray(); StringBuilder b = new StringBuilder(); for (int i = a.length - 1; i >= 0; i--) b.appendCodePoint(a[i]); return b.toString(); }
+    ArrayList<Object> out = pyList(v);
+    Collections.reverse(out);
+    return out;
+  }
+  public static Object numbered(Object v, Object start) {
+    BigInteger n = wholeFor(start, "\"numbered from\" starts at");
+    ArrayList<Object> out = new ArrayList<>();
+    for (Object x : pyIter(v)) { out.add(list(n, x)); n = n.add(BigInteger.ONE); }
+    return out;
+  }
+  public static Object paired(Object a, Object b) {
+    List<Object> x = pyIter(a), y = pyIter(b);
+    ArrayList<Object> out = new ArrayList<>();
+    for (int i = 0; i < Math.min(x.size(), y.size()); i++) out.add(list(x.get(i), y.get(i)));
+    return out;
+  }
+  public static Object counted(Object lo, Object hi, Object by, boolean down) {
+    for (Object v : new Object[] { lo, hi, by }) wholeFor(v, "\"from … to … by\" counts with");
+    BigInteger to = (BigInteger) hi, step = (BigInteger) by;
+    if (step.signum() <= 0) throw KindMismatch("\"by\" needs a whole number of at least 1, not " + step + ".");
+    ArrayList<Object> out = new ArrayList<>();
+    if (down) for (BigInteger i = (BigInteger) lo; i.compareTo(to) >= 0; i = i.subtract(step)) out.add(i);
+    else for (BigInteger i = (BigInteger) lo; i.compareTo(to) <= 0; i = i.add(step)) out.add(i);
+    return out;
+  }
+  static void taking(Object v, String which) {
+    if (!(v instanceof PySet)) changeable(v, "Items are taken from");
+    if (pyLen(v).signum() == 0) throw MissingValue("The list is empty, so there is no " + which + " item to take.");
+  }
+  static Object takeBest(Object v, String op) {
+    List<Object> items = pyIter(v);
+    int best = 0;
+    for (int i = 1; i < items.size(); i++) if (compare(op, items.get(i), items.get(best))) best = i;
+    if (!(v instanceof PySet)) return items.remove(best);
+    Object k = items.get(best);
+    ((PySet) v).delete(k);
+    return k;
+  }
+  public static Object takeFirst(Object v) {
+    taking(v, "first");
+    if (!(v instanceof PySet)) return asList(v).remove(0);
+    Iterator<Object[]> it = ((PySet) v).m.values().iterator();
+    Object k = it.next()[0];
+    it.remove();
+    return k;
+  }
+  public static Object takeLast(Object v) {
+    taking(v, "last");
+    if (!(v instanceof PySet)) return asList(v).remove(asList(v).size() - 1);
+    List<Object> ks = ((PySet) v).keys();
+    Object k = ks.get(ks.size() - 1);
+    ((PySet) v).delete(k);
+    return k;
+  }
+  public static Object takeSmallest(Object v) { taking(v, "smallest"); return takeBest(v, "<"); }
+  public static Object takeLargest(Object v) { taking(v, "largest"); return takeBest(v, ">"); }
+  public static Object takeAt(Object k, Object v) {
+    if (v instanceof PyDict) { Object[] e = ((PyDict) v).find(k); if (e == null) throw MissingValue("There is no entry for " + show(k) + " to take."); ((PyDict) v).delete(k); return e[1]; }
+    itemAt(changeable(v, "Items are taken from"), k);
+    return asList(v).remove(((BigInteger) k).intValue() - 1);
+  }
+  public static Object insertAt(Object v, Object position, Object x) {
+    ArrayList<Object> xs = changeable(v, "Items are inserted into");
+    BigInteger p = wholeFor(position, "A position in a list is");
+    if (p.signum() <= 0 || p.compareTo(BigInteger.valueOf(xs.size() + 1L)) > 0) throw MissingValue("Nothing can be inserted at " + p + ": the list has " + xs.size() + " item" + (xs.size() == 1 ? "" : "s") + ".");
+    xs.add(p.intValue() - 1, x);
+    return null;
+  }
+  public static Object positionOf(Object x, Object v) {
+    if (v instanceof String) {
+      int i = x instanceof String ? ((String) v).indexOf((String) x) : -1;
+      if (i < 0) throw MissingValue(show(x) + " is not in the text, so it has no position.");
+      return BigInteger.valueOf(((String) v).codePointCount(0, i) + 1L);
+    }
+    List<Object> items = pyIter(v);
+    for (int i = 0; i < items.size(); i++) if (eq(items.get(i), x)) return BigInteger.valueOf(i + 1L);
+    throw MissingValue(show(x) + " is not in the list, so it has no position.");
+  }
+  public static Object countIn(Object x, Object v) {
+    long n = 0;
+    if (v instanceof String) {
+      String s = (String) v, t = textOf(x, "\"the count of … in\" a text");
+      if (t.isEmpty()) return BigInteger.valueOf(strLen(s) + 1L);
+      for (int at = s.indexOf(t); at >= 0; at = s.indexOf(t, at + t.length())) n++;
+    } else for (Object y : pyIter(v)) if (eq(y, x)) n++;
+    return BigInteger.valueOf(n);
+  }
+  public static Object setOf(Object v) { PySet out = new PySet(); for (Object x : pyIter(v)) out.set(x, true); return out; }
+  public static Object mapFrom(Object v) { PyDict out = new PyDict(); for (Object p : pairsOf(v)) { List<Object> kv = unpack2(p); out.set(kv.get(0), kv.get(1)); } return out; }
+  public static Object mapOf(Object... kv) { PyDict out = new PyDict(); for (int i = 0; i < kv.length; i += 2) out.set(kv[i], kv[i + 1]); return out; }
+  public static Object unpack(Object v, Object n) {
+    if (!(isList(v) || v instanceof Tuple || v instanceof String)) throw KindMismatch(n + " names need a list of " + n + " items, but this is " + describe(v) + ".");
+    ArrayList<Object> items = pyList(v);
+    if (!BigInteger.valueOf(items.size()).equals(n)) throw MissingValue(n + " names need a list of " + n + " items, but this one has " + items.size() + ".");
+    return items;
+  }
+  /** The items sorted by keys worked out before (one for each, in the same order). */
+  public static Object sortedBy(Object v, Object keys, boolean desc) {
+    List<Object> items = pyIter(v), ks = asList(keys);
+    ArrayList<Object> at = new ArrayList<>(), out = new ArrayList<>();
+    for (int i = 0; i < items.size(); i++) at.add(i);
+    for (Object i : pySort(at, (i) -> ks.get((Integer) i), desc)) out.add(items.get((Integer) i));
+    return out;
+  }
+  public static Object sortKeyed(Object v, Object keys, boolean desc) {
+    ArrayList<Object> xs = changeable(v, "Only a list can be sorted: this needs");
+    ArrayList<Object> sorted = asList(sortedBy(v, keys, desc));
+    xs.clear();
+    xs.addAll(sorted);
+    return null;
+  }
+  public static Object power(Object a, Object b) {
+    BigInteger n = wholeFor(b, "The power in \"**\" is"), times = n.abs();
+    if (a instanceof BigInteger) { BigInteger p = powerOf((BigInteger) a, times); return n.signum() >= 0 ? p : divide(BigInteger.ONE, p); }
+    Dec out = Dec.integer(BigInteger.ONE), x = toDec(a);
+    for (int i = 0; i < times.bitLength(); i++) { if (i > 0) x = Dec.mul(x, x); if (times.testBit(i)) out = Dec.mul(out, x); }
+    return n.signum() < 0 ? divide(BigInteger.ONE, out) : out;
+  }
+  static BigInteger powerOf(BigInteger a, BigInteger n) {
+    if (a.abs().compareTo(BigInteger.ONE) <= 0) return n.signum() == 0 ? BigInteger.ONE : a.signum() < 0 && !n.testBit(0) ? BigInteger.ONE : a; // 0, 1, -1: however many times
+    return a.pow(n.intValueExact());
+  }
+  static final String BITS = "Work on bits needs";
+  public static Object bitAnd(Object a, Object b) { return wholeFor(a, BITS).and(wholeFor(b, BITS)); }
+  public static Object bitOr(Object a, Object b) { return wholeFor(a, BITS).or(wholeFor(b, BITS)); }
+  public static Object bitXor(Object a, Object b) { return wholeFor(a, BITS).xor(wholeFor(b, BITS)); }
+  static BigInteger shiftPlaces(Object n) { if (wholeFor(n, BITS).signum() < 0) throw KindMismatch("Bits are shifted by a whole number of at least 0, not " + n + "."); return (BigInteger) n; }
+  public static Object shiftLeft(Object a, Object n) {
+    BigInteger x = wholeFor(a, BITS), k = shiftPlaces(n);
+    return x.signum() == 0 ? x : x.shiftLeft(k.intValueExact());
+  }
+  public static Object shiftRight(Object a, Object n) {
+    BigInteger x = wholeFor(a, BITS), k = shiftPlaces(n);
+    return k.bitLength() > 31 ? BigInteger.valueOf(x.signum() < 0 ? -1 : 0) : x.shiftRight(k.intValue());
+  }
+  static final Pattern DIGITS = Pattern.compile("[0-9]+"), LETTERS = Pattern.compile("\\p{L}+");
+  public static boolean isDigit(Object t) { return DIGITS.matcher(textOf(t, "\"is a digit\"")).matches(); }
+  public static boolean isLetter(Object t) { return LETTERS.matcher(textOf(t, "\"is a letter\"")).matches(); }
+  public static Dec infinity() { return Dec.infinite(0); }
+  /** The whole part of 3.7 is 3, and of -3.7 is -3: what is after the point is dropped. */
+  public static Object wholePart(Object v) {
+    if (v instanceof BigInteger) return v;
+    if (!(v instanceof Dec)) throw KindMismatch("\"the whole part of\" needs a number, but it is " + describe(v) + ".");
+    if (((Dec) v).inf) throw KindMismatch("Infinity has no whole part.");
+    return ((Dec) v).toBigInt();
+  }
+  /** The very same record, list, or map; for other values (numbers, text), the same value. */
+  public static boolean sameOne(Object a, Object b) { return a == b || (!isList(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && eq(a, b)); }
 
   // ── Running compiled Java: frames (for error lines), output, files, and the program or its tests ───────────────
 

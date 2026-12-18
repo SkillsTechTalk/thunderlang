@@ -72,7 +72,8 @@ export function javaClassName(module) {
 
 /** Thunder expression kinds the Java code writes as a boolean (a real Java condition). */
 const BOOLEAN_KINDS = new Set(['bool', 'cmp', 'contains', 'between', 'adj', 'isNothing', 'not', 'affix']);
-const isBooleanCode = (e) => BOOLEAN_KINDS.has(e.k) || (e.k === 'bin' && (e.op === 'and' || e.op === 'or'));
+const BOOLEAN_FNS = new Set(['isDigit', 'isLetter', 'sameOne']);
+const isBooleanCode = (e) => BOOLEAN_KINDS.has(e.k) || (e.k === 'fn' && BOOLEAN_FNS.has(e.fn)) || (e.k === 'paren' && isBooleanCode(e.e)) || (e.k === 'bin' && (e.op === 'and' || e.op === 'or'));
 
 /** Every expression node under a node (types and name references are not expressions). */
 function* nodesOf(n) {
@@ -117,7 +118,7 @@ function capturedNames(body) {
 
 /** Can this statement finish and let the next one run (Java's "can complete normally")? */
 function completes(s) {
-  if (s.k === 'give' || s.k === 'stop') return false;
+  if (s.k === 'give' || s.k === 'stop' || s.k === 'leave' || s.k === 'skip') return false;
   if (s.k === 'if') return !s.otherwise || s.branches.some((b) => blockCompletes(b.body)) || blockCompletes(s.otherwise);
   if (s.k === 'tryFail') return completes(s.stmt) || blockCompletes(s.handler);
   return true;
@@ -483,6 +484,8 @@ class Gen {
       }
       case 'reverse': this.line(L, `T.reverseInPlace(${this.x(s.target)});`); return;
       case 'do': this.line(L, s.e.k === 'call' ? `${this.x(s.e)};` : `T.discard(${this.x(s.e)});`); return;
+      case 'leave': this.line(L, 'break;'); return;
+      case 'skip': this.line(L, 'continue;'); return;
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;
@@ -596,6 +599,8 @@ class Gen {
         const name = this.boxed.has(py) ? `${id(py)}.v` : this.global(py);
         return e.maybeUnset ? `T.wasSet(${name}, ${javaString(py)})` : name;
       }
+      case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
+      case 'when': return `(${this.yn(e.cond, ctx)} ? (Object) ${sub(e.a)} : ${sub(e.b)})`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       case 'new': return `T.newRecord(${[this.global(e.py), ...e.fields.flatMap((f) => [javaString(f.py), sub(f.e)])].join(', ')})`;
       case 'field': return e.static ? `T.getAttr(${sub(e.obj)}, ${javaString(e.py)})` : `T.getField(${sub(e.obj)}, ${javaString(e.text)})`;
@@ -624,14 +629,14 @@ class Gen {
         return `T.pySort(T.pyList(${sub(e.list)}), T.keyAt(F, (Object ${v}) -> ${this.fieldGet(v, e.field)}), ${!!e.desc})`;
       }
       case 'op': return `T.applyOp(${javaString(e.op)}, ${sub(e.arg)})`;
-      case 'round': return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
+      case 'round': if (e.mode) return `T.${e.mode === 'down' ? 'roundDown' : 'roundUp'}(${sub(e.e)})`; return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
       case 'readFile': return `T.readText(${sub(e.path)})`;
       case 'neg': return `T.neg(${sub(e.e)})`;
       case 'not': return `!${this.yn(e.e, ctx)}`;
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv' }[e.op]
+        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv', rem: 'T.remainder' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.intMod' : 'T.modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'null';
       }
@@ -650,7 +655,7 @@ class Gen {
         if (e.adj === 'empty') return `T.eq(T.pyLen(${sub(e.e)}), BigInteger.ZERO)`;
         return `T.compare(${javaString({ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj])}, ${sub(e.e)}, BigInteger.ZERO)`;
       }
-      case 'isNothing': return `(${sub(e.e)} ${e.neg ? '!=' : '=='} null)`;
+      case 'isNothing': return `(${isBooleanCode(e.e) ? '(Object) ' : ''}${sub(e.e)} ${e.neg ? '!=' : '=='} null)`;
       default: return `null /* not generated: ${e.k} */`;
     }
   }

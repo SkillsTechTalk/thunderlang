@@ -4,19 +4,23 @@
 // compiled Go, the Thunder engine, compiled TypeScript, and compiled Python say the same thing for the same program.
 // The compiler's conformance tests run every Core test program on all four and require the same output.
 //
-// Values:  whole number -> *big.Int      decimal number -> *Dec (exact, like Python's Decimal)
-//          money -> *Money               text -> string      yes/no -> bool      nothing -> nil
-//          list -> *List (a pair from a map is a *Tuple)    map -> *Dict
-//          record -> *Record             date -> *Date
+// Values:
+//
+//	whole number -> *big.Int      decimal number -> *Dec (exact, like Python's Decimal)
+//	money -> *Money               text -> string      yes/no -> bool      nothing -> nil
+//	list -> *List (a pair from a map is a *Tuple)     map -> *Dict        set -> *Dict (IsSet)
+//	record -> *Record             date -> *Date
 package thunder
 
 import (
 	"bufio"
 	"fmt"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -53,13 +57,13 @@ func thunderErr(code, msg, pyType string) *Err {
 }
 
 // Stop is "Stop with": TC507.
-func Stop(m V) *Err                { return thunderErr("TC507", m.(string), "Stop") }
-func RuleBroken(m string) *Err     { return thunderErr("TC504", m, "RuleBroken") }
+func Stop(m V) *Err                   { return thunderErr("TC507", m.(string), "Stop") }
+func RuleBroken(m string) *Err        { return thunderErr("TC504", m, "RuleBroken") }
 func ExpectationFailed(m string) *Err { return thunderErr("TC505", m, "ExpectationFailed") }
-func KindMismatch(m string) *Err   { return thunderErr("TC506", m, "TypeError") }
-func ConversionFailed(m string) *Err { return thunderErr("TC509", m, "ValueError") }
-func MissingValue(m string) *Err   { return thunderErr("TC503", m, "LookupError") }
-func DividedByZero(m string) *Err  { return thunderErr("TC501", m, "ZeroDivisionError") }
+func KindMismatch(m string) *Err      { return thunderErr("TC506", m, "TypeError") }
+func ConversionFailed(m string) *Err  { return thunderErr("TC509", m, "ValueError") }
+func MissingValue(m string) *Err      { return thunderErr("TC503", m, "LookupError") }
+func DividedByZero(m string) *Err     { return thunderErr("TC501", m, "ZeroDivisionError") }
 
 // PyErr is an error Python raises, with Python's message.
 func PyErr(pyType, m string) *Err { return &Err{PyType: pyType, Message: m} }
@@ -172,6 +176,25 @@ type Dec struct {
 	E int
 }
 
+// Larger than every number, and smaller: "infinity" and "-infinity". There is one of each, known by its address.
+var (
+	posInf = &Dec{0, bigOne, 0}
+	negInf = &Dec{1, bigOne, 0}
+)
+
+func (d *Dec) inf() bool { return d == posInf || d == negInf }
+
+// infinite is infinity with a sign (0 or 1).
+func infinite(s int) *Dec {
+	if s == 1 {
+		return negInf
+	}
+	return posInf
+}
+
+// Infinity is "infinity".
+func Infinity() V { return posInf }
+
 func decInt(n *big.Int) *Dec {
 	if n.Sign() < 0 {
 		return &Dec{1, new(big.Int).Neg(n), 0}
@@ -242,6 +265,9 @@ func (d *Dec) fits(most int) bool {
 }
 
 func (d *Dec) fix() *Dec {
+	if d.inf() {
+		return d
+	}
 	n := ndigits(d.C) - prec
 	if n <= 0 {
 		return d
@@ -268,6 +294,13 @@ func (d *Dec) signed() *big.Int {
 	return new(big.Int).Set(d.C)
 }
 
+func minInt64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -276,6 +309,15 @@ func minInt(a, b int) int {
 }
 
 func decAdd(a, b *Dec) *Dec {
+	if a.inf() || b.inf() {
+		if a.inf() && b.inf() && a.S != b.S {
+			panic(PyErr("InvalidOperation", "infinity minus infinity has no answer"))
+		}
+		if a.inf() {
+			return a
+		}
+		return b
+	}
 	e := minInt(a.E, b.E)
 	x := new(big.Int).Mul(a.signed(), pow10(a.E-e))
 	y := new(big.Int).Mul(b.signed(), pow10(b.E-e))
@@ -294,14 +336,34 @@ func decAdd(a, b *Dec) *Dec {
 	}
 	return (&Dec{s, new(big.Int).Abs(sum), e}).fix()
 }
-func (d *Dec) negated() *Dec { return &Dec{1 - d.S, d.C, d.E} }
-func decSub(a, b *Dec) *Dec  { return decAdd(a, b.negated()) }
+func (d *Dec) negated() *Dec {
+	if d.inf() {
+		return infinite(1 - d.S)
+	}
+	return &Dec{1 - d.S, d.C, d.E}
+}
+func decSub(a, b *Dec) *Dec { return decAdd(a, b.negated()) }
 func decMul(a, b *Dec) *Dec {
+	if a.inf() || b.inf() {
+		if a.isZero() || b.isZero() {
+			panic(PyErr("InvalidOperation", "zero times infinity has no answer"))
+		}
+		return infinite(a.S ^ b.S)
+	}
 	return (&Dec{a.S ^ b.S, new(big.Int).Mul(a.C, b.C), a.E + b.E}).fix()
 }
 
 func decDiv(a, b *Dec) *Dec {
 	s := a.S ^ b.S
+	if a.inf() {
+		if b.inf() {
+			panic(PyErr("InvalidOperation", "infinity divided by infinity has no answer"))
+		}
+		return infinite(s)
+	}
+	if b.inf() {
+		return &Dec{s, big.NewInt(0), 0}
+	}
 	if a.C.Sign() == 0 {
 		return (&Dec{s, big.NewInt(0), a.E - b.E}).fix()
 	}
@@ -330,6 +392,12 @@ func decDiv(a, b *Dec) *Dec {
 }
 
 func decRem(a, b *Dec) *Dec {
+	if a.inf() {
+		panic(PyErr("InvalidOperation", "infinity has no remainder"))
+	}
+	if b.inf() {
+		return a
+	}
 	e := minInt(a.E, b.E)
 	x := new(big.Int).Mul(a.C, pow10(a.E-e))
 	y := new(big.Int).Mul(b.C, pow10(b.E-e))
@@ -342,9 +410,23 @@ func (d *Dec) neg() *Dec {
 	}
 	return d.negated().fix()
 }
-func (d *Dec) abs() *Dec { return (&Dec{0, d.C, d.E}).fix() }
+func (d *Dec) abs() *Dec {
+	if d.inf() {
+		return posInf
+	}
+	return (&Dec{0, d.C, d.E}).fix()
+}
 
 func decCmp(a, b *Dec) int {
+	if a.inf() || b.inf() {
+		of := func(x *Dec) int {
+			if !x.inf() {
+				return 0
+			}
+			return 1 - 2*x.S
+		}
+		return sign(of(a) - of(b))
+	}
 	e := minInt(a.E, b.E)
 	x := new(big.Int).Mul(a.signed(), pow10(a.E-e))
 	y := new(big.Int).Mul(b.signed(), pow10(b.E-e))
@@ -352,6 +434,9 @@ func decCmp(a, b *Dec) int {
 }
 
 func (d *Dec) quantizeHalfUp(e int) *Dec {
+	if d.inf() {
+		panic(KindMismatch("Infinity can't be rounded."))
+	}
 	if e <= d.E {
 		return &Dec{d.S, new(big.Int).Mul(d.C, pow10(d.E-e)), e}
 	}
@@ -364,6 +449,9 @@ func (d *Dec) quantizeHalfUp(e int) *Dec {
 }
 
 func (d *Dec) isIntegral() bool {
+	if d.inf() {
+		return false
+	}
 	if d.E >= 0 {
 		return true
 	}
@@ -385,6 +473,12 @@ func (d *Dec) toBigInt() *big.Int {
 
 // String is str(Decimal): Python's to-scientific-string.
 func (d *Dec) String() string {
+	if d == posInf {
+		return "infinity"
+	}
+	if d == negInf {
+		return "-infinity"
+	}
 	digits := d.C.String()
 	left := d.E + len(digits)
 	dot := 1
@@ -436,6 +530,9 @@ func groupThousands(ip string) string {
 
 // toFixed is format(d, "f") (places < 0: as it is) or format(d, ",.Nf").
 func (d *Dec) toFixed(places int, group bool) string {
+	if d.inf() {
+		return d.String()
+	}
 	x := d
 	if places >= 0 {
 		x = d.roundHalfEven(-places)
@@ -486,6 +583,12 @@ func (d *Dec) roundHalfEven(e int) *Dec {
 
 // key: equal for equal numbers (1 and 1.0 and 1.00 are the same map key, as in Python).
 func (d *Dec) key() string {
+	if d == posInf {
+		return "inf"
+	}
+	if d == negInf {
+		return "-inf"
+	}
 	if d.C.Sign() == 0 {
 		return "0"
 	}
@@ -592,18 +695,32 @@ func WasSet(v V, py string) V {
 }
 
 type dictEntry struct {
-	k V
-	v V
+	k    V
+	v    V
+	gone bool // removed: skipped, and dropped from the order when many are
 }
 
 // Dict is a Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True).
+// With IsSet it is a set: its keys are the items.
 type Dict struct {
-	order []string
+	order []*dictEntry
+	first int // every entry of order before this one is gone
 	m     map[string]*dictEntry
+	IsSet bool
 }
 
-func NewMap() V { return &Dict{m: map[string]*dictEntry{}} }
+func NewMap() V      { return newDict() }
 func newDict() *Dict { return &Dict{m: map[string]*dictEntry{}} }
+func newSet() *Dict  { return &Dict{m: map[string]*dictEntry{}, IsSet: true} }
+
+// asMap is a map that is not a set.
+func asMap(v V) (*Dict, bool) {
+	d, ok := v.(*Dict)
+	if !ok || d.IsSet {
+		return nil, false
+	}
+	return d, true
+}
 
 func keyOf(k V) string {
 	switch v := k.(type) {
@@ -611,23 +728,54 @@ func keyOf(k V) string {
 		return "N"
 	case string:
 		return "s" + v
-	case bool, *big.Int, *Dec:
+	case *big.Int: // the same key as the equal decimal: 1200 is 12e2
+		if v.Sign() == 0 {
+			return "n0"
+		}
+		t := v.String()
+		c := strings.TrimRight(t, "0")
+		return "n" + c + "e" + strconv.Itoa(len(t)-len(c))
+	case bool, *Dec:
 		return "n" + decOf(v).key()
 	case *Money:
 		return "m" + v.Amount.key()
 	case *Date:
 		return "d" + v.iso()
 	case *Tuple:
-		parts := make([]string, len(v.Items))
-		for i, x := range v.Items {
-			parts[i] = keyOf(x)
-		}
-		return "t(" + strings.Join(parts, ",") + ")"
+		return keyOfItems(v.Items)
+	case *List:
+		return keyOfItems(v.Items)
 	}
 	if k == NotGiven {
 		return "G"
 	}
 	panic(TypeErr("unhashable type: '" + typeName(k) + "'"))
+}
+
+// keyOfItems is a list's key: each item's key after its length, so no two different lists share one.
+func keyOfItems(items []V) string {
+	var b strings.Builder
+	b.WriteString("t")
+	for _, x := range items {
+		k := keyOf(x)
+		b.WriteString(strconv.Itoa(len(k)))
+		b.WriteByte(':')
+		b.WriteString(k)
+	}
+	return b.String()
+}
+
+// keyCopy: a list used as a key is kept as it was then; changing the list later does not change the key.
+func keyCopy(k V) V {
+	l, ok := k.(*List)
+	if !ok {
+		return k
+	}
+	items := make([]V, len(l.Items))
+	for i, x := range l.Items {
+		items[i] = keyCopy(x)
+	}
+	return &List{items}
 }
 
 func (d *Dict) has(k V) bool { _, ok := d.m[keyOf(k)]; return ok }
@@ -644,49 +792,53 @@ func (d *Dict) set(k, v V) {
 		e.v = v
 		return
 	}
-	d.m[id] = &dictEntry{k, v}
-	d.order = append(d.order, id)
+	e := &dictEntry{k: keyCopy(k), v: v}
+	d.m[id] = e
+	d.order = append(d.order, e)
 }
 func (d *Dict) del(k V) {
 	id := keyOf(k)
-	if _, ok := d.m[id]; !ok {
+	e, ok := d.m[id]
+	if !ok {
 		return
 	}
 	delete(d.m, id)
-	for i, x := range d.order {
-		if x == id {
-			d.order = append(d.order[:i:i], d.order[i+1:]...)
-			break
-		}
+	e.gone = true
+	for d.first < len(d.order) && d.order[d.first].gone {
+		d.first++
+	}
+	if len(d.order) > 32 && len(d.m) < len(d.order)/2 {
+		d.order, d.first = d.entries(), 0
 	}
 }
-func (d *Dict) size() int { return len(d.order) }
+func (d *Dict) size() int { return len(d.m) }
 func (d *Dict) entries() []*dictEntry {
-	out := make([]*dictEntry, len(d.order))
-	for i, id := range d.order {
-		out[i] = d.m[id]
+	out := make([]*dictEntry, 0, len(d.m))
+	for _, e := range d.order[d.first:] {
+		if !e.gone {
+			out = append(out, e)
+		}
 	}
 	return out
 }
 func (d *Dict) keys() []V {
-	out := make([]V, len(d.order))
-	for i, id := range d.order {
-		out[i] = d.m[id].k
+	out := make([]V, 0, len(d.m))
+	for _, e := range d.entries() {
+		out = append(out, e.k)
 	}
 	return out
 }
 func (d *Dict) values() []V {
-	out := make([]V, len(d.order))
-	for i, id := range d.order {
-		out[i] = d.m[id].v
+	out := make([]V, 0, len(d.m))
+	for _, e := range d.entries() {
+		out = append(out, e.v)
 	}
 	return out
 }
 func (d *Dict) items() []V {
-	out := make([]V, len(d.order))
-	for i, id := range d.order {
-		e := d.m[id]
-		out[i] = &Tuple{[]V{e.k, e.v}}
+	out := make([]V, 0, len(d.m))
+	for _, e := range d.entries() {
+		out = append(out, &Tuple{[]V{e.k, e.v}})
 	}
 	return out
 }
@@ -728,8 +880,14 @@ type Record struct {
 
 // ── Kinds ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-func isInt(x V) bool    { _, ok := x.(*big.Int); return ok }
-func isNumber(x V) bool { switch x.(type) { case *big.Int, *Dec: return true }; return false }
+func isInt(x V) bool { _, ok := x.(*big.Int); return ok }
+func isNumber(x V) bool {
+	switch x.(type) {
+	case *big.Int, *Dec:
+		return true
+	}
+	return false
+}
 func isIntLike(x V) bool {
 	switch x.(type) {
 	case *big.Int, bool:
@@ -777,6 +935,9 @@ func typeName(v V) string {
 	case *Tuple:
 		return "tuple"
 	case *Dict:
+		if x.IsSet {
+			return "set"
+		}
 		return "dict"
 	case *Date:
 		return "datetime.date"
@@ -844,6 +1005,9 @@ func Show(v V) string {
 	case *Tuple:
 		return "[" + joinShow(x.Items, Show) + "]"
 	case *Dict:
+		if x.IsSet {
+			return "{" + joinShow(x.keys(), Show) + "}"
+		}
 		parts := []string{}
 		for _, e := range x.entries() {
 			parts = append(parts, Show(e.k)+": "+Show(e.v))
@@ -917,6 +1081,9 @@ func pyRepr(v V) string {
 		}
 		return "(" + joinShow(x.Items, pyRepr) + ")"
 	case *Dict:
+		if x.IsSet {
+			return "{" + joinShow(x.keys(), pyRepr) + "}"
+		}
 		parts := []string{}
 		for _, e := range x.entries() {
 			parts = append(parts, pyRepr(e.k)+": "+pyRepr(e.v))
@@ -1066,6 +1233,14 @@ func iterItems(v V) []V {
 		return append([]V{}, it.list.Items...)
 	}
 	return it.items
+}
+
+// readItems is a value's items only to look at: a list's are not copied.
+func readItems(v V) []V {
+	if l, ok := v.(*List); ok {
+		return l.Items
+	}
+	return iterItems(v)
 }
 
 func PyList(v V) V { return &List{iterItems(v)} }
@@ -1228,6 +1403,12 @@ func IntDiv(a, b V) V {
 	return new(big.Int).Quo(x, y)
 }
 
+// Remainder is what is left of a / b, with the sign of a: -7 / 2 leaves -1.
+func Remainder(a, b V) V {
+	x, y := wholeParts(a, b, "with its remainder")
+	return new(big.Int).Rem(x, y)
+}
+
 // FloorDiv is a / b rounded down: -7 / 2 is -4, as Python's //.
 func FloorDiv(a, b V) V {
 	x, y := wholeParts(a, b, "rounded down")
@@ -1290,6 +1471,15 @@ func Modulo(a, b V) V {
 			return n
 		}
 	}
+	if x.inf() {
+		panic(KindMismatch("Infinity has no remainder."))
+	}
+	if y.inf() {
+		if x.isZero() || x.S == y.S {
+			return a
+		}
+		return b
+	}
 	r := decRem(x, y)
 	if !r.isZero() && (r.S == 1) != (y.S == 1 && !y.isZero()) {
 		r = decAdd(r, y)
@@ -1313,6 +1503,31 @@ func placesOf(places V) int {
 		panic(KindMismatch("\"round\" needs a whole number of places (at most 999999), but it is " + describe(places) + "."))
 	}
 	return int(n.Int64())
+}
+
+func wholeNear(x V, way string) V {
+	if !isNumber(x) {
+		panic(KindMismatch("Only a number can be rounded " + way + ", but this is " + describe(x) + "."))
+	}
+	return RoundTo(x)
+}
+
+// RoundDown is the whole number below x.
+func RoundDown(x V) V {
+	n := wholeNear(x, "down")
+	if numCmp(n, x) > 0 {
+		return Sub(n, big.NewInt(1))
+	}
+	return n
+}
+
+// RoundUp is the whole number above x.
+func RoundUp(x V) V {
+	n := wholeNear(x, "up")
+	if numCmp(n, x) < 0 {
+		return Add(n, big.NewInt(1))
+	}
+	return n
 }
 
 // RoundTo is round_to(x, places).
@@ -1391,12 +1606,12 @@ func Eq(a, b V) bool {
 		return true
 	case *Dict:
 		y, ok := b.(*Dict)
-		if !ok || x.size() != y.size() {
+		if !ok || x.IsSet != y.IsSet || x.size() != y.size() {
 			return false
 		}
-		for _, id := range x.order {
-			e2, ok := y.m[id]
-			if !ok || !Eq(x.m[id].v, e2.v) {
+		for _, e := range x.entries() {
+			v2, ok := y.get(e.k)
+			if !ok || !Eq(e.v, v2) {
 				return false
 			}
 		}
@@ -1589,6 +1804,18 @@ func contains(container, item V) bool {
 // the Thunder engine (JavaScript's sort: a run, then binary insertion), so a list that can't be ordered fails on the
 // same pair of values.
 func pySort(items []V, key func(V) V, reverse bool) []V {
+	keys := items
+	if key != nil {
+		keys = make([]V, len(items))
+		for i, v := range items {
+			keys[i] = key(v)
+		}
+	}
+	return sortWith(items, keys, reverse)
+}
+
+// sortWith sorts items by the key of each (keys[i] is the key of items[i]).
+func sortWith(items, keys []V, reverse bool) []V {
 	type keyed struct {
 		v V
 		k V
@@ -1596,11 +1823,7 @@ func pySort(items []V, key func(V) V, reverse bool) []V {
 	}
 	a := make([]keyed, len(items))
 	for i, v := range items {
-		k := v
-		if key != nil {
-			k = key(v)
-		}
-		a[i] = keyed{v, k, i}
+		a[i] = keyed{v, keys[i], i}
 	}
 	cmp := func(x, y keyed) int {
 		if reverse {
@@ -1621,7 +1844,15 @@ func pySort(items []V, key func(V) V, reverse bool) []V {
 		return x.i - y.i
 	}
 	n := len(a)
-	if n >= 2 {
+	sorted := false
+	if n > 32 {
+		// A long list: Go's own sort first. When two keys can't be ordered, the steps below say which.
+		b := append([]keyed{}, a...)
+		if Try(func() { sort.Slice(b, func(i, j int) bool { return cmp(b[i], b[j]) < 0 }) }) == nil {
+			a, sorted = b, true
+		}
+	}
+	if n >= 2 && !sorted {
 		// The first run: ascending, or strictly descending (then reversed).
 		run := 2
 		desc := cmp(a[1], a[0]) < 0
@@ -1992,6 +2223,9 @@ func jsonReady(v V) V {
 		}
 		return &List{out}
 	case *Dict:
+		if x.IsSet {
+			return jsonReady(&List{x.keys()})
+		}
 		out := newDict()
 		for _, e := range x.entries() {
 			if _, ok := e.k.(string); !ok {
@@ -2089,6 +2323,9 @@ const maxFrames = 997 // as deep as the generated Python goes (recursion limit 1
 func RangeInt(v V) int64 {
 	switch x := v.(type) {
 	case *big.Int:
+		if !x.IsInt64() { // more than any loop can count to
+			return int64(x.Sign()) * math.MaxInt64
+		}
 		return x.Int64()
 	case bool:
 		if x {
@@ -2108,6 +2345,36 @@ func RangeInt(v V) int64 {
 		name = "str"
 	}
 	panic(TypeErr("'" + name + "' object cannot be interpreted as an integer"))
+}
+
+// Range is the numbers from one whole number up to (not including) another, however large they are.
+type Range struct {
+	N    int64 // how many
+	lo   *big.Int
+	from int64
+	far  bool // some of them do not fit an int64
+}
+
+func RangeOf(lo, hi V) Range {
+	RangeInt(lo)
+	RangeInt(hi)
+	a, b := asBig(lo), asBig(hi)
+	n := new(big.Int).Sub(b, a)
+	r := Range{N: math.MaxInt64, lo: a, from: a.Int64(), far: !a.IsInt64() || !b.IsInt64()}
+	if n.IsInt64() {
+		r.N = n.Int64()
+	} else if n.Sign() < 0 {
+		r.N = 0
+	}
+	return r
+}
+
+// At is the k-th number, from 0.
+func (r Range) At(k int64) V {
+	if r.far {
+		return new(big.Int).Add(r.lo, big.NewInt(k))
+	}
+	return big.NewInt(r.from + k)
 }
 
 // I is a whole number from a Go number; Int from its digits.
@@ -2159,14 +2426,14 @@ func Unpack2(el V) (V, V) {
 }
 
 func MapItems(m V) V {
-	d, ok := m.(*Dict)
+	d, ok := asMap(m)
 	if !ok {
 		panic(attrErr(m, "items"))
 	}
 	return &List{d.items()}
 }
 func PairsOf(c V) V {
-	if d, ok := c.(*Dict); ok {
+	if d, ok := asMap(c); ok {
 		return &List{d.items()}
 	}
 	return PyList(c)
@@ -2241,10 +2508,33 @@ func SetEntry(c, k, v V) {
 	}
 }
 
+// letterAt is word at 1: its first letter.
+func letterAt(t string, position V, dflt ...V) V {
+	p, ok := position.(*big.Int)
+	if !ok {
+		panic(KindMismatch("A position in a list is a whole number, not " + describe(position) + "."))
+	}
+	if p.Sign() > 0 && p.Cmp(big.NewInt(int64(len(t)))) <= 0 {
+		k := p.Int64()
+		for _, r := range t {
+			if k--; k == 0 {
+				return string(r)
+			}
+		}
+	}
+	if len(dflt) > 0 {
+		return dflt[0]
+	}
+	n := utf8.RuneCountInString(t)
+	panic(MissingValue(fmt.Sprintf("There is no item %s: the text has %d letter%s.", p.String(), n, plural(n))))
+}
+
 func Entry(c, k V, dflt ...V) V {
 	switch x := c.(type) {
 	case *List, *Tuple:
 		return ItemAt(c, k, dflt...)
+	case string:
+		return letterAt(x, k, dflt...)
 	case *Dict:
 		if v, ok := x.get(k); ok {
 			return v
@@ -2312,7 +2602,8 @@ func GetAttr(obj V, name string) V {
 
 func fieldNames(key string) []string {
 	lower := strings.ToLower(key)
-	return []string{key, strings.ReplaceAll(key, " ", "_"), lower, strings.ReplaceAll(lower, " ", "_")}
+	plain := strings.ReplaceAll(lower, " ", "_")
+	return []string{key, strings.ReplaceAll(key, " ", "_"), lower, plain, plain + "_"}
 }
 
 func GetField(obj V, key string) V {
@@ -2389,8 +2680,13 @@ func AddTo(target, value V) V {
 		l.Items = append(l.Items, value)
 		return l
 	}
+	if d, ok := target.(*Dict); ok && d.IsSet {
+		d.set(value, true)
+		return d
+	}
 	return Add(target, value)
 }
+
 // CopyList: a new list with the same items (a watched list is changed on a copy).
 func CopyList(target V) V {
 	l, ok := target.(*List)
@@ -2409,6 +2705,9 @@ func AppendTo(target, value V) {
 func RemoveFrom(target, value V) {
 	if d, ok := target.(*Dict); ok {
 		if !d.has(value) {
+			if d.IsSet {
+				panic(MissingValue(Show(value) + " is not in the set, so it can't be removed."))
+			}
 			panic(MissingValue("There is no entry for " + Show(value) + " to remove."))
 		}
 		d.del(value)
@@ -2423,7 +2722,7 @@ func RemoveFrom(target, value V) {
 	}
 	for i, x := range l.Items {
 		if sameRef(x, value) || Eq(x, value) {
-			l.Items = append(l.Items[:i:i], l.Items[i+1:]...)
+			l.take(i)
 			return
 		}
 	}
@@ -2514,9 +2813,9 @@ func Never(cond V, text string, line int, value V) {
 func ApplyOp(op string, a V) V {
 	switch op {
 	case "sum":
-		return totalOf(iterItems(a))
+		return totalOf(readItems(a))
 	case "average":
-		items := iterItems(a)
+		items := readItems(a)
 		if len(items) == 0 {
 			panic(MissingValue("I can't take the average of an empty list."))
 		}
@@ -2524,7 +2823,7 @@ func ApplyOp(op string, a V) V {
 	case "count", "length":
 		return PyLen(a)
 	case "min", "max":
-		items := iterItems(a)
+		items := readItems(a)
 		if len(items) == 0 {
 			if op == "min" {
 				panic(MissingValue("An empty list has no smallest item."))
@@ -2543,7 +2842,7 @@ func ApplyOp(op string, a V) V {
 		}
 		return best
 	case "first", "last":
-		items := iterItems(a)
+		items := readItems(a)
 		if len(items) == 0 {
 			panic(MissingValue("An empty list has no " + op + " item."))
 		}
@@ -2596,6 +2895,19 @@ func ApplyOp(op string, a V) V {
 			panic(attrErr(a, "values"))
 		}
 		return &List{d.values()}
+	case "code":
+		t := textOf(a, "\"the code of\"")
+		if utf8.RuneCountInString(t) != 1 {
+			panic(KindMismatch("\"the code of\" needs one letter, but it is " + describe(a) + "."))
+		}
+		r, _ := utf8.DecodeRuneInString(t)
+		return big.NewInt(int64(r))
+	case "character":
+		n, ok := a.(*big.Int)
+		if !ok || n.Sign() < 0 || !n.IsInt64() || !utf8.ValidRune(rune(minInt64(n.Int64(), utf8.MaxRune+1))) {
+			panic(KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + "."))
+		}
+		return string(rune(n.Int64()))
 	}
 	panic(PyErr("NameError", "name '"+op+"' is not defined"))
 }
@@ -2644,6 +2956,7 @@ func finalSigma(rs []rune, i int) bool {
 	}
 	return true
 }
+
 // upperLong is the letters whose uppercase is more than one letter (Unicode's SpecialCasing): each, then its uppercase.
 var upperLong = func() map[rune]string {
 	m := map[rune]string{}
@@ -2817,9 +3130,9 @@ func describeError(e *Err) string {
 }
 
 // Values the generated code writes literally.
-func D(text string) V     { return ParseDec(text) }
-func M(text string) V     { return moneyOf(text) }
-func Today() V            { t := time.Now(); return &Date{t.Year(), int(t.Month()), t.Day()} }
+func D(text string) V { return ParseDec(text) }
+func M(text string) V { return moneyOf(text) }
+func Today() V        { t := time.Now(); return &Date{t.Year(), int(t.Month()), t.Day()} }
 func DateOf(text string) V {
 	d := parseDate(text)
 	if d == nil {
@@ -3029,7 +3342,468 @@ func EntryAt(entry V, k int) V { return entry.(*Tuple).Items[k] }
 // Cmp / IsNothing / Not / And: small helpers for the generated conditions.
 func Cmp(op string, a, b V) V { return Compare(op, a, b) }
 func IsNothing(v V) bool      { return v == nil }
-func EqLen0(v V) V             { return Eq(PyLen(v), bigZero) }
+func EqLen0(v V) V            { return Eq(PyLen(v), bigZero) }
+
+// When is "a when cond otherwise b": only the one it gives is worked out.
+func When(cond bool, yes, no func() V) V {
+	if cond {
+		return yes()
+	}
+	return no()
+}
+
+// ── Parts of lists, taking and putting items, sets, and whole-number work ──────────────────────────────────────
+// Positions start at 1. Every runtime has these functions, with the same words when something is wrong.
+
+func wholeFor(v V, what string) *big.Int {
+	n, ok := v.(*big.Int)
+	if !ok {
+		panic(KindMismatch(what + " a whole number, not " + describe(v) + "."))
+	}
+	return n
+}
+
+func changeable(v V, what string) *List {
+	l, ok := v.(*List)
+	if !ok {
+		panic(KindMismatch(what + " a list, but it is " + describe(v) + "."))
+	}
+	return l
+}
+
+// within is n as a Go number, kept between lo and hi.
+func within(n *big.Int, lo, hi int) int {
+	if n.Cmp(big.NewInt(int64(lo))) < 0 {
+		return lo
+	}
+	if n.Cmp(big.NewInt(int64(hi))) > 0 {
+		return hi
+	}
+	return int(n.Int64())
+}
+
+// sliced is items lo to hi (nil: to the end) of a list or text: what is there.
+func sliced(v V, lo, hi *big.Int, what string) V {
+	var items []V
+	text, isText := v.(string)
+	n := 0
+	switch x := v.(type) {
+	case string:
+		n = utf8.RuneCountInString(x)
+	case *List:
+		items, n = x.Items, len(x.Items)
+	case *Tuple:
+		items, n = x.Items, len(x.Items)
+	default:
+		panic(KindMismatch(what + " a list or text, but it is " + describe(v) + "."))
+	}
+	from, to := within(lo, 1, n+1)-1, n
+	if hi != nil {
+		to = within(hi, 0, n)
+	}
+	if to < from {
+		to = from
+	}
+	if !isText {
+		return &List{append([]V{}, items[from:to]...)}
+	}
+	if n == len(text) { // every letter is one byte
+		return text[from:to]
+	}
+	a, b, k := len(text), len(text), 0
+	for i := range text {
+		if k == from {
+			a = i
+		}
+		if k == to {
+			b = i
+			break
+		}
+		k++
+	}
+	return text[a:b]
+}
+
+// Slice is items lo to hi of a list or text (hi nothing: to the end).
+func Slice(lo, hi, v V) V {
+	a := wholeFor(lo, "\"items … to … of\" starts at")
+	var b *big.Int
+	if hi != nil {
+		b = wholeFor(hi, "\"items … to … of\" ends at")
+	}
+	return sliced(v, a, b, "\"items … to … of\" needs")
+}
+
+// FirstOf is the first n of a list or text.
+func FirstOf(n, v V) V {
+	return sliced(v, bigOne, wholeFor(n, "\"the first … of\" takes"), "\"the first … of\" needs")
+}
+
+// LastOf is the last n of a list or text.
+func LastOf(n, v V) V {
+	k := wholeFor(n, "\"the last … of\" takes")
+	if k.Sign() <= 0 {
+		return sliced(v, bigOne, bigZero, "\"the last … of\" needs")
+	}
+	from := new(big.Int).Sub(PyLen(v).(*big.Int), k)
+	return sliced(v, from.Add(from, bigOne), nil, "\"the last … of\" needs")
+}
+
+// Reversed is a new list or text, last item first.
+func Reversed(v V) V {
+	if s, ok := v.(string); ok {
+		rs := []rune(s)
+		for i, j := 0, len(rs)-1; i < j; i, j = i+1, j-1 {
+			rs[i], rs[j] = rs[j], rs[i]
+		}
+		return string(rs)
+	}
+	items := readItems(v)
+	out := make([]V, len(items))
+	for i, x := range items {
+		out[len(items)-1-i] = x
+	}
+	return &List{out}
+}
+
+// Numbered is each item with its number: (1, first), (2, second), …
+func Numbered(v, start V) V {
+	n := wholeFor(start, "\"numbered from\" starts at")
+	items := readItems(v)
+	out := make([]V, len(items))
+	for i, x := range items {
+		out[i] = &List{[]V{new(big.Int).Add(n, big.NewInt(int64(i))), x}}
+	}
+	return &List{out}
+}
+
+// Paired is two lists side by side, as long as the shorter one.
+func Paired(a, b V) V {
+	x := readItems(a)
+	y := readItems(b)
+	out := make([]V, minInt(len(x), len(y)))
+	for i := range out {
+		out[i] = &List{[]V{x[i], y[i]}}
+	}
+	return &List{out}
+}
+
+// Counted is the whole numbers from lo to hi, by steps of by, up or down.
+func Counted(lo, hi, by, down V) V {
+	for _, v := range []V{lo, hi, by} {
+		wholeFor(v, "\"from … to … by\" counts with")
+	}
+	i, end, step := lo.(*big.Int), hi.(*big.Int), by.(*big.Int)
+	if step.Sign() < 1 {
+		panic(KindMismatch("\"by\" needs a whole number of at least 1, not " + step.String() + "."))
+	}
+	past := 1
+	if Truthy(down) {
+		past, step = -1, new(big.Int).Neg(step)
+	}
+	out := []V{}
+	for i.Cmp(end) != past {
+		out = append(out, i)
+		i = new(big.Int).Add(i, step)
+	}
+	return &List{out}
+}
+
+// take takes out the item at i (from 0).
+func (l *List) take(i int) V {
+	x := l.Items[i]
+	if i == 0 { // the first: nothing has to move, so a list works as a queue
+		l.Items[0] = nil
+		l.Items = l.Items[1:]
+		return x
+	}
+	last := len(l.Items) - 1
+	copy(l.Items[i:], l.Items[i+1:])
+	l.Items[last] = nil
+	l.Items = l.Items[:last]
+	return x
+}
+
+// taking checks that there is an item to take from a list or set.
+func taking(v V, which string) {
+	n := 0
+	if d, ok := v.(*Dict); ok && d.IsSet {
+		n = d.size()
+	} else {
+		n = len(changeable(v, "Items are taken from").Items)
+	}
+	if n == 0 {
+		panic(MissingValue("The list is empty, so there is no " + which + " item to take."))
+	}
+}
+
+// takeBest takes the first item that no other one beats.
+func takeBest(v V, op string) V {
+	d, isSet := v.(*Dict)
+	items := readItems(v)
+	best := 0
+	for i, x := range items {
+		if Compare(op, x, items[best]) {
+			best = i
+		}
+	}
+	if isSet {
+		d.del(items[best])
+		return items[best]
+	}
+	return v.(*List).take(best)
+}
+
+func TakeFirst(v V) V {
+	taking(v, "first")
+	if d, ok := v.(*Dict); ok {
+		k := d.order[d.first].k
+		d.del(k)
+		return k
+	}
+	return v.(*List).take(0)
+}
+
+func TakeLast(v V) V {
+	taking(v, "last")
+	if d, ok := v.(*Dict); ok {
+		for d.order[len(d.order)-1].gone {
+			d.order = d.order[:len(d.order)-1]
+		}
+		k := d.order[len(d.order)-1].k
+		d.del(k)
+		return k
+	}
+	l := v.(*List)
+	return l.take(len(l.Items) - 1)
+}
+
+func TakeSmallest(v V) V {
+	taking(v, "smallest")
+	return takeBest(v, "<")
+}
+
+func TakeLargest(v V) V {
+	taking(v, "largest")
+	return takeBest(v, ">")
+}
+
+// TakeAt takes out a list's item at a position, or a map's entry.
+func TakeAt(k, v V) V {
+	if d, ok := v.(*Dict); ok {
+		x, has := d.get(k)
+		if !has {
+			panic(MissingValue("There is no entry for " + Show(k) + " to take."))
+		}
+		d.del(k)
+		return x
+	}
+	l := changeable(v, "Items are taken from")
+	ItemAt(l, k)
+	return l.take(int(k.(*big.Int).Int64()) - 1)
+}
+
+// InsertAt puts an item into a list, at a position.
+func InsertAt(v, position, x V) V {
+	l := changeable(v, "Items are inserted into")
+	p := wholeFor(position, "A position in a list is")
+	n := len(l.Items)
+	if p.Sign() < 1 || p.Cmp(big.NewInt(int64(n)+1)) > 0 {
+		panic(MissingValue(fmt.Sprintf("Nothing can be inserted at %s: the list has %d item%s.", p.String(), n, plural(n))))
+	}
+	i := int(p.Int64()) - 1
+	l.Items = append(l.Items, nil)
+	copy(l.Items[i+1:], l.Items[i:])
+	l.Items[i] = x
+	return nil
+}
+
+// PositionOf is where an item first is in a list, or a text in a text.
+func PositionOf(x, v V) V {
+	if t, ok := v.(string); ok {
+		if s, ok := x.(string); ok {
+			if i := strings.Index(t, s); i >= 0 {
+				return big.NewInt(int64(utf8.RuneCountInString(t[:i])) + 1)
+			}
+		}
+		panic(MissingValue(Show(x) + " is not in the text, so it has no position."))
+	}
+	for i, y := range readItems(v) {
+		if sameRef(y, x) || Eq(y, x) {
+			return big.NewInt(int64(i) + 1)
+		}
+	}
+	panic(MissingValue(Show(x) + " is not in the list, so it has no position."))
+}
+
+// CountIn is how many times an item is in a list, or a text in a text.
+func CountIn(x, v V) V {
+	if t, ok := v.(string); ok {
+		return big.NewInt(int64(strings.Count(t, textOf(x, "\"the count of … in\" a text"))))
+	}
+	n := int64(0)
+	for _, y := range readItems(v) {
+		if sameRef(y, x) || Eq(y, x) {
+			n++
+		}
+	}
+	return big.NewInt(n)
+}
+
+// SetOf is a set of the items of a list.
+func SetOf(v V) V {
+	out := newSet()
+	for _, x := range readItems(v) {
+		out.set(x, true)
+	}
+	return out
+}
+
+// MapFrom is a map made from a list of pairs: (key, value).
+func MapFrom(v V) V {
+	out := newDict()
+	for _, p := range readItems(PairsOf(v)) {
+		k, x := Unpack2(p)
+		out.set(k, x)
+	}
+	return out
+}
+
+// MapOf is {key: value, …}.
+func MapOf(kv ...V) V {
+	out := newDict()
+	for i := 0; i < len(kv); i += 2 {
+		out.set(kv[i], kv[i+1])
+	}
+	return out
+}
+
+// Unpack is the items of a list for as many names: it must hold exactly that many.
+func Unpack(v, n V) V {
+	switch v.(type) {
+	case *List, *Tuple, string:
+	default:
+		panic(KindMismatch(fmt.Sprintf("%v names need a list of %v items, but this is %s.", n, n, describe(v))))
+	}
+	items := iterItems(v)
+	if big.NewInt(int64(len(items))).Cmp(n.(*big.Int)) != 0 {
+		panic(MissingValue(fmt.Sprintf("%v names need a list of %v items, but this one has %d.", n, n, len(items))))
+	}
+	return &List{items}
+}
+
+// SortedBy is a list sorted by the key of each item, worked out before.
+func SortedBy(v, keys, desc V) V {
+	return &List{sortWith(readItems(v), readItems(keys), Truthy(desc))}
+}
+
+// SortKeyed sorts a list in place by the key of each item.
+func SortKeyed(v, keys, desc V) V {
+	l := changeable(v, "Only a list can be sorted: this needs")
+	l.Items = sortWith(l.Items, readItems(keys), Truthy(desc))
+	return nil
+}
+
+// Power is a ** b: exact for whole numbers; a negative power divides 1 by it.
+func Power(a, b V) V {
+	n := wholeFor(b, "The power in \"**\" is")
+	times := new(big.Int).Abs(n)
+	if x, ok := a.(*big.Int); ok {
+		y := new(big.Int).Exp(x, times, nil)
+		if n.Sign() < 0 {
+			return Divide(bigOne, y)
+		}
+		return y
+	}
+	result, x := decInt(bigOne), toDec(a)
+	for i, bits := 0, times.BitLen(); i < bits; i++ {
+		if times.Bit(i) == 1 {
+			result = decMul(result, x)
+		}
+		if i < bits-1 {
+			x = decMul(x, x)
+		}
+	}
+	if n.Sign() < 0 {
+		return Divide(bigOne, result)
+	}
+	return result
+}
+
+const bitsNeed = "Work on bits needs"
+
+func BitAnd(a, b V) V {
+	x := wholeFor(a, bitsNeed)
+	return new(big.Int).And(x, wholeFor(b, bitsNeed))
+}
+func BitOr(a, b V) V {
+	x := wholeFor(a, bitsNeed)
+	return new(big.Int).Or(x, wholeFor(b, bitsNeed))
+}
+func BitXor(a, b V) V {
+	x := wholeFor(a, bitsNeed)
+	return new(big.Int).Xor(x, wholeFor(b, bitsNeed))
+}
+
+// shiftPlaces is how many places to shift by; more than most is most.
+func shiftPlaces(v V, most int) uint {
+	n := wholeFor(v, bitsNeed)
+	if n.Sign() < 0 {
+		panic(KindMismatch("Bits are shifted by a whole number of at least 0, not " + n.String() + "."))
+	}
+	return uint(within(n, 0, most))
+}
+func ShiftLeft(a, n V) V {
+	x := wholeFor(a, bitsNeed)
+	return new(big.Int).Lsh(x, shiftPlaces(n, math.MaxInt32))
+}
+func ShiftRight(a, n V) V {
+	x := wholeFor(a, bitsNeed)
+	return new(big.Int).Rsh(x, shiftPlaces(n, x.BitLen()+1))
+}
+
+// everyLetter is whether a text has letters and each one passes.
+func everyLetter(t string, is func(r rune) bool) bool {
+	for _, r := range t {
+		if !is(r) {
+			return false
+		}
+	}
+	return t != ""
+}
+func IsDigit(t V) bool {
+	return everyLetter(textOf(t, "\"is a digit\""), func(r rune) bool { return r >= '0' && r <= '9' })
+}
+func IsLetter(t V) bool {
+	return everyLetter(textOf(t, "\"is a letter\""), unicode.IsLetter)
+}
+
+// WholePart is a number without what is after the point: 3.7 is 3, and -3.7 is -3.
+func WholePart(v V) V {
+	if isInt(v) {
+		return v
+	}
+	d, ok := v.(*Dec)
+	if !ok {
+		panic(KindMismatch("\"the whole part of\" needs a number, but it is " + describe(v) + "."))
+	}
+	if d.inf() {
+		panic(KindMismatch("Infinity has no whole part."))
+	}
+	return d.toBigInt()
+}
+
+// SameOne is the very same record, list, or map; for other values (numbers, text), the same value.
+func SameOne(a, b V) bool {
+	if sameRef(a, b) {
+		return true
+	}
+	switch a.(type) {
+	case *List, *Dict, *Record:
+		return false
+	}
+	return Eq(a, b)
+}
 
 // ── Running: frames (for error lines), output, and the program or its tests ────────────────────────────────────
 

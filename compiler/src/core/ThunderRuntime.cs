@@ -4,7 +4,7 @@
 //
 // Values:   whole number -> BigInteger      decimal number -> Dec (exact, like Python's Decimal)
 //           money -> Money                  text -> string      yes/no -> bool      nothing -> null
-//           list -> List<object> (a pair from a map is a Tuple)      map -> PyDict
+//           list -> List<object> (a pair from a map is a Tuple)      map -> PyDict      set -> PySet
 //           record -> RecordVal             date -> PyDate
 #nullable disable
 #pragma warning disable CS0162, CS0168, CS0219, CS8321
@@ -48,7 +48,11 @@ namespace Thunder
         public readonly int s; public readonly BigInteger c; public readonly int e; // sign (0 or 1), coefficient >= 0, exponent
         const int PREC = 28;
         static readonly BigInteger TEN = 10;
+        public readonly bool inf; // larger than every number (or, negative, smaller): "infinity"
         public Dec(int s, BigInteger c, int e) { this.s = s; this.c = c; this.e = e; }
+        Dec(int s) { this.s = s; c = BigInteger.One; inf = true; }
+        public static Dec Infinite(int s) => new Dec(s);
+        static PyErr NoAnswer(string m) => new PyErr("InvalidOperation", m);
         public static BigInteger Pow10(int n) => BigInteger.Pow(TEN, n);
         static int Ndigits(BigInteger c) => c.IsZero ? 1 : c.ToString().Length;
         public static Dec Of(object x) => x is Dec d ? d : x is BigInteger b ? Int(b) : x is bool t ? Int(t ? BigInteger.One : BigInteger.Zero) : null;
@@ -66,6 +70,7 @@ namespace Thunder
         public bool IsZero() => c.IsZero;
         public Dec Fix()
         {
+            if (inf) return this;
             int d = Ndigits(c) - PREC;
             if (d <= 0) return this;
             var p = Pow10(d);
@@ -80,6 +85,7 @@ namespace Thunder
         public BigInteger Signed() => s == 1 ? -c : c;
         public static Dec Add(Dec a, Dec b)
         {
+            if (a.inf || b.inf) { if (a.inf && b.inf && a.s != b.s) throw NoAnswer("infinity minus infinity has no answer"); return a.inf ? a : b; }
             int ee = Math.Min(a.e, b.e);
             var x = a.Signed() * Pow10(a.e - ee); var y = b.Signed() * Pow10(b.e - ee);
             var sum = x + y;
@@ -88,12 +94,18 @@ namespace Thunder
             else sg = sum.Sign < 0 ? 1 : 0;
             return new Dec(sg, BigInteger.Abs(sum), ee).Fix();
         }
-        public Dec Negated() => new Dec(s == 1 ? 0 : 1, c, e);
+        public Dec Negated() => inf ? new Dec(s == 1 ? 0 : 1) : new Dec(s == 1 ? 0 : 1, c, e);
         public static Dec Sub(Dec a, Dec b) => Add(a, b.Negated());
-        public static Dec Mul(Dec a, Dec b) => new Dec(a.s ^ b.s, a.c * b.c, a.e + b.e).Fix();
+        public static Dec Mul(Dec a, Dec b)
+        {
+            if (a.inf || b.inf) { if ((!a.inf && a.c.IsZero) || (!b.inf && b.c.IsZero)) throw NoAnswer("zero times infinity has no answer"); return new Dec(a.s ^ b.s); }
+            return new Dec(a.s ^ b.s, a.c * b.c, a.e + b.e).Fix();
+        }
         public static Dec Div(Dec a, Dec b)
         {
             int sg = a.s ^ b.s;
+            if (a.inf) { if (b.inf) throw NoAnswer("infinity divided by infinity has no answer"); return new Dec(sg); }
+            if (b.inf) return new Dec(sg, BigInteger.Zero, 0);
             if (a.c.IsZero) return new Dec(sg, BigInteger.Zero, a.e - b.e).Fix();
             int shift = Ndigits(b.c) - Ndigits(a.c) + PREC + 1;
             int exp = a.e - b.e - shift;
@@ -106,30 +118,35 @@ namespace Thunder
         }
         public static Dec Rem(Dec a, Dec b)
         {
+            if (a.inf) throw NoAnswer("infinity has no remainder");
+            if (b.inf) return a;
             int ee = Math.Min(a.e, b.e);
             var x = a.c * Pow10(a.e - ee); var y = b.c * Pow10(b.e - ee);
             return new Dec(a.s, x % y, ee).Fix();
         }
-        public Dec Neg() => (c.IsZero ? new Dec(0, BigInteger.Zero, e) : Negated()).Fix();
-        public Dec Abs() => new Dec(0, c, e).Fix();
+        public Dec Neg() => inf ? Negated() : (c.IsZero ? new Dec(0, BigInteger.Zero, e) : Negated()).Fix();
+        public Dec Abs() => inf ? new Dec(0) : new Dec(0, c, e).Fix();
         public static int Cmp(Dec a, Dec b)
         {
+            if (a.inf || b.inf) { static int side(Dec x) => x.inf ? (x.s == 1 ? -1 : 1) : 0; return Math.Sign(side(a) - side(b)); }
             int ee = Math.Min(a.e, b.e);
             var x = a.Signed() * Pow10(a.e - ee); var y = b.Signed() * Pow10(b.e - ee);
             return x < y ? -1 : x > y ? 1 : 0;
         }
         public Dec QuantizeHalfUp(int ee)
         {
+            if (inf) throw T.KindMismatch("Infinity can't be rounded.");
             if (ee <= e) return new Dec(s, c * Pow10(e - ee), ee);
             var p = Pow10(ee - e);
             var q = BigInteger.Divide(c, p);
             if ((c % p) * 2 >= p) q += 1;
             return new Dec(s, q, ee);
         }
-        public bool IsIntegral() { if (e >= 0) return true; return (c % Pow10(-e)).IsZero; }
+        public bool IsIntegral() { if (inf) return false; if (e >= 0) return true; return (c % Pow10(-e)).IsZero; }
         public BigInteger ToBigInt() { var v = e >= 0 ? c * Pow10(e) : BigInteger.Divide(c, Pow10(-e)); return s == 1 ? -v : v; }
         public override string ToString()
         {
+            if (inf) return s == 1 ? "-infinity" : "infinity";
             var digits = c.ToString();
             int left = e + digits.Length;
             int dot = e <= 0 && left > -6 ? left : 1;
@@ -142,6 +159,7 @@ namespace Thunder
         }
         public string ToFixed(int? places = null, bool group = false)
         {
+            if (inf) return ToString();
             var d = this;
             if (places != null) d = d.RoundHalfEven(-places.Value);
             var digits = d.c.ToString();
@@ -164,10 +182,20 @@ namespace Thunder
         }
         public string Key()
         {
+            if (inf) return s == 1 ? "-inf" : "inf";
             if (c.IsZero) return "0";
             var cc = c; int ee = e;
             while ((cc % TEN).IsZero) { cc /= TEN; ee += 1; }
             return (s == 1 ? "-" : "") + cc.ToString() + "e" + ee;
+        }
+        /** The same for equal numbers, whole or not (1 and 1.0): a whole number of everyday size hashes as a long. */
+        public static int Hash(object x)
+        {
+            if (x is BigInteger n) return n >= long.MinValue && n <= long.MaxValue ? ((long)n).GetHashCode() : Int(n).Key().GetHashCode();
+            var d = Of(x);
+            if (d.c.IsZero) return 0L.GetHashCode();
+            if (!d.inf && d.e <= 18 && (d.e >= 0 || -d.e < Ndigits(d.c)) && d.IsIntegral()) { var v = d.ToBigInt(); if (v >= long.MinValue && v <= long.MaxValue) return ((long)v).GetHashCode(); }
+            return d.Key().GetHashCode();
         }
     }
 
@@ -217,36 +245,86 @@ namespace Thunder
 
     public sealed class NotGiven { }
 
-    /** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
-    public sealed class PyDict
+    /** When two keys are the same: the way Python compares them (1 == 1.0 == True); a list by its items. */
+    sealed class SameKey : IEqualityComparer<object>
     {
-        public readonly Dictionary<string, object[]> m = new Dictionary<string, object[]>();
-        public readonly List<string> order = new List<string>();
-        public static string KeyOf(object k)
+        public static readonly SameKey It = new SameKey();
+        public static readonly object NOTHING = new object(); // a Dictionary takes no null key
+        static bool num(object k) => k is BigInteger || k is Dec || k is bool;
+        static List<object> items(object k) => k is List<object> l ? l : k is Tuple t ? t.items : null;
+        public int GetHashCode(object k)
         {
-            if (k == null) return "N";
-            if (k is string str) return "s" + str;
-            if (k is bool || k is BigInteger || k is Dec) return "n" + Dec.Of(k).Key();
-            if (k is Money mo) return "m" + mo.amount.Key();
-            if (k is PyDate d) return "d" + d.Iso();
-            if (k is Tuple t) return "t(" + string.Join(",", t.items.Select(KeyOf)) + ")";
-            if (k is NotGiven) return "G";
-            throw T.TypeErr("unhashable type: '" + T.typeName(k) + "'");
+            if (k is string s) return s.GetHashCode();
+            if (num(k)) return Dec.Hash(k);
+            if (k == null || k == NOTHING) return 1;
+            if (k is Money m) return Dec.Hash(m.amount) ^ 0x5bd1e995;
+            if (k is PyDate d) return d.Num();
+            if (k is NotGiven) return 2;
+            var xs = items(k);
+            if (xs == null) throw T.TypeErr("unhashable type: '" + T.typeName(k) + "'");
+            var h = new HashCode();
+            foreach (var x in xs) h.Add(GetHashCode(x));
+            return h.ToHashCode();
         }
-        public bool Has(object k) => m.ContainsKey(KeyOf(k));
-        public object Get(object k) => m.TryGetValue(KeyOf(k), out var e) ? e[1] : null;
+        public new bool Equals(object a, object b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a is string s) return b is string t && string.Equals(s, t, StringComparison.Ordinal);
+            if (num(a)) return num(b) && (a is BigInteger x && b is BigInteger y ? x == y : Dec.Of(a).Key() == Dec.Of(b).Key());
+            if (a is Money m) return b is Money n && m.amount.Key() == n.amount.Key();
+            if (a is PyDate d) return b is PyDate e && d.Num() == e.Num();
+            var xs = items(a); var ys = items(b);
+            if (xs == null || ys == null || xs.Count != ys.Count) return false;
+            for (int i = 0; i < xs.Count; i++) if (!Equals(xs[i], ys[i])) return false;
+            return true;
+        }
+    }
+
+    /** A Python dict: the order its keys were added is kept. Finding, adding, and removing take the same time at any size. */
+    public class PyDict
+    {
+        sealed class Node { public object k, v; public Node before, after; }
+        readonly Dictionary<object, Node> m = new Dictionary<object, Node>(SameKey.It);
+        Node first, last;
+        /** A list used as a key is kept as it was then: changing the list later does not change the key. */
+        static object KeyCopy(object k) => k is List<object> l ? l.Select(KeyCopy).ToList() : k is Tuple t ? new Tuple(t.items.Select(KeyCopy).ToList()) : k;
+        Node Find(object k)
+        {
+            k ??= SameKey.NOTHING;
+            if (m.Count == 0) SameKey.It.GetHashCode(k); // a value that can't be a key is an error in an empty map too
+            return m.TryGetValue(k, out var n) ? n : null;
+        }
+        public bool Has(object k) => Find(k) != null;
+        public bool TryGet(object k, out object v) { var n = Find(k); v = n?.v; return n != null; }
+        public object Get(object k) => Find(k)?.v;
         public void Set(object k, object v)
         {
-            var id = KeyOf(k);
-            if (m.TryGetValue(id, out var e)) e[1] = v; else { m[id] = new object[] { k, v }; order.Add(id); }
+            var n = Find(k);
+            if (n != null) { n.v = v; return; }
+            n = new Node { k = KeyCopy(k), v = v, before = last };
+            m[n.k ?? SameKey.NOTHING] = n;
+            if (last == null) first = n; else last.after = n;
+            last = n;
         }
-        public void Delete(object k) { var id = KeyOf(k); if (m.Remove(id)) order.Remove(id); }
+        public void Delete(object k)
+        {
+            var n = Find(k);
+            if (n == null) return;
+            m.Remove(n.k ?? SameKey.NOTHING);
+            if (n.before == null) first = n.after; else n.before.after = n.after;
+            if (n.after == null) last = n.before; else n.after.before = n.before;
+        }
         public int Size => m.Count;
-        public IEnumerable<object[]> Entries() { foreach (var id in order) yield return m[id]; }
-        public List<object> Keys() => Entries().Select(e => e[0]).ToList();
-        public List<object> Values() => Entries().Select(e => e[1]).ToList();
-        public List<object> Items() => Entries().Select(e => (object)new Tuple(new List<object> { e[0], e[1] })).ToList();
+        public object FirstKey => first.k;
+        public object LastKey => last.k;
+        public IEnumerable<object[]> Entries() { for (var n = first; n != null; n = n.after) yield return new[] { n.k, n.v }; }
+        public List<object> Keys() { var out_ = new List<object>(m.Count); for (var n = first; n != null; n = n.after) out_.Add(n.k); return out_; }
+        public List<object> Values() { var out_ = new List<object>(m.Count); for (var n = first; n != null; n = n.after) out_.Add(n.v); return out_; }
+        public List<object> Items() => Entries().Select(e => (object)new Tuple(e.ToList())).ToList();
     }
+
+    /** A set: a map whose keys are its items (each once, in the order they were added). */
+    public sealed class PySet : PyDict { }
 
     public sealed class FieldDef { public string py; public string k; public FieldDef(string py, string k) { this.py = py; this.k = k; } }
     public sealed class Rule { public Func<object, object> cond; public string text; public int line; public Rule(Func<object, object> c, string t, int l) { cond = c; text = t; line = l; } }
@@ -411,6 +489,14 @@ namespace Thunder
             }
             return out_;
         }
+        /** No letter here takes two UTF-16 units (an emoji does), so a position in the text is an index. */
+        static bool plain(string s) => s.AsSpan().IndexOfAnyInRange('\ud800', '\udfff') < 0;
+        static int strLen(string s)
+        {
+            int n = s.Length;
+            if (!plain(s)) for (int i = 1; i < s.Length; i++) if (char.IsLowSurrogate(s[i]) && char.IsHighSurrogate(s[i - 1])) n--;
+            return n;
+        }
         static int cp(string ch) => ch.Length == 2 ? char.ConvertToUtf32(ch[0], ch[1]) : ch[0];
         /** JavaScript's \s (with the u flag). */
         static bool jsSpace(char ch) => ch == '\t' || ch == '\n' || ch == '\v' || ch == '\f' || ch == '\r' || ch == ' ' || ch == '\u00a0' || ch == '\u1680' || (ch >= '\u2000' && ch <= '\u200a') || ch == '\u2028' || ch == '\u2029' || ch == '\u202f' || ch == '\u205f' || ch == '\u3000' || ch == '\ufeff';
@@ -503,6 +589,7 @@ namespace Thunder
             if (v is Money) return "Money";
             if (v is List<object>) return "list";
             if (v is Tuple) return "tuple";
+            if (v is PySet) return "set";
             if (v is PyDict) return "dict";
             if (v is PyDate) return "datetime.date";
             if (v is RecordVal r) return r.cls.py;
@@ -528,6 +615,7 @@ namespace Thunder
             if (v is Dec d) { var t = d.ToFixed(); t = t.Contains('.') ? t.TrimEnd('0').TrimEnd('.') : t; return t == "-0" ? "0" : t; } // zero has no sign
             if (v is List<object> l) return "[" + string.Join(", ", l.Select(show)) + "]";
             if (v is Tuple tu) return "[" + string.Join(", ", tu.items.Select(show)) + "]";
+            if (v is PySet set) return "{" + string.Join(", ", set.Keys().Select(show)) + "}";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => show(e[0]) + ": " + show(e[1]))) + "}";
             if (v is RecordVal r) return r.cls.py + "(" + string.Join(", ", r.cls.fields.Select(f => f.py.Replace("_", " ") + ": " + show(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
             if (v is PyDate dt) return dt.Iso();
@@ -560,6 +648,7 @@ namespace Thunder
             if (v is Money mo) return "Money('" + mo.amount.ToFixed() + "')";
             if (v is List<object> l) return "[" + string.Join(", ", l.Select(pyRepr)) + "]";
             if (v is Tuple t) return t.items.Count == 1 ? "(" + pyRepr(t.items[0]) + ",)" : "(" + string.Join(", ", t.items.Select(pyRepr)) + ")";
+            if (v is PySet set) return "{" + string.Join(", ", set.Keys().Select(pyRepr)) + "}";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => pyRepr(e[0]) + ": " + pyRepr(e[1]))) + "}";
             if (v is PyDate dt) return "datetime.date(" + dt.y + ", " + dt.m + ", " + dt.d + ")";
             if (v is RecordVal r) return r.cls.py + "(" + string.Join(", ", r.cls.fields.Select(f => f.py + "=" + pyRepr(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
@@ -616,7 +705,7 @@ namespace Thunder
         // ── Python operators ──────────────────────────────────────────────────────────────────────────────────────
         public static object pyLen(object v)
         {
-            if (v is string s) return new BigInteger(chars(s).Count);
+            if (v is string s) return new BigInteger(strLen(s));
             if (v is List<object> l) return new BigInteger(l.Count);
             if (v is Tuple t) return new BigInteger(t.items.Count);
             if (v is PyDict m) return new BigInteger(m.Size);
@@ -699,6 +788,7 @@ namespace Thunder
             if (((BigInteger)b).IsZero) throw DividedByZero("You divided by zero.");
         }
         public static object intDiv(object a, object b) { wholeParts(a, b, "without the remainder"); return BigInteger.Divide((BigInteger)a, (BigInteger)b); }
+        public static object remainder(object a, object b) { wholeParts(a, b, "with its remainder"); return BigInteger.Remainder((BigInteger)a, (BigInteger)b); }
         public static object floorDiv(object a, object b)
         {
             wholeParts(a, b, "rounded down");
@@ -730,6 +820,8 @@ namespace Thunder
                 var n = BigInteger.Remainder(na, nb);
                 return !n.IsZero && (n.Sign < 0) != (nb.Sign < 0) ? n + nb : n;
             }
+            if (x.inf) throw KindMismatch("Infinity has no remainder.");
+            if (y.inf) return x.IsZero() || x.s == y.s ? a : b;
             var r = Dec.Rem(x, y);
             if (!r.IsZero() && (r.s == 1) != (y.s == 1 && !y.IsZero())) r = Dec.Add(r, y);
             if (money) return new Money(r);
@@ -747,6 +839,11 @@ namespace Thunder
             return p == 0 ? (object)d.ToBigInt() : d;
         }
 
+        // The whole number below x or above it.
+        static BigInteger wholeNear(object x, string way) { if (!isNumber(x)) throw KindMismatch("Only a number can be rounded " + way + ", but this is " + describe(x) + "."); return (BigInteger)roundTo(x); }
+        public static object roundDown(object x) { var n = wholeNear(x, "down"); return numCmp(n, x) > 0 ? n - 1 : n; }
+        public static object roundUp(object x) { var n = wholeNear(x, "up"); return numCmp(n, x) < 0 ? n + 1 : n; }
+
         public static bool eq(object a, object b)
         {
             if (same(a, b) && !(a is Dec)) return true;
@@ -761,7 +858,7 @@ namespace Thunder
             if (a is string || b is string) return same(a, b);
             if (a is List<object> la && b is List<object> lb) { if (la.Count != lb.Count) return false; for (int i = 0; i < la.Count; i++) if (!(same(la[i], lb[i]) || eq(la[i], lb[i]))) return false; return true; }
             if (a is Tuple ta && b is Tuple tb) { if (ta.items.Count != tb.items.Count) return false; for (int i = 0; i < ta.items.Count; i++) if (!eq(ta.items[i], tb.items[i])) return false; return true; }
-            if (a is PyDict da && b is PyDict db) return da.Size == db.Size && da.Entries().All(e => db.m.ContainsKey(PyDict.KeyOf(e[0])) && eq(e[1], db.m[PyDict.KeyOf(e[0])][1]));
+            if (a is PyDict da && b is PyDict db) return da is PySet == db is PySet && da.Size == db.Size && da.Entries().All(e => db.TryGet(e[0], out var other) && eq(e[1], other));
             if (a is RecordVal ra && b is RecordVal rb) return ReferenceEquals(ra.cls, rb.cls) && ra.cls.fields.All(f => eq(ra.f.TryGetValue(f.py, out var x) ? x : null, rb.f.TryGetValue(f.py, out var y) ? y : null));
             if (a is PyDate pa && b is PyDate pb) return pa.Num() == pb.Num();
             return false;
@@ -805,9 +902,12 @@ namespace Thunder
         }
         static int cmpStr(string a, string b)
         {
-            var x = chars(a); var y = chars(b);
-            for (int i = 0; i < Math.Min(x.Count, y.Count); i++) { int d = cp(x[i]) - cp(y[i]); if (d != 0) return Math.Sign(d); }
-            return Math.Sign(x.Count - y.Count);
+            int i = 0, n = Math.Min(a.Length, b.Length);
+            while (i < n && a[i] == b[i]) i++;
+            if (i == n) return Math.Sign(a.Length - b.Length);
+            if (i > 0 && char.IsHighSurrogate(a[i - 1]) && (char.IsLowSurrogate(a[i]) || char.IsLowSurrogate(b[i]))) i--; // the letter starts one unit back
+            static int at(string s, int k) => char.IsSurrogatePair(s, k) ? char.ConvertToUtf32(s[k], s[k + 1]) : s[k];
+            return Math.Sign(at(a, i) - at(b, i));
         }
 
         public static bool contains(object container, object item)
@@ -824,9 +924,10 @@ namespace Thunder
         }
 
         sealed class Keyed { public object v; public object k; public int i; }
-        public static List<object> pySort(List<object> items, Func<object, object> key, bool reverse)
+        public static List<object> pySort(List<object> items, Func<object, object> key, bool reverse) =>
+            sortKeys(items.Select((v, i) => new Keyed { v = v, k = key != null ? key(v) : v, i = i }).ToArray(), reverse);
+        static List<object> sortKeys(Keyed[] keyed, bool reverse)
         {
-            var keyed = items.Select((v, i) => new Keyed { v = v, k = key != null ? key(v) : v, i = i }).ToArray();
             V8Sort.Sort(keyed, (x, y) =>
             {
                 if (compare("<", reverse ? y.k : x.k, reverse ? x.k : y.k)) return -1;
@@ -958,6 +1059,7 @@ namespace Thunder
             if (v is Money) throw KindMismatch("Money has no JSON form of its own: use its amount, for example price's amount.");
             if (v is List<object> l) return l.Select(jsonReady).ToList();
             if (v is Tuple t) return t.items.Select(jsonReady).ToList();
+            if (v is PySet set) return set.Keys().Select(jsonReady).ToList();
             if (v is PyDict m)
             {
                 var out_ = new PyDict();
@@ -1029,8 +1131,8 @@ namespace Thunder
             if (items.Count > 2) throw new PyErr("ValueError", "too many values to unpack (expected 2, got " + items.Count + ")");
             return items;
         }
-        public static List<object> mapItems(object m) { if (!(m is PyDict d)) throw attrErr(m, "items"); return d.Items(); }
-        public static List<object> pairsOf(object c) => c is PyDict d ? d.Items() : pyList(c);
+        public static List<object> mapItems(object m) { if (!(m is PyDict d) || m is PySet) throw attrErr(m, "items"); return d.Items(); }
+        public static List<object> pairsOf(object c) => c is PyDict d && !(c is PySet) ? d.Items() : pyList(c);
         public static object tupleAt(object t, int i) => ((Tuple)t).items[i];
 
         static readonly object NO_DEFAULT = new object();
@@ -1059,11 +1161,21 @@ namespace Thunder
             else if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
             else throw KindMismatch(describe(c) + " has no entries that can be changed.");
         }
+        /** word at 1: its first letter. */
+        static object letterAt(string t, object position, object dflt)
+        {
+            if (!(position is BigInteger pos)) throw KindMismatch("A position in a list is a whole number, not " + describe(position) + ".");
+            int n = strLen(t);
+            if (pos >= 1 && pos <= n) return n == t.Length ? t[(int)pos - 1].ToString() : chars(t)[(int)pos - 1];
+            if (!ReferenceEquals(dflt, NO_DEFAULT)) return dflt;
+            throw MissingValue("There is no item " + pos + ": the text has " + n + " letter" + (n == 1 ? "" : "s") + ".");
+        }
         public static object entry(object c, object k) => entry(c, k, NO_DEFAULT);
         public static object entry(object c, object k, object dflt)
         {
             if (c is List<object> || c is Tuple) return itemAt(c, k, dflt);
-            if (c is PyDict d) { if (d.Has(k)) return d.Get(k); if (!ReferenceEquals(dflt, NO_DEFAULT)) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
+            if (c is string s) return letterAt(s, k, dflt);
+            if (c is PyDict d) { if (d.TryGet(k, out var v)) return v; if (!ReferenceEquals(dflt, NO_DEFAULT)) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
             if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
             throw KindMismatch(describe(c) + " has no entries.");
         }
@@ -1071,7 +1183,7 @@ namespace Thunder
         public static object mapGet(object m, object k, object dflt)
         {
             bool has = !ReferenceEquals(dflt, NO_DEFAULT);
-            if (m is PyDict d) { if (d.Has(k)) return d.Get(k); if (has) return dflt; throw new PyErr("KeyError", pyStr(k), new[] { k }); }
+            if (m is PyDict d) { if (d.TryGet(k, out var v)) return v; if (has) return dflt; throw new PyErr("KeyError", pyStr(k), new[] { k }); }
             if (m == null) throw has ? (Exception)attrErr(m, "get") : TypeErr("'NoneType' object is not subscriptable");
             if (has) throw attrErr(m, "get");
             if (m is List<object> l)
@@ -1098,7 +1210,7 @@ namespace Thunder
             if (obj is Money) throw new PyErr("AttributeError", "Money cannot be changed; make new money instead.");
             throw attrErr(obj, name);
         }
-        static string[] fieldNames(string key) => new[] { key, key.Replace(" ", "_"), key.ToLowerInvariant(), key.ToLowerInvariant().Replace(" ", "_") };
+        static string[] fieldNames(string key) => new[] { key, key.Replace(" ", "_"), key.ToLowerInvariant(), key.ToLowerInvariant().Replace(" ", "_"), key.ToLowerInvariant().Replace(" ", "_") + "_" };
         public static object getField(object obj, string key)
         {
             if (obj == null) throw MissingValue("This value is nothing, so it has no " + key + ".");
@@ -1128,12 +1240,12 @@ namespace Thunder
             throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
         }
 
-        public static object addTo(object target, object value) { if (target is List<object> l) { l.Add(value); return l; } return add(target, value); }
+        public static object addTo(object target, object value) { if (target is List<object> l) { l.Add(value); return l; } if (target is PySet s) { s.Set(value, true); return s; } return add(target, value); }
         public static List<object> copyList(object target) { if (!(target is List<object> l)) throw attrErr(target, "append"); return new List<object>(l); }
         public static void appendTo(object target, object value) { if (!(target is List<object> l)) throw attrErr(target, "append"); l.Add(value); }
         public static void removeFrom(object target, object value)
         {
-            if (target is PyDict d) { if (!d.Has(value)) throw MissingValue("There is no entry for " + show(value) + " to remove."); d.Delete(value); return; }
+            if (target is PyDict d) { if (!d.Has(value)) throw MissingValue(d is PySet ? show(value) + " is not in the set, so it can't be removed." : "There is no entry for " + show(value) + " to remove."); d.Delete(value); return; }
             if (!contains(target, value)) throw MissingValue(show(value) + " is not in the list, so it can't be removed.");
             if (!(target is List<object> l)) throw attrErr(target, "remove");
             l.RemoveAt(l.FindIndex(x => same(x, value) || eq(x, value)));
@@ -1196,6 +1308,8 @@ namespace Thunder
                 case "jsonData": return jsonParse(textOf(a, "\"the JSON data in\""));
                 case "keys": if (!(a is PyDict dk)) throw attrErr(a, "keys"); return dk.Keys();
                 case "values": if (!(a is PyDict dv)) throw attrErr(a, "values"); return dv.Values();
+                case "code": { var cs = chars(textOf(a, "\"the code of\"")); if (cs.Count != 1) throw KindMismatch("\"the code of\" needs one letter, but it is " + describe(a) + "."); return new BigInteger(cp(cs[0])); }
+                case "character": { if (!(a is BigInteger n) || n < 0 || n > 1114111 || (n >= 55296 && n <= 57343)) throw KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + "."); return char.ConvertFromUtf32((int)n); }
                 default: throw new PyErr("NameError", "name '" + op + "' is not defined");
             }
         }
@@ -1363,6 +1477,144 @@ namespace Thunder
             while (j > i && PUNCT.Contains(a[j - 1])) j--;
             return string.Concat(a.Skip(i).Take(j - i));
         }
+
+        // ── parts of lists, taking and putting items, sets, and whole-number work ───────────────────────────────────
+        // Positions start at 1. The names and the words are engine-values.mjs's.
+        static BigInteger wholeFor(object v, string what) => v is BigInteger n ? n : throw KindMismatch(what + " a whole number, not " + describe(v) + ".");
+        static List<object> changeable(object v, string what) => v is List<object> l ? l : throw KindMismatch(what + " a list, but it is " + describe(v) + ".");
+        /** Items lo to hi that are there; hi null means to the end. */
+        static object sliced(object v, BigInteger lo, BigInteger? hi, string what)
+        {
+            var s = v as string;
+            var items = v is List<object> l ? l : v is Tuple t ? t.items : null;
+            if (s == null && items == null) throw KindMismatch(what + " a list or text, but it is " + describe(v) + ".");
+            var letters = s != null && !plain(s) ? chars(s) : null;
+            int n = letters != null ? letters.Count : s != null ? s.Length : items.Count;
+            var from = lo < 1 ? BigInteger.One : lo; var to = hi == null || hi > n ? n : hi.Value;
+            if (to < from) return s != null ? "" : new List<object>();
+            int at = (int)from - 1, count = (int)to - at;
+            return letters != null ? string.Concat(letters.GetRange(at, count)) : s != null ? s.Substring(at, count) : items.GetRange(at, count);
+        }
+        public static object slice(object lo, object hi, object v) => sliced(v, wholeFor(lo, "\"items … to … of\" starts at"), hi == null ? null : wholeFor(hi, "\"items … to … of\" ends at"), "\"items … to … of\" needs");
+        public static object firstOf(object n, object v) => sliced(v, BigInteger.One, wholeFor(n, "\"the first … of\" takes"), "\"the first … of\" needs");
+        public static object lastOf(object n, object v)
+        {
+            var k = wholeFor(n, "\"the last … of\" takes");
+            return k <= 0 ? sliced(v, BigInteger.One, BigInteger.Zero, "\"the last … of\" needs") : sliced(v, (BigInteger)pyLen(v) - k + 1, null, "\"the last … of\" needs");
+        }
+        public static object reversed(object v)
+        {
+            if (v is string s) { var letters = chars(s); letters.Reverse(); return string.Concat(letters); }
+            var items = pyList(v); items.Reverse(); return items;
+        }
+        static object pair(object a, object b) => new List<object> { a, b };
+        public static object numbered(object v, object start) { var at = wholeFor(start, "\"numbered from\" starts at"); return pyList(v).Select((x, i) => pair(at + i, x)).ToList(); }
+        public static object paired(object a, object b) => pyList(a).Zip(pyList(b), pair).ToList();
+        public static object counted(object lo, object hi, object by, bool down)
+        {
+            const string WHAT = "\"from … to … by\" counts with";
+            BigInteger a = wholeFor(lo, WHAT), b = wholeFor(hi, WHAT), step = wholeFor(by, WHAT);
+            if (step < 1) throw KindMismatch("\"by\" needs a whole number of at least 1, not " + step + ".");
+            var out_ = new List<object>();
+            if (down) for (var i = a; i >= b; i -= step) out_.Add(i); else for (var i = a; i <= b; i += step) out_.Add(i);
+            return out_;
+        }
+        /** The list or set an item is taken from, which must have one. */
+        static object taking(object v, string which)
+        {
+            int n = v is PySet s ? s.Size : changeable(v, "Items are taken from").Count;
+            return n > 0 ? v : throw MissingValue("The list is empty, so there is no " + which + " item to take.");
+        }
+        static object takeFrom(object v, int i)
+        {
+            if (v is PySet s) { var k = i == 0 ? s.FirstKey : i == s.Size - 1 ? s.LastKey : s.Keys()[i]; s.Delete(k); return k; }
+            var l = (List<object>)v; var x = l[i]; l.RemoveAt(i); return x;
+        }
+        static object takeBest(object v, string op)
+        {
+            var items = v is PySet s ? s.Keys() : (List<object>)v;
+            int best = 0;
+            for (int i = 1; i < items.Count; i++) if (compare(op, items[i], items[best])) best = i;
+            return takeFrom(v, best);
+        }
+        public static object takeFirst(object v) => takeFrom(taking(v, "first"), 0);
+        public static object takeLast(object v) { taking(v, "last"); return takeFrom(v, (v is PySet s ? s.Size : ((List<object>)v).Count) - 1); }
+        public static object takeSmallest(object v) => takeBest(taking(v, "smallest"), "<");
+        public static object takeLargest(object v) => takeBest(taking(v, "largest"), ">");
+        public static object takeAt(object k, object v)
+        {
+            if (v is PyDict m) { if (!m.TryGet(k, out var x)) throw MissingValue("There is no entry for " + show(k) + " to take."); m.Delete(k); return x; }
+            itemAt(changeable(v, "Items are taken from"), k);
+            return takeFrom(v, (int)(BigInteger)k - 1);
+        }
+        public static object insertAt(object v, object position, object x)
+        {
+            var l = changeable(v, "Items are inserted into");
+            var at = wholeFor(position, "A position in a list is");
+            if (at < 1 || at > l.Count + 1) throw MissingValue("Nothing can be inserted at " + at + ": the list has " + l.Count + " item" + (l.Count == 1 ? "" : "s") + ".");
+            l.Insert((int)at - 1, x);
+            return null;
+        }
+        public static object positionOf(object x, object v)
+        {
+            var s = v as string;
+            int i = s != null ? (x is string t ? s.IndexOf(t, StringComparison.Ordinal) : -1) : (v as List<object> ?? pyList(v)).FindIndex(y => same(y, x) || eq(y, x));
+            if (i < 0) throw MissingValue(show(x) + " is not in " + (s != null ? "the text" : "the list") + ", so it has no position.");
+            return new BigInteger(s != null ? strLen(s.Substring(0, i)) : i) + 1;
+        }
+        public static object countIn(object x, object v)
+        {
+            if (v is string s) { var t = textOf(x, "\"the count of … in\" a text"); return new BigInteger(t == "" ? strLen(s) + 1 : s.Split(t).Length - 1); }
+            return new BigInteger(pyIter(v).Count(y => same(y, x) || eq(y, x)));
+        }
+        public static object setOf(object v) { var out_ = new PySet(); foreach (var x in pyIter(v)) out_.Set(x, true); return out_; }
+        public static object mapFrom(object v) { var out_ = new PyDict(); foreach (var p in pairsOf(v)) { var kv = unpack2(p); out_.Set(kv[0], kv[1]); } return out_; }
+        public static object mapOf(params object[] kv) { var out_ = new PyDict(); for (int i = 0; i < kv.Length; i += 2) out_.Set(kv[i], kv[i + 1]); return out_; }
+        /** The items of one list for that many names. */
+        public static object unpack(object v, object n)
+        {
+            if (!(v is List<object> || v is Tuple || v is string)) throw KindMismatch(n + " names need a list of " + n + " items, but this is " + describe(v) + ".");
+            var items = pyList(v);
+            if (items.Count != (BigInteger)n) throw MissingValue(n + " names need a list of " + n + " items, but this one has " + items.Count + ".");
+            return items;
+        }
+        /** The items sorted by their keys, worked out before. */
+        public static object sortedBy(object v, object keys, bool desc) { var ks = (List<object>)keys; return sortKeys(pyList(v).Select((x, i) => new Keyed { v = x, k = ks[i], i = i }).ToArray(), desc); }
+        public static object sortKeyed(object v, object keys, bool desc) { var l = changeable(v, "Only a list can be sorted: this needs"); var sorted = (List<object>)sortedBy(l, keys, desc); l.Clear(); l.AddRange(sorted); return null; }
+        static BigInteger wholePower(BigInteger a, BigInteger b) => a.IsZero || a.IsOne ? (b.IsZero ? BigInteger.One : a) : a == BigInteger.MinusOne ? (b.IsEven ? BigInteger.One : a) : BigInteger.Pow(a, checked((int)b));
+        public static object power(object a, object b)
+        {
+            var times = wholeFor(b, "The power in \"**\" is");
+            if (a is BigInteger w) return times.Sign >= 0 ? wholePower(w, times) : divide(BigInteger.One, wholePower(w, -times));
+            var out_ = Dec.Int(BigInteger.One); var x = toDec(a);
+            for (var n = BigInteger.Abs(times); !n.IsZero;) { if (!n.IsEven) out_ = Dec.Mul(out_, x); n >>= 1; if (!n.IsZero) x = Dec.Mul(x, x); }
+            return times.Sign < 0 ? divide(BigInteger.One, out_) : out_;
+        }
+        const string BITS = "Work on bits needs";
+        public static object bitAnd(object a, object b) => wholeFor(a, BITS) & wholeFor(b, BITS);
+        public static object bitOr(object a, object b) => wholeFor(a, BITS) | wholeFor(b, BITS);
+        public static object bitXor(object a, object b) => wholeFor(a, BITS) ^ wholeFor(b, BITS);
+        static BigInteger shiftPlaces(object n) { var k = wholeFor(n, BITS); return k.Sign >= 0 ? k : throw KindMismatch("Bits are shifted by a whole number of at least 0, not " + k + "."); }
+        public static object shiftLeft(object a, object n) { var x = wholeFor(a, BITS); var k = shiftPlaces(n); return x.IsZero ? x : x << checked((int)k); }
+        public static object shiftRight(object a, object n) { var x = wholeFor(a, BITS); var k = shiftPlaces(n); return k > int.MaxValue ? (x.Sign < 0 ? BigInteger.MinusOne : BigInteger.Zero) : x >> (int)k; }
+        public static bool isDigit(object t) { var s = textOf(t, "\"is a digit\""); return s != "" && s.All(char.IsAsciiDigit); }
+        public static bool isLetter(object t)
+        {
+            var s = textOf(t, "\"is a letter\"");
+            for (int i = 0; i < s.Length; i += char.IsSurrogatePair(s, i) ? 2 : 1) if (!char.IsLetter(s, i)) return false;
+            return s != "";
+        }
+        /** The whole part of 3.7 is 3, and of -3.7 is -3: what is after the point is dropped. */
+        public static object wholePart(object v)
+        {
+            if (v is BigInteger) return v;
+            if (!(v is Dec d)) throw KindMismatch("\"the whole part of\" needs a number, but it is " + describe(v) + ".");
+            if (d.inf) throw KindMismatch("Infinity has no whole part.");
+            return d.ToBigInt();
+        }
+        /** The very same record, list, or map; for other values (numbers, text), the same value. */
+        public static bool sameOne(object a, object b) => same(a, b) || (!(a is List<object>) && !(a is PyDict) && !(a is RecordVal) && eq(a, b));
+        public static object infinity() => Dec.Infinite(0);
 
         // ── Running compiled C#: frames (for error lines), output, and the program or its tests ────────────────────
         static readonly List<Frame> frames = new List<Frame>();

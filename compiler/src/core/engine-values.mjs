@@ -147,6 +147,7 @@ export class Dec {
   }
   signed() { return this.s ? -this.c : this.c; }
   static add(a, b) {
+    if (a.inf || b.inf) { if (a.inf && b.inf && a.s !== b.s) throw new PyErr('InvalidOperation', 'infinity minus infinity has no answer'); return a.inf ? a : b; }
     const e = Math.min(a.e, b.e);
     const x = a.signed() * pow10(a.e - e), y = b.signed() * pow10(b.e - e);
     const sum = x + y;
@@ -155,12 +156,14 @@ export class Dec {
     else s = sum < 0n ? 1 : 0;
     return new Dec(s, sum < 0n ? -sum : sum, e).fix();
   }
-  negated() { return new Dec(this.s ? 0 : 1, this.c, this.e); }
+  negated() { if (this.inf) return new Infinite(this.s ? 0 : 1); return new Dec(this.s ? 0 : 1, this.c, this.e); }
   static sub(a, b) { return Dec.add(a, b.negated()); }
-  static mul(a, b) { return new Dec(a.s ^ b.s, a.c * b.c, a.e + b.e).fix(); }
+  static mul(a, b) { if (a.inf || b.inf) { if ((!a.inf && a.c === 0n) || (!b.inf && b.c === 0n)) throw new PyErr('InvalidOperation', 'zero times infinity has no answer'); return new Infinite(a.s ^ b.s); } return new Dec(a.s ^ b.s, a.c * b.c, a.e + b.e).fix(); }
   /** Python's Decimal division: exact when it can be, else 28 digits. */
   static div(a, b) {
     const s = a.s ^ b.s;
+    if (a.inf) { if (b.inf) throw new PyErr('InvalidOperation', 'infinity divided by infinity has no answer'); return new Infinite(s); }
+    if (b.inf) return new Dec(s, 0n, 0);
     if (a.c === 0n) return new Dec(s, 0n, a.e - b.e).fix();
     const shift = ndigits(b.c) - ndigits(a.c) + PREC + 1;
     let exp = a.e - b.e - shift;
@@ -173,30 +176,35 @@ export class Dec {
   }
   /** Decimal % Decimal: the remainder with the sign of the dividend. */
   static rem(a, b) {
+    if (a.inf) throw new PyErr('InvalidOperation', 'infinity has no remainder');
+    if (b.inf) return a;
     const e = Math.min(a.e, b.e);
     const x = a.c * pow10(a.e - e), y = b.c * pow10(b.e - e);
     return new Dec(a.s, x % y, e).fix();
   }
-  neg() { return (this.c === 0n ? new Dec(0, 0n, this.e) : this.negated()).fix(); }
-  abs() { return new Dec(0, this.c, this.e).fix(); }
+  neg() { if (this.inf) return this.negated(); return (this.c === 0n ? new Dec(0, 0n, this.e) : this.negated()).fix(); }
+  abs() { if (this.inf) return new Infinite(0); return new Dec(0, this.c, this.e).fix(); }
   static cmp(a, b) {
+    if (a.inf || b.inf) { const of = (x) => (x.inf ? (x.s ? -1 : 1) : 0); return Math.sign(of(a) - of(b)); }
     const e = Math.min(a.e, b.e);
     const x = a.signed() * pow10(a.e - e), y = b.signed() * pow10(b.e - e);
     return x < y ? -1 : x > y ? 1 : 0;
   }
   /** quantize to exponent `e` rounding half away from zero. */
   quantizeHalfUp(e) {
+    if (this.inf) throw KindMismatch('Infinity can\'t be rounded.');
     if (e <= this.e) return new Dec(this.s, this.c * pow10(this.e - e), e);
     const p = pow10(e - this.e);
     let q = this.c / p;
     if ((this.c % p) * 2n >= p) q += 1n;
     return new Dec(this.s, q, e);
   }
-  isIntegral() { if (this.e >= 0) return true; return this.c % pow10(-this.e) === 0n; }
+  isIntegral() { if (this.inf) return false; if (this.e >= 0) return true; return this.c % pow10(-this.e) === 0n; }
   /** int(d): toward zero. */
   toBigInt() { const v = this.e >= 0 ? this.c * pow10(this.e) : this.c / pow10(-this.e); return this.s ? -v : v; }
   /** str(Decimal): Python's to-scientific-string. */
   toString() {
+    if (this.inf) return this.s ? '-infinity' : 'infinity';
     const digits = this.c.toString();
     const left = this.e + digits.length;
     const dot = this.e <= 0 && left > -6 ? left : 1;
@@ -209,6 +217,7 @@ export class Dec {
   }
   /** format(d, "f") or format(d, ",.Nf"). */
   toFixed(places = null, group = false) {
+    if (this.inf) return this.toString();
     let d = this;
     if (places != null) d = d.roundHalfEven(-places);
     const digits = d.c.toString();
@@ -230,12 +239,17 @@ export class Dec {
   }
   /** A key equal for equal numbers (1 and 1.0 and 1.00 are the same map key, as in Python). */
   key() {
+    if (this.inf) return this.s ? '-inf' : 'inf';
     if (this.c === 0n) return '0';
     let c = this.c, e = this.e;
     while (c % TEN === 0n) { c /= TEN; e += 1; }
     return `${this.s ? '-' : ''}${c}e${e}`;
   }
 }
+
+/** Larger than every number (or, negative, smaller): "infinity". */
+class Infinite extends Dec { constructor(s) { super(s, 1n, 0); this.inf = true; } fix() { return this; } }
+export const infinity = () => new Infinite(0);
 
 // ── Money ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -288,6 +302,9 @@ export const NOT_GIVEN = Object.freeze({ notGiven: true });
 /** A name's value, or the error for a name no line has set yet (undefined in compiled TypeScript). */
 export function wasSet(v, py) { if (v === undefined || v === NOT_GIVEN) throw UnsetName(py); return v; }
 
+/** A list used as a key is kept as it was then: changing the list later does not change the key. */
+const keyCopy = (k) => (Array.isArray(k) ? k.map(keyCopy) : k);
+
 /** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
 export class PyDict {
   constructor() { this.m = new Map(); }
@@ -297,19 +314,23 @@ export class PyDict {
     if (typeof k === 'boolean' || typeof k === 'bigint' || k instanceof Dec) return `n${Dec.of(k).key()}`;
     if (k instanceof Money) return `m${k.amount.key()}`;
     if (k instanceof PyDate) return `d${k.iso()}`;
-    if (k instanceof Tuple) return `t(${k.items.map(PyDict.keyOf).join(',')})`;
+    // (Each part with its length in front: ["a,sb"] and ["a", "b"] are two keys.)
+    if (k instanceof Tuple || Array.isArray(k)) return `t(${(Array.isArray(k) ? k : k.items).map((x) => { const p = PyDict.keyOf(x); return `${p.length}:${p}`; }).join('')})`;
     if (k === NOT_GIVEN) return 'G';
     throw TypeErr(`unhashable type: '${typeName(k)}'`);
   }
   has(k) { return this.m.has(PyDict.keyOf(k)); }
   get(k) { const e = this.m.get(PyDict.keyOf(k)); return e ? e[1] : undefined; }
-  set(k, v) { const id = PyDict.keyOf(k); const e = this.m.get(id); if (e) e[1] = v; else this.m.set(id, [k, v]); }
+  set(k, v) { const id = PyDict.keyOf(k); const e = this.m.get(id); if (e) e[1] = v; else this.m.set(id, [keyCopy(k), v]); }
   delete(k) { this.m.delete(PyDict.keyOf(k)); }
   get size() { return this.m.size; }
   keys() { return [...this.m.values()].map((e) => e[0]); }
   values() { return [...this.m.values()].map((e) => e[1]); }
   items() { return [...this.m.values()].map((e) => new Tuple([e[0], e[1]])); }
 }
+
+/** A set: a map whose keys are its items (each once, in the order they were added). */
+export class PySet extends PyDict {}
 
 /** A record (a Python dataclass): its kind, and its field values in declaration order. */
 export class RecordVal {
@@ -335,6 +356,7 @@ export function typeName(v) {
   if (v instanceof Money) return 'Money';
   if (Array.isArray(v)) return 'list';
   if (v instanceof Tuple) return 'tuple';
+  if (v instanceof PySet) return 'set';
   if (v instanceof PyDict) return 'dict';
   if (v instanceof PyDate) return 'datetime.date';
   if (v instanceof RecordVal) return v.cls.py;
@@ -363,6 +385,7 @@ export function show(v) {
   if (v instanceof Dec) { const t = v.toFixed(), s = t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; return s === '-0' ? '0' : s; } // zero has no sign
   if (Array.isArray(v)) return `[${v.map(show).join(', ')}]`;
   if (v instanceof Tuple) return `[${v.items.map(show).join(', ')}]`;
+  if (v instanceof PySet) return `{${v.keys().map(show).join(', ')}}`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${show(k)}: ${show(x)}`).join(', ')}}`;
   if (v instanceof RecordVal) return `${v.cls.py}(${v.cls.fields.map((f) => `${f.py.replace(/_/g, ' ')}: ${show(v.f.get(f.py))}`).join(', ')})`;
   if (v instanceof PyDate) return v.iso();
@@ -393,6 +416,7 @@ export function pyRepr(v) {
   if (v instanceof Money) return `Money('${v.amount.toFixed()}')`;
   if (Array.isArray(v)) return `[${v.map(pyRepr).join(', ')}]`;
   if (v instanceof Tuple) return v.items.length === 1 ? `(${pyRepr(v.items[0])},)` : `(${v.items.map(pyRepr).join(', ')})`;
+  if (v instanceof PySet) return `{${v.keys().map(pyRepr).join(', ')}}`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${pyRepr(k)}: ${pyRepr(x)}`).join(', ')}}`;
   if (v instanceof PyDate) return `datetime.date(${v.y}, ${v.m}, ${v.d})`;
   if (v instanceof RecordVal) return `${v.cls.py}(${v.cls.fields.map((f) => `${f.py}=${pyRepr(v.f.get(f.py))}`).join(', ')})`;
@@ -524,6 +548,8 @@ function wholeParts(a, b, words) {
   if (b === 0n) throw DividedByZero('You divided by zero.');
 }
 export function intDiv(a, b) { wholeParts(a, b, 'without the remainder'); return a / b; }
+/** The remainder of a / b, with the sign of a: -7 / 2 leaves -1. */
+export function remainder(a, b) { wholeParts(a, b, 'with its remainder'); return a % b; }
 export function floorDiv(a, b) { wholeParts(a, b, 'rounded down'); const q = a / b; return a % b !== 0n && (a < 0n) !== (b < 0n) ? q - 1n : q; }
 
 /** divide(a, b) in thunder_runtime.py: always exact. */
@@ -547,6 +573,8 @@ export function modulo(a, b) {
   const y = b instanceof Money ? b.amount : toDec(b);
   if (y.isZero()) throw DividedByZero('You divided by zero.');
   if (typeof a === 'bigint' && typeof b === 'bigint') { const n = a % b; return n !== 0n && (n < 0n) !== (b < 0n) ? n + b : n; }
+  if (x.inf) throw KindMismatch('Infinity has no remainder.');
+  if (y.inf) return x.isZero() || x.s === y.s ? a : b;
   let r = Dec.rem(x, y);
   if (!r.isZero() && (r.s === 1) !== (y.s === 1 && !y.isZero())) r = Dec.add(r, y);
   if (money) return new Money(r);
@@ -568,6 +596,11 @@ export function roundTo(x, places = 0n) {
   return p === 0 ? d.toBigInt() : d;
 }
 
+/** The whole number below x, or above it: -2.5 is -3 rounded down and -2 rounded up. */
+export function roundDown(x) { const n = wholeNear(x, 'down'); return numCmp(n, x) > 0 ? n - 1n : n; }
+export function roundUp(x) { const n = wholeNear(x, 'up'); return numCmp(n, x) < 0 ? n + 1n : n; }
+function wholeNear(x, way) { if (!isNumber(x)) throw KindMismatch(`Only a number can be rounded ${way}, but this is ${describe(x)}.`); return roundTo(x); }
+
 /** Python ==. */
 export function eq(a, b) {
   if (a instanceof Secret || b instanceof Secret) return secretEquals(a, b);
@@ -582,7 +615,7 @@ export function eq(a, b) {
   if (typeof a === 'string' || typeof b === 'string') return a === b;
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => x === b[i] || eq(x, b[i]));
   if (a instanceof Tuple && b instanceof Tuple) return a.items.length === b.items.length && a.items.every((x, i) => eq(x, b.items[i]));
-  if (a instanceof PyDict && b instanceof PyDict) return a.size === b.size && [...a.m.entries()].every(([k, [, v]]) => b.m.has(k) && eq(v, b.m.get(k)[1]));
+  if (a instanceof PyDict && b instanceof PyDict) return a instanceof PySet === b instanceof PySet && a.size === b.size && [...a.m.entries()].every(([k, [, v]]) => b.m.has(k) && eq(v, b.m.get(k)[1]));
   if (a instanceof RecordVal && b instanceof RecordVal) return a.cls === b.cls && a.cls.fields.every((f) => eq(a.f.get(f.py), b.f.get(f.py)));
   if (a instanceof PyDate && b instanceof PyDate) return a.num() === b.num();
   return false;
@@ -789,6 +822,7 @@ function jsonReady(v) {
   if (v instanceof Money) throw KindMismatch("Money has no JSON form of its own: use its amount, for example price's amount.");
   if (Array.isArray(v)) return v.map(jsonReady);
   if (v instanceof Tuple) return v.items.map(jsonReady);
+  if (v instanceof PySet) return v.keys().map(jsonReady);
   if (v instanceof PyDict) {
     const out = new PyDict();
     for (const [k, x] of v.m.values()) { if (typeof k !== 'string') throw KindMismatch(`A JSON object's keys are text, but one is ${describe(k)}.`); out.set(k, jsonReady(x)); }
@@ -844,8 +878,8 @@ export function unpack2(el) {
   return items;
 }
 
-export function mapItems(m) { if (!(m instanceof PyDict)) throw attrErr(m, 'items'); return m.items(); }
-export function pairsOf(c) { return c instanceof PyDict ? c.items() : pyList(c); }
+export function mapItems(m) { if (!(m instanceof PyDict) || m instanceof PySet) throw attrErr(m, 'items'); return m.items(); }
+export function pairsOf(c) { return c instanceof PyDict && !(c instanceof PySet) ? c.items() : pyList(c); }
 
 export function itemAt(items, position, dflt) {
   if (typeof position !== 'bigint') throw KindMismatch(`A position in a list is a whole number, not ${describe(position)}.`);
@@ -868,8 +902,17 @@ export function setEntry(c, k, v) {
   else if (c === null) throw MissingValue(`This value is nothing, so it has no entry for ${show(k)}.`);
   else throw KindMismatch(`${describe(c)} has no entries that can be changed.`);
 }
+/** word at 1: its first letter. */
+function letterAt(t, position, dflt) {
+  if (typeof position !== 'bigint') throw KindMismatch(`A position in a list is a whole number, not ${describe(position)}.`);
+  const plain = !/[\ud800-\udfff]/.test(t), all = plain ? t : Array.from(t);
+  if (position >= 1n && position <= BigInt(all.length)) return all[Number(position) - 1];
+  if (dflt !== undefined) return dflt;
+  throw MissingValue(`There is no item ${position}: the text has ${all.length} letter${all.length === 1 ? '' : 's'}.`);
+}
 export function entry(c, k, dflt) {
   if (Array.isArray(c) || c instanceof Tuple) return itemAt(c, k, dflt);
+  if (typeof c === 'string') return letterAt(c, k, dflt);
   if (c instanceof PyDict) { if (c.has(k)) return c.get(k); if (dflt !== undefined) return dflt; throw MissingValue(`There is no entry for ${show(k)}.`); }
   if (c === null) throw MissingValue(`This value is nothing, so it has no entry for ${show(k)}.`);
   throw KindMismatch(`${describe(c)} has no entries.`);
@@ -898,7 +941,7 @@ export function setAttrWith(checkRules, obj, name, value) {
 
 export function getField(obj, key) {
   if (obj === null) throw MissingValue(`This value is nothing, so it has no ${key}.`);
-  const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_')];
+  const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_'), `${key.toLowerCase().replace(/ /g, '_')}_`];
   if (obj instanceof PyDict) {
     for (const k of names) if (obj.has(k)) return obj.get(k);
     for (const [k, v] of obj.m.values()) if (pyStrip(pyStr(k)).toLowerCase() === key.toLowerCase()) return v;
@@ -912,7 +955,7 @@ export function getField(obj, key) {
 }
 export function setFieldWith(setAttr, obj, key, value) {
   if (obj instanceof PyDict) { obj.set(key, value); return; }
-  const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_')];
+  const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_'), `${key.toLowerCase().replace(/ /g, '_')}_`];
   for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) {
     if (k === 'which' && obj.cls.alts) throw KindMismatch(`Which alternative a ${obj.cls.py} is can't be changed.`);
     setAttr(obj, k, value);
@@ -921,12 +964,12 @@ export function setFieldWith(setAttr, obj, key, value) {
   throw MissingValue(`${describe(obj)} has no field "${key}".`);
 }
 
-export function addTo(target, value) { if (Array.isArray(target)) { target.push(value); return target; } return add(target, value); }
+export function addTo(target, value) { if (Array.isArray(target)) { target.push(value); return target; } if (target instanceof PySet) { target.set(value, true); return target; } return add(target, value); }
 /** A new list with the same items (a watched list is changed on a copy, so a refused change leaves it as it was). */
 export function copyList(target) { if (!Array.isArray(target)) throw attrErr(target, 'append'); return [...target]; }
 export function appendTo(target, value) { if (!Array.isArray(target)) throw attrErr(target, 'append'); target.push(value); }
 export function removeFrom(target, value) {
-  if (target instanceof PyDict) { if (!target.has(value)) throw MissingValue(`There is no entry for ${show(value)} to remove.`); target.delete(value); return; }
+  if (target instanceof PyDict) { if (!target.has(value)) throw MissingValue(target instanceof PySet ? `${show(value)} is not in the set, so it can't be removed.` : `There is no entry for ${show(value)} to remove.`); target.delete(value); return; }
   if (!contains(target, value)) throw MissingValue(`${show(value)} is not in the list, so it can't be removed.`);
   if (!Array.isArray(target)) throw attrErr(target, 'remove');
   target.splice(target.findIndex((x) => x === value || eq(x, value)), 1);
@@ -980,6 +1023,8 @@ export function applyOp(op, a) {
     case 'jsonData': return wholeText(jsonParse(textOf(a, '"the JSON data in"')));
     case 'keys': if (!(a instanceof PyDict)) throw attrErr(a, 'keys'); return a.keys();
     case 'values': if (!(a instanceof PyDict)) throw attrErr(a, 'values'); return a.values();
+    case 'code': { const t = textOf(a, '"the code of"'), cs = Array.from(t); if (cs.length !== 1) throw KindMismatch(`"the code of" needs one letter, but it is ${describe(a)}.`); return BigInt(cs[0].codePointAt(0)); }
+    case 'character': { if (typeof a !== 'bigint' || a < 0n || a > 1114111n || (a >= 55296n && a <= 57343n)) throw KindMismatch(`"the character of" needs a letter's number, but it is ${describe(a)}.`); return String.fromCodePoint(Number(a)); }
     default: throw new PyErr('NameError', `name '${op}' is not defined`);
   }
 }
@@ -1169,3 +1214,95 @@ export function stripPunct(w) {
   return a.slice(i, j).join('');
 }
 
+
+// ── parts of lists, taking and putting items, sets, and whole-number work (the {k: 'fn'} nodes) ─────────────────────
+// Positions start at 1. Every runtime has these functions, with the same words when something is wrong.
+
+const wholeFor = (v, what) => { if (typeof v !== 'bigint') throw KindMismatch(`${what} a whole number, not ${describe(v)}.`); return v; };
+const changeable = (v, what) => { if (!Array.isArray(v)) throw KindMismatch(`${what} a list, but it is ${describe(v)}.`); return v; };
+const sliced = (v, lo, hi, what) => {
+  const items = typeof v === 'string' ? Array.from(v) : Array.isArray(v) ? v : v instanceof Tuple ? v.items : null;
+  if (!items) throw KindMismatch(`${what} a list or text, but it is ${describe(v)}.`);
+  const n = BigInt(items.length);
+  const from = lo < 1n ? 1n : lo, to = hi === null || hi > n ? n : hi;
+  const part = to < from ? [] : items.slice(Number(from) - 1, Number(to));
+  return typeof v === 'string' ? part.join('') : part;
+};
+/** items lo to hi of xs: what is there (a start before 1 or an end past the last is fine; an end before the start gives none). */
+export function slice(lo, hi, v) { return sliced(v, wholeFor(lo, '"items … to … of" starts at'), hi === null ? null : wholeFor(hi, '"items … to … of" ends at'), '"items … to … of" needs'); }
+export function firstOf(n, v) { return sliced(v, 1n, wholeFor(n, '"the first … of" takes'), '"the first … of" needs'); }
+export function lastOf(n, v) { wholeFor(n, '"the last … of" takes'); return sliced(v, n <= 0n ? 1n : pyLen(v) - n + 1n, n <= 0n ? 0n : null, '"the last … of" needs'); }
+export function reversed(v) { if (typeof v === 'string') return Array.from(v).reverse().join(''); return pyList(v).reverse(); }
+export function numbered(v, start) { wholeFor(start, '"numbered from" starts at'); return pyList(v).map((x, i) => [start + BigInt(i), x]); }
+export function paired(a, b) { const x = pyList(a), y = pyList(b); return x.slice(0, y.length).map((v, i) => [v, y[i]]); }
+export function counted(lo, hi, by, down) {
+  for (const v of [lo, hi, by]) wholeFor(v, '"from … to … by" counts with');
+  if (by < 1n) throw KindMismatch(`"by" needs a whole number of at least 1, not ${by}.`);
+  const out = [];
+  if (down) for (let i = lo; i >= hi; i -= by) out.push(i); else for (let i = lo; i <= hi; i += by) out.push(i);
+  return out;
+}
+const taking = (v, which) => { if (!(v instanceof PySet)) changeable(v, 'Items are taken from'); if (!(v instanceof PySet ? v.size : v.length)) throw MissingValue(`The list is empty, so there is no ${which} item to take.`); return v; };
+const best = (items, op) => items.reduce((b, x, i) => (compare(op, x, items[b]) ? i : b), 0);
+const takeFrom = (v, i) => { if (v instanceof PySet) { const k = i === 0 ? v.m.values().next().value[0] : v.keys()[i]; v.delete(k); return k; } return i === 0 ? v.shift() : v.splice(i, 1)[0]; };
+export function takeFirst(v) { return takeFrom(taking(v, 'first'), 0); }
+export function takeLast(v) { taking(v, 'last'); return v instanceof PySet ? takeFrom(v, v.size - 1) : v.pop(); }
+export function takeSmallest(v) { taking(v, 'smallest'); return takeFrom(v, best(pyIter(v), '<')); }
+export function takeLargest(v) { taking(v, 'largest'); return takeFrom(v, best(pyIter(v), '>')); }
+export function takeAt(k, v) {
+  if (v instanceof PyDict) { if (!v.has(k)) throw MissingValue(`There is no entry for ${show(k)} to take.`); const x = v.get(k); v.delete(k); return x; }
+  itemAt(changeable(v, 'Items are taken from'), k);
+  return v.splice(Number(k) - 1, 1)[0];
+}
+export function insertAt(v, position, x) {
+  changeable(v, 'Items are inserted into');
+  wholeFor(position, 'A position in a list is');
+  if (position < 1n || position > BigInt(v.length) + 1n) throw MissingValue(`Nothing can be inserted at ${position}: the list has ${v.length} item${v.length === 1 ? '' : 's'}.`);
+  v.splice(Number(position) - 1, 0, x);
+  return null;
+}
+export function positionOf(x, v) {
+  const i = typeof v === 'string' ? (typeof x === 'string' ? v.indexOf(x) : -1) : pyIter(v).findIndex((y) => y === x || eq(y, x));
+  if (i < 0) throw MissingValue(`${show(x)} is not in ${typeof v === 'string' ? 'the text' : 'the list'}, so it has no position.`);
+  return BigInt(typeof v === 'string' ? strLen(v.slice(0, i)) : i) + 1n;
+}
+export function countIn(x, v) {
+  if (typeof v === 'string') { const t = textOf(x, '"the count of … in" a text'); return t === '' ? BigInt(strLen(v)) + 1n : BigInt(v.split(t).length - 1); }
+  return BigInt(pyIter(v).filter((y) => y === x || eq(y, x)).length);
+}
+export function setOf(v) { const out = new PySet(); for (const x of pyIter(v)) out.set(x, true); return out; }
+export function mapFrom(v) { const out = new PyDict(); for (const p of pairsOf(v)) { const [k, x] = unpack2(p); out.set(k, x); } return out; }
+export function mapOf(...kv) { const out = new PyDict(); for (let i = 0; i < kv.length; i += 2) out.set(kv[i], kv[i + 1]); return out; }
+export function unpack(v, n) {
+  const items = Array.isArray(v) || v instanceof Tuple || typeof v === 'string' ? pyList(v) : null;
+  if (!items) throw KindMismatch(`${n} names need a list of ${n} items, but this is ${describe(v)}.`);
+  if (BigInt(items.length) !== n) throw MissingValue(`${n} names need a list of ${n} items, but this one has ${items.length}.`);
+  return items;
+}
+export function sortedBy(v, keys, desc) { const items = pyList(v); return pySort(items.map((x, i) => [keys[i], x]), (p) => p[0], !!desc).map((p) => p[1]); }
+export function sortKeyed(v, keys, desc) { changeable(v, 'Only a list can be sorted: this needs'); v.splice(0, v.length, ...sortedBy(v, keys, desc)); return null; }
+export function power(a, b) {
+  wholeFor(b, 'The power in "**" is');
+  if (typeof a === 'bigint') return b >= 0n ? a ** b : divide(1n, a ** -b);
+  let out = Dec.int(1n), x = toDec(a);
+  for (let n = b < 0n ? -b : b; n; ) { if (n & 1n) out = Dec.mul(out, x); n >>= 1n; if (n) x = Dec.mul(x, x); }
+  return b < 0n ? divide(1n, out) : out;
+}
+const BITS = 'Work on bits needs';
+export function bitAnd(a, b) { return wholeFor(a, BITS) & wholeFor(b, BITS); }
+export function bitOr(a, b) { return wholeFor(a, BITS) | wholeFor(b, BITS); }
+export function bitXor(a, b) { return wholeFor(a, BITS) ^ wholeFor(b, BITS); }
+const places = (n) => { if (wholeFor(n, BITS) < 0n) throw KindMismatch(`Bits are shifted by a whole number of at least 0, not ${n}.`); return n; };
+export function shiftLeft(a, n) { return wholeFor(a, BITS) << places(n); }
+export function shiftRight(a, n) { return wholeFor(a, BITS) >> places(n); }
+export function isDigit(t) { return /^[0-9]+$/.test(textOf(t, '"is a digit"')); }
+export function isLetter(t) { return /^\p{L}+$/u.test(textOf(t, '"is a letter"')); }
+/** The whole part of 3.7 is 3, and of -3.7 is -3: what is after the point is dropped. */
+export function wholePart(v) {
+  if (typeof v === 'bigint') return v;
+  if (!(v instanceof Dec)) throw KindMismatch(`"the whole part of" needs a number, but it is ${describe(v)}.`);
+  if (v.inf) throw KindMismatch('Infinity has no whole part.');
+  return v.toBigInt();
+}
+/** The very same record, list, or map; for other values (numbers, text), the same value. */
+export function sameOne(a, b) { return a === b || (!Array.isArray(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && eq(a, b)); }

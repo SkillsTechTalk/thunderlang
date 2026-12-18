@@ -387,6 +387,8 @@ export class Gen {
       }
       case 'reverse': this.line(L, `T.reverseInPlace(${this.x(s.target)});`); return;
       case 'do': this.line(L, `${this.x(s.e)};`); return;
+      case 'leave': this.line(L, 'break;'); return;
+      case 'skip': this.line(L, 'continue;'); return;
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;
@@ -508,6 +510,8 @@ export class Gen {
         const name = id(r.py ?? e.name.replace(/ /g, '_'));
         return e.maybeUnset ? `T.wasSet(${name}, ${js(r.py)})` : name;
       }
+      case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
+      case 'when': return `(${this.yn(e.cond, ctx)} ? ${sub(e.a)} : ${sub(e.b)})`;
       case 'call': return e.method ? `T.calling(${[id(e.py), ...e.args.map(sub)].join(', ')})` : `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into an npm package, through the runtime's boundary (runtime-npm.mjs).
       case 'dot': return e.args ? `T.callLibrary(${sub(e.obj)}, ${js(e.attr)}, [${e.args.map(sub).join(', ')}])` : `T.getLibrary(${sub(e.obj)}, ${js(e.attr)})`;
@@ -537,14 +541,14 @@ export class Gen {
         return `T.pySort(T.pyList(${sub(e.list)}), T.keyAt(F, (item: any) => ${this.fieldGet('item', e.field)}), ${!!e.desc})`;
       }
       case 'op': return `T.applyOp(${js(e.op)}, ${sub(e.arg)})`;
-      case 'round': return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
+      case 'round': if (e.mode) return `T.${e.mode === 'down' ? 'roundDown' : 'roundUp'}(${sub(e.e)})`; return `T.roundTo(${sub(e.e)}${e.places ? `, ${sub(e.places)}` : ''})`;
       case 'readFile': return `T.readText(${sub(e.path)})`;
       case 'neg': return `T.neg(${sub(e.e)})`;
       case 'not': return `!${this.yn(e.e, ctx)}`;
       case 'bin': {
         if (e.op === 'and') return `(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv' }[e.op]
+        const fn = { __proto__: null, '+': 'T.add', '-': 'T.sub', '*': 'T.mul', '/': 'T.divide', div: 'T.intDiv', floordiv: 'T.floorDiv', rem: 'T.remainder' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T.intMod' : 'T.modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'null';
       }

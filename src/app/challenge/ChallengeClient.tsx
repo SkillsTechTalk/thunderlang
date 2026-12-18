@@ -36,7 +36,7 @@ export function ChallengeClient({ offer = false, issue, why, title, rule, versio
         {versions.map((v) => {
           const mine = picked === v.key;
           return (
-            <div key={v.key} className={`flex flex-col rounded-2xl border p-4 ${shown && v === odd ? "border-[#FCA5A5]/50" : "border-white/10"}`}>
+            <div key={v.key} className={`flex flex-col rounded-2xl border p-4 ${shown && v === odd ? "border-hl-red/50" : "border-white/10"}`}>
               <div className="flex items-center justify-between gap-3">
                 <p className="font-semibold text-white">{v.label}</p>
                 {!shown && (
@@ -44,7 +44,7 @@ export function ChallengeClient({ offer = false, issue, why, title, rule, versio
                 )}
                 {shown && mine && <span className="text-xs text-haze-300">Your pick</span>}
               </div>
-              <pre className="mt-3 flex-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-[13px] leading-6 text-haze-100" style={{ colorScheme: "dark" }}><HighlightedCode source={v.source} lang={v.path} /></pre>
+              <pre className="mt-3 flex-1 overflow-x-auto rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-[13px] leading-6 text-haze-100"><HighlightedCode source={v.source} lang={v.path} /></pre>
               {shown && (
                 <div className="mt-3 space-y-2 text-sm">
                   <p className="text-xs font-semibold uppercase tracking-wider text-haze-400">Read in Thunder</p>
@@ -57,7 +57,7 @@ export function ChallengeClient({ offer = false, issue, why, title, rule, versio
                       </li>
                     ))}
                   </ul>
-                  <p className={v.verdict.same ? "text-haze-300" : "font-medium text-[#FCA5A5]"}>
+                  <p className={v.verdict.same ? "text-haze-300" : "font-medium text-hl-red"}>
                     <span aria-hidden>{v.verdict.same ? "= " : "≠ "}</span>{v.verdict.same ? "" : "Different: "}{v.verdict.says}
                   </p>
                 </div>

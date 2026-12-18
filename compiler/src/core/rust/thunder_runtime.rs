@@ -7,7 +7,7 @@
 //
 // Values:   whole number -> Int (arbitrary size)   decimal number -> Dec (exact, like Python's Decimal)
 //           money -> Money                         text -> Text   yes/no -> Bool   nothing -> Nothing
-//           list -> List (shared, like Python's)   a pair from a map -> Tuple   map -> Map   record -> Record
+//           list -> List (shared, like Python's)   a pair from a map -> Tuple   map and set -> Map   record -> Record
 //
 // An error is a Rust panic carrying a TErr: it unwinds to the nearest frame, which remembers the Thunder line it
 // happened on, exactly as the other targets' exceptions do.
@@ -84,9 +84,15 @@ fn mag_mul_small(a: &[u32], m: u32) -> Vec<u32> {
     trim(&mut out);
     out
 }
+fn mag_u128(m: &[u32]) -> u128 { m.iter().rev().fold(0, |v, &l| v * BASE as u128 + l as u128) }
+fn mag_of(mut u: u128) -> Vec<u32> {
+    let mut mag = Vec::new();
+    loop { mag.push((u % BASE as u128) as u32); u /= BASE as u128; if u == 0 { return mag; } }
+}
 /// (quotient, remainder) of magnitudes; b is not zero.
 fn mag_divmod(a: &[u32], b: &[u32]) -> (Vec<u32>, Vec<u32>) {
     if mag_cmp(a, b) == Ordering::Less { return (vec![0], a.to_vec()); }
+    if a.len() <= 4 { let (x, y) = (mag_u128(a), mag_u128(b)); return (mag_of(x / y), mag_of(x % y)); } // under 10^36
     if b.len() == 1 {
         let d = b[0] as u64;
         let mut q = vec![0u32; a.len()];
@@ -184,6 +190,54 @@ impl BigInt {
         if self.neg { v = -v; }
         if v > i64::MAX as i128 || v < i64::MIN as i128 { None } else { Some(v as i64) }
     }
+    /// As bits, 32 to a word, the lowest first: a negative number the way Python's & and >> see it (two's complement).
+    fn to_words(&self) -> Vec<u32> {
+        let mut w: Vec<u32> = vec![0];
+        for &l in self.mag.iter().rev() {
+            let mut carry = l as u64;
+            for x in w.iter_mut() { let t = *x as u64 * BASE + carry; *x = t as u32; carry = t >> 32; }
+            if carry > 0 { w.push(carry as u32); }
+        }
+        w.push(0); // room for the sign
+        if self.neg { flip_sign(&mut w); }
+        w
+    }
+    fn from_words(mut w: Vec<u32>) -> BigInt {
+        let neg = w.last().map_or(false, |x| x >> 31 == 1);
+        if neg { flip_sign(&mut w); }
+        let mut mag: Vec<u32> = vec![0];
+        for &x in w.iter().rev() {
+            let mut carry = x as u64;
+            for l in mag.iter_mut() { let t = ((*l as u64) << 32) + carry; *l = (t % BASE) as u32; carry = t / BASE; }
+            while carry > 0 { mag.push((carry % BASE) as u32); carry /= BASE; }
+        }
+        BigInt { neg, mag }.norm()
+    }
+    fn bits(&self, o: &BigInt, f: fn(i64, i64) -> i64) -> BigInt {
+        if let (Some(x), Some(y)) = (self.to_i64(), o.to_i64()) { return BigInt::from_i64(f(x, y)); }
+        let (a, b) = (self.to_words(), o.to_words());
+        let at = |w: &[u32], neg: bool, i: usize| *w.get(i).unwrap_or(&if neg { u32::MAX } else { 0 }) as i64;
+        BigInt::from_words((0..a.len().max(b.len())).map(|i| f(at(&a, self.neg, i), at(&b, o.neg, i)) as u32).collect())
+    }
+    fn shift_left(&self, n: usize) -> BigInt {
+        let mut w = vec![0u32; n / 32];
+        w.push(1 << (n % 32));
+        w.push(0);
+        self.mul(&BigInt::from_words(w))
+    }
+    fn shift_right(&self, n: usize) -> BigInt {
+        if let Some(x) = self.to_i64() { return BigInt::from_i64(x >> n.min(63)); }
+        let w = self.to_words();
+        let sign = if self.neg { u32::MAX } else { 0 };
+        let at = |i: usize| *w.get(i).unwrap_or(&sign) as u64;
+        let k = n / 32;
+        BigInt::from_words((0..w.len().saturating_sub(k).max(1)).map(|i| ((at(i + k) | at(i + k + 1) << 32) >> (n % 32)) as u32).collect())
+    }
+    fn pow(&self, mut n: u64) -> BigInt {
+        let (mut out, mut x) = (big(1), self.clone());
+        while n > 0 { if n & 1 == 1 { out = out.mul(&x); } n >>= 1; if n > 0 { x = x.mul(&x); } }
+        out
+    }
     pub fn ndigits(&self) -> i64 {
         let top = *self.mag.last().unwrap();
         (self.mag.len() as i64 - 1) * 9 + if top == 0 { 1 } else { top.to_string().len() as i64 }
@@ -197,11 +251,20 @@ impl BigInt {
     pub fn to_string(&self) -> String { format!("{}{}", if self.neg { "-" } else { "" }, self.digits()) }
 }
 
+/// The same number with the other sign, in two's complement.
+fn flip_sign(w: &mut [u32]) {
+    let mut carry = true;
+    for x in w.iter_mut() { let (v, c) = (!*x).overflowing_add(carry as u32); *x = v; carry = c; }
+}
 fn big(n: i64) -> BigInt { BigInt::from_i64(n) }
 
 // ── Exact decimals: Python's Decimal with its default context (28 digits, half-even when a result is too long) ──
 
 const PREC: i64 = 28;
+
+/// The exponent that means infinity (larger than every number; with the sign, smaller than every number).
+const INFINITE: i64 = i64::MAX;
+fn no_answer(m: &str) -> ! { raise(py_err("InvalidOperation", m.into())) }
 
 /// sign (true when negative), coefficient >= 0, exponent.
 #[derive(Clone, Debug)]
@@ -212,6 +275,8 @@ fn p10(n: i64) -> BigInt { BigInt::pow10(n) }
 impl Dec {
     pub fn new(s: bool, c: BigInt, e: i64) -> Dec { Dec { s, c, e } }
     pub fn int(n: &BigInt) -> Dec { Dec { s: n.is_neg(), c: n.abs(), e: 0 } }
+    pub fn infinite(s: bool) -> Dec { Dec { s, c: big(1), e: INFINITE } }
+    pub fn inf(&self) -> bool { self.e == INFINITE }
     /// Decimal("text"): exact; None when the text is not a number.
     pub fn parse(text: &str) -> Option<Dec> {
         let t: String = text.trim().replace('_', "");
@@ -244,7 +309,7 @@ impl Dec {
     /// _fix: round to 28 significant digits, half to even.
     pub fn fix(self) -> Dec {
         let d = self.c.ndigits() - PREC;
-        if d <= 0 { return self; }
+        if d <= 0 || self.inf() { return self; }
         let p = p10(d);
         let (mut q, r) = self.c.divrem(&p);
         let half = p10(d - 1).mul_small(5);
@@ -256,6 +321,8 @@ impl Dec {
     }
     pub fn signed(&self) -> BigInt { if self.s { self.c.negate() } else { self.c.clone() } }
     pub fn add(a: &Dec, b: &Dec) -> Dec {
+        if a.inf() && b.inf() && a.s != b.s { no_answer("infinity minus infinity has no answer") }
+        if a.inf() || b.inf() { return if a.inf() { a.clone() } else { b.clone() }; }
         let e = a.e.min(b.e);
         let x = a.signed().mul(&p10(a.e - e));
         let y = b.signed().mul(&p10(b.e - e));
@@ -267,10 +334,15 @@ impl Dec {
     }
     pub fn negated(&self) -> Dec { Dec { s: !self.s, c: self.c.clone(), e: self.e } }
     pub fn sub(a: &Dec, b: &Dec) -> Dec { Dec::add(a, &b.negated()) }
-    pub fn mul(a: &Dec, b: &Dec) -> Dec { Dec { s: a.s != b.s, c: a.c.mul(&b.c), e: a.e + b.e }.fix() }
+    pub fn mul(a: &Dec, b: &Dec) -> Dec {
+        if a.inf() || b.inf() { if a.is_zero() || b.is_zero() { no_answer("zero times infinity has no answer") } return Dec::infinite(a.s != b.s); }
+        Dec { s: a.s != b.s, c: a.c.mul(&b.c), e: a.e + b.e }.fix()
+    }
     /// Python's Decimal division: exact when it can be, else 28 digits.
     pub fn div(a: &Dec, b: &Dec) -> Dec {
         let s = a.s != b.s;
+        if a.inf() { if b.inf() { no_answer("infinity divided by infinity has no answer") } return Dec::infinite(s); }
+        if b.inf() { return Dec { s, c: BigInt::zero(), e: 0 }; }
         if a.c.is_zero() { return Dec { s, c: BigInt::zero(), e: a.e - b.e }.fix(); }
         let shift = b.c.ndigits() - a.c.ndigits() + PREC + 1;
         let mut exp = a.e - b.e - shift;
@@ -287,6 +359,8 @@ impl Dec {
     }
     /// Decimal % Decimal: the remainder with the sign of the dividend.
     pub fn rem(a: &Dec, b: &Dec) -> Dec {
+        if a.inf() { no_answer("infinity has no remainder") }
+        if b.inf() { return a.clone(); }
         let e = a.e.min(b.e);
         let x = a.c.mul(&p10(a.e - e));
         let y = b.c.mul(&p10(b.e - e));
@@ -295,6 +369,8 @@ impl Dec {
     pub fn neg(&self) -> Dec { (if self.c.is_zero() { Dec { s: false, c: BigInt::zero(), e: self.e } } else { self.negated() }).fix() }
     pub fn abs(&self) -> Dec { Dec { s: false, c: self.c.clone(), e: self.e }.fix() }
     pub fn cmp(a: &Dec, b: &Dec) -> Ordering {
+        if a.inf() || b.inf() { let of = |x: &Dec| if !x.inf() { 0 } else if x.s { -1 } else { 1 }; return of(a).cmp(&of(b)); }
+        if a.e == b.e { return if a.s == b.s && !a.s { a.c.cmp(&b.c) } else { a.signed().cmp(&b.signed()) }; }
         let e = a.e.min(b.e);
         let x = a.signed().mul(&p10(a.e - e));
         let y = b.signed().mul(&p10(b.e - e));
@@ -302,13 +378,14 @@ impl Dec {
     }
     /// quantize to exponent `e`, rounding half away from zero.
     pub fn quantize_half_up(&self, e: i64) -> Dec {
+        if self.inf() { kind_mismatch("Infinity can't be rounded.".into()) }
         if e <= self.e { return Dec { s: self.s, c: self.c.mul(&p10(self.e - e)), e }; }
         let p = p10(e - self.e);
         let (mut q, r) = self.c.divrem(&p);
         if r.mul_small(2).cmp(&p) != Ordering::Less { q = q.add(&big(1)); }
         Dec { s: self.s, c: q, e }
     }
-    pub fn is_integral(&self) -> bool { if self.e >= 0 { return true; } self.c.divrem(&p10(-self.e)).1.is_zero() }
+    pub fn is_integral(&self) -> bool { if self.inf() { return false; } if self.e >= 0 { return true; } self.c.divrem(&p10(-self.e)).1.is_zero() }
     /// int(d): toward zero.
     pub fn to_bigint(&self) -> BigInt {
         let v = if self.e >= 0 { self.c.mul(&p10(self.e)) } else { self.c.divrem(&p10(-self.e)).0 };
@@ -316,6 +393,7 @@ impl Dec {
     }
     /// str(Decimal): Python's to-scientific-string.
     pub fn to_sci(&self) -> String {
+        if self.inf() { return if self.s { "-infinity" } else { "infinity" }.into(); }
         let digits = self.c.digits();
         let n = digits.len() as i64;
         let left = self.e + n;
@@ -328,6 +406,7 @@ impl Dec {
     }
     /// format(d, "f") or format(d, ",.Nf").
     pub fn to_fixed(&self, places: Option<i64>, group: bool) -> String {
+        if self.inf() { return self.to_sci(); }
         let d = match places { Some(p) => self.round_half_even(-p), None => self.clone() };
         let digits = d.c.digits();
         let n = digits.len() as i64;
@@ -353,6 +432,7 @@ impl Dec {
     }
     /// A key equal for equal numbers (1 and 1.0 and 1.00 are the same map key, as in Python).
     pub fn key(&self) -> String {
+        if self.inf() { return if self.s { "-inf" } else { "inf" }.into(); }
         if self.c.is_zero() { return "0".to_string(); }
         let mut c = self.c.clone();
         let mut e = self.e;
@@ -458,26 +538,69 @@ impl Rec {
     fn has(&self, name: &str) -> bool { self.f.iter().any(|(k, _)| *k == name) }
 }
 
-/// A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True).
+/// What a list holds: its items are v[at..], so that taking the first item, or putting one before it, moves nothing.
+#[derive(Clone)]
+pub struct Items { v: Vec<Value>, at: usize }
+impl std::ops::Deref for Items { type Target = [Value]; fn deref(&self) -> &[Value] { &self.v[self.at..] } }
+impl std::ops::DerefMut for Items { fn deref_mut(&mut self) -> &mut [Value] { &mut self.v[self.at..] } }
+impl From<Vec<Value>> for Items { fn from(v: Vec<Value>) -> Items { Items { v, at: 0 } } }
+impl Items {
+    pub fn push(&mut self, x: Value) { self.v.push(x); }
+    pub fn remove(&mut self, i: usize) -> Value {
+        if i > 0 { return self.v.remove(self.at + i); }
+        let x = std::mem::replace(&mut self.v[self.at], Nothing);
+        self.at += 1;
+        if self.at > 16 && self.at > self.v.len() / 4 * 3 { self.v.drain(..self.at); self.at = 0; }
+        x
+    }
+    pub fn insert(&mut self, i: usize, x: Value) {
+        if i > 0 { self.v.insert(self.at + i, x); return; }
+        if self.at == 0 { self.at = self.v.len() + 4; self.v.splice(0..0, std::iter::repeat(Nothing).take(self.at)); }
+        self.at -= 1;
+        self.v[self.at] = x;
+    }
+}
+
+/// What two equal keys share: a whole number, text, or any other key written out.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Key { Num(i64), Text(Rc<String>), Other(String) }
+
+/// A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). A set is a map
+/// whose keys are its items. `entries` keeps a gap where one was removed; nothing is kept before `first`.
 #[derive(Clone, Default)]
-pub struct PyDict { entries: Vec<Option<(Value, Value)>>, index: HashMap<String, usize>, live: usize }
+pub struct PyDict { entries: Vec<Option<(Value, Value)>>, index: HashMap<Key, usize>, first: usize, set: bool }
 impl PyDict {
     pub fn new() -> PyDict { PyDict::default() }
-    pub fn has(&self, k: &Value) -> bool { self.index.contains_key(&key_of(k)) }
-    pub fn get(&self, k: &Value) -> Option<Value> { self.index.get(&key_of(k)).and_then(|&i| self.entries[i].as_ref().map(|(_, v)| v.clone())) }
+    fn at(&self, k: &Value) -> Option<&(Value, Value)> { self.index.get(&key_of(k)).and_then(|&i| self.entries[i].as_ref()) }
+    pub fn has(&self, k: &Value) -> bool { self.at(k).is_some() }
+    pub fn get(&self, k: &Value) -> Option<Value> { self.at(k).map(|(_, v)| v.clone()) }
     pub fn set(&mut self, k: Value, v: Value) {
         let id = key_of(&k);
         if let Some(&i) = self.index.get(&id) { if let Some(e) = self.entries[i].as_mut() { e.1 = v; } return; }
         self.index.insert(id, self.entries.len());
-        self.entries.push(Some((k, v)));
-        self.live += 1;
+        self.entries.push(Some((key_copy(k), v)));
     }
-    pub fn delete(&mut self, k: &Value) { if let Some(i) = self.index.remove(&key_of(k)) { self.entries[i] = None; self.live -= 1; } }
-    pub fn len(&self) -> usize { self.live }
-    pub fn pairs(&self) -> Vec<(Value, Value)> { self.entries.iter().filter_map(|e| e.clone()).collect() }
-    pub fn keys(&self) -> Vec<Value> { self.pairs().into_iter().map(|(k, _)| k).collect() }
-    pub fn values(&self) -> Vec<Value> { self.pairs().into_iter().map(|(_, v)| v).collect() }
-    fn key_ids(&self) -> Vec<String> { self.pairs().iter().map(|(k, _)| key_of(k)).collect() }
+    pub fn delete(&mut self, k: &Value) {
+        let i = match self.index.remove(&key_of(k)) { Some(i) => i, None => return };
+        self.entries[i] = None;
+        while let Some(None) = self.entries.last() { self.entries.pop(); }
+        while let Some(None) = self.entries.get(self.first) { self.first += 1; }
+        self.first = self.first.min(self.entries.len());
+        // Mostly gaps: close them up.
+        if self.entries.len() > 2 * self.index.len() + 16 {
+            let mut to = vec![0; self.entries.len()];
+            let mut n = 0;
+            for (i, e) in self.entries.iter().enumerate() { if e.is_some() { to[i] = n; n += 1; } }
+            for i in self.index.values_mut() { *i = to[*i]; }
+            self.entries.retain(|e| e.is_some());
+            self.first = 0;
+        }
+    }
+    pub fn len(&self) -> usize { self.index.len() }
+    fn iter(&self) -> impl DoubleEndedIterator<Item = &(Value, Value)> { self.entries[self.first..].iter().flatten() }
+    pub fn pairs(&self) -> Vec<(Value, Value)> { self.iter().cloned().collect() }
+    pub fn keys(&self) -> Vec<Value> { self.iter().map(|(k, _)| k.clone()).collect() }
+    pub fn values(&self) -> Vec<Value> { self.iter().map(|(_, v)| v.clone()).collect() }
 }
 
 #[derive(Clone)]
@@ -488,7 +611,7 @@ pub enum Value {
     Dec(Dec),
     Money(Dec),
     Text(Rc<String>),
-    List(Rc<RefCell<Vec<Value>>>),
+    List(Rc<RefCell<Items>>),
     Tuple(Rc<Vec<Value>>),
     Map(Rc<RefCell<PyDict>>),
     Record(Rc<RefCell<Rec>>),
@@ -515,8 +638,11 @@ pub fn text(s: &str) -> Value { Text(Rc::new(s.to_string())) }
 pub fn text_v(s: &str) -> Value { Text(Rc::new(s.to_string())) }
 pub fn string(s: String) -> Value { Text(Rc::new(s)) }
 pub fn yes(b: bool) -> Value { Bool(b) }
-pub fn list(items: Vec<Value>) -> Value { List(Rc::new(RefCell::new(items))) }
-pub fn new_map() -> Value { Map(Rc::new(RefCell::new(PyDict::new()))) }
+pub fn list(items: Vec<Value>) -> Value { List(Rc::new(RefCell::new(items.into()))) }
+pub fn new_map() -> Value { map_v(PyDict::new()) }
+fn map_v(m: PyDict) -> Value { Map(Rc::new(RefCell::new(m))) }
+fn is_set(v: &Value) -> bool { matches!(v, Map(m) if m.borrow().set) }
+pub fn infinity() -> Value { Dec(Dec::infinite(false)) }
 pub fn tuple(items: Vec<Value>) -> Value { Tuple(Rc::new(items)) }
 pub fn date(t: &str) -> Value { match parse_date(t) { Some(d) => d, None => conversion_failed(format!("{} is not a date (write it as YYYY-MM-DD).", describe(&text(t)))) } }
 pub fn today() -> Value {
@@ -563,7 +689,7 @@ fn is_int_like(v: &Value) -> bool { matches!(v, Int(_) | Bool(_)) }
 fn is_num_like(v: &Value) -> bool { matches!(v, Int(_) | Bool(_) | Dec(_)) }
 fn as_big(v: &Value) -> BigInt { match v { Int(n) => n.clone(), Bool(b) => big(if *b { 1 } else { 0 }), _ => BigInt::zero() } }
 fn dec_of(v: &Value) -> Dec { match v { Dec(d) => d.clone(), Int(n) => Dec::int(n), Bool(b) => Dec::int(&big(if *b { 1 } else { 0 })), _ => Dec::int(&BigInt::zero()) } }
-fn num_cmp(a: &Value, b: &Value) -> Ordering { if is_int_like(a) && is_int_like(b) { as_big(a).cmp(&as_big(b)) } else { Dec::cmp(&dec_of(a), &dec_of(b)) } }
+fn num_cmp(a: &Value, b: &Value) -> Ordering { if let (Int(x), Int(y)) = (a, b) { x.cmp(y) } else if is_int_like(a) && is_int_like(b) { as_big(a).cmp(&as_big(b)) } else { Dec::cmp(&dec_of(a), &dec_of(b)) } }
 
 /// Python's type name, as its error messages print it.
 pub fn type_name(v: &Value) -> String {
@@ -576,7 +702,7 @@ pub fn type_name(v: &Value) -> String {
         Money(_) => "Money".into(),
         List(_) => "list".into(),
         Tuple(_) => "tuple".into(),
-        Map(_) => "dict".into(),
+        Map(_) => if is_set(v) { "set" } else { "dict" }.into(),
         Date(..) => "datetime.date".into(),
         Record(r) => r.borrow().kind.py.to_string(),
         NotGiven => "_NotGiven".into(),
@@ -603,16 +729,33 @@ fn money_str(v: &Value) -> String {
     } else { String::new() }
 }
 
+thread_local! { static INSIDE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// One value inside another, for as long as this is held. Records that hold each other have no end: that is an error.
+struct Inside;
+impl Inside {
+    fn enter() -> Inside {
+        let n = INSIDE.with(|d| { d.set(d.get() + 1); d.get() });
+        let held = Inside;
+        if n > 100_000 { raise(py_err("RecursionError", "maximum recursion depth exceeded".into())) }
+        held
+    }
+}
+impl Drop for Inside { fn drop(&mut self) { INSIDE.with(|d| d.set(d.get() - 1)); } }
+fn holds_others(v: &Value) -> bool { matches!(v, List(_) | Tuple(_) | Map(_) | Record(_)) }
+fn each_s<'a>(items: impl Iterator<Item = &'a Value>, f: fn(&Value) -> String) -> String { items.map(f).collect::<Vec<_>>().join(", ") }
+
 /// show(v): a value the way Thunder says it.
 pub fn show_s(v: &Value) -> String {
+    let _inside = if holds_others(v) { Some(Inside::enter()) } else { None };
     match v {
         Nothing => "nothing".into(),
         Bool(true) => "yes".into(),
         Bool(false) => "no".into(),
         Dec(d) => { let t = d.to_fixed(None, false); let t = if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t }; if t == "-0" { "0".to_string() } else { t } } // zero has no sign
-        List(items) => format!("[{}]", items.borrow().iter().map(show_s).collect::<Vec<_>>().join(", ")),
-        Tuple(items) => format!("[{}]", items.iter().map(show_s).collect::<Vec<_>>().join(", ")),
-        Map(m) => format!("{{{}}}", m.borrow().pairs().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
+        List(items) => format!("[{}]", each_s(items.borrow().iter(), show_s)),
+        Tuple(items) => format!("[{}]", each_s(items.iter(), show_s)),
+        Map(m) if m.borrow().set => format!("{{{}}}", each_s(m.borrow().iter().map(|(k, _)| k), show_s)),
+        Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
         Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py, r.kind.fields.iter().map(|(f, _)| format!("{}: {}", f.replace('_', " "), show_s(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
         Date(y, m, d) => iso(*y, *m, *d),
         _ => py_str_s(v),
@@ -621,6 +764,7 @@ pub fn show_s(v: &Value) -> String {
 
 /// Python's repr(v).
 pub fn py_repr(v: &Value) -> String {
+    let _inside = if holds_others(v) { Some(Inside::enter()) } else { None };
     match v {
         Text(s) => {
             let q = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
@@ -642,9 +786,10 @@ pub fn py_repr(v: &Value) -> String {
         Int(n) => n.to_string(),
         Dec(d) => format!("Decimal('{}')", d.to_sci()),
         Money(a) => format!("Money('{}')", a.to_fixed(None, false)),
-        List(items) => format!("[{}]", items.borrow().iter().map(py_repr).collect::<Vec<_>>().join(", ")),
-        Tuple(items) => if items.len() == 1 { format!("({},)", py_repr(&items[0])) } else { format!("({})", items.iter().map(py_repr).collect::<Vec<_>>().join(", ")) },
-        Map(m) => format!("{{{}}}", m.borrow().pairs().iter().map(|(k, x)| format!("{}: {}", py_repr(k), py_repr(x))).collect::<Vec<_>>().join(", ")),
+        List(items) => format!("[{}]", each_s(items.borrow().iter(), py_repr)),
+        Tuple(items) => if items.len() == 1 { format!("({},)", py_repr(&items[0])) } else { format!("({})", each_s(items.iter(), py_repr)) },
+        Map(m) if m.borrow().set => format!("{{{}}}", each_s(m.borrow().iter().map(|(k, _)| k), py_repr)),
+        Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", py_repr(k), py_repr(x))).collect::<Vec<_>>().join(", ")),
         Date(y, m, d) => format!("datetime.date({}, {}, {})", y, m, d),
         Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py, r.kind.fields.iter().map(|(f, _)| format!("{}={}", f, py_repr(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
         NotGiven => "not given".into(),
@@ -725,18 +870,32 @@ fn money_other(other: &Value, verb: &str) -> Dec {
 
 // ── Map keys ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-fn key_of(k: &Value) -> String {
+fn key_of(k: &Value) -> Key {
+    match k {
+        Text(s) => Key::Text(s.clone()),
+        Int(n) => match n.to_i64() { Some(i) => Key::Num(i), None => Key::Other(key_text(k)) },
+        Bool(b) => Key::Num(*b as i64),
+        Dec(d) if d.e.abs() < 20 && d.c.ndigits() < 40 && d.is_integral() => key_of(&Int(d.to_bigint())), // 1.0 is the same key as 1
+        _ => Key::Other(key_text(k)),
+    }
+}
+/// A key written out (text inside a group with its length, so two different groups never look the same).
+fn key_text(k: &Value) -> String {
+    let _inside = if holds_others(k) { Some(Inside::enter()) } else { None };
     match k {
         Nothing => "N".into(),
-        Text(s) => format!("s{}", s),
+        Text(s) => format!("s{}:{}", s.len(), s),
         Bool(_) | Int(_) | Dec(_) => format!("n{}", dec_of(k).key()),
         Money(a) => format!("m{}", a.key()),
         Date(y, m, d) => format!("d{}", iso(*y, *m, *d)),
-        Tuple(items) => format!("t({})", items.iter().map(key_of).collect::<Vec<_>>().join(",")),
+        Tuple(items) => format!("t({})", items.iter().map(key_text).collect::<Vec<_>>().join(",")),
+        List(items) => format!("t({})", items.borrow().iter().map(key_text).collect::<Vec<_>>().join(",")),
         NotGiven => "G".into(),
         _ => type_err(format!("unhashable type: '{}'", type_name(k))),
     }
 }
+/// A list used as a key is kept as it was then: changing the list later does not change the key.
+fn key_copy(k: Value) -> Value { if let List(l) = &k { list(l.borrow().iter().cloned().map(key_copy).collect()) } else { k } }
 
 // ── Python operators ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -753,7 +912,7 @@ pub fn py_len(v: &Value) -> Value {
 /// Iterate a value the way Python's for loop does.
 pub fn py_iter(v: Value) -> Vec<Value> {
     match &v {
-        List(l) => l.borrow().clone(),
+        List(l) => l.borrow().to_vec(),
         Tuple(t) => t.as_ref().clone(),
         Text(s) => s.chars().map(|c| string(c.to_string())).collect(),
         Map(m) => m.borrow().keys(),
@@ -775,10 +934,11 @@ impl Iterator for Each {
 }
 pub fn each(v: Value) -> Each {
     // For each walks a copy taken when the loop starts: adding to the list inside the loop changes nothing it visits.
-    match v { List(l) => { let items = l.borrow().clone(); Each::Fixed(items.into_iter()) } other => Each::Fixed(py_iter(other).into_iter()) }
+    Each::Fixed(py_iter(v).into_iter())
 }
 
 pub fn add(a: Value, b: Value) -> Value {
+    if let (Int(x), Int(y)) = (&a, &b) { return Int(x.add(y)); }
     if let Money(x) = &a { return Money(Dec::add(x, &money_other(&b, "add"))); }
     if let Money(y) = &b { return Money(Dec::add(y, &money_other(&a, "add"))); }
     if is_int_like(&a) && is_int_like(&b) { return Int(as_big(&a).add(&as_big(&b))); }
@@ -786,7 +946,7 @@ pub fn add(a: Value, b: Value) -> Value {
     match (&a, &b) {
         (Text(x), Text(y)) => return string(format!("{}{}", x, y)),
         (Text(_), _) => type_err(format!("can only concatenate str (not \"{}\") to str", type_name(&b))),
-        (List(x), List(y)) => { let mut v = x.borrow().clone(); v.extend(y.borrow().iter().cloned()); return list(v); }
+        (List(x), List(y)) => { let mut v = x.borrow().to_vec(); v.extend(y.borrow().iter().cloned()); return list(v); }
         (List(_), _) => type_err(format!("can only concatenate list (not \"{}\") to list", type_name(&b))),
         (Tuple(x), Tuple(y)) => { let mut v = x.as_ref().clone(); v.extend(y.iter().cloned()); return tuple(v); }
         (Tuple(_), _) => type_err(format!("can only concatenate tuple (not \"{}\") to tuple", type_name(&b))),
@@ -795,6 +955,7 @@ pub fn add(a: Value, b: Value) -> Value {
 }
 
 pub fn sub(a: Value, b: Value) -> Value {
+    if let (Int(x), Int(y)) = (&a, &b) { return Int(x.sub(y)); }
     if let Money(x) = &a { return Money(Dec::sub(x, &money_other(&b, "subtract"))); }
     if let Money(y) = &b { return Money(Dec::sub(&money_other(&a, "subtract"), y)); }
     if is_int_like(&a) && is_int_like(&b) { return Int(as_big(&a).sub(&as_big(&b))); }
@@ -812,6 +973,7 @@ fn repeat(seq: &Value, n: &Value) -> Value {
 }
 
 pub fn mul(a: Value, b: Value) -> Value {
+    if let (Int(x), Int(y)) = (&a, &b) { return Int(x.mul(y)); }
     if let Money(x) = &a { if matches!(b, Money(_)) { kind_mismatch("Money can't be multiplied by money.".into()) } return Money(Dec::mul(x, &to_dec(&b))); }
     if let Money(y) = &b { return Money(Dec::mul(y, &to_dec(&a))); }
     if is_int_like(&a) && is_int_like(&b) { return Int(as_big(&a).mul(&as_big(&b))); }
@@ -852,6 +1014,8 @@ fn whole_parts(a: &Value, b: &Value, words: &str) -> (BigInt, BigInt) {
 }
 /// a / b without the remainder: toward zero (7 / 2 is 3, -7 / 2 is -3).
 pub fn int_div(a: Value, b: Value) -> Value { let (x, y) = whole_parts(&a, &b, "without the remainder"); Int(x.divrem(&y).0) }
+/// The remainder of a / b, with the sign of a: -7 / 2 leaves -1.
+pub fn remainder(a: Value, b: Value) -> Value { let (x, y) = whole_parts(&a, &b, "with its remainder"); Int(x.divrem(&y).1) }
 /// a / b rounded down: -7 / 2 is -4, as Python's //.
 pub fn floor_div(a: Value, b: Value) -> Value {
     let (x, y) = whole_parts(&a, &b, "rounded down");
@@ -883,6 +1047,8 @@ pub fn modulo(a: Value, b: Value) -> Value {
         let r = m.divrem(n).1;
         return Int(if !r.is_zero() && y.s == (r.cmp(&big(0)) == Ordering::Greater) { r.add(n) } else { r });
     }
+    if x.inf() { kind_mismatch("Infinity has no remainder.".into()) }
+    if y.inf() { return if x.is_zero() || x.s == y.s { a } else { b }; }
     let mut r = Dec::rem(&x, &y);
     if !r.is_zero() && r.s != (y.s && !y.is_zero()) { r = Dec::add(&r, &y); }
     if money { return Money(r); }
@@ -902,6 +1068,11 @@ pub fn round_to(x: Value, places: Value) -> Value {
     if p == 0 { Int(d.to_bigint()) } else { Dec(d) }
 }
 
+/// The whole number below x or above it.
+fn whole_near(x: &Value, way: &str) -> Value { if !is_number(x) { kind_mismatch(format!("Only a number can be rounded {}, but this is {}.", way, describe(x))) } round_to(x.clone(), int_n(0)) }
+pub fn round_down(x: Value) -> Value { let n = whole_near(&x, "down"); if num_cmp(&n, &x) == Ordering::Greater { sub(n, int_n(1)) } else { n } }
+pub fn round_up(x: Value) -> Value { let n = whole_near(&x, "up"); if num_cmp(&n, &x) == Ordering::Less { add(n, int_n(1)) } else { n } }
+
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Nothing, Nothing) | (NotGiven, NotGiven) => true,
@@ -909,6 +1080,7 @@ fn same(a: &Value, b: &Value) -> bool {
         (Int(x), Int(y)) => x == y,
         (Text(x), Text(y)) => x == y,
         (List(x), List(y)) => Rc::ptr_eq(x, y),
+        (Tuple(x), Tuple(y)) => Rc::ptr_eq(x, y),
         (Map(x), Map(y)) => Rc::ptr_eq(x, y),
         (Record(x), Record(y)) => Rc::ptr_eq(x, y),
         _ => false,
@@ -926,10 +1098,11 @@ pub fn eq_v(a: &Value, b: &Value) -> bool {
     if matches!(a, Nothing) || matches!(b, Nothing) { return false; }
     if is_num_like(a) && is_num_like(b) { return num_cmp(a, b) == Ordering::Equal; }
     if matches!(a, Text(_)) || matches!(b, Text(_)) { return false; }
+    let _inside = if holds_others(a) { Some(Inside::enter()) } else { None };
     match (a, b) {
         (List(x), List(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| same(p, q) || eq_v(p, q)) }
         (Tuple(x), Tuple(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| eq_v(p, q)),
-        (Map(x), Map(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.len() == y.len() && x.pairs().iter().all(|(k, v)| y.has(k) && eq_v(v, &y.get(k).unwrap())) }
+        (Map(x), Map(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.set == y.set && x.len() == y.len() && x.iter().all(|(k, v)| y.at(k).map_or(false, |(_, w)| eq_v(v, w))) }
         (Record(x), Record(y)) => { let (x, y) = (x.borrow(), y.borrow()); Rc::ptr_eq(&x.kind, &y.kind) && x.kind.fields.iter().all(|(f, _)| eq_v(&x.get(f).unwrap_or(Nothing), &y.get(f).unwrap_or(Nothing))) }
         (Date(a1, b1, c1), Date(a2, b2, c2)) => a1 == a2 && b1 == b2 && c1 == c2,
         _ => false,
@@ -961,17 +1134,19 @@ fn order(a: &Value, b: &Value) -> Option<Ordering> {
     if is_num_like(a) && is_num_like(b) { return Some(num_cmp(a, b)); }
     if let (Text(x), Text(y)) = (a, b) { return Some(x.as_str().cmp(y.as_str())); }
     if let (Date(..), Date(..)) = (a, b) { return Some(date_num(a).cmp(&date_num(b))); }
-    let seq = |v: &Value| -> Option<Vec<Value>> { match v { List(l) => Some(l.borrow().clone()), Tuple(t) => Some(t.as_ref().clone()), _ => None } };
-    if let (Some(x), Some(y)) = (seq(a), seq(b)) {
-        if matches!(a, List(_)) == matches!(b, List(_)) {
-            for i in 0..x.len().min(y.len()) {
-                if eq_v(&x[i], &y[i]) { continue; }
-                return Some(if compare_v("<", &x[i], &y[i]) { Ordering::Less } else { Ordering::Greater });
-            }
-            return Some(x.len().cmp(&y.len()));
-        }
+    match (a, b) {
+        (List(x), List(y)) => Some(order_items(&x.borrow(), &y.borrow())),
+        (Tuple(x), Tuple(y)) => Some(order_items(x, y)),
+        _ => None,
     }
-    None
+}
+fn order_items(x: &[Value], y: &[Value]) -> Ordering {
+    let _inside = Inside::enter();
+    for (p, q) in x.iter().zip(y.iter()) {
+        if eq_v(p, q) { continue; }
+        return if compare_v("<", p, q) { Ordering::Less } else { Ordering::Greater };
+    }
+    x.len().cmp(&y.len())
 }
 fn date_num(v: &Value) -> i64 { if let Date(y, m, d) = v { y * 10000 + m * 100 + d } else { 0 } }
 
@@ -990,7 +1165,11 @@ pub fn is_in(item: Value, container: Value) -> Value { Bool(contains_v(&containe
 
 /// Python's list.sort / sorted: stable, using < only.
 pub fn py_sort_with(items: Vec<Value>, key: Option<&dyn Fn(Value) -> Value>, reverse: bool) -> Vec<Value> {
-    let mut keyed: Vec<(Value, Value, usize)> = items.into_iter().enumerate().map(|(i, v)| { let k = match key { Some(f) => f(v.clone()), None => v.clone() }; (v, k, i) }).collect();
+    sort_by_keys(items.into_iter().map(|v| { let k = match key { Some(f) => f(v.clone()), None => v.clone() }; (v, k) }).collect(), reverse)
+}
+/// Each item with the key it is sorted by.
+fn sort_by_keys(items: Vec<(Value, Value)>, reverse: bool) -> Vec<Value> {
+    let mut keyed: Vec<(Value, Value, usize)> = items.into_iter().enumerate().map(|(i, (v, k))| (v, k, i)).collect();
     // A merge sort that calls compare (which can fail) the way JavaScript's stable sort does with this comparator.
     let cmp = |x: &(Value, Value, usize), y: &(Value, Value, usize)| -> Ordering {
         let (l, r) = if reverse { (&y.1, &x.1) } else { (&x.1, &y.1) };
@@ -1189,11 +1368,13 @@ fn json_parse(text: &str) -> Value {
 }
 
 fn json_ready(v: &Value) -> Value {
+    let _inside = if holds_others(v) { Some(Inside::enter()) } else { None };
     match v {
         Nothing | Bool(_) | Text(_) | Int(_) | Dec(_) => v.clone(),
         Money(_) => kind_mismatch("Money has no JSON form of its own: use its amount, for example price's amount.".into()),
         List(l) => list(l.borrow().iter().map(json_ready).collect()),
         Tuple(t) => list(t.iter().map(json_ready).collect()),
+        Map(m) if m.borrow().set => list(m.borrow().iter().map(|(k, _)| json_ready(k)).collect()),
         Map(m) => {
             let mut out = PyDict::new();
             for (k, x) in m.borrow().pairs() { if !matches!(k, Text(_)) { kind_mismatch(format!("A JSON object's keys are text, but one is {}.", describe(&k))) } out.set(k, json_ready(&x)); }
@@ -1235,7 +1416,7 @@ fn json_text(v: &Value) -> String {
             Dec(d) => { let t = d.to_sci(); if d.is_integral() && t.contains('E') { d.to_fixed(None, false) } else { t } }
             Text(s) => json_str(s),
             List(l) => format!("[{}]", l.borrow().iter().map(w).collect::<Vec<_>>().join(", ")),
-            Map(m) => format!("{{{}}}", m.borrow().pairs().iter().map(|(k, y)| format!("{}: {}", json_str(&py_str_s(k)), w(y))).collect::<Vec<_>>().join(", ")),
+            Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, y)| format!("{}: {}", json_str(&py_str_s(k)), w(y))).collect::<Vec<_>>().join(", ")),
             _ => String::new(),
         }
     }
@@ -1336,13 +1517,13 @@ pub fn set_attr(obj: Value, name: &str, value: Value) {
         _ => raise(attr_err(&obj, name)),
     }
 }
-fn field_names(key: &str) -> [String; 4] { [key.to_string(), key.replace(' ', "_"), key.to_lowercase(), key.to_lowercase().replace(' ', "_")] }
+fn field_names(key: &str) -> [String; 5] { let low = key.to_lowercase(); [key.to_string(), key.replace(' ', "_"), low.clone(), low.replace(' ', "_"), format!("{}_", low.replace(' ', "_"))] }
 pub fn get_field(obj: Value, key: &str) -> Value {
     if matches!(obj, Nothing) { missing_value(format!("This value is nothing, so it has no {}.", key)) }
     let names = field_names(key);
     if let Map(m) = &obj {
         let m = m.borrow();
-        for k in &names { let kv = text(k); if m.has(&kv) { return m.get(&kv).unwrap(); } }
+        for k in &names { if let Some(v) = m.get(&text(k)) { return v; } }
         for (k, v) in m.pairs() { if py_strip(&py_str_s(&k)).to_lowercase() == key.to_lowercase() { return v; } }
         missing_value(format!("There is no field \"{}\". Fields here: {}.", key, m.keys().iter().map(py_str_s).collect::<Vec<_>>().join(", ")))
     }
@@ -1388,28 +1569,39 @@ pub fn never(cond: Value, text: &str, line: i64, value: Value) {
 
 pub fn range_int(v: Value) -> i64 {
     match &v {
-        Int(n) => n.to_i64().unwrap_or(i64::MAX),
+        Int(n) => n.to_i64().unwrap_or(if n.is_neg() { i64::MIN } else { i64::MAX }),
         Bool(b) => if *b { 1 } else { 0 },
         _ => type_err(format!("'{}' object cannot be interpreted as an integer", match v { Dec(_) => "decimal.Decimal", Nothing => "NoneType", Money(_) => "Money", Text(_) => "str", _ => "object" })),
     }
 }
 pub fn unpack2(el: Value) -> (Value, Value) {
-    let items: Option<Vec<Value>> = match &el { List(l) => Some(l.borrow().clone()), Tuple(t) => Some(t.as_ref().clone()), Text(s) => Some(s.chars().map(|c| string(c.to_string())).collect()), Map(m) => Some(m.borrow().keys()), _ => None };
+    let items: Option<Vec<Value>> = match &el { List(l) => Some(l.borrow().to_vec()), Tuple(t) => Some(t.as_ref().clone()), Text(s) => Some(s.chars().map(|c| string(c.to_string())).collect()), Map(m) => Some(m.borrow().keys()), _ => None };
     let items = match items { Some(i) => i, None => type_err(format!("cannot unpack non-iterable {} object", match el { Nothing => "NoneType", Int(_) => "int", Dec(_) => "decimal.Decimal", Bool(_) => "bool", _ => "object" })) };
     if items.len() < 2 { raise(py_err("ValueError", format!("not enough values to unpack (expected 2, got {})", items.len()))) }
     if items.len() > 2 { raise(py_err("ValueError", format!("too many values to unpack (expected 2, got {})", items.len()))) }
     (items[0].clone(), items[1].clone())
 }
-pub fn map_items(m: Value) -> Vec<Value> { if let Map(d) = &m { d.borrow().pairs().into_iter().map(|(k, v)| tuple(vec![k, v])).collect() } else { raise(attr_err(&m, "items")) } }
-pub fn pairs_of(c: Value) -> Vec<Value> { if matches!(c, Map(_)) { map_items(c) } else { py_iter(c) } }
+pub fn map_items(m: Value) -> Vec<Value> { match &m { Map(d) if !d.borrow().set => d.borrow().iter().map(|(k, v)| tuple(vec![k.clone(), v.clone()])).collect(), _ => raise(attr_err(&m, "items")) } }
+pub fn pairs_of(c: Value) -> Vec<Value> { if matches!(c, Map(_)) && !is_set(&c) { map_items(c) } else { py_iter(c) } }
 
-fn seq_items(v: &Value) -> Option<Vec<Value>> { match v { List(l) => Some(l.borrow().clone()), Tuple(t) => Some(t.as_ref().clone()), _ => None } }
+fn position_of_item(position: &Value) -> &BigInt { if let Int(n) = position { n } else { kind_mismatch(format!("A position in a list is a whole number, not {}.", describe(position))) } }
+/// The item at a position (they start at 1), or None past either end.
+fn pick(items: &[Value], position: &BigInt) -> Option<Value> { position.to_i64().filter(|&i| i >= 1 && i <= items.len() as i64).map(|i| items[i as usize - 1].clone()) }
+fn no_item(position: &BigInt, n: usize, what: &str, one: &str) -> ! { missing_value(format!("There is no item {}: the {} has {} {}{}.", position.to_string(), what, n, one, if n == 1 { "" } else { "s" })) }
 pub fn item_at(items: Value, position: Value, dflt: Option<Value>) -> Value {
-    let pos = match &position { Int(n) => n.clone(), _ => kind_mismatch(format!("A position in a list is a whole number, not {}.", describe(&position))) };
-    let l = match seq_items(&items) { Some(l) => l, None => type_err(format!("object of type '{}' has no len()", if matches!(items, Nothing) { "NoneType" } else { "object" })) };
-    if pos.cmp(&big(1)) != Ordering::Less && pos.cmp(&big(l.len() as i64)) != Ordering::Greater { return l[pos.to_i64().unwrap() as usize - 1].clone(); }
-    if let Some(d) = dflt { return d; }
-    missing_value(format!("There is no item {}: the list has {} item{}.", pos.to_string(), l.len(), if l.len() == 1 { "" } else { "s" }))
+    let pos = position_of_item(&position);
+    let (found, n) = match &items {
+        List(l) => { let l = l.borrow(); (pick(&l, pos), l.len()) }
+        Tuple(t) => (pick(t, pos), t.len()),
+        _ => type_err(format!("object of type '{}' has no len()", if matches!(items, Nothing) { "NoneType" } else { "object" })),
+    };
+    match found.or(dflt) { Some(x) => x, None => no_item(pos, n, "list", "item") }
+}
+/// word at 1: its first letter.
+fn letter_at(t: &str, position: &Value, dflt: Option<Value>) -> Value {
+    let pos = position_of_item(position);
+    let found = pos.to_i64().filter(|&i| i >= 1).and_then(|i| if t.is_ascii() { t.as_bytes().get(i as usize - 1).map(|&b| b as char) } else { t.chars().nth(i as usize - 1) });
+    match found.map(|c| string(c.to_string())).or(dflt) { Some(x) => x, None => no_item(pos, t.chars().count(), "text", "letter") }
 }
 pub fn set_item(items: Value, position: Value, value: Value) {
     item_at(items.clone(), position.clone(), None);
@@ -1434,13 +1626,14 @@ pub fn set_entry(c: Value, k: Value, v: Value) {
 pub fn entry(c: Value, k: Value, dflt: Option<Value>) -> Value {
     match &c {
         List(_) | Tuple(_) => item_at(c, k, dflt),
-        Map(d) => { let d = d.borrow(); if d.has(&k) { return d.get(&k).unwrap(); } if let Some(x) = dflt { return x; } missing_value(format!("There is no entry for {}.", show_s(&k))) }
+        Text(t) => letter_at(t, &k, dflt),
+        Map(d) => { if let Some(x) = d.borrow().get(&k).or(dflt) { return x; } missing_value(format!("There is no entry for {}.", show_s(&k))) }
         Nothing => missing_value(format!("This value is nothing, so it has no entry for {}.", show_s(&k))),
         _ => kind_mismatch(format!("{} has no entries.", describe(&c))),
     }
 }
 pub fn map_get(m: Value, k: Value, dflt: Option<Value>) -> Value {
-    if let Map(d) = &m { let d = d.borrow(); if d.has(&k) { return d.get(&k).unwrap(); } if let Some(x) = dflt { return x; } let mut e = py_err("KeyError", py_str_s(&k)); e.arg = Some(show_s(&k)); raise(e) }
+    if let Map(d) = &m { if let Some(x) = d.borrow().get(&k).or(dflt) { return x; } let mut e = py_err("KeyError", py_str_s(&k)); e.arg = Some(show_s(&k)); raise(e) }
     if matches!(m, Nothing) { if dflt.is_some() { raise(attr_err(&m, "get")) } type_err("'NoneType' object is not subscriptable".into()) }
     if dflt.is_some() { raise(attr_err(&m, "get")) }
     if let (List(l), Int(n)) = (&m, &k) {
@@ -1453,11 +1646,15 @@ pub fn map_get(m: Value, k: Value, dflt: Option<Value>) -> Value {
     type_err(format!("'{}' object is not subscriptable", if matches!(m, Money(_)) { "Money" } else { "object" }))
 }
 
-pub fn add_to(target: Value, value: Value) -> Value { if let List(l) = &target { l.borrow_mut().push(value); return target; } add(target, value) }
-pub fn copy_list(target: Value) -> Value { if let List(l) = &target { list(l.borrow().clone()) } else { raise(attr_err(&target, "append")) } }
+pub fn add_to(target: Value, value: Value) -> Value {
+    if let List(l) = &target { l.borrow_mut().push(value); return target; }
+    if is_set(&target) { if let Map(d) = &target { d.borrow_mut().set(value, Bool(true)); } return target; }
+    add(target, value)
+}
+pub fn copy_list(target: Value) -> Value { if let List(l) = &target { list(l.borrow().to_vec()) } else { raise(attr_err(&target, "append")) } }
 pub fn append_to(target: Value, value: Value) { if let List(l) = &target { l.borrow_mut().push(value); } else { raise(attr_err(&target, "append")) } }
 pub fn remove_from(target: Value, value: Value) {
-    if let Map(d) = &target { if !d.borrow().has(&value) { missing_value(format!("There is no entry for {} to remove.", show_s(&value))) } d.borrow_mut().delete(&value); return; }
+    if let Map(d) = &target { if !d.borrow().has(&value) { missing_value(if is_set(&target) { format!("{} is not in the set, so it can't be removed.", show_s(&value)) } else { format!("There is no entry for {} to remove.", show_s(&value)) }) } d.borrow_mut().delete(&value); return; }
     if !contains_v(&target, &value) { missing_value(format!("{} is not in the list, so it can't be removed.", show_s(&value))) }
     if let List(l) = &target {
         let idx = l.borrow().iter().position(|x| same(x, &value) || eq_v(x, &value));
@@ -1465,7 +1662,7 @@ pub fn remove_from(target: Value, value: Value) {
     } else { raise(attr_err(&target, "remove")) }
 }
 pub fn sort_in_place(target: Value, key: Option<Box<dyn Fn(Value) -> Value>>, desc: bool) {
-    if let List(l) = &target { let items = l.borrow().clone(); let sorted = py_sort_with(items, key.as_deref(), desc); *l.borrow_mut() = sorted; }
+    if let List(l) = &target { let items = l.borrow().to_vec(); let sorted = py_sort_with(items, key.as_deref(), desc); *l.borrow_mut() = sorted.into(); }
     else { raise(attr_err(&target, "sort")) }
 }
 pub fn reverse_in_place(target: Value) { if let List(l) = &target { l.borrow_mut().reverse(); } else { raise(attr_err(&target, "reverse")) } }
@@ -1507,6 +1704,8 @@ pub fn apply_op(op: &str, a: Value) -> Value {
         "jsonData" => json_parse(&text_of(&a, "\"the JSON data in\"")),
         "keys" => if let Map(d) = &a { list(d.borrow().keys()) } else { raise(attr_err(&a, "keys")) },
         "values" => if let Map(d) = &a { list(d.borrow().values()) } else { raise(attr_err(&a, "values")) },
+        "code" => { let t = text_of(&a, "\"the code of\""); let mut cs = t.chars(); match (cs.next(), cs.next()) { (Some(c), None) => int_n(c as i64), _ => kind_mismatch(format!("\"the code of\" needs one letter, but it is {}.", describe(&a))) } }
+        "character" => match if let Int(n) = &a { n.to_i64().and_then(|i| u32::try_from(i).ok()).and_then(char::from_u32) } else { None } { Some(c) => string(c.to_string()), None => kind_mismatch(format!("\"the character of\" needs a letter's number, but it is {}.", describe(&a))) },
         _ => raise(py_err("NameError", format!("name '{}' is not defined", op))),
     }
 }
@@ -1556,6 +1755,218 @@ pub fn read_text(path: Value) -> Value {
         }
     }
 }
+
+// ── Parts of lists, taking and putting items, sets, and whole-number work ───────────────────────────────────────────
+// Positions start at 1. Every runtime has these functions, with the same words when something is wrong.
+
+fn whole_for<'a>(v: &'a Value, what: &str) -> &'a BigInt { if let Int(n) = v { n } else { kind_mismatch(format!("{} a whole number, not {}.", what, describe(v))) } }
+fn changeable<'a>(v: &'a Value, what: &str) -> &'a RefCell<Items> { if let List(l) = v { l } else { kind_mismatch(format!("{} a list, but it is {}.", what, describe(v))) } }
+/// Items lo to hi (None: to the end) of a list or text: what is there.
+fn sliced(v: &Value, lo: &BigInt, hi: Option<&BigInt>, what: &str) -> Value {
+    let end = |n: &BigInt| n.to_i64().unwrap_or(if n.is_neg() { i64::MIN } else { i64::MAX });
+    // As [from, to), counted from 0.
+    let range = |len: usize| {
+        let from = (end(lo).max(1) - 1).min(len as i64);
+        let to = hi.map_or(len as i64, |h| end(h).min(len as i64)).max(from);
+        (from as usize, to as usize)
+    };
+    match v {
+        Text(s) if s.is_ascii() => { let (a, b) = range(s.len()); string(s[a..b].to_string()) }
+        Text(s) => { let (a, b) = range(s.chars().count()); string(s.chars().skip(a).take(b - a).collect()) }
+        List(l) => { let l = l.borrow(); let (a, b) = range(l.len()); list(l[a..b].to_vec()) }
+        Tuple(t) => { let (a, b) = range(t.len()); list(t[a..b].to_vec()) }
+        _ => kind_mismatch(format!("{} a list or text, but it is {}.", what, describe(v))),
+    }
+}
+/// items lo to hi of xs: a start before 1 or an end past the last is fine; an end before the start gives none.
+pub fn slice(lo: Value, hi: Value, v: Value) -> Value {
+    let from = whole_for(&lo, "\"items … to … of\" starts at");
+    let to = if matches!(hi, Nothing) { None } else { Some(whole_for(&hi, "\"items … to … of\" ends at")) };
+    sliced(&v, from, to, "\"items … to … of\" needs")
+}
+pub fn first_of(n: Value, v: Value) -> Value { sliced(&v, &big(1), Some(whole_for(&n, "\"the first … of\" takes")), "\"the first … of\" needs") }
+pub fn last_of(n: Value, v: Value) -> Value {
+    let n = whole_for(&n, "\"the last … of\" takes");
+    if n.cmp(&big(0)) != Ordering::Greater { return sliced(&v, &big(1), Some(&big(0)), "\"the last … of\" needs"); }
+    let len = match py_len(&v) { Int(len) => len, _ => big(0) };
+    sliced(&v, &len.sub(n).add(&big(1)), None, "\"the last … of\" needs")
+}
+pub fn reversed(v: Value) -> Value {
+    if let Text(s) = &v { return string(s.chars().rev().collect()); }
+    let mut items = py_iter(v);
+    items.reverse();
+    list(items)
+}
+pub fn numbered(v: Value, start: Value) -> Value {
+    let start = whole_for(&start, "\"numbered from\" starts at");
+    list(py_iter(v).into_iter().enumerate().map(|(i, x)| list(vec![Int(start.add(&big(i as i64))), x])).collect())
+}
+pub fn paired(a: Value, b: Value) -> Value { let x = py_iter(a); list(x.into_iter().zip(py_iter(b)).map(|(p, q)| list(vec![p, q])).collect()) }
+pub fn counted(lo: Value, hi: Value, by: Value, down: Value) -> Value {
+    let what = "\"from … to … by\" counts with";
+    let (lo, hi, by) = (whole_for(&lo, what), whole_for(&hi, what), whole_for(&by, what));
+    if by.cmp(&big(1)) == Ordering::Less { kind_mismatch(format!("\"by\" needs a whole number of at least 1, not {}.", by.to_string())) }
+    let (step, past) = if truthy(&down) { (by.negate(), Ordering::Less) } else { (by.clone(), Ordering::Greater) };
+    let (mut out, mut i) = (Vec::new(), lo.clone());
+    while i.cmp(hi) != past { let next = i.add(&step); out.push(Int(std::mem::replace(&mut i, next))); }
+    list(out)
+}
+/// Is there an item to take? Then how many there are.
+fn taking(v: &Value, which: &str) -> usize {
+    let n = match v { Map(d) if d.borrow().set => d.borrow().len(), _ => changeable(v, "Items are taken from").borrow().len() };
+    if n == 0 { missing_value(format!("The list is empty, so there is no {} item to take.", which)) }
+    n
+}
+fn take_key(v: &Value, k: Option<Value>) -> Value { if let (Map(d), Some(k)) = (v, k) { d.borrow_mut().delete(&k); k } else { Nothing } }
+pub fn take_first(v: Value) -> Value {
+    taking(&v, "first");
+    if let List(l) = &v { return l.borrow_mut().remove(0); }
+    let k = if let Map(d) = &v { d.borrow().iter().next().map(|(k, _)| k.clone()) } else { None };
+    take_key(&v, k)
+}
+pub fn take_last(v: Value) -> Value {
+    let n = taking(&v, "last");
+    if let List(l) = &v { return l.borrow_mut().remove(n - 1); }
+    let k = if let Map(d) = &v { d.borrow().iter().next_back().map(|(k, _)| k.clone()) } else { None };
+    take_key(&v, k)
+}
+fn best(items: &[Value], op: &str) -> usize { let mut b = 0; for i in 0..items.len() { if compare_v(op, &items[i], &items[b]) { b = i; } } b }
+fn take_best(v: Value, op: &str) -> Value {
+    if let List(l) = &v { let i = best(&l.borrow(), op); return l.borrow_mut().remove(i); }
+    let mut keys = py_iter(v.clone());
+    let i = best(&keys, op);
+    take_key(&v, Some(keys.swap_remove(i)))
+}
+pub fn take_smallest(v: Value) -> Value { taking(&v, "smallest"); take_best(v, "<") }
+pub fn take_largest(v: Value) -> Value { taking(&v, "largest"); take_best(v, ">") }
+pub fn take_at(k: Value, v: Value) -> Value {
+    if let Map(d) = &v {
+        let x = match d.borrow().get(&k) { Some(x) => x, None => missing_value(format!("There is no entry for {} to take.", show_s(&k))) };
+        d.borrow_mut().delete(&k);
+        return x;
+    }
+    let l = changeable(&v, "Items are taken from");
+    let x = item_at(v.clone(), k.clone(), None);
+    if let Int(n) = &k { l.borrow_mut().remove(n.to_i64().unwrap() as usize - 1); }
+    x
+}
+pub fn insert_at(v: Value, position: Value, x: Value) -> Value {
+    let l = changeable(&v, "Items are inserted into");
+    let pos = whole_for(&position, "A position in a list is");
+    let n = l.borrow().len();
+    match pos.to_i64() {
+        Some(i) if i >= 1 && i <= n as i64 + 1 => l.borrow_mut().insert(i as usize - 1, x),
+        _ => missing_value(format!("Nothing can be inserted at {}: the list has {} item{}.", pos.to_string(), n, if n == 1 { "" } else { "s" })),
+    }
+    Nothing
+}
+fn is_item(y: &Value, x: &Value) -> bool { same(y, x) || eq_v(y, x) }
+pub fn position_of(x: Value, v: Value) -> Value {
+    let at = match (&v, &x) {
+        (Text(s), Text(t)) => s.find(t.as_str()).map(|i| s[..i].chars().count()),
+        (Text(_), _) => None,
+        (List(l), _) => l.borrow().iter().position(|y| is_item(y, &x)),
+        _ => py_iter(v.clone()).iter().position(|y| is_item(y, &x)),
+    };
+    match at { Some(i) => int_n(i as i64 + 1), None => missing_value(format!("{} is not in {}, so it has no position.", show_s(&x), if matches!(v, Text(_)) { "the text" } else { "the list" })) }
+}
+pub fn count_in(x: Value, v: Value) -> Value {
+    int_n(match &v {
+        Text(s) => { let t = text_of(&x, "\"the count of … in\" a text"); if t.is_empty() { s.chars().count() + 1 } else { s.matches(t.as_str()).count() } }
+        List(l) => l.borrow().iter().filter(|y| is_item(y, &x)).count(),
+        _ => py_iter(v).iter().filter(|y| is_item(y, &x)).count(),
+    } as i64)
+}
+pub fn set_of(v: Value) -> Value { let mut out = PyDict::new(); out.set = true; for x in py_iter(v) { out.set(x, Bool(true)); } map_v(out) }
+pub fn map_from(v: Value) -> Value { let mut out = PyDict::new(); for p in pairs_of(v) { let (k, x) = unpack2(p); out.set(k, x); } map_v(out) }
+pub fn map_of(entries: Vec<(Value, Value)>) -> Value { let mut out = PyDict::new(); for (k, x) in entries { out.set(k, x); } map_v(out) }
+pub fn unpack(v: Value, n: Value) -> Value {
+    let want = show_s(&n);
+    if !matches!(v, List(_) | Tuple(_) | Text(_)) { kind_mismatch(format!("{} names need a list of {} items, but this is {}.", want, want, describe(&v))) }
+    let items = py_iter(v);
+    if !eq_v(&int_n(items.len() as i64), &n) { missing_value(format!("{} names need a list of {} items, but this one has {}.", want, want, items.len())) }
+    list(items)
+}
+/// The items sorted by their keys, worked out before (in the same order as the items).
+pub fn sorted_by(v: Value, keys: Value, desc: Value) -> Value { list(sort_by_keys(py_iter(v).into_iter().zip(py_iter(keys)).collect(), truthy(&desc))) }
+pub fn sort_keyed(v: Value, keys: Value, desc: Value) -> Value {
+    let l = changeable(&v, "Only a list can be sorted: this needs");
+    let sorted = sort_by_keys(py_iter(v.clone()).into_iter().zip(py_iter(keys)).collect(), truthy(&desc));
+    *l.borrow_mut() = sorted.into();
+    Nothing
+}
+pub fn power(a: Value, b: Value) -> Value {
+    let n = whole_for(&b, "The power in \"**\" is");
+    // No number is held past this many digits: 0, 1, and -1 only need to know if the power is odd.
+    let times = n.abs().to_i64().unwrap_or(if n.is_even() { 2 } else { 3 }) as u64;
+    if let Int(x) = &a {
+        let out = Int(x.pow(if x.abs().cmp(&big(1)) != Ordering::Greater && times > 3 { 2 + times % 2 } else { times }));
+        return if n.is_neg() { divide(int_n(1), out) } else { out };
+    }
+    let (mut out, mut x, mut k) = (Dec::int(&big(1)), to_dec(&a), times);
+    while k > 0 { if k & 1 == 1 { out = Dec::mul(&out, &x); } k >>= 1; if k > 0 { x = Dec::mul(&x, &x); } }
+    if n.is_neg() { divide(int_n(1), Dec(out)) } else { Dec(out) }
+}
+const BITS: &str = "Work on bits needs";
+pub fn bit_and(a: Value, b: Value) -> Value { Int(whole_for(&a, BITS).bits(whole_for(&b, BITS), |x, y| x & y)) }
+pub fn bit_or(a: Value, b: Value) -> Value { Int(whole_for(&a, BITS).bits(whole_for(&b, BITS), |x, y| x | y)) }
+pub fn bit_xor(a: Value, b: Value) -> Value { Int(whole_for(&a, BITS).bits(whole_for(&b, BITS), |x, y| x ^ y)) }
+fn places(n: &Value) -> usize {
+    let n = whole_for(n, BITS);
+    if n.is_neg() { kind_mismatch(format!("Bits are shifted by a whole number of at least 0, not {}.", n.to_string())) }
+    n.to_i64().unwrap_or(i64::MAX) as usize
+}
+pub fn shift_left(a: Value, n: Value) -> Value { let a = whole_for(&a, BITS); let n = places(&n); Int(if a.is_zero() { big(0) } else { a.shift_left(n) }) }
+pub fn shift_right(a: Value, n: Value) -> Value { Int(whole_for(&a, BITS).shift_right(places(&n))) }
+pub fn is_digit(t: Value) -> Value { let s = text_of(&t, "\"is a digit\""); Bool(!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) }
+/// What Rust calls alphabetic that is not a letter (vowel signs, letter-like numbers).
+const NOT_LETTERS: [(u32, u32); 252] = [
+    (0x345, 0x345), (0x5b0, 0x5bd), (0x5bf, 0x5bf), (0x5c1, 0x5c2), (0x5c4, 0x5c5), (0x5c7, 0x5c7), (0x610, 0x61a), (0x64b, 0x657), (0x659, 0x65f), (0x670, 0x670), (0x6d6, 0x6dc),
+    (0x6e1, 0x6e4), (0x6e7, 0x6e8), (0x6ed, 0x6ed), (0x711, 0x711), (0x730, 0x73f), (0x7a6, 0x7b0), (0x816, 0x817), (0x81b, 0x823), (0x825, 0x827), (0x829, 0x82c), (0x8d4, 0x8df),
+    (0x8e3, 0x8e9), (0x8f0, 0x903), (0x93a, 0x93b), (0x93e, 0x94c), (0x94e, 0x94f), (0x955, 0x957), (0x962, 0x963), (0x981, 0x983), (0x9be, 0x9c4), (0x9c7, 0x9c8), (0x9cb, 0x9cc),
+    (0x9d7, 0x9d7), (0x9e2, 0x9e3), (0xa01, 0xa03), (0xa3e, 0xa42), (0xa47, 0xa48), (0xa4b, 0xa4c), (0xa51, 0xa51), (0xa70, 0xa71), (0xa75, 0xa75), (0xa81, 0xa83), (0xabe, 0xac5),
+    (0xac7, 0xac9), (0xacb, 0xacc), (0xae2, 0xae3), (0xafa, 0xafc), (0xb01, 0xb03), (0xb3e, 0xb44), (0xb47, 0xb48), (0xb4b, 0xb4c), (0xb56, 0xb57), (0xb62, 0xb63), (0xb82, 0xb82),
+    (0xbbe, 0xbc2), (0xbc6, 0xbc8), (0xbca, 0xbcc), (0xbd7, 0xbd7), (0xc00, 0xc04), (0xc3e, 0xc44), (0xc46, 0xc48), (0xc4a, 0xc4c), (0xc55, 0xc56), (0xc62, 0xc63), (0xc81, 0xc83),
+    (0xcbe, 0xcc4), (0xcc6, 0xcc8), (0xcca, 0xccc), (0xcd5, 0xcd6), (0xce2, 0xce3), (0xcf3, 0xcf3), (0xd00, 0xd03), (0xd3e, 0xd44), (0xd46, 0xd48), (0xd4a, 0xd4c), (0xd57, 0xd57),
+    (0xd62, 0xd63), (0xd81, 0xd83), (0xdcf, 0xdd4), (0xdd6, 0xdd6), (0xdd8, 0xddf), (0xdf2, 0xdf3), (0xe31, 0xe31), (0xe34, 0xe3a), (0xe4d, 0xe4d), (0xeb1, 0xeb1), (0xeb4, 0xeb9),
+    (0xebb, 0xebc), (0xecd, 0xecd), (0xf71, 0xf83), (0xf8d, 0xf97), (0xf99, 0xfbc), (0x102b, 0x1036), (0x1038, 0x1038), (0x103b, 0x103e), (0x1056, 0x1059), (0x105e, 0x1060),
+    (0x1062, 0x1064), (0x1067, 0x106d), (0x1071, 0x1074), (0x1082, 0x108d), (0x108f, 0x108f), (0x109a, 0x109d), (0x16ee, 0x16f0), (0x1712, 0x1713), (0x1732, 0x1733), (0x1752, 0x1753),
+    (0x1772, 0x1773), (0x17b6, 0x17c8), (0x1885, 0x1886), (0x18a9, 0x18a9), (0x1920, 0x192b), (0x1930, 0x1938), (0x1a17, 0x1a1b), (0x1a55, 0x1a5e), (0x1a61, 0x1a74), (0x1abf, 0x1ac0),
+    (0x1acc, 0x1ace), (0x1b00, 0x1b04), (0x1b35, 0x1b43), (0x1b80, 0x1b82), (0x1ba1, 0x1ba9), (0x1bac, 0x1bad), (0x1be7, 0x1bf1), (0x1c24, 0x1c36), (0x1de7, 0x1df4), (0x2160, 0x2182),
+    (0x2185, 0x2188), (0x24b6, 0x24e9), (0x2de0, 0x2dff), (0x3007, 0x3007), (0x3021, 0x3029), (0x3038, 0x303a), (0xa674, 0xa67b), (0xa69e, 0xa69f), (0xa6e6, 0xa6ef), (0xa802, 0xa802),
+    (0xa80b, 0xa80b), (0xa823, 0xa827), (0xa880, 0xa881), (0xa8b4, 0xa8c3), (0xa8c5, 0xa8c5), (0xa8ff, 0xa8ff), (0xa926, 0xa92a), (0xa947, 0xa952), (0xa980, 0xa983), (0xa9b4, 0xa9bf),
+    (0xa9e5, 0xa9e5), (0xaa29, 0xaa36), (0xaa43, 0xaa43), (0xaa4c, 0xaa4d), (0xaa7b, 0xaa7d), (0xaab0, 0xaab0), (0xaab2, 0xaab4), (0xaab7, 0xaab8), (0xaabe, 0xaabe), (0xaaeb, 0xaaef),
+    (0xaaf5, 0xaaf5), (0xabe3, 0xabea), (0xfb1e, 0xfb1e), (0x10140, 0x10174), (0x10341, 0x10341), (0x1034a, 0x1034a), (0x10376, 0x1037a), (0x103d1, 0x103d5), (0x10a01, 0x10a03),
+    (0x10a05, 0x10a06), (0x10a0c, 0x10a0f), (0x10d24, 0x10d27), (0x10eab, 0x10eac), (0x11000, 0x11002), (0x11038, 0x11045), (0x11073, 0x11074), (0x11080, 0x11082), (0x110b0, 0x110b8),
+    (0x110c2, 0x110c2), (0x11100, 0x11102), (0x11127, 0x11132), (0x11145, 0x11146), (0x11180, 0x11182), (0x111b3, 0x111bf), (0x111ce, 0x111cf), (0x1122c, 0x11234), (0x11237, 0x11237),
+    (0x1123e, 0x1123e), (0x11241, 0x11241), (0x112df, 0x112e8), (0x11300, 0x11303), (0x1133e, 0x11344), (0x11347, 0x11348), (0x1134b, 0x1134c), (0x11357, 0x11357), (0x11362, 0x11363),
+    (0x11435, 0x11441), (0x11443, 0x11445), (0x114b0, 0x114c1), (0x115af, 0x115b5), (0x115b8, 0x115be), (0x115dc, 0x115dd), (0x11630, 0x1163e), (0x11640, 0x11640), (0x116ab, 0x116b5),
+    (0x1171d, 0x1172a), (0x1182c, 0x11838), (0x11930, 0x11935), (0x11937, 0x11938), (0x1193b, 0x1193c), (0x11940, 0x11940), (0x11942, 0x11942), (0x119d1, 0x119d7), (0x119da, 0x119df),
+    (0x119e4, 0x119e4), (0x11a01, 0x11a0a), (0x11a35, 0x11a39), (0x11a3b, 0x11a3e), (0x11a51, 0x11a5b), (0x11a8a, 0x11a97), (0x11c2f, 0x11c36), (0x11c38, 0x11c3e), (0x11c92, 0x11ca7),
+    (0x11ca9, 0x11cb6), (0x11d31, 0x11d36), (0x11d3a, 0x11d3a), (0x11d3c, 0x11d3d), (0x11d3f, 0x11d41), (0x11d43, 0x11d43), (0x11d47, 0x11d47), (0x11d8a, 0x11d8e), (0x11d90, 0x11d91),
+    (0x11d93, 0x11d96), (0x11ef3, 0x11ef6), (0x11f00, 0x11f01), (0x11f03, 0x11f03), (0x11f34, 0x11f3a), (0x11f3e, 0x11f40), (0x12400, 0x1246e), (0x16f4f, 0x16f4f), (0x16f51, 0x16f87),
+    (0x16f8f, 0x16f92), (0x16ff0, 0x16ff1), (0x1bc9e, 0x1bc9e), (0x1e000, 0x1e006), (0x1e008, 0x1e018), (0x1e01b, 0x1e021), (0x1e023, 0x1e024), (0x1e026, 0x1e02a), (0x1e08f, 0x1e08f),
+    (0x1e947, 0x1e947), (0x1f130, 0x1f149), (0x1f150, 0x1f169), (0x1f170, 0x1f189),
+];
+pub fn is_letter(t: Value) -> Value {
+    let letter = |c: char| c.is_alphabetic() && (c.is_ascii() || NOT_LETTERS.binary_search_by(|&(a, b)| if b < c as u32 { Ordering::Less } else if a > c as u32 { Ordering::Greater } else { Ordering::Equal }).is_err());
+    let s = text_of(&t, "\"is a letter\"");
+    Bool(!s.is_empty() && s.chars().all(letter))
+}
+/// The whole part of 3.7 is 3, and of -3.7 is -3: what is after the point is dropped.
+pub fn whole_part(v: Value) -> Value {
+    match &v {
+        Int(_) => v,
+        Dec(d) if d.inf() => kind_mismatch("Infinity has no whole part.".into()),
+        Dec(d) => Int(d.to_bigint()),
+        _ => kind_mismatch(format!("\"the whole part of\" needs a number, but it is {}.", describe(&v))),
+    }
+}
+/// The very same record, list, or map; for other values (numbers, text), the same value.
+pub fn same_one(a: Value, b: Value) -> Value { Bool(same(&a, &b) || (!matches!(a, List(_) | Map(_) | Record(_)) && eq_v(&a, &b))) }
+
+/// How the step of "If this fails" ended, when it did not fail: go on, give a value, or leave or skip in a loop around it.
+pub enum Flow { Next, Give(Value), Leave, Skip }
 
 // ── Conversions ────────────────────────────────────────────────────────────────────────────────────────────────
 

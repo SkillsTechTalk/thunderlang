@@ -60,9 +60,16 @@ export function exportedRustNames(info) {
   const own = (s) => !info.imported?.has(s);
   return [
     ...info.records.filter(own).map((r) => kindFn(r.py)),
-    ...info.funcs.filter(own).map((f) => id(f.py)),
+    ...info.funcs.filter((f) => own(f) && !f.made).map((f) => id(f.py)), // (a function the compiler made stays in its file)
     ...info.consts.filter(own).map((k) => keptFn(k.py)),
   ];
+}
+
+/** Does this step leave (or skip in) a loop that is around it? */
+function leaves(s, k) {
+  if (s.k === k) return true;
+  const inside = [...(s.branches ?? []).flatMap((b) => b.body), ...(s.otherwise ?? []), ...(s.handler ?? []), ...(s.stmt ? [s.stmt] : [])];
+  return inside.some((x) => leaves(x, k)); // (a loop's own body is left out: its Leave is its own)
 }
 
 class Gen {
@@ -72,12 +79,13 @@ class Gen {
     this.consts = new Set(info.consts.map((k) => k.py));
     this.funcs = new Map(info.funcs.map((f) => [f.py, f]));
     this.tryDepth = 0; // inside "If this fails": a Give leaves through the closure
+    this.loopDepth = 0; // what tryDepth was where the loop these steps are in began
     this.isVoid = false;
     this.ruleFns = [];
   }
   emit(text, line) { this.out.push(`${'    '.repeat(this.ind)}${text}${line ? `  // thunder:${line}` : ''}`); }
   blank() { if (this.out.length && this.out[this.out.length - 1] !== '') this.out.push(''); }
-  fresh(base) { return `${base}_${++this.tmp}`; }
+  fresh(base) { return `${base}__${++this.tmp}`; } // two underscores: no Thunder name has them
 
   module(imports) {
     const own = (s) => !this.info.imported?.has(s);
@@ -226,8 +234,17 @@ class Gen {
 
   /** Give: leave the function (or, inside "If this fails", the closure that catches the failure). */
   giveCode(value) {
-    if (this.tryDepth > 0) return `return Some(${this.isVoid ? 'T::NOTHING' : value});`;
+    if (this.tryDepth > 0) return `return T::Flow::Give(${this.isVoid ? 'T::NOTHING' : value});`;
     return this.isVoid ? 'return;' : `return ${value};`;
+  }
+
+  /** Leave the loop, or skip to its next round (through the closure, when the loop is outside "If this fails"). */
+  loopCode(word) { return this.tryDepth > this.loopDepth ? `return T::Flow::${word === 'break' ? 'Leave' : 'Skip'};` : `${word};`; }
+  loopBody(body) {
+    const saved = this.loopDepth;
+    this.loopDepth = this.tryDepth;
+    this.ind++; this.block(body); this.ind--;
+    this.loopDepth = saved;
   }
 
   /** Check a watched name's Never rules on its new value, then store it. */
@@ -291,8 +308,8 @@ class Gen {
           this.assign({ rules: a.rules, line: L }, a.py, `${p}.0`);
           this.assign({ rules: b.rules, line: L }, b.py, `${p}.1`);
         } else this.assign({ rules: a.rules, line: L }, a.py, el);
-        this.block(s.body);
         this.ind--;
+        this.loopBody(s.body);
         this.emit('}');
         return;
       }
@@ -305,8 +322,8 @@ class Gen {
         this.emit(`for ${n} in ${lo}..${hi} {`);
         this.ind++;
         this.assign({ rules: s.v.rules, line: L }, s.v.py, `T::int_n(${n})`);
-        this.block(s.body);
         this.ind--;
+        this.loopBody(s.body);
         this.emit('}');
         this.ind--;
         this.emit('}');
@@ -314,7 +331,7 @@ class Gen {
       }
       case 'while':
         this.emit(`while { T::set_line(${L}); ${s.until ? `!${this.yn(s.cond)}` : this.yn(s.cond)} } {`, L);
-        this.ind++; this.block(s.body); this.ind--;
+        this.loopBody(s.body);
         this.emit('}');
         return;
       case 'times': {
@@ -324,8 +341,8 @@ class Gen {
         this.emit(`for ${k} in 0..${count} {`);
         this.ind++;
         this.emit(`T::set_line(${L});`, L);
-        this.block(s.body);
         this.ind--;
+        this.loopBody(s.body);
         this.emit('}');
         this.ind--;
         this.emit('}');
@@ -347,20 +364,23 @@ class Gen {
       }
       case 'reverse': this.line(L, `T::reverse_in_place(${this.x(s.target)});`); return;
       case 'do': this.line(L, `${this.x(s.e)};`); return;
+      case 'leave': this.line(L, this.loopCode('break')); return;
+      case 'skip': this.line(L, this.loopCode('continue')); return;
       case 'tryFail': {
         const r = this.fresh('tried'), e = this.fresh('failure');
-        this.emit(`let ${r} = T::catch(|| -> Option<Value> {`, L);
+        this.emit(`let ${r} = T::catch(|| -> T::Flow {`, L);
         this.ind++;
         this.tryDepth++;
         this.stmt(s.stmt);
         this.tryDepth--;
-        this.emit('None');
+        this.emit('T::Flow::Next');
         this.ind--;
         this.emit('});', L);
         this.emit(`match ${r} {`, L);
         this.ind++;
-        this.emit(`Ok(Some(given)) => { ${this.tryDepth > 0 ? 'return Some(given);' : this.isVoid ? 'return;' : 'return given;'} }`);
-        this.emit('Ok(None) => {}');
+        this.emit(`Ok(T::Flow::Give(given)) => { ${this.giveCode('given')} }`);
+        for (const [k, word] of [['leave', 'break'], ['skip', 'continue']]) if (leaves(s.stmt, k)) this.emit(`Ok(T::Flow::${k === 'leave' ? 'Leave' : 'Skip'}) => { ${this.loopCode(word)} }`);
+        this.emit('Ok(_) => {}');
         this.emit(`Err(${e}) => {`);
         this.ind++;
         this.line(L, `${id(s.errPy)} = T::explain(${e});`);
@@ -461,6 +481,13 @@ class Gen {
     return `${id(e.py)}(${args.join(', ')})`;
   }
 
+  /** An operation of the runtime (items 2 to 4 of xs, xs reversed, 2 ** 10, …). */
+  fnCode(e, sub) {
+    const args = e.args.map(sub);
+    if (e.fn === 'mapOf') return `T::map_of(vec![${args.flatMap((a, i) => (i % 2 ? [] : [`(${a}, ${args[i + 1]})`])).join(', ')}])`;
+    return `T::${e.fn.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}(${args.join(', ')})`;
+  }
+
   x(e, ctx = {}) {
     const sub = (k) => this.x(k, ctx);
     switch (e.k) {
@@ -484,6 +511,8 @@ class Gen {
         const name = this.nameRef(r.py ?? e.name.replace(/ /g, '_'), r);
         return e.maybeUnset ? `T::was_set(${name}, ${rs(r.py)})` : name;
       }
+      case 'fn': return this.fnCode(e, sub);
+      case 'when': return `(if ${this.yn(e.cond, ctx)} { ${sub(e.a)} } else { ${sub(e.b)} })`;
       case 'call': return this.callCode(e, sub);
       case 'new': return `T::new_record(${kindFn(e.py)}(), vec![${e.fields.map((f) => `(${rs(f.py)}, ${sub(f.e)})`).join(', ')}])`;
       case 'field': return e.static ? `T::get_attr(${sub(e.obj)}, ${rs(e.py)})` : `T::get_field(${sub(e.obj)}, ${rs(e.text)})`;
@@ -511,14 +540,14 @@ class Gen {
         return `T::py_sort(T::py_list(${sub(e.list)}), Some(T::key_with(Box::new(|item: Value| ${this.fieldGet('item', e.field)}))), ${!!e.desc})`;
       }
       case 'op': return `T::apply_op(${rs(e.op)}, ${sub(e.arg)})`;
-      case 'round': return `T::round_to(${sub(e.e)}, ${e.places ? sub(e.places) : 'T::int_n(0)'})`;
+      case 'round': if (e.mode) return `T::${e.mode === 'down' ? 'round_down' : 'round_up'}(${sub(e.e)})`; return `T::round_to(${sub(e.e)}, ${e.places ? sub(e.places) : 'T::int_n(0)'})`;
       case 'readFile': return `T::read_text(${sub(e.path)})`;
       case 'neg': return `T::neg(${sub(e.e)})`;
       case 'not': return `T::yes(!${this.yn(e.e, ctx)})`;
       case 'bin': {
         if (e.op === 'and') return `T::yes(${this.yn(e.l, ctx)} && ${this.yn(e.r, ctx)})`;
         if (e.op === 'or') return `T::yes(${this.yn(e.l, ctx)} || ${this.yn(e.r, ctx)})`;
-        const fn = { __proto__: null, '+': 'T::add', '-': 'T::sub', '*': 'T::mul', '/': 'T::divide', div: 'T::int_div', floordiv: 'T::floor_div' }[e.op]
+        const fn = { __proto__: null, '+': 'T::add', '-': 'T::sub', '*': 'T::mul', '/': 'T::divide', div: 'T::int_div', floordiv: 'T::floor_div', rem: 'T::remainder' }[e.op]
           ?? (e.op === 'mod' ? (e.l.type?.k === 'whole' && e.r.type?.k === 'whole' ? 'T::int_mod' : 'T::modulo') : null);
         return fn ? `${fn}(${sub(e.l)}, ${sub(e.r)})` : 'T::NOTHING';
       }

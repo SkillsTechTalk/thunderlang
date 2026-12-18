@@ -22,16 +22,20 @@ export const OPS = { __proto__: null,
   sum: 'sum', total: 'sum', average: 'average', mean: 'average', count: 'count', number: 'count',
   min: 'min', minimum: 'min', smallest: 'min', lowest: 'min', max: 'max', maximum: 'max', largest: 'max', highest: 'max',
   length: 'length', words: 'words', lines: 'lines', lowercase: 'lowercase', uppercase: 'uppercase', trimmed: 'trimmed',
-  keys: 'keys', values: 'values', first: 'first', last: 'last', parts: 'parts',
+  keys: 'keys', values: 'values', first: 'first', last: 'last', parts: 'parts', code: 'code', character: 'character',
 };
 
 export const STATEMENT_WORDS = ['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'otherwise', 'for each', 'repeat',
-  'to', 'receive', 'a … has', 'expect', 'never allow', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse'];
+  'to', 'receive', 'a … has', 'expect', 'never allow', 'use', 'test', 'add', 'insert', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'leave the loop', 'skip to the next one'];
 export const LIST_ACTIONS = ['sort', 'reverse', 'add', 'remove'];
 
 const keyOf = (words) => words.map((w) => w.lower).join(' ');
 const isWord = (t, w) => t && t.t === 'word' && (w === undefined || t.lower === w);
 const isSym = (t, s) => t && t.t === 'sym' && t.text === s;
+const OPENS = (t) => t.t === 'sym' && (t.text === '(' || t.text === '[' || t.text === '{');
+const CLOSES = (t) => t.t === 'sym' && (t.text === ')' || t.text === ']' || t.text === '}');
+// `x * 2 for each x in xs`, `x > 3 for any x in xs`, `x > 3 for every x in xs`: where the part after the value starts.
+const forAt = (ts, k) => isWord(ts[k], 'for') && (isWord(ts[k + 1], 'each') || isWord(ts[k + 1], 'any') || isWord(ts[k + 1], 'every'));
 
 // ---------------------------------------------------------------- blocks
 
@@ -82,12 +86,23 @@ function buildBlocks(lines, diagnostics) {
 
 // ---------------------------------------------------------------- pass 1: names
 
+/** The parts of a list of names written with commas (and, in a For each, "and"): a, b and c. */
+function commaNames(ts, and = false) {
+  const out = [[]];
+  let depth = 0;
+  for (const t of ts) {
+    if (OPENS(t)) depth++; else if (CLOSES(t)) depth--;
+    if (depth === 0 && (isSym(t, ',') || (and && isWord(t, 'and')))) out.push([]); else out[out.length - 1].push(t);
+  }
+  return out;
+}
+
 function splitTop(tokens, pred) {
   let depth = 0;
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
-    if (isSym(t, '(') || isSym(t, '[')) depth++;
-    else if (isSym(t, ')') || isSym(t, ']')) depth--;
+    if (OPENS(t)) depth++;
+    else if (CLOSES(t)) depth--;
     else if (depth === 0 && pred(t, k)) return k;
   }
   return -1;
@@ -96,8 +111,8 @@ function lastTop(tokens, pred) {
   let depth = 0, found = -1;
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k];
-    if (isSym(t, '(') || isSym(t, '[')) depth++;
-    else if (isSym(t, ')') || isSym(t, ']')) depth--;
+    if (OPENS(t)) depth++;
+    else if (CLOSES(t)) depth--;
     else if (depth === 0 && pred(t, k)) found = k;
   }
   return found;
@@ -113,11 +128,26 @@ function collectNames(nodes, names) {
     const cur = names.known.get(keyOf(words));
     if (!cur || cur === 'var') names.known.set(keyOf(words), kind);
   };
+  // Names a value brings with it: `x * 2 for each x in xs`, also inside the {holes} of a text.
+  const inValue = (ts, from) => {
+    for (let k = from; k < ts.length; k++) {
+      if (ts[k].t === 'str') { for (const p of ts[k].parts) if (p.tokens) inValue(p.tokens, 0); continue; }
+      if (!forAt(ts, k)) continue;
+      let j = k + 2;
+      const run = [];
+      while (ts[j] && !isWord(ts[j], 'in') && !isWord(ts[j], 'from') && (ts[j].t === 'word' || isSym(ts[j], ','))) run.push(ts[j++]);
+      if (ts[j] && run.length) for (const g of commaNames(run)) if (allWords(g)) add('var', g);
+    }
+  };
   for (const n of nodes) {
     const ts = n.tokens;
     const w0 = ts[0]?.t === 'word' ? ts[0].lower : '';
+    inValue(ts, w0 === 'for' ? 2 : 0);
     if (w0 === 'set') {
       const k = splitTop(ts, (t) => isWord(t, 'to'));
+      // Set a, b to b, a: several names at once.
+      const several = commaNames(ts.slice(1, k < 0 ? ts.length : k));
+      if (several.length > 1) { for (const g of several) { const w = stripArticle(g); if (allWords(w) && !w.some((t) => RESERVED.has(t.lower)) && !names.known.has(keyOf(w))) add('var', w); } collectNames(n.children, names); continue; }
       const target = stripArticle(ts.slice(1, k < 0 ? ts.length : k));
       if (allWords(target) && !target.some((t) => RESERVED.has(t.lower)) && !names.known.has(keyOf(target))) add('var', target);
     } else if (w0 === 'keep') {
@@ -131,8 +161,7 @@ function collectNames(nodes, names) {
     } else if (w0 === 'for' && isWord(ts[1], 'each')) {
       const k = splitTop(ts, (t) => isWord(t, 'in') || isWord(t, 'from'));
       const head = ts.slice(2, k < 0 ? ts.length : k);
-      const andAt = head.findIndex((t) => isWord(t, 'and'));
-      if (andAt >= 0) { add('var', head.slice(0, andAt)); add('var', head.slice(andAt + 1)); } else add('var', head);
+      for (const g of commaNames(head, true)) add('var', stripArticle(g));
     } else if (w0 === 'to' && isSym(ts[ts.length - 1], ':')) {
       // (`To grade with score:`: the inputs named on the "To" line, the way a call gives them, "grade with 95".)
       const withAt = ts.findIndex((t) => isWord(t, 'with'));
@@ -272,7 +301,57 @@ export class ExprParser {
     return e;
   }
 
-  expr(s, o = {}) { return this.or(s, o); }
+  expr(s, o = {}) {
+    const inArg = o.inArg || (o.noAnd && !o.whole); // a value given to a function stops before these: `f with x when …`
+    const line = s.line;
+    let e = this.or(s, { ...o, inArg });
+    if (inArg) return e;
+    // a when c otherwise b: one of two values. (Without "otherwise" it is the one-line form of a statement.)
+    if (isWord(s.peek(), 'when')) {
+      const from = s.i;
+      s.next();
+      const cond = s.done() ? null : this.or(s, { inArg: false });
+      if (cond && s.word('otherwise') && !s.done()) e = { k: 'when', cond, a: e, b: this.expr(s, { ...o, inValue: true }), line };
+      else s.i = from;
+    }
+    if (!o.inValue && forAt(s.ts, s.i)) e = this.comp(s, e);
+    return e;
+  }
+  /**
+   * x * 2 for each x in xs where x > 1: a new list, one value for each item. "for any" and "for every" ask instead:
+   * x > 3 for any x in xs is yes when one item fits. More "for each" parts go inside the first, as loops do.
+   */
+  comp(s, item) {
+    const line = s.line;
+    const clauses = [];
+    let mode = null;
+    while (forAt(s.ts, s.i)) {
+      const word = s.ts[s.i + 1].lower;
+      if (mode && word !== mode) s.fail(`Use one of "for each", "for any", or "for every" in one value, not "for ${mode}" and "for ${word}".`, null, 'TC108');
+      mode = word;
+      s.i += 2;
+      const head = [];
+      while (s.peek() && !isWord(s.peek(), 'in') && !isWord(s.peek(), 'from')) head.push(s.next());
+      const vars = commaNames(head, true).map((g) => nameWords(g, line, `"for ${word}"`));
+      let iter;
+      if (s.word('in')) iter = this.or(s, { noWhere: true });
+      else if (s.word('from')) iter = this.counted(s, line);
+      else s.fail(`Say what it goes through: for ${word} x in xs.`, null, 'TC108');
+      const cond = s.word('where') ? this.or(s, {}) : null;
+      clauses.push({ vars, iter, cond });
+    }
+    return { k: 'comp', mode, item, clauses, line };
+  }
+  /** from 1 to 10, from 10 down to 1, from 0 to n by 2: whole numbers in order (after "from"). */
+  counted(s, line) {
+    const part = { noAnd: true, inArg: true, noWhere: true };
+    const lo = this.add(s, part);
+    const down = s.word('down');
+    if (!s.word('to')) s.fail('"from" needs "to": from 1 to 10.', null, 'TC108');
+    const hi = this.add(s, part);
+    const by = s.word('by') ? this.add(s, part) : null;
+    return { k: 'fn', fn: 'counted', args: [lo, hi, by ?? { k: 'num', text: '1', whole: true, line }, { k: 'bool', v: down, line }], line };
+  }
   or(s, o) {
     let l = this.and(s, o);
     while (isWord(s.peek(), 'or')) { s.next(); l = { k: 'bin', op: 'or', l, r: this.and(s, o), line: s.line }; }
@@ -309,8 +388,12 @@ export class ExprParser {
         [['fewer', 'than'], '<'], [['above'], '>'], [['below'], '<'], [['equal', 'to'], '==']];
       for (const [ws, op] of rel) if (s.words(...ws)) return wrap({ k: 'cmp', op, l, r: this.add(s, o), line });
       if (s.word('nothing')) return { k: 'isNothing', e: l, neg, line };
+      // x is the same one as y: the very same record, list, or map, not only one that holds the same.
+      if (isWord(s.peek(), 'the') && s.words('the', 'same', 'one', 'as')) return wrap({ k: 'fn', fn: 'sameOne', args: [l, this.add(s, o)], line });
+      // ch is a digit, ch is a letter (unless the program has a record of that name)
+      for (const what of ['digit', 'letter']) if (isWord(s.peek(), 'a') && isWord(s.peek(1), what) && !this.names.records.has(what) && !this.names.known.has(what)) { s.i += 2; return wrap({ k: 'fn', fn: what === 'digit' ? 'isDigit' : 'isLetter', args: [l], line }); }
       for (const adj of ['empty', 'positive', 'negative', 'zero']) {
-        if (isWord(s.peek(), adj) && (s.i + 1 >= s.ts.length || !(s.ts[s.i + 1].t === 'word' && !RESERVED.has(s.ts[s.i + 1].lower)))) { s.next(); return wrap({ k: 'adj', adj, e: l, line }); }
+        if (isWord(s.peek(), adj) && (s.i + 1 >= s.ts.length || isWord(s.ts[s.i + 1], 'for') || !(s.ts[s.i + 1].t === 'word' && !RESERVED.has(s.ts[s.i + 1].lower)))) { s.next(); return wrap({ k: 'adj', adj, e: l, line }); }
       }
       if (s.word('between')) {
         const lo = this.add(s, o);
@@ -346,9 +429,12 @@ export class ExprParser {
     let l = this.unary(s, o);
     for (;;) {
       const t = s.peek();
-      if (isSym(t, '*') || isWord(t, 'times')) { s.next(); l = { k: 'bin', op: '*', l, r: this.unary(s, o), line: s.line }; }
+      if (isWord(t, 'rounded') && ['down', 'up'].includes(s.peek(1)?.lower)) l = this.roundedTo(s, l);
+      else if (isSym(t, '*') || isWord(t, 'times')) { s.next(); l = { k: 'bin', op: '*', l, r: this.unary(s, o), line: s.line }; }
       else if (isSym(t, '/')) { s.next(); l = this.wholeDivision(s, { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }); }
       else if (isWord(t, 'divided') && isWord(s.peek(1), 'by')) { s.i += 2; l = this.wholeDivision(s, { k: 'bin', op: '/', l, r: this.unary(s, o), line: s.line }); }
+      else if (isWord(t, 'bits') && ['and', 'or', 'xor'].includes(s.peek(1)?.lower)) { const fn = { and: 'bitAnd', or: 'bitOr', xor: 'bitXor' }[s.peek(1).lower]; s.i += 2; l = { k: 'fn', fn, args: [l, this.unary(s, o)], line: s.line }; }
+      else if (isWord(t, 'shifted') && ['left', 'right'].includes(s.peek(1)?.lower) && isWord(s.peek(2), 'by')) { const fn = s.peek(1).lower === 'left' ? 'shiftLeft' : 'shiftRight'; s.i += 3; l = { k: 'fn', fn, args: [l, this.unary(s, o)], line: s.line }; }
       else if (isWord(t, 'mod')) { s.next(); l = { k: 'bin', op: 'mod', l, r: this.unary(s, o), line: s.line }; }
       else return l;
     }
@@ -360,11 +446,21 @@ export class ExprParser {
   wholeDivision(s, e) {
     if (s.words('without', 'the', 'remainder')) e.op = 'div';
     else if (s.words('rounded', 'down')) e.op = 'floordiv';
+    // (-7 / 2 rounded up is the other side of 7 / 2 rounded down.)
+    else if (s.words('rounded', 'up')) return { k: 'neg', e: { ...e, op: 'floordiv', l: { k: 'neg', e: e.l, line: e.line } }, line: e.line };
     return e;
+  }
+  /** A number to the whole number below it or above it: `x rounded down`, `x rounded up`. */
+  roundedTo(s, e) {
+    const mode = s.words('rounded', 'down') ? 'down' : s.words('rounded', 'up') ? 'up' : s.fail('Say "rounded down" or "rounded up" (and "the whole part of x" drops the part after the point).');
+    return { k: 'round', e, places: null, mode, line: s.line };
   }
   unary(s, o) {
     if (s.sym('-')) return { k: 'neg', e: this.unary(s, o), line: s.line };
-    return this.postfix(s, o);
+    const e = this.postfix(s, o);
+    // 2 ** 10: to the power of.
+    if (isSym(s.peek(), '**')) { s.next(); return { k: 'fn', fn: 'power', args: [e, this.unary(s, o)], line: s.line }; }
+    return e;
   }
   postfix(s, o) {
     let e = this.primary(s, o);
@@ -382,15 +478,26 @@ export class ExprParser {
         const key = this.unary(s, { ...o, noAnd: true });
         let dflt = null;
         if (s.word('otherwise')) dflt = this.unary(s, { ...o, noAnd: true });
-        e = { k: 'at', obj: e, key, dflt, line: s.line };
+        // grid at (r + 1) at (c + 1), grid at 2 at 3: a number has no entries, so this is the entry of an entry.
+        const isNumber = (x) => x.k === 'num' || (x.k === 'paren' && (['bin', 'num', 'neg'].includes(x.e.k) || (x.e.k === 'op' && x.e.op === 'count')));
+        let k1 = key;
+        while (k1.k === 'at' && isNumber(k1.obj)) { e = { k: 'at', obj: e, key: k1.obj, dflt: null, line: s.line }; dflt ??= k1.dflt; k1 = k1.key; }
+        e = { k: 'at', obj: e, key: k1, dflt, line: s.line };
       } else if (isWord(t, 'as')) {
         s.next();
         e = { k: 'conv', e, type: this.typeRef(s), line: s.line };
-      } else if (isWord(t, 'where')) {
+      } else if (isWord(t, 'where') && !o.noWhere) {
         s.next();
         e = { k: 'where', list: e, cond: this.or(s, { ...o, stopSorted: true }), line: s.line };
       } else if (isWord(t, 'sorted') && isWord(s.peek(1), 'by')) {
         s.i += 2;
+        // sorted by (-it): by a value worked out from each item.
+        if (isSym(s.peek(), '(') || isSym(s.peek(), '[')) {
+          const key = this.primary(s, {});
+          const down = s.word('descending') ? true : (s.word('ascending'), false);
+          e = { k: 'sortedKey', list: e, cond: key, desc: down, line: s.line };
+          continue;
+        }
         const run = this.wordRun(s);
         if (!run.length) s.fail('"sorted by" needs a field: sorted by date.', null, 'TC108');
         const desc = s.word('descending') ? true : (s.word('ascending'), false);
@@ -400,6 +507,16 @@ export class ExprParser {
         s.next();
         const desc = s.word('descending') ? true : (s.word('ascending'), false);
         e = { k: 'sortedValues', list: e, desc, line: s.line };
+      } else if (isWord(t, 'reversed')) {
+        s.next();
+        e = { k: 'fn', fn: 'reversed', args: [e], line: s.line };
+      } else if (isWord(t, 'numbered')) {
+        // For each i, x in xs numbered: each item with its position, from 1 (or "numbered from 0").
+        s.next();
+        e = { k: 'fn', fn: 'numbered', args: [e, s.word('from') ? this.unary(s, { ...o, noAnd: true }) : { k: 'num', text: '1', whole: true, line: s.line }], line: s.line };
+      } else if (isWord(t, 'paired') && isWord(s.peek(1), 'with')) {
+        s.i += 2;
+        e = { k: 'fn', fn: 'paired', args: [e, this.unary(s, { ...o, noAnd: true })], line: s.line };
       } else if (isWord(t, 'joined') && isWord(s.peek(1), 'with')) {
         s.i += 2;
         e = { k: 'joined', list: e, sep: this.unary(s, { ...o, noAnd: true }), line: s.line };
@@ -424,7 +541,7 @@ export class ExprParser {
   // words that may form a name (stops at reserved words and non-words)
   wordRun(s) {
     const run = [];
-    while (s.peek()?.t === 'word' && !RESERVED.has(s.peek().lower)) run.push(s.next());
+    while (s.peek()?.t === 'word' && !RESERVED.has(s.peek().lower) && !forAt(s.ts, s.i)) run.push(s.next());
     return run;
   }
   // Does a known field name start k tokens ahead? (So "," inside a list is not read as "and the next field".)
@@ -454,6 +571,12 @@ export class ExprParser {
   }
 
   typeRef(s) {
+    const t = this.oneKind(s);
+    // a Node or nothing
+    if (isWord(s.peek(), 'or') && isWord(s.peek(1), 'nothing')) { s.i += 2; return t.k === 'optional' ? t : { k: 'optional', of: t }; }
+    return t;
+  }
+  oneKind(s) {
     s.word('a'); s.word('an');
     const t = s.next();
     if (!t || t.t !== 'word') s.fail('A kind of value is missing (number, whole number, text, yes/no, money, date, list, map, or a record name).', null, 'TC306');
@@ -462,6 +585,8 @@ export class ExprParser {
     if (w === 'whole' && s.word('number')) return { k: 'whole' };
     if (w === 'yes' && s.word('or') && s.word('no')) return { k: 'bool' };
     if (w === 'list') { if (s.word('of')) return { k: 'list', of: this.typeRef(s) }; return { k: 'list', of: { k: 'unknown' } }; }
+    if (w === 'anything') return { k: 'unknown' };
+    if (w === 'set') return { k: 'set', of: s.word('of') ? this.typeRef(s) : { k: 'unknown' } };
     if (w === 'map') { if (s.word('of')) { const key = this.typeRef(s); if (!s.word('to')) s.fail('"map of" needs "to": map of text to number.', null, 'TC306'); return { k: 'map', key, of: this.typeRef(s) }; } return { k: 'map', key: { k: 'unknown' }, of: { k: 'unknown' } }; }
     const simple = { __proto__: null, number: 'number', numbers: 'number', text: 'text', texts: 'text', 'yes/no': 'bool', money: 'money', date: 'date', integer: 'whole' }[w];
     if (simple) return { k: simple };
@@ -486,6 +611,65 @@ export class ExprParser {
       } while ((isSym(s.peek(), ',') || isWord(s.peek(), 'and')) && this.fieldAhead(s, 1) && s.next());
     }
     return fields;
+  }
+
+  /**
+   * Part of a list or text, and taking from a list:
+   *   items 2 to 4 of xs      items 2 to the end of xs      the first 3 of xs      the last 3 of xs
+   *   the first taken from xs      the smallest taken from xs      item 2 taken from xs      the position of x in xs
+   * Null when the words are something else (a value called "items", "first", "item"), with nothing read.
+   */
+  partOf(s, w, o, line) {
+    const from = s.i;
+    const back = () => { s.i = from; return null; };
+    const num = (text) => ({ k: 'num', text, whole: true, line });
+    if (['first', 'last', 'smallest', 'largest'].includes(w) && isWord(s.peek(1), 'taken') && isWord(s.peek(2), 'from')) {
+      s.i += 3;
+      return { k: 'fn', fn: { first: 'takeFirst', last: 'takeLast', smallest: 'takeSmallest', largest: 'takeLargest' }[w], args: [this.unary(s, o)], line };
+    }
+    // the remainder of a / b: what is left after a / b without the remainder (with a's sign: the remainder of -7 / 2 is -1).
+    if (w === 'remainder' && isWord(s.peek(1), 'of')) {
+      s.i += 2; const l = this.unary(s, o); if (!s.sym('/')) s.fail('"the remainder of" needs a division after it: the remainder of 7 / 2'); const r = this.unary(s, o);
+      return { k: 'bin', op: 'rem', l, r, line };
+    }
+    if (w === 'whole' && isWord(s.peek(1), 'part') && isWord(s.peek(2), 'of')) { s.i += 3; return { k: 'fn', fn: 'wholePart', args: [this.unary(s, o)], line }; }
+    if (w === 'position' && isWord(s.peek(1), 'of')) {
+      s.i += 2;
+      const what = this.add(s, { noAnd: true, inArg: true });
+      if (!s.word('in')) return back();
+      return { k: 'fn', fn: 'positionOf', args: [what, this.unary(s, o)], line };
+    }
+    if (!['items', 'item', 'first', 'last'].includes(w) || !s.peek(1) || isWord(s.peek(1), 'of')) return null;
+    const next = s.peek(1);
+    if (!(next.t === 'num' || isSym(next, '(') || isSym(next, '-') || (next.t === 'word' && (!RESERVED.has(next.lower) || next.lower === 'the')))) return null;
+    // A name that starts with the word ("first name", "items left") is that name.
+    const run = []; for (let j = s.i; s.ts[j]?.t === 'word' && !RESERVED.has(s.ts[j].lower); j++) run.push(s.ts[j]);
+    if (this.longest(run, (key) => this.names.known.has(key) || this.names.fields.has(key)) > 1) return null;
+    s.next();
+    let a;
+    if (w === 'item') {
+      // item j taken from xs: the words up to "taken" say which item.
+      const to = s.ts.findIndex((x, i) => i > s.i && isWord(x, 'taken') && isWord(s.ts[i + 1], 'from'));
+      if (to < 0) return back();
+      const all = s.ts;
+      s.ts = all.slice(0, to);
+      try { a = this.add(s, { noAnd: true, inArg: true }); if (!s.done()) { s.ts = all; return back(); } } catch (e) { s.ts = all; if (e instanceof CoreError) return back(); throw e; }
+      s.ts = all;
+    } else try { a = this.add(s, { noAnd: true, inArg: true }); } catch (e) { if (e instanceof CoreError) return back(); throw e; }
+    if (w === 'first' || w === 'last') {
+      if (!s.word('of')) return back();
+      return { k: 'fn', fn: w === 'first' ? 'firstOf' : 'lastOf', args: [a, this.unary(s, o)], line };
+    }
+    if (w === 'item') {
+      if (!s.words('taken', 'from')) return back();
+      return { k: 'fn', fn: 'takeAt', args: [a, this.unary(s, o)], line };
+    }
+    if (!s.word('to')) return back();
+    let b = null;
+    if (s.words('the', 'end')) b = { k: 'nothing', line };
+    else { try { b = this.add(s, { noAnd: true, inArg: true }); } catch (e) { if (e instanceof CoreError) return back(); throw e; } }
+    if (!s.word('of')) return back();
+    return { k: 'fn', fn: 'slice', args: [a, b, this.unary(s, o)], line };
   }
 
   primary(s, o) {
@@ -566,7 +750,35 @@ export class ExprParser {
       if (next && next.t === 'word' && t.col != null && next.col === t.col + 1) want = this.typeRef(s);
       return { k: 'draftHole', want, line, col: t.col };
     }
-    if (isSym(t, '(')) { s.next(); const e = this.expr(s, {}); s.expectSym(')', 'to close the parenthesis'); return { k: 'paren', e, line }; }
+    if (isSym(t, '(')) {
+      s.next();
+      const e = this.expr(s, {});
+      // (3, "a"): a few values kept together, each of its own kind. It is a list with a fixed set of items.
+      if (isSym(s.peek(), ',')) {
+        const items = [e];
+        while (s.sym(',')) { if (isSym(s.peek(), ')')) break; items.push(this.expr(s, {})); }
+        s.expectSym(')', 'to close the parenthesis');
+        return { k: 'list', items, group: true, line };
+      }
+      s.expectSym(')', 'to close the parenthesis');
+      return { k: 'paren', e, line };
+    }
+    // {"a": 1, "b": 2} is a map with entries, {1, 2} is a set, {} is an empty map.
+    if (isSym(t, '{')) {
+      s.next();
+      if (s.sym('}')) return { k: 'map', items: [], line };
+      const items = [];
+      let map = null;
+      for (;;) {
+        const key = this.expr(s, {});
+        if (map === null) map = isSym(s.peek(), ':');
+        if (map) { s.expectSym(':', 'between a key and its value'); items.push(key, this.expr(s, {})); } else items.push(key);
+        if (s.sym('}')) break;
+        // {x: 0 for each x in xs}: one entry for each item.
+        s.expectSym(',', map ? 'between entries' : 'between the items of a set');
+      }
+      return map ? { k: 'fn', fn: 'mapOf', args: items, line } : { k: 'fn', fn: 'setOf', args: [{ k: 'list', items, group: true, line }], line };
+    }
     if (isSym(t, '[')) {
       s.next();
       const items = [];
@@ -578,6 +790,9 @@ export class ExprParser {
     if (w === 'true' || w === 'yes') { s.next(); return { k: 'bool', v: true, line }; }
     if (w === 'false' || w === 'no') { s.next(); return { k: 'bool', v: false, line }; }
     if (w === 'nothing') { s.next(); return { k: 'nothing', line }; }
+    if ((w === 'an' || w === 'a') && isWord(s.peek(1), 'empty') && isWord(s.peek(2), 'set')) { s.i += 3; return { k: 'fn', fn: 'setOf', args: [{ k: 'list', items: [], line }], line }; }
+    // a set of xs: its different items, each once. a map of pairs: an entry for each (key, value).
+    if (w === 'a' && (isWord(s.peek(1), 'set') || isWord(s.peek(1), 'map')) && isWord(s.peek(2), 'of')) { const fn = s.peek(1).lower === 'set' ? 'setOf' : 'mapFrom'; s.i += 3; return { k: 'fn', fn, args: [this.unary(s, o)], line }; }
     if ((w === 'an' || w === 'a') && isWord(s.peek(1), 'empty') && (isWord(s.peek(2), 'list') || isWord(s.peek(2), 'map'))) {
       s.i += 3;
       const kind = s.ts[s.i - 1].lower === 'list' ? 'list' : 'map';
@@ -589,9 +804,18 @@ export class ExprParser {
     if (w === 'absolute' && isWord(s.peek(1), 'value') && isWord(s.peek(2), 'of')) { s.i += 3; return { k: 'op', op: 'abs', word: 'absolute value', arg: this.unary(s, o), line }; }
     if (w === 'json' && isWord(s.peek(1), 'text') && isWord(s.peek(2), 'of')) { s.i += 3; return { k: 'op', op: 'jsonText', word: 'JSON text', arg: this.unary(s, o), line }; }
     if (w === 'json' && isWord(s.peek(1), 'data') && isWord(s.peek(2), 'in')) { s.i += 3; return { k: 'op', op: 'jsonData', word: 'JSON data', arg: this.unary(s, o), line }; }
+    if (w === 'infinity' && !this.names.known.has('infinity')) { s.next(); return { k: 'fn', fn: 'infinity', args: [], line }; }
+    const part = this.partOf(s, w, o, line);
+    if (part) return part;
     // the <op> of <value>
     if (OPS[w] && isWord(s.peek(1), 'of')) {
       s.i += 2;
+      if (OPS[w] === 'count') {
+        // the count of 3 in xs: how many times it is there.
+        const what = this.unary(s, { ...o, noAnd: true });
+        if (o.inArg !== 'in' && isWord(s.peek(), 'in')) { s.next(); return { k: 'fn', fn: 'countIn', args: [what, this.unary(s, o)], line }; }
+        return { k: 'op', op: 'count', word: t.text, arg: what, line };
+      }
       return { k: 'op', op: OPS[w], word: t.text, arg: this.unary(s, o), line };
     }
     if (w === 'round') {
@@ -645,7 +869,9 @@ export class ExprParser {
     }
     off = 0;
     // a field taken from each item: "prices from orders"
-    if (isWord(s.peek(), 'from')) {
+    // ("xs numbered from 0" counts from 0; it does not take a field.)
+    const counts = run.length > 1 && run[run.length - 1].lower === 'numbered' && this.longest(run.slice(0, -1), (key) => this.names.known.has(key)) > 0;
+    if (isWord(s.peek(), 'from') && !counts) {
       s.next();
       return { k: 'from', name: keyOf(run), text: run.map((x) => x.text).join(' '), list: this.unary(s, o), line };
     }
@@ -736,7 +962,7 @@ function swallowed(st) {
  */
 function oneLine(n, ep, names, diagnostics, ctx, siblings) {
   const ts = n.tokens;
-  if (n.children.length || !ts.length || isSym(ts[ts.length - 1], ':') || !/^(?:give|stop|set|say|print|add|remove|increase|decrease)$/.test(ts[0]?.lower ?? '')) return null;
+  if (n.children.length || !ts.length || isSym(ts[ts.length - 1], ':') || !/^(?:give|stop|set|say|print|add|insert|remove|increase|decrease|leave|skip)$/.test(ts[0]?.lower ?? '')) return null;
   const quiet = [];
   const part = (tokens) => { try { return parseStatement({ ...n, tokens, raw: tokens.map((t) => t.text ?? '').join(' ') }, ep, names, quiet, ctx, siblings); } catch (e) { if (e instanceof CoreError) return null; throw e; } };
   if (isWord(ts[ts.length - 1], 'otherwise') && ts.length > 2) {
@@ -861,7 +1087,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   const ts = n.tokens;
   const line = n.line;
   const E = (tokens, opts) => ep.parse(tokens, line, opts);
-  const children = (c = ctx) => parseBlock(n.children, ep, names, diagnostics, c);
+  const children = (c = { ...ctx, funcBody: false }) => parseBlock(n.children, ep, names, diagnostics, c);
   const fail = (code, msg, hint) => { throw new CoreError(diag(code, line, msg, hint)); };
   const header = () => { if (!isSym(ts[ts.length - 1], ':')) fail('TC108', `This line should end with ":".`); return ts.slice(0, -1); };
   const w0 = ts[0].t === 'word' ? ts[0].lower : '';
@@ -890,10 +1116,24 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   if (w0 === 'set') {
     const at = splitTop(rest, (t) => isWord(t, 'to'));
     if (at < 0) fail('TC108', '"Set" needs "to": Set total to 0.');
-    const targetTs = stripArticle(rest.slice(0, at));
-    if (!targetTs.length) fail('TC108', '"Set" is missing the name to set.');
-    const target = allWords(targetTs) && !targetTs.some((t) => RESERVED.has(t.lower)) ? { k: 'name', ...nameWords(targetTs, line, '"Set"'), line } : E(targetTs);
-    if (!['name', 'field', 'at'].includes(target.k)) fail('TC305', 'Only a name, a field (customer\'s balance), or an entry (counts at word) can be set.');
+    const place = (ts0) => {
+      const targetTs = stripArticle(ts0);
+      if (!targetTs.length) fail('TC108', '"Set" is missing the name to set.');
+      const target = allWords(targetTs) && !targetTs.some((t) => RESERVED.has(t.lower)) ? { k: 'name', ...nameWords(targetTs, line, '"Set"'), line } : E(targetTs);
+      if (!['name', 'field', 'at'].includes(target.k)) fail('TC305', 'Only a name, a field (customer\'s balance), or an entry (counts at word) can be set.');
+      return target;
+    };
+    const several = commaNames(rest.slice(0, at));
+    // Set a, b to b, a: every value is worked out first, then each is kept. Set a, b to pair: the items of one list.
+    if (several.length > 1) {
+      const targets = several.map(place);
+      const parts = commaNames(rest.slice(at + 1));
+      // (Set a, b to move with x, y and z: one value, whose own commas are between its inputs.)
+      const values = parts.length === targets.length ? parts.map((v) => E(v)) : [E(rest.slice(at + 1))];
+      if (values.length !== 1 && values.length !== targets.length) fail('TC108', `"Set" has ${targets.length} names but ${values.length} values.`, 'Give one value for each name, or one list that holds them all.');
+      return { k: 'setMany', targets, values, line };
+    }
+    const target = place(rest.slice(0, at));
     return { k: 'set', target, e: E(rest.slice(at + 1)), line };
   }
   // Store <name> as a list of <Record>: a list that is saved between runs (data/<name>.json).
@@ -948,7 +1188,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       try {
         const ct = c.tokens;
         if (!isSym(ct[ct.length - 1], ':') || ct.length < 2) throw new CoreError(diag('TC108', c.line, 'Under "Depending on", each case is an alternative and a colon, for example: Successful:'));
-        const sub = parseBlock(c.children, ep, names, diagnostics, ctx);
+        const sub = parseBlock(c.children, ep, names, diagnostics, { ...ctx, funcBody: false });
         if (ct.length === 2 && isWord(ct[0], 'otherwise')) { otherwise = sub; continue; }
         const { name, text, col } = nameWords(ct.slice(0, -1), c.line, 'A case');
         cases.push({ alt: name, text, col, body: sub, line: c.line });
@@ -973,16 +1213,23 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     const h = header().slice(2);
     const inAt = splitTop(h, (t) => isWord(t, 'in'));
     const fromAt = splitTop(h, (t) => isWord(t, 'from'));
-    if (inAt >= 0) {
-      const head = h.slice(0, inAt);
-      const andAt = head.findIndex((t) => isWord(t, 'and'));
-      const vars = andAt >= 0 ? [nameWords(head.slice(0, andAt), line, '"For each"'), nameWords(head.slice(andAt + 1), line, '"For each"')] : [nameWords(head, line, '"For each"')];
+    if (inAt >= 0 && (fromAt < 0 || inAt < fromAt)) {
+      const vars = commaNames(h.slice(0, inAt), true).map((g) => nameWords(g, line, '"For each"'));
       return { k: 'each', vars, iter: E(h.slice(inAt + 1)), body: children(), line };
     }
     if (fromAt >= 0) {
       const toAt = splitTop(h, (t) => isWord(t, 'to'));
       if (toAt < 0) fail('TC108', '"For each … from" needs "to": For each n from 1 to 10:');
-      return { k: 'range', v: nameWords(h.slice(0, fromAt), line, '"For each"'), from: E(h.slice(fromAt + 1, toAt)), to: E(h.slice(toAt + 1)), body: children(), line };
+      const v = nameWords(h.slice(0, fromAt), line, '"For each"');
+      // from 10 down to 1, from 0 to n by 2
+      const byAt = splitTop(h, (t, k) => k > toAt && isWord(t, 'by'));
+      const down = toAt - 1 > fromAt + 1 && isWord(h[toAt - 1], 'down') && !names.known.has(keyOf(h.slice(fromAt + 1, toAt).filter((t) => t.t === 'word')));
+      if (down || byAt > 0) {
+        const by = byAt > 0 ? E(h.slice(byAt + 1)) : { k: 'num', text: '1', whole: true, line };
+        const iter = { k: 'fn', fn: 'counted', args: [E(h.slice(fromAt + 1, down ? toAt - 1 : toAt)), E(h.slice(toAt + 1, byAt > 0 ? byAt : h.length)), by, { k: 'bool', v: down, line }], line };
+        return { k: 'each', vars: [v], iter, body: children(), line };
+      }
+      return { k: 'range', v, from: E(h.slice(fromAt + 1, toAt)), to: E(h.slice(toAt + 1)), body: children(), line };
     }
     fail('TC108', 'Write "For each item in list:" or "For each n from 1 to 10:".');
   }
@@ -994,7 +1241,8 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     fail('TC108', 'Write "Repeat while <condition>:", "Repeat until <condition>:", or "Repeat 3 times:".');
   }
   if (w0 === 'to' && isSym(ts[ts.length - 1], ':')) {
-    if (!ctx.top) fail('TC402', 'A "To" block (a function) must be written at the left edge, not inside another block.');
+    // A "To" block inside another one is a function only that one uses; it sees and changes the outer one's names.
+    if (!ctx.top && !ctx.funcBody) fail('TC402', 'A "To" block (a function) must be written at the left edge, or as a step of another "To" block (not inside a When or a loop).');
     const h = header().slice(1);
     const withAt = h.findIndex((t) => isWord(t, 'with'));
     const { name, text, col } = nameWords(withAt > 0 ? h.slice(0, withAt) : h, line, '"To"');
@@ -1004,7 +1252,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     if (withAt > 0) {
       if (kids[0] && isWord(kids[0].tokens[0], 'receive')) fail('TC111', 'This "To" line already names its inputs after "with", so it has no "Receive" line.', 'Keep one: "To grade with score:" or a "Receive score" line.');
       params = paramGroups(h.slice(withAt + 1)).map((p) => ({ ...nameWords(p.raw, line, '"To … with"'), type: p.typeTokens ? typeOf(ep, p.typeTokens, line) : null, dflt: p.defaultTokens ? ep.parse(p.defaultTokens, line) : null, line }));
-      return { k: 'func', name, text, col, params, body: parseBlock(kids, ep, names, diagnostics, { inFunc: true }), line };
+      return { k: 'func', name, text, col, params, body: parseBlock(kids, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top };
     }
     let bodyNodes = kids;
     // One "Receive" line, or several in a row ("Receive total as a number", "Receive member as yes or no").
@@ -1015,7 +1263,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       r++;
     }
     bodyNodes = kids.slice(r);
-    return { k: 'func', name, text, col, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true }), line };
+    return { k: 'func', name, text, col, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top };
   }
   if (w0 === 'receive') fail('TC111', '"Receive" must be the first line inside a "To" block or a "Screen".');
   if (w0 === 'screen' && isSym(ts[ts.length - 1], ':')) {
@@ -1133,9 +1381,35 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   }
   if (w0 === 'add' || w0 === 'remove') {
     const word = w0 === 'add' ? 'to' : 'from';
+    // Add each of ys to xs: every item, in order.
+    if (w0 === 'add' && isWord(rest[0], 'each') && isWord(rest[1], 'of')) {
+      const to = lastTop(rest, (t) => isWord(t, 'to'));
+      if (to > 2) return { k: 'each', vars: [{ name: 'item added', text: 'item added' }], iter: E(rest.slice(2, to)), body: [{ k: 'add', e: { k: 'name', name: 'item added', text: 'item added', line }, target: E(rest.slice(to + 1)), line }], line };
+    }
+    // Remove the first from xs  |  Remove the last from xs  |  Remove item 2 from xs: by where it is.
     const at = lastTop(rest, (t) => isWord(t, word));
+    if (w0 === 'remove' && at > 0) {
+      const head = keyOf(rest.slice(0, at).filter((t) => t.t === 'word'));
+      const fn = at === 2 && isWord(rest[0], 'the') ? { __proto__: null, 'the first': 'takeFirst', 'the last': 'takeLast', 'the smallest': 'takeSmallest', 'the largest': 'takeLargest' }[head] : null;
+      if (fn && !names.known.has(rest[1].lower)) return { k: 'do', e: { k: 'fn', fn, args: [E(rest.slice(at + 1))], line }, line };
+      if (isWord(rest[0], 'item') && at > 1 && !names.known.has(keyOf(rest.slice(0, at))) && (rest[1].t !== 'sym' || OPENS(rest[1]))) return { k: 'do', e: { k: 'fn', fn: 'takeAt', args: [E(rest.slice(1, at)), E(rest.slice(at + 1))], line }, line };
+    }
     if (at < 0) fail('TC108', w0 === 'add' ? '"Add" needs "to": Add 5 to total, or Add order to orders.' : '"Remove" needs "from": Remove item from cart.');
     return { k: w0, e: E(rest.slice(0, at)), target: E(rest.slice(at + 1)), line };
+  }
+  // Insert x at 1 in xs: the item goes there, and the ones from there on move one place back.
+  if (w0 === 'insert' && !(names.known.has('insert') && (!rest.length || isWord(rest[0], 'with')))) {
+    const inAt = lastTop(rest, (t) => isWord(t, 'in'));
+    const at = inAt < 0 ? -1 : lastTop(rest.slice(0, inAt), (t) => isWord(t, 'at'));
+    if (at > 0) return { k: 'do', e: { k: 'fn', fn: 'insertAt', args: [E(rest.slice(inAt + 1)), E(rest.slice(at + 1, inAt)), E(rest.slice(0, at))], line }, line };
+    fail('TC108', '"Insert" says where: Insert x at 1 in xs.');
+  }
+  // Leave the loop  |  Skip to the next one
+  const phrase = w0 === 'leave' ? 3 : w0 === 'skip' ? 5 : 0;
+  const said = phrase && allWords(ts.slice(0, phrase)) ? ts.slice(0, phrase).map((t) => t.lower).join(' ') : '';
+  if (said === 'leave the loop' || said === 'skip to the next one') {
+    if (ts.length === phrase) return { k: w0, line };
+    fail('TC108', `"${ts.slice(0, phrase).map((t) => t.text).join(' ')}" takes nothing after it, except "when …".`);
   }
   if (w0 === 'increase' || w0 === 'decrease') {
     const at = splitTop(rest, (t) => isWord(t, 'by'));
@@ -1144,11 +1418,14 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
   }
   if (w0 === 'sort') {
     const at = splitTop(rest, (t) => isWord(t, 'by'));
-    const target = E(at < 0 ? rest : rest.slice(0, at));
-    let by = null, desc = false, text = null;
+    let by = null, desc = false, text = null, whole = rest;
+    // Sort xs descending: the items themselves, largest first.
+    if (at < 0 && rest.length > 1 && ['descending', 'ascending'].includes(rest.at(-1).lower)) { desc = rest.at(-1).lower === 'descending'; whole = rest.slice(0, -1); }
+    const target = E(at < 0 ? whole : rest.slice(0, at));
     if (at >= 0) {
       let f = rest.slice(at + 1);
       if (isWord(f[f.length - 1], 'descending')) { desc = true; f = f.slice(0, -1); } else if (isWord(f[f.length - 1], 'ascending')) f = f.slice(0, -1);
+      if (isSym(f[0], '(') || isSym(f[0], '[')) return { k: 'sort', target, key: E(f), desc, line };
       by = keyOf(f); text = f.map((x) => x.text).join(' ');
     }
     return { k: 'sort', target, by, text, desc, line };

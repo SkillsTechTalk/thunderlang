@@ -69,6 +69,27 @@ function outsideLesson(body, source) {
   visit(body, null, true);
   return found;
 }
+// An answer can look right at a single input even when the rule is wrong.
+// Run the compiled lesson with other values of the same constant. Nothing
+// in the learner's source, draft or original compiled program is changed.
+const examples = {
+  keep: { name: 'boxes', cases: [[1, '4'], [3, '12'], [5, '20']], hint: 'Each box adds four items. Use boxes in the calculation on the Say line.' },
+  when: { name: 'stock', cases: [[29, 'Order'], [30, 'Enough'], [40, 'Enough']], hint: 'Order only when stock is below 30. At exactly 30, the Otherwise path should display Enough.' },
+};
+function checkExamples(lessonId, entry) {
+  const example = examples[lessonId];
+  if (!example) return [];
+  const { name, cases } = example;
+  return cases.map(([value, expected]) => {
+    const consts = entry.info.consts.map(c => c.text === name
+      ? { ...c, e: { ...unwrap(c.e), text: String(value) } }
+      : c);
+    const result = runInProcess({ entry: { ...entry, info: { ...entry.info, consts } }, cwd: '.', steps: 1000 });
+    const actual = result.status === 0 ? result.stdout.trimEnd() : null;
+    return { name, value, expected, actual, passed: actual === expected };
+  });
+}
+
 export function beginnerJob({ lessonId, source }) {
   const lesson = lessons.find(l => l.id === lessonId);
   if (!lesson) return { ok: false, complete: false, problem: friendlyProblem('Choose a lesson before running code.') };
@@ -87,9 +108,15 @@ export function beginnerJob({ lessonId, source }) {
     const probe = runInProcess({ entry: compileCore(source + `\nSay packs needed with ${n}\n`, { file }), cwd: '.', steps: 1000 });
     return probe.status === 0 && probe.stdout.trimEnd().split('\n').at(-1) === String(n / 2);
   });
-  const complete = ruleWorks && usesConcept(lesson.id, body) && (lesson.id === 'test' ? testsPassed : out.stdout.trimEnd() === lesson.expected);
-  return { ok: true, complete, output: out.stdout.trimEnd(), tests: count ? { passed: testsPassed, output: checks.stdout, error: checks.stderr } : null,
-    feedback: complete ? lesson.explanation : count && !testsPassed ? 'The example failed: the actual answer differs from the expected answer. Check the Expect line.' : `The program ran. Now finish the change: ${lesson.task}` };
+  const concept = usesConcept(lesson.id, body);
+  const cases = concept ? checkExamples(lesson.id, r) : [];
+  const missed = cases.find(c => !c.passed);
+  const complete = !missed && ruleWorks && concept && (lesson.id === 'test' ? testsPassed : out.stdout.trimEnd() === lesson.expected);
+  const mismatch = missed && (missed.actual === null
+    ? `The program stopped with ${missed.name} at ${missed.value}.`
+    : `With ${missed.name} at ${missed.value}, the program displayed ${missed.actual ? '“' + missed.actual.slice(0, 80) + '”' : 'nothing'}. The lesson expects “${missed.expected}”.`);
+  return { ok: true, complete, ...(cases.length ? { cases } : {}), output: out.stdout.trimEnd(), tests: count ? { passed: testsPassed, output: checks.stdout, error: checks.stderr } : null,
+    feedback: missed ? `${mismatch} ${examples[lesson.id].hint}` : complete ? lesson.explanation : count && !testsPassed ? 'The example failed: the actual answer differs from the expected answer. Check the Expect line.' : `The program ran. Now finish the change: ${lesson.task}` };
 }
 export function restoreBeginner(raw) {
   try {

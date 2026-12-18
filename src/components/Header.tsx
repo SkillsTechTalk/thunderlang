@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Logo } from "./Logo";
 import { EcosystemMenu } from "./EcosystemMenu";
+import { ThemeSwitch } from "./ThemeChoice";
 import { NavMenu, MenuLink } from "./NavMenu";
 import { NAV_GROUPS, OPENTHUNDER_URL, GITHUB_URL, PRIMARY_ACTION, groupOf } from "@/lib/navigation";
 
@@ -26,7 +27,7 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/8 bg-ink-950/80 backdrop-blur-xl">
-      <div className="container-x flex h-16 items-center justify-between gap-4">
+      <div className="container-x flex h-16 items-center justify-between gap-3 max-sm:px-4 sm:gap-4">
         <Logo />
 
         <nav className="hidden items-center gap-2 lg:flex" aria-label="Primary">
@@ -41,14 +42,17 @@ export function Header() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 lg:flex">
+        {/* Right side: the appearance switch shows at every width (on phones, beside the menu button). */}
+        <div className="flex items-center gap-2 xl:gap-3">
+        <ThemeSwitch />
+        <div className="hidden items-center gap-2 lg:flex xl:gap-3">
           <a
             href={GITHUB_URL}
             target="_blank"
             rel="noreferrer noopener"
             aria-label="ThunderLang source on GitHub (opens another site)"
             title="Source on GitHub"
-            className="text-haze-300 transition-colors hover:text-haze-100"
+            className="hidden text-haze-300 transition-colors hover:text-haze-100 xl:block"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M12 .5C5.7.5.5 5.7.5 12c0 5.1 3.3 9.4 7.9 10.9.6.1.8-.2.8-.5v-1.8c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.3 1.2a11.4 11.4 0 016 0C17 4.4 18 4.7 18 4.7c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.6.8.5 4.6-1.5 7.9-5.8 7.9-10.9C23.5 5.7 18.3.5 12 .5z"/>
@@ -73,7 +77,7 @@ export function Header() {
           aria-expanded={mobileOpen}
           aria-controls="mobile-menu"
           onClick={() => setMobileOpen((v) => !v)}
-          className="inline-flex h-10 min-w-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/10 px-2.5 text-sm text-haze-200 active:bg-white/10 lg:hidden"
+          className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-white/10 px-2.5 text-sm text-haze-200 active:bg-white/10 lg:hidden"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             {mobileOpen ? (
@@ -84,6 +88,7 @@ export function Header() {
           </svg>
           <span className="hidden sm:inline">{mobileOpen ? "Close" : "Menu"}</span>
         </button>
+        </div>
       </div>
 
       {mobileOpen && (
