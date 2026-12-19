@@ -13,11 +13,13 @@
 // a Python value used as a condition is read as yes/no, and Core checks that it is when the program runs.
 
 
+import { marked, unmarked, movedMarks, withComments } from './comments.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { compileCore } from './index.mjs';
-import { NotTranslated, coreName, methodName, finishCore } from './core-printer.mjs';
+import { coreText, NotTranslated, coreName, methodName, finishCore } from './core-printer.mjs';
 import { PyPrinter } from './py-printer.mjs';
+import { nameLambdas } from './py-lambdas.mjs';
 import { inferKinds, ownNames, isInner } from './py-kinds.mjs';
 import { freshStarts, ownCopy } from './py-split.mjs';
 
@@ -28,7 +30,38 @@ export { NotTranslated, nt, coreName, methodName, coreText, isBoolish, isName, l
  * Gives back { core, functions: [{ name, coreName, line, exact, notTranslated: [{ line, code, why }], assumptions }] }.
  * `exact` means every step was printed with its meaning; only then is the function safe to edit and compile back.
  */
-export function pythonToCore(source, { from = null } = {}) {
+export function pythonToCore(source, { from = null, marks = false } = {}) {
+  const r = printed(source, from);
+  return marks ? r : { ...r, core: withComments(r.core, source, 'python') };
+}
+/** The same, with each line of the Core telling which line of the source it is from (comments.mjs). */
+function printed(source, from) {
+  // Each lambda that Core has no words for gets a name of its own first (the lines are told as they were written).
+  const n = nameLambdas(String(source).replace(/\r\n?/g, '\n'), valuesApart);
+  if (!n) return translate(source, from);
+  const at = (l) => (l == null ? l : n.lines[l - 1] ?? l), src = String(source).split(/\r\n?|\n/), r = translate(n.source, from);
+  const codeAt = (l) => (src[l - 1] ?? '').trim();
+  const miss = (m) => ({ ...m, line: at(m.line), code: m.line ? codeAt(at(m.line)) : m.code });
+  const told = (a) => ({ ...a, line: at(a.line) });
+  const core = r.core.split('\n').map((l) => (/^\s*(?:#\s*)?Stop with "Line \d+ of the /.test(l)
+    ? l.replace(/^(\s*(?:#\s*)?)Stop with "Line (\d+) of the .*$/, (_, sp, k) => `${sp}Stop with ${coreText(`Line ${at(Number(k))} of the Python was not translated: ${codeAt(at(Number(k)))}`)}`)
+    : /^\s*#/.test(l) ? l.replace(/\(line (\d+)\)/g, (_, k) => `(line ${at(Number(k))})`) : l)).join('\n');
+  return { ...r, core: movedMarks(core, at), functions: r.functions.map((f) => ({ ...f, line: at(f.line), notTranslated: f.notTranslated.map(miss), assumptions: f.assumptions.map(told) })),
+    module: { ...r.module, notTranslated: r.module.notTranslated.map(miss), ...(r.module.assumptions ? { assumptions: r.module.assumptions.map(told) } : {}) } };
+}
+/** WHITE, GRAY = 0, 1 at the top of a file whose functions read one of them: a line for each, so each is a value of the file. */
+function valuesApart(source) {
+  const src = source.split('\n'), out = [], lines = [], inside = src.filter((t) => /^\s/.test(t)).join('\n');
+  const one = '(?:-?\\d[\\d_.]*|"[^"\\\\]*"|\'[^\'\\\\]*\'|True|False)', whole = new RegExp(`^([A-Za-z_]\\w*(?:\\s*,\\s*[A-Za-z_]\\w*)+)\\s*=\\s*(${one}(?:\\s*,\\s*${one})+)\\s*(#.*)?$`);
+  const { inText } = moduleBindings(src);
+  src.forEach((t, i) => {
+    const m = !inText(i) && whole.exec(t), names = m && m[1].split(/\s*,\s*/), values = m && m[2].match(new RegExp(one, 'g'));
+    if (!m || names.length !== values.length || new Set(names).size !== names.length || !names.some((n) => new RegExp(`\\b${n}\\b`).test(inside))) { out.push(t); lines.push(i + 1); return; }
+    names.forEach((n, k) => { out.push(`${n} = ${values[k]}${k === 0 && m[3] ? `  ${m[3]}` : ''}`); lines.push(i + 1); });
+  });
+  return out.length === src.length ? null : { source: out.join('\n'), lines };
+}
+function translate(source, from) {
   // What the file does when it runs (print(total([1, 2]))) is steps in Core too, after the functions. It is printed as
   // one function first; only when every line of it has a Core form are its steps put at the top level.
   const whole = withTopSteps(String(source));
@@ -110,15 +143,17 @@ function readOutside(text) {
 /** The reading with the steps of that function at the top level, or null when they are not all in Core. */
 function topSteps(r, { lines }) {
   const f = r.functions.find((x) => x.name === TOP && !x.inside);
-  if (!f?.exact || !f.coreName) return null;
-  const all = r.core.split('\n'), from = all.indexOf(`To ${f.coreName}:`);
+  if (!f?.coreName) return null;
+  const all = r.core.split('\n'), from = all.findIndex((l) => unmarked(l)[0] === `To ${f.coreName}:`);
   if (from < 0) return null;
   let to = from + 1; while (to < all.length && /^ {2}/.test(all[to])) to++;
-  const body = all.slice(from + 1, to).map((l) => l.slice(2));
   const at = (n) => lines.get(n) ?? n;
-  const core = `${[...all.slice(0, from), ...all.slice(to)].join('\n').replace(/\n+$/, '')}\n\n${body.join('\n')}\n`.replace(/^\n+/, '');
+  const body = all.slice(from + 1, to).map((l) => l.slice(2).replace(/^(\s*# Not translated \(line |\s*Stop with "Line )(\d+)/, (_, t, n) => `${t}${at(Number(n))}`));
+  // (All of it shown as comments: nothing of it runs, so each line is named as left out instead.)
+  if (f.notTranslated.some((m) => !m.line)) return null;
+  const core = movedMarks(`${[...all.slice(0, from), ...all.slice(to)].join('\n').replace(/\n+$/, '')}\n\n${body.join('\n')}\n`.replace(/^\n+/, ''), at);
   if (!compileCore(core).ok) return null;
-  return { core, functions: r.functions.filter((x) => x !== f), module: { notTranslated: r.module.notTranslated.map((m) => ({ ...m, line: at(m.line) })), assumptions: f.assumptions.map((a) => ({ ...a, line: at(a.line) })), steps: true } };
+  return { core, functions: r.functions.filter((x) => x !== f), module: { notTranslated: [...r.module.notTranslated, ...f.notTranslated].map((m) => ({ ...m, line: at(m.line) })), assumptions: f.assumptions.map((a) => ({ ...a, line: at(a.line) })), steps: true } };
 }
 
 function pythonFile(source, from) {
@@ -253,7 +288,7 @@ function pythonFile(source, from) {
     if (moduleUses.inText(i)) return;
     const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)\s*(.+?)\s*$/.exec(text);
     if (!m || TYPE_LINE.test(text) || /^\s/.test(text) || unread.has(m[1])) return;
-    try { kept.push(`Keep ${coreName(moduleNames.get(m[1]) ?? m[1])} at ${top.value(moduleValues.get(m[1]) ?? null)}`); }
+    try { kept.push(marked(`Keep ${coreName(moduleNames.get(m[1]) ?? m[1])} at ${top.value(moduleValues.get(m[1]) ?? null)}`, i + 1)); }
     catch (e) {
       if (!(e instanceof NotTranslated)) throw e;
       unread.add(m[1]);
@@ -373,7 +408,7 @@ function nameFields(name, c, kinds) {
   if (ok && seen.size === inputs.length && new Set(flat.map((e) => e.target.property)).size === flat.length) c.simple = [...flat.map((e) => ({ core: c.fields.get(e.target.property), value: e.value })), ...elsewhere.map((f) => ({ core: c.fields.get(f), value: { kind: 'literal', type: 'null', value: null } }))];
   const words = (k, top = true) => {
     const a = k?.at;
-    const w = !a?.k ? 'anything' : a.k === 'num' ? (a.dec ? 'number' : 'whole number') : a.k === 'text' ? 'text' : a.k === 'bool' ? 'yes/no' : a.k === 'list' ? (top ? `list of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'list') : a.k === 'map' ? 'map' : 'anything';
+    const w = !a?.k ? 'anything' : a.k === 'num' ? (a.dec ? 'number' : 'whole number') : a.k === 'text' ? 'text' : a.k === 'bool' ? 'yes/no' : a.k === 'list' ? (top ? `list of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'list') : a.k === 'map' ? 'map' : a.k === 'func' ? 'a function' : 'anything';
     return a?.opt && w !== 'anything' ? (top ? `${w} or nothing` : 'anything') : w;
   };
   const late = c.simple ? c.late : new Set(c.fields.keys());

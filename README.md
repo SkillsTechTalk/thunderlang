@@ -13,7 +13,7 @@
 
 # Thunder™: The Human Programming Language
 
-**Read any code. Write once. Run anywhere.**
+**Read code in plain words. Change it. Run it.**
 
 **Thunder™ (also called ThunderLang™) is the human programming language: code you can read, and changes you can
 explain.** Write programs in plain, precise words and run them as Python, TypeScript, C#, Java, Go, or Rust. Read the
@@ -67,7 +67,7 @@ paths`), each written that language's way; Thunder's rules, like exact money, ap
 library. A program that uses a library is built only for that library's language (TC405, TC408, TC409); Thunder never
 swaps in a different one. Maven, Go modules, and crates are not available from Thunder yet. For everything else, read and change your existing code in Thunder.
 
-Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 381 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 71 in TypeScript and 67 in C# do. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
+**Translating existing code (beta).** Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 382 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 75 in Python, 73 in Java, 77 in TypeScript, and 71 in C# do. Translation is new and we still find mistakes: run the result beside your original. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
 
 **Thunder is the language** (open source, Apache 2.0). **[OpenThunder™](https://openthunder.dev) is the IDE for
 AI-written code.** Like Python and PyCharm: Thunder stands on its own, and OpenThunder is the IDE built for it.

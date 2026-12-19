@@ -108,6 +108,9 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   name (also the name a `For each` counts with, checked on each step), a record's field, and a list a rule watches: a watched list is changed on a copy, checked, then kept, so a
   refused `Add` or `Remove` leaves the list as it was. (Other names that shared the old list keep the old list.)
 - Making a record checks its rules on the fields it is made with.
+- **A function kept as a value** (`the function next up`) keeps the names around it, not copies of them: it reads
+  their latest value and can change them. Each call of the outer function makes new ones. Two are the same only when
+  they are the same function made by the same call.
 - Which alternative an either/or value is cannot be changed. Asking which one it is (`Depending on`, `is paid`) needs
   a value whose kind is known; anything else is refused before running (TC305), never skipped or answered no. Setting
   a name forgets which alternative it was, so a field only some alternatives have is checked again (TC216).
@@ -118,6 +121,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | `core-engine.test.mjs` | both engines agree: "records: fields, changes, … Never rules on fields"; "a Never rule on a value that changes"; "lists: positions from 1, sorting…"; "removing what is not there" |
 | `core-meaning.test.mjs` | "lists and records are shared, not copied"; "a list a Never rule watches: a change that breaks the rule is refused, and the old list stays" |
 | `core-decisions.test.mjs` | "CORE2-02…", "CORE2-03…", "CORE2-15…", "CORE2-33…" |
+| `core-more.test.mjs` | "a function kept as a value: …"; "a function made inside another keeps the names it uses, with their latest values"; "calling something that is not a function, …" |
 | `core-alternatives.test.mjs` | "which alternative a value is cannot be changed" (checked before running) |
 
 ## 7. Errors

@@ -445,6 +445,7 @@ class Gen {
       }
       case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
       case 'when': return `(${this.yn(e.cond, ctx)} ? (object)(${sub(e.a)}) : ${sub(e.b)})`;
+      case 'funcValue': return `T.makeFunction(${cs(e.id)}, ${cs(e.text)}, ${e.n}, new object[] { ${(e.caps ?? []).map(sub).join(', ')} }, a => ${this.global(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}))`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into a .NET type, through the boundary (ThunderDotnet.cs).
       case 'dot': return e.args ? `Dotnet.call(${sub(e.obj)}, ${cs(e.attr)}, new object[] { ${e.args.map(sub).join(', ')} })` : `Dotnet.get(${sub(e.obj)}, ${cs(e.attr)})`;

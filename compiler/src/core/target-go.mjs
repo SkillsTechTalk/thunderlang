@@ -510,6 +510,7 @@ class Gen {
         const name = this.nameOf(r.py ?? e.name.replace(/ /g, '_'));
         return e.maybeUnset ? `T.WasSet(${name}, ${goStr(r.py)})` : name;
       }
+      case 'funcValue': return `T.MakeFunction(${goStr(e.id)}, ${goStr(e.text)}, ${e.n}, []T.V{${(e.caps ?? []).map(sub).join(', ')}}, func(a []T.V) T.V { return ${this.g(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}) })`;
       case 'fn': return `T.${e.fn[0].toUpperCase()}${e.fn.slice(1)}(${e.args.map(sub).join(', ')})`;
       case 'when': return `T.When(${this.yn(e.cond, ctx)}, func() T.V { return ${sub(e.a)} }, func() T.V { return ${sub(e.b)} })`;
       case 'call': {

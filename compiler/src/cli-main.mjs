@@ -569,6 +569,7 @@ function parseArgs(argv) {
     else if (a === '--mission') args.mission = true;
     else if (a === '--core') args.core = true;
     else if (a === '--as-core') args.asCore = true;
+    else if (a === '--uses') (args.uses ??= []).push(argv[++i]);
     else if (a === '--access') args.access = true;
     else if (a === '--write' || a === '-w') args.write = true;
     else if (a === '--check') args.check = true;
@@ -706,7 +707,7 @@ Read and understand code
                              read at one depth, from the same model OpenThunder shows: the big picture, one action's flow,
                              its exact details, its Thunder Text, or the original lines
   read <dir> --access           which web routes limit a record chosen by the request to the caller (TypeScript/JavaScript)
-  read <file> --as-core         the same code as Thunder Core you can edit and run (Python, Java, JS, TS, C#, Go, Rust, Ruby, Swift); lines it cannot say exactly are marked
+  read <file> --as-core         the same code as Thunder Core you can edit and run (Python, Java, JS, TS, C#, Go, Rust, Ruby, Swift); lines it cannot say exactly are marked; --uses <other file> adds what it needs from there
        for a folder also: [--answer <Outcome>] [--input <name>] [--lang go,rust] [--path <prefix>] [--limit n]
        --promote <decision> [--out <file>]   turn a recovered decision into a contract with starter examples
                              read code you don't know: its decision rules as ThunderLang + plain English,
@@ -937,9 +938,12 @@ function main() {
         // Python, Java, JavaScript, TypeScript, C# and Go (core/from-code.mjs): by --from, else by the file's extension.
         const lang = args.from || coreLanguageForFile(file);
         if (!lang) throw new Error(`--as-core reads ${CORE_LANGUAGES.join(', ')}; say which with --from (for example --from java).`);
-        const r = codeToCore(readFileSync(file, 'utf8'), lang);
+        for (const f of args.uses ?? []) { if (!f || !existsSync(f) || !statSync(f).isFile()) throw new Error(`--uses needs a file with code this one builds on${f ? `: there is no file ${f}` : ''} (for example --uses node.py).`); }
+        const r = codeToCore(readFileSync(file, 'utf8'), lang, { earlier: (args.uses ?? []).map((f) => readFileSync(f, 'utf8')) });
         if (args.json) { console.log(JSON.stringify(r, null, 2)); return; }
-        console.log(paintThunder(r.core.trimEnd()));
+        // (What it builds on comes first, so what is printed is a whole program.)
+        console.log(paintThunder([r.needs?.core.trim(), r.core.trimEnd()].filter(Boolean).join('\n\n')));
+        if (r.needs) console.error(`\n${r.needs.names.join(', ')}: taken from ${args.uses.map((f) => basename(f)).join(', ')}, because this file uses ${r.needs.names.length === 1 ? 'it' : 'them'}${r.needs.notTranslated.length ? `; not translated there: ${r.needs.notTranslated.map((n) => n.why).join('; ')}` : ''}.`);
         const all = r.functions.flatMap((f) => f.notTranslated);
         const outside = r.module.notTranslated;
         const exact = r.functions.filter((f) => f.exact);

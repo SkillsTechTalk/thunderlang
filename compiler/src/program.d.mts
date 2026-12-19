@@ -36,8 +36,12 @@ export function toRust(program: unknown, info: unknown, options?: { source?: str
 export function toReact(program: unknown, info: unknown, options?: { source?: string }): string;
 export function hasScreens(info: unknown): boolean;
 export function pythonToCore(source: string): { core: string; functions: Array<{ name: string; exact: boolean }>; [k: string]: unknown };
-/** Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md). */
-export function codeToCore(source: string, language: string): {
+/**
+ * Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md).
+ * `earlier`: the code this builds on, oldest first. What it needs from there is translated with it and given in `needs`.
+ */
+export function codeToCore(source: string, language: string, options?: { earlier?: string[] }): {
+  needs?: { names: string[]; core: string; functions: Array<{ name: string; exact: boolean; [k: string]: unknown }>; notTranslated: Array<{ line: number | null; code: string; why: string }> };
   core: string;
   language: string;
   functions: Array<{ name: string; coreName: string | null; line: number; exact: boolean; notTranslated: Array<{ line: number | null; code: string; why: string }>; assumptions: Array<{ line: number | null; says: string }>; [k: string]: unknown }>;

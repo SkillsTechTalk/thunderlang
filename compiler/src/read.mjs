@@ -452,7 +452,8 @@ function findFunctions(src, language) {
         if (inString[j]) {
           const last = body[body.length - 1];
           if (!last) continue;
-          const code = pyNoComment(t, inString[j]).trim();
+          // (The spaces at the start of its lines, and at their ends while it goes on, are part of the text.)
+          const said = pyNoComment(t, inString[j]), code = last.doc ? said.trim() : inString[j + 1] ? said : said.trimEnd();
           if (last.doc) { if (code) body.push({ text: code, line: j + 1, indent: last.indent, doc: true }); }
           else { last.text += `\n${code}`; last.endLine = j + 1; }
           continue;
@@ -460,7 +461,7 @@ function findFunctions(src, language) {
         if (!t.trim() || /^\s*#/.test(t)) continue;
         const ind = t.match(/^\s*/)[0].length;
         if (ind <= indent) break;
-        const code = pyNoComment(t).trim();
+        const code = inString[j + 1] ? pyNoComment(t).trimStart() : pyNoComment(t).trim();
         if (!code) continue;
         body.push({ text: code, line: j + 1, indent: ind, ...(/^[rbuf]{0,2}(?:"""|''')/i.test(code) ? { doc: true } : {}) });
       }

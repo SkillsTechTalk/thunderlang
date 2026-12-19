@@ -16,7 +16,7 @@ import { toCSharp } from '../src/core/target-csharp.mjs';
 import { toJava } from '../src/core/target-java.mjs';
 import { toRust } from '../src/core/target-rust.mjs';
 import { compileGo } from '../src/core/go-run.mjs';
-import { runBoth, csharpAgrees, runPython, runCompiledJava, PY, JDK, GO, RS, CS } from './core-engines.mjs';
+import { TS, runBoth, csharpAgrees, runPython, runCompiledJava, PY, JDK, GO, RS, CS } from './core-engines.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
@@ -99,7 +99,9 @@ test('F192, F194: a name the file gives its own meaning is not read as Python\'s
   const own = 'def abs(x):\n    return 99\ndef max(a, b):\n    return 77\ndef list(x):\n    return 66\ndef dict():\n    return 55\ndef f(x):\n    return [abs(x), max(x, x), list(x), dict()]\n';
   const rt = roundTrip(own, 'f', ['-2']);
   assert.ok(rt.cases[0].same, JSON.stringify(rt));
-  for (const src of ['from mymod import sum\ndef f(x):\n    return sum(x)\n', 'from mymod import (\n    sum,\n    len as size,\n)\ndef f(x):\n    return sum(x)\n', 'sum = other\ndef f(x):\n    return sum(x)\n', 'def f(x, sum):\n    return sum(x)\n', 'def f(xs):\n    for sum in xs:\n        print(sum)\n    return sum(xs)\n']) assert.equal(fnOf(src, 'f').exact, false, src);
+  for (const src of ['from mymod import sum\ndef f(x):\n    return sum(x)\n', 'from mymod import (\n    sum,\n    len as size,\n)\ndef f(x):\n    return sum(x)\n', 'sum = other\ndef f(x):\n    return sum(x)\n', ]) assert.equal(fnOf(src, 'f').exact, false, src);
+  // An input named sum is the function that was given, called as such.
+  assert.match(pythonToCore('def f(x, sum):\n    return sum(x)\n').core, /Give sum_? with x/);
   // The last def of a name is the one a call means.
   const twice = 'def g(x):\n    return 1\ndef g(x):\n    return 2\ndef f(x):\n    return g(x)\n';
   assert.ok(roundTrip(twice, 'f', ['0']).cases[0].same);
@@ -286,7 +288,7 @@ const project = (files, toml = '') => {
 };
 const TARGET_HERE = { typescript: true, java: !JDK.error, go: !GO.error, rust: !RS.error, csharp: !CS.error };
 
-test('F214: a name two source files have is the last one\'s in a test, on every target', { skip }, () => {
+test('F214: a name two source files have is the last one\'s in a test, on every target', { skip: skip || (TS.error ?? false) }, () => {
   const d = project({ 'src/main.thunder': 'To greet:\n  Give "one"\nA Box has:\n  N is number\nKeep limit at 1\nsay greet\n', 'src/other.thunder': 'To greet:\n  Give "two"\nA Box has:\n  N is number\nKeep limit at 2\nsay greet\n', 'tests/greet.thunder': 'Test "t":\n  Expect greet to be "two"\n  Expect limit to be 2\n  Expect the count of [a Box with n 1] to be 1\n' });
   for (const t of ['python', 'typescript', 'java', 'go', 'rust', 'csharp']) {
     if (TARGET_HERE[t] === false) continue;

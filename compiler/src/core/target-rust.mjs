@@ -513,6 +513,7 @@ class Gen {
       }
       case 'fn': return this.fnCode(e, sub);
       case 'when': return `(if ${this.yn(e.cond, ctx)} { ${sub(e.a)} } else { ${sub(e.b)} })`;
+      case 'funcValue': return `T::make_function(${rs(e.id)}, ${rs(e.text)}, ${e.n}, vec![${(e.caps ?? []).map(sub).join(', ')}], |${(e.caps ?? []).length + e.n ? 'a' : '_a'}| ${id(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}].clone()`).join(', ')}))`;
       case 'call': return this.callCode(e, sub);
       case 'new': return `T::new_record(${kindFn(e.py)}(), vec![${e.fields.map((f) => `(${rs(f.py)}, ${sub(f.e)})`).join(', ')}])`;
       case 'field': return e.static ? `T::get_attr(${sub(e.obj)}, ${rs(e.py)})` : `T::get_field(${sub(e.obj)}, ${rs(e.text)})`;

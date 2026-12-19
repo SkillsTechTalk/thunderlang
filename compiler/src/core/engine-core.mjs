@@ -535,6 +535,7 @@ class Engine {
         const back = storesNow((env.mod.stores ?? []).map((st) => st.list));
         try { return this.call(fn, args); } catch (err) { back(); throw err; }
       }
+      case 'funcValue': { const fn = this.lookup(env, e.py); return new V.FuncVal(e.id, e.text, e.n, (e.caps ?? []).map(sub2), (all) => this.call(fn, all)); }
       case 'new': {
         const cls = this.lookup(env, e.py);
         const given = new Map();

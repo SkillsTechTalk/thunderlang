@@ -787,6 +787,12 @@ function sayArithmetic(expr) {
     const inner = sayArithmetic(`${mix[3]} ${mix[4]} ${mix[5]}`), side = /^\d/.test(mix[1]) ? mix[1] : possessiveWords(mix[1]);
     if (inner && (mix[2] === '-' || /^\d/.test(mix[1]))) return mix[2] === '+' ? `${inner}, plus ${side}` : `${side} minus ${inner}`;
   }
+  // (`n % 10`, `n // 2`: in Python and Ruby `%` also fills in a text, so there only with a number after it.)
+  const whole = String(expr).trim().match(/^([A-Za-z_$][\w$.]*|\d+)\s*(%|\/\/)\s*([A-Za-z_$][\w$.]*|\d+)$/);
+  if (whole && (whole[2] === '%' ? /^\d/.test(whole[3]) || !['python', 'ruby'].includes(LANG) : LANG === 'python')) {
+    const [x, y] = [whole[1], whole[3]].map((v) => (/^\d/.test(v) ? v : possessiveWords(v)));
+    return whole[2] === '%' ? `the remainder of ${x} divided by ${y}` : `${x} divided by ${y}, rounded down`;
+  }
   const ar = String(expr).trim().match(/^([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)\s*([-+*/])\s*([A-Za-z_$][\w$.]*|\d+(?:\.\d+)?)$/);
   if (!ar || (ar[2] === '+' && !/^\d/.test(ar[1]) && !/^\d/.test(ar[3]))) return null;
   const side = (x) => (/^\d/.test(x) ? x : possessiveWords(x));
@@ -2599,6 +2605,11 @@ function classifyWords(raw, { inner = 0 } = {}) {
     const from = c ? callWords(c, value) : (sayValue(value) || words(value.split('.').pop()));
     return { kind: 'set', says: `Takes ${names.slice(0, 4).join(', ')}${names.length > 4 ? ', …' : ''} from ${from}`, code };
   }
+  // n //= 10 and n %= 10 (in Python, % also fills in a text: only with a number after it).
+  if ((m = head.match(/^([A-Za-z_]\w*)\s*(\/\/|%)=\s*(\d+|[A-Za-z_][\w.]*)$/)) && (m[2] === '%' ? /^\d/.test(m[3]) || !['python', 'ruby'].includes(LANG) : LANG === 'python')) {
+    const by = /^\d/.test(m[3]) ? m[3] : possessiveWords(m[3]), target = words(m[1]);
+    return { kind: 'set', says: m[2] === '%' ? `Sets ${target} to the remainder of ${target} divided by ${by}` : `Divides ${target} by ${by}, rounded down`, code };
+  }
   if ((m = head.match(/^(?:var|const)\s*\($/))) return { kind: 'set', says: 'Declares some values', code };
   if ((m = head.match(/^(?:final\s+)?(?:int|long|double|float|boolean|bool|char|byte|short|string|String|decimal|[A-Z][\w.]*(?:<[^=;()]*>)?(?:\[\])*\??)\s+([a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s*;$/))) return { kind: 'set', says: `Declares ${m[1].split(/\s*,\s*/).map(words).join(', ')}`, code };
   if ((m = head.match(/^var\s+([\w, ]+?)\s+[\w.*\[\]]+$/))) return { kind: 'set', says: `Declares ${m[1].split(/\s*,\s*/).map(words).join(', ')}`, code };
@@ -3247,7 +3258,7 @@ export function stepsFrom(statements) {
       steps.push(arm);
       continue;
     }
-    if (into && !CLAUSE.test(t0) && t0 && !/^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->))|#)/.test(t0)) {
+    if (into && !CLAUSE.test(t0) && t0 && !/^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|#)/.test(t0)) {
       const st = stepsFrom([s]).steps;
       into.push(...st);
       // Earlier lines of a handler are calls; nothing in `ensure` is the value given back.
@@ -3314,7 +3325,7 @@ export function stepsFrom(statements) {
       continue;
     }
     if (!C_FAMILY.has(LANG) && /^[A-Za-z_]\w*:$/.test(t0) && !/^(?:default|else|try|finally|begin|ensure|rescue)$/.test(t0.slice(0, -1))) { skipped.push(spanOf(s)); continue; }
-    if (!t0 || /^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->))|\}|pass$|#)/.test(t0)) { if (t0 && !/^#/.test(t0)) skipped.push(spanOf(s)); continue; }
+    if (!t0 || /^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|\}|pass$|#)/.test(t0)) { if (t0 && !/^#/.test(t0)) skipped.push(spanOf(s)); continue; }
     if (/^(?:"""|'''|r"""|\/\*\*|\*(?![\w(*]))/.test(t0)) { skipped.push(spanOf(s)); continue; } // docstrings and doc comments (not C's `*out = n`)
     // C/C++ `(void)x;` and `static_cast<void>(x);` only tell the compiler x is unused on purpose: nothing happens.
     if (C_FAMILY.has(LANG) && /^(?:\(\s*void\s*\)|static_cast\s*<\s*void\s*>)\s*\(?\s*[\w.]+\s*\)?\s*;?$/.test(t0)) { skipped.push(spanOf(s)); continue; }

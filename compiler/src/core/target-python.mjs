@@ -477,6 +477,7 @@ class Gen {
       case 'fn': return A(this.fnCode(e, ctx));
       case 'when': return { c: `(${sub(e.a).c} if ${this.yn(e.cond, ctx).c} else ${sub(e.b).c})`, p: P.atom };
       case 'call': return A(e.method ? `${this.R('calling')}(${[e.py, ...e.args.map((a) => sub(a).c)].join(', ')})` : `${e.py}(${e.args.map((a) => sub(a).c).join(', ')})`);
+      case 'funcValue': return A(`${this.R('make_function')}(${py(e.id)}, ${py(e.text)}, ${e.n}, [${(e.caps ?? []).map((c) => sub(c).c).join(', ')}], ${e.py})`);
       case 'new': return A(`${e.py}(${e.fields.map((f) => `${f.py}=${sub(f.e).c}`).join(', ')})`);
       case 'field': return e.static ? A(`${wrap(sub(e.obj), P.atom)}.${e.py}`) : A(`${this.R('get_field')}(${sub(e.obj).c}, ${py(e.text)})`);
       case 'at': {
@@ -580,6 +581,7 @@ class Gen {
   key(e, c) { return ['list', 'unknown', 'optional', 'pair', undefined].includes(e.type?.k) && !['num', 'str'].includes(e.k) ? `${this.R('keyed')}(${c})` : c; }
   fnCode(e, ctx) {
     const args = e.args.map((a) => this.x(a, ctx).c);
+    if (e.fn === 'callFunction') return `${this.R('ready_call')}(${args.join(', ')})()`;
     if (e.fn === 'infinity') { this.needDecimal = true; return 'Decimal("Infinity")'; }
     if (e.fn === 'mapOf') { const out = []; for (let i = 0; i < args.length; i += 2) out.push(`${this.key(e.args[i], args[i])}: ${args[i + 1]}`); return `{${out.join(', ')}}`; }
     return `${this.R(FN_NAMES[e.fn] ?? e.fn.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`))}(${args.join(', ')})`;

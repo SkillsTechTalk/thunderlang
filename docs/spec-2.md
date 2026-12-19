@@ -151,6 +151,7 @@ and-expr     = not-expr { "and" not-expr }
 not-expr     = [ "not" ] compare
 compare      = sum [ comparison ]
 comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is more than" sum | "is less than" sum
+             | "is" bound sum "and" bound sum { "and" bound sum }    (bound: "at least", "at most", "more than", "less than")
              | "is between" sum "and" sum | "is in" sum | "contains" sum | "does not contain" sum
              | "is" ( "empty" | "positive" | "negative" | "zero" | "nothing" ) | "is" [ "not" ] alternative-name
              | ( "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" ) sum
@@ -159,7 +160,8 @@ product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) 
              | "rounded" ( "down" | "up" )                 (the whole number below or above what is before it)
              | "**" unary | "bits" ( "and" | "or" | "xor" ) unary | "shifted" ( "left" | "right" ) "by" unary }
 unary        = [ "-" ] postfix
-postfix      = primary { "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
+postfix      = primary { "with" expr { "and" expr }    (calls the function the value before it is)
+             | "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
              | "where" condition | "sorted" [ "by" name ] [ "descending" | "ascending" ]
              | "joined with" expr | "split at" expr | "replacing" expr "with" expr
              | "starts with" expr | "ends with" expr }
@@ -169,6 +171,7 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | name                                     (a value, or a function called with no inputs)
              | name "with" expr { "and" expr }          (a call)
              | name "(" [ expr { "," expr } ] ")"       (a call)
+             | "the function" name                      (the function itself, as a value)
              | ( "a" | "an" ) [ "new" ] name [ "with" name expr { "and" name expr } ]      (a record)
              | ( "a" | "an" ) alternative-name name [ "with" name expr { "and" name expr } ] (an alternative)
              | "the" op "of" unary
@@ -198,6 +201,9 @@ The text after `date` is a date in the calendar, written YYYY-MM-DD or YYYYMMDD 
 `the answer from GET …` has no `with` (TC112). `using` takes a secret (TC305), and the text after `in header` is
 written out (no `{…}`). A secret goes only into `using`, `is`/`is not`, a list, or a call of a function (TC307).
 
+A call through a value (`check with x`, `heap's less with a and b`, `(steps at 2) with 11`) runs the function it holds.
+The name of a program's own value wins: after `Set function double to 5`, `the function double` is 5.
+
 `'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
 `customers at 1` a name first. `at` takes the value right before it.
 
@@ -205,7 +211,7 @@ written out (no `{…}`). A secret goes only into `using`, `is`/`is not`, a list
 
 ```text
 kind         = "number" | "whole number" | "text" | "yes/no" | "yes or no" | "money" | "date"
-             | "list" [ "of" kind ] | "map" [ "of" kind "to" kind ] | "optional" kind | name
+             | "list" [ "of" kind ] | "map" [ "of" kind "to" kind ] | "optional" kind | "function" | name
 ```
 
 A `name` kind is a record or data type the program defines. A plural (`list of Orders`) names the same kind.

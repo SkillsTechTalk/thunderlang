@@ -20,6 +20,8 @@
 //       Stop with "Line 9 (Java): divides whole numbers, and Core only says that for numbers that are not negative: amount is negative"
 // What cannot be checked (a fixed-size whole number staying in range) is written as `# assumes …` and listed.
 
+import { neededFrom, ownPart } from './earlier.mjs';
+import { movedMarks, withComments } from './comments.mjs';
 import { assumesLine } from './assume-words.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
@@ -522,8 +524,22 @@ const MODULE_CONST = {
  * Print source in a language Thunder reads as Thunder Core. Python goes to pythonToCore; Java, JavaScript,
  * TypeScript, C# and Go to the printer here. Gives back the same shape as pythonToCore:
  * { core, language, functions: [{ name, coreName, line, exact, notTranslated, assumptions, inputs }], module }.
+ *
+ * `earlier`: the code this builds on, oldest first (the samples shown before it, the files it uses). The definitions it
+ * needs from there are translated with it, and `needs` says which and has their Core; `core` stays the source's own.
  */
-export function codeToCore(source, language) {
+export function codeToCore(source, language, { earlier = [] } = {}) {
+  const lang = langName(language), needs = earlier.length && (lang === 'python' || C_LIKE.has(lang)) ? neededFrom(source, lang, earlier) : [];
+  if (needs.length) {
+    const above = `${needs.map((n) => n.text).join('\n\n')}\n\n`.replace(/\n$/, '');
+    const r = ownPart(translated(`${above}\n${source}`, lang), above, needs);
+    return { ...r, core: withComments(r.core, source, r.language), needs: { ...r.needs, core: withComments(r.needs.core, above, r.language) } };
+  }
+  const r = translated(source, language);
+  return { ...r, core: withComments(r.core, source, r.language) };
+}
+const langName = (language) => String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp');
+function translated(source, language) {
   const first = readAsWritten(source, language);
   // (A class that holds nothing, like Solution, is no input of its functions.)
   const empty = [...first.core.matchAll(/^To ([A-Z]\w*) [^\n]*/gm)].some((m) => !new RegExp(`^An? ${m[1]} has:`, 'm').test(first.core) && new RegExp(`\\bclass\\s+${m[1]}\\b`).test(source));
@@ -554,7 +570,7 @@ const C_LIKE = new Set(['java', 'csharp', 'typescript', 'javascript']);
 export function throughPython(source, lang) {
   const w = cToPython(source, lang);
   if (w.error) return null;
-  const r = pythonToCore(w.python, { from: lang }), label = LABEL[lang], src = String(source).split('\n');
+  const r = pythonToCore(w.python, { from: lang, marks: true }), label = LABEL[lang], src = String(source).split('\n');
   const at = (n) => (n == null ? n : w.lines[n - 1] ?? n);
   const say = (t) => String(t).replace(/Python's own/g, 'its own').replace(/Python promises no order/g, `${label} promises no order`).replace(/ \(Python counts a negative one from the end(?:; Core stops)?\)/g, '').replace(/Python/g, label);
   // The message of a line that was not translated shows the line as it is written in the source.
@@ -568,12 +584,12 @@ export function throughPython(source, lang) {
       .filter((a) => !seen.has(`${a.line} ${a.says}`) && seen.add(`${a.line} ${a.says}`));
     return { ...f, name: known?.name ?? f.name, line: known?.line ?? at(f.line), notTranslated: f.notTranslated.map(miss), assumptions };
   }).sort((a, b) => a.line - b.line);
-  return { core, language: lang, functions, module: { notTranslated: r.module.notTranslated.map(miss), ...(r.module.steps ? { steps: true, assumptions: [...r.module.assumptions.map((a) => ({ ...a, line: at(a.line), says: say(a.says) })), ...(w.assumes.get(0) ?? []).map((says) => ({ line: null, says }))] } : {}) } };
+  return { core: movedMarks(core, at), language: lang, functions, module: { notTranslated: r.module.notTranslated.map(miss), ...(r.module.steps ? { steps: true, assumptions: [...r.module.assumptions.map((a) => ({ ...a, line: at(a.line), says: say(a.says) })), ...(w.assumes.get(0) ?? []).map((says) => ({ line: null, says }))] } : {}) } };
 }
 
 function readAsWritten(source, language) {
-  const lang = String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp');
-  if (lang === 'python') return { ...pythonToCore(source), language: 'python' };
+  const lang = langName(language);
+  if (lang === 'python') return { ...pythonToCore(source, { marks: true }), language: 'python' };
   const profile = PROFILES[lang];
   if (!profile) throw new Error(`Thunder prints ${CORE_LANGUAGES.map((l) => LABEL[l]).join(', ')} as Core; not ${language}.`);
   const label = LABEL[lang];

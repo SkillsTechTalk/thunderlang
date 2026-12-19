@@ -102,7 +102,7 @@ test('C#: interpolated text is joined text; == on strings is value equality', ()
   const r = codeToCore('public static class P {\n  public static bool Same(string a, string b) {\n    return a == b;\n  }\n  public static void Show(string n) {\n    Console.WriteLine($"hi {n}");\n  }\n}\n', 'csharp');
   assert.equal(fn(r, 'Same').exact, true);
   assert.equal(fn(r, 'Show').exact, true);
-  assert.match(r.core, /say "hi " \+ n/);
+  assert.match(r.core, /say "hi \{n\}"/);
 });
 
 test('Rust: tail expressions give the value; println! with {} becomes text with holes; {:.2} is refused', () => {

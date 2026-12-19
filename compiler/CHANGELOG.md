@@ -1,3 +1,42 @@
+# 2.5.0
+
+**Translating existing code is now marked beta.** The Thunder language stays stable. Run a translation beside your
+original before you rely on it.
+
+**Fixed: more code that was translated wrongly without a warning.** We now check the translators with thousands of
+random programs, each run in its own language and in Thunder, and an independent AI review wrote about 1,000 more to
+look for mistakes. These came out wrong in 2.4.1 and are now right, refused with the reason, or named as something taken for
+granted:
+
+- **Python**: parts counted from the end with a name (`xs[-n:]`, `xs[:-n]`, `xs[-n]`); a loop over one list or another
+  (`for c in p if b else q`); `(-1) ** 2`; `round(abs(x))`; `a or b or c`; `sorted(xs)[:0] or [0]`; sets compared
+  with `<=`; `x.pop()` beside an input named `last`; inputs named `it` or `end`; the spaces at the start of lines in
+  triple-quoted text; items changed in the list a loop goes through
+- **Java**: `remove(Integer.valueOf(1))` took out a place, not the value; a queue made from a list without repeats was
+  empty; `%` by a negative number; a `TreeMap` or `TreeSet` kept as a `Map` or `Set` lost its order; objects sorted by
+  their own `compareTo`; a `StringBuilder` given to another method; `a[st.pop()] = st.pop()`, where the place is worked
+  out first; sets of arrays; a stream used after its list changed
+- **C#**: a stack read in order; parts counted from the end (`xs[1..^n]`); `%` by a negative number;
+  structs and tuples that are changed after they are copied; `SortedDictionary` values; `First()` of a stack or of a
+  map's keys; the length and copy of a grid; a query used after its list changed
+- **TypeScript and JavaScript**: `counts[w] || 0` and `if (seen[x])` on an object used as a map stopped at the first new
+  key; `a[st.pop()] = st.pop()`; sets of arrays; a list changed inside its own `forEach`
+
+If you translated code like this with 2.4.1 or older, translate it again.
+
+**Code that builds on earlier code.** `thunder read search.py --as-core --uses node.py` translates a file together with
+the functions, classes, and constants it needs from other files. In code: `codeToCore(source, language, { earlier })`.
+
+**Functions kept as values.** `the function double` is a function you can keep, pass on, and call. Lambdas, `Func` and
+`Predicate`, the interfaces of `java.util.function`, and method references translate to it.
+
+**Translations keep your comments**, beside the lines they describe. A value between two others is said
+once: `1 <= x <= 10` becomes `x is at least 1 and at most 10`.
+
+**When one line cannot be translated**, the other lines a file runs still are.
+
+**`thunder read`** says `n % 10` as "the remainder of n divided by 10" and `n // 10` as "n divided by 10, rounded down".
+
 # 2.4.1
 
 **Fixed: three kinds of code were translated wrongly without a warning.** They are now right, or refused with the

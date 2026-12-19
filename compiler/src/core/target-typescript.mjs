@@ -512,6 +512,7 @@ export class Gen {
       }
       case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
       case 'when': return `(${this.yn(e.cond, ctx)} ? ${sub(e.a)} : ${sub(e.b)})`;
+      case 'funcValue': return `T.makeFunction(${js(e.id)}, ${js(e.text)}, ${e.n}, [${(e.caps ?? []).map(sub).join(', ')}], (a: any[]) => ${id(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}))`;
       case 'call': return e.method ? `T.calling(${[id(e.py), ...e.args.map(sub)].join(', ')})` : `${id(e.py)}(${e.args.map(sub).join(', ')})`;
       // <library>.<name>(…): a call into an npm package, through the runtime's boundary (runtime-npm.mjs).
       case 'dot': return e.args ? `T.callLibrary(${sub(e.obj)}, ${js(e.attr)}, [${e.args.map(sub).join(', ')}])` : `T.getLibrary(${sub(e.obj)}, ${js(e.attr)})`;

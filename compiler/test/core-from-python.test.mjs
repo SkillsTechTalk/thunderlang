@@ -78,12 +78,15 @@ test('a meaning Core cannot say is refused, marked, and stops loudly if it runs:
     ['def f(x):\n    return round(x, 2)\n', /rounds halves to even; Thunder rounds halves away from zero/],
     ['def f(a):\n    return a // 2.5\n', /not a whole number gives a decimal/],
     ['def f(x, y):\n    try:\n        return x / y\n    except ZeroDivisionError:\n        return None\n', /Python try/],
-    ['def by(x):\n    return x\n\ndef f(xs):\n    return sorted(xs, key=by)\n', /sort key that is a function's name/],
+    ['def by(a, b):\n    return a - b\n\ndef f(xs):\n    return sorted(xs, key=cmp_to_key(by))\n', /sort key worked out by a call/],
     ['def f(a, b=[]):\n    return a\n', /a list or a dict, which Python makes once/],
     ['def g():\n    return 2\n\ndef f(a, c):\n    return a < g() < c\n', /chained comparison whose middle value is worked out by a call/],
     ["def f(s):\n    return s in (b'no', b'0')\n", /bytes value/],
     ['import functools\n\n@functools.lru_cache\ndef f(n):\n    return n\n', /a decorator changes what this function is/],
-    ['def g():\n    return 1\n\ndef f():\n    return g\n', /passes the function g itself/],
+    ['def g(a, b=1):\n    return a\n\ndef f():\n    return g\n', /needs every input/],
+    ['def f(p):\n    [a] = p\n    return a\n', /takes the one value out of a list/],
+    ['def f(ps):\n    return [a for a, in ps]\n', /takes the one value out of a list/],
+    ['def f(n):\n    return [(lambda x, i=i: x + i)(1) for i in range(n)]\n', /computed function/],
   ];
   for (const [src, why] of cases) {
     const r = fn(src);

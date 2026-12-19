@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runBoth, csharpAgrees } from './core-engines.mjs';
+import { compileCore } from '../src/core/index.mjs';
 
 const lines = (src) => { const r = runBoth(src); assert.equal(r.err, ''); return r.out.split('\n'); };
 const stops = (src, why) => { const r = runBoth(src); assert.notEqual(r.status, 0); assert.match(r.err, why); };
@@ -190,4 +191,61 @@ test('the remainder keeps the sign of what is divided; sorted downward; position
   stops('To f with x:\n  Give x rounded down\n\nsay f with ("a" as text)', /Only a number can be rounded down/);
 });
 
+test('one value asked about twice, said once: is at least 18 and less than 65', () => {
+  const src = 'To ok with age and n:\n  Give age is at least 18 and less than 65 or n is 3\n\nsay ok with 18, 1\nsay ok with 65, 1\nsay ok with 65, 3\nsay the count of [1, 2, 3] is more than 2 and at most 3\n';
+  assert.equal(runBoth(src).out, 'yes\nno\nyes\nyes');
+  const bad = compileCore('To twice with n:\n  Give n * 2\n\nsay (twice with 3) is more than 1 and less than 9\n');
+  assert.equal(bad.ok, false); assert.match(bad.diagnostics[0].message, /would run twice/);
+});
+
 csharpAgrees(test);
+
+test('a function kept as a value: given to another, kept in a name, a field, or a list, and called with "with"', () => {
+  assert.deepEqual(lines([
+    'A Heap has:', '  items is list', '  less is a function', '',
+    'To double with x:', '  Give x * 2', '',
+    'To check big with x:', '  Give x is more than 10', '',
+    'To keep with xs and check:', '  Give x for each x in xs where check with x', '',
+    'To twice with step and x:', '  Give step with (step with x)', '',
+    'To before with p and q:', '  Give p is less than q', '',
+    'To go with f:', '  f with 3', '',
+    'To show it with x:', '  say "got {x}"', '',
+    'Set f to the function double',
+    'say f with 4',
+    'say keep with [4, 20, 11] and the function check big',
+    'say twice with the function double and 3',
+    'go with the function show it',
+    'Set h to a Heap with items [] and less the function before',
+    'say h\'s less with 5 and 2',
+    'Set steps to [(the function double), (the function check big)]',
+    'say (steps at 2) with 11',
+    'say f',
+    'say f is the function double',
+    'say f is the function check big',
+    'say "abc" replacing "b" with "x"',
+  ].join('\n')), ['8', '[20, 11]', '12', 'got 3', 'no', 'yes', 'the function double', 'yes', 'no', 'axc']);
+});
+
+test('a function made inside another keeps the names it uses, with their latest values', () => {
+  assert.deepEqual(lines([
+    'To counter with start:', '  Set n to start', '  To next up:', '    Increase n by 1', '    Give n', '  Give the function next up', '',
+    'To outer with n:', '  Set k to 1', '  To add k with x:', '    Give x + k', '  Set f to the function add k', '  Set k to n', '  Give f with 10', '',
+    'Set c to counter with 5', 'Set d to counter with 100',
+    'say c()', 'say c()', 'say d()', 'say c()', 'say c is d',
+    'say outer with 5',
+  ].join('\n')), ['6', '7', '101', '8', 'no', '15']);
+});
+
+test('calling something that is not a function, with too few values, or as a key, stops in words', () => {
+  const p = 'To two with p and q:\n  Give p + q\nTo go with f:\n  Give f with 3\n';
+  stops(`${p}say go with 4`, /line 4 \(reached from line 5\): This needs a function to call, but it is the number 4\.  \[TC506\]/);
+  stops(`${p}say go with nothing`, /This needs a function to call, but it is nothing\./);
+  stops(`${p}say go with the function two`, /"two" receives 2 values, but 1 was given\./);
+  stops(`${p}say a set of [(the function two)]`, /A function can't be a key, or be in a set\./);
+  stops(`${p}say the JSON text of (the function two)`, /the function two has no JSON form\./);
+  stops('To go with f and n:\n  Give f with f and n + 1\nsay go with the function go and 1', /996 times over/);
+});
+
+test('a value the program itself named "function double" keeps its meaning', () => {
+  assert.deepEqual(lines('To double with x:\n  Give x * 2\nSet function double to 5\nsay the function double'), ['5']);
+});

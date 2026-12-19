@@ -749,6 +749,9 @@ func keyOf(k V) string {
 	if k == NotGiven {
 		return "G"
 	}
+	if _, ok := k.(*FuncVal); ok {
+		panic(KindMismatch("A function can't be a key, or be in a set."))
+	}
 	panic(TypeErr("unhashable type: '" + typeName(k) + "'"))
 }
 
@@ -871,6 +874,38 @@ type Alt struct {
 }
 
 // Record is a record value: its kind and field values.
+// FuncVal: a function kept as a value (the function double): what it uses of the functions around it, and how to run it.
+type FuncVal struct {
+	id, text string
+	n        int
+	caps     []V
+	run      func([]V) V
+}
+
+func MakeFunction(id, text string, n int, caps []V, run func([]V) V) V {
+	return &FuncVal{id, text, n, caps, run}
+}
+
+// CallFunction: check with x, which calls the function a name holds.
+func CallFunction(f, given V) V {
+	xs := given.(*List).Items
+	v, ok := f.(*FuncVal)
+	if !ok {
+		panic(KindMismatch("This needs a function to call, but it is " + describe(f) + "."))
+	}
+	if len(xs) != v.n {
+		s, was := "s", " were"
+		if v.n == 1 {
+			s = ""
+		}
+		if len(xs) == 1 {
+			was = " was"
+		}
+		panic(KindMismatch("\"" + v.text + "\" receives " + strconv.Itoa(v.n) + " value" + s + ", but " + strconv.Itoa(len(xs)) + was + " given."))
+	}
+	return v.run(append(append([]V{}, v.caps...), xs...))
+}
+
 type Record struct {
 	Cls *RecordKind
 	F   map[string]V
@@ -918,6 +953,8 @@ func numCmp(a, b V) int {
 
 func typeName(v V) string {
 	switch x := v.(type) {
+	case *FuncVal:
+		return "function"
 	case nil:
 		return "NoneType"
 	case bool:
@@ -962,6 +999,8 @@ func shortName(v V) string {
 
 func describe(v V) string {
 	switch x := v.(type) {
+	case *FuncVal:
+		return "the function " + x.text
 	case nil:
 		return "nothing"
 	case bool:
@@ -991,6 +1030,8 @@ func trimDecimalZeros(t string) string {
 // Show is show(v): a value the way Thunder says it.
 func Show(v V) string {
 	switch x := v.(type) {
+	case *FuncVal:
+		return "the function " + x.text
 	case nil:
 		return "nothing"
 	case bool:
@@ -1569,6 +1610,18 @@ func Eq(a, b V) bool {
 			return false
 		}
 		return decCmp(m.Amount, moneyOther(o, "compare")) == 0
+	}
+	if fa, ok := a.(*FuncVal); ok {
+		fb, ok := b.(*FuncVal)
+		if !ok || fa.id != fb.id {
+			return false
+		}
+		for i, x := range fa.caps {
+			if !SameOne(x, fb.caps[i]) {
+				return false
+			}
+		}
+		return true
 	}
 	if a == nil || b == nil {
 		return false

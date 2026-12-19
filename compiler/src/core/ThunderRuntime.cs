@@ -261,6 +261,7 @@ namespace Thunder
             if (k is PyDate d) return d.Num();
             if (k is NotGiven) return 2;
             var xs = items(k);
+            if (k is FuncVal) throw T.KindMismatch("A function can't be a key, or be in a set.");
             if (xs == null) throw T.TypeErr("unhashable type: '" + T.typeName(k) + "'");
             var h = new HashCode();
             foreach (var x in xs) h.Add(GetHashCode(x));
@@ -332,6 +333,9 @@ namespace Thunder
     {
         public string py; public List<FieldDef> fields; public Dictionary<string, Rule[]> rules;
     }
+    /// A function kept as a value (the function double): what it uses of the functions around it, and how to run it.
+    public sealed class FuncVal { public string id, text; public int n; public object[] caps; public Func<object[], object> run; }
+
     public sealed class RecordVal
     {
         public readonly RecordKind cls;
@@ -579,8 +583,19 @@ namespace Thunder
             return ReferenceEquals(a, b);
         }
 
+        public static FuncVal makeFunction(string id, string text, int n, object[] caps, Func<object[], object> run) => new FuncVal { id = id, text = text, n = n, caps = caps, run = run };
+        /// check with x: calls the function a name holds.
+        public static object callFunction(object f, object given)
+        {
+            var xs = (List<object>)given;
+            if (!(f is FuncVal v)) throw KindMismatch("This needs a function to call, but it is " + describe(f) + ".");
+            if (xs.Count != v.n) throw KindMismatch("\"" + v.text + "\" receives " + v.n + " value" + (v.n == 1 ? "" : "s") + ", but " + xs.Count + (xs.Count == 1 ? " was" : " were") + " given.");
+            return v.run(v.caps.Concat(xs).ToArray());
+        }
+
         public static string typeName(object v)
         {
+            if (v is FuncVal) return "function";
             if (v == null) return "NoneType";
             if (v is bool) return "bool";
             if (v is BigInteger) return "int";
@@ -605,6 +620,7 @@ namespace Thunder
             if (v is string s) return "the text \"" + s + "\"";
             if (isNumber(v)) return "the number " + show(v);
             if (v is Money m) return m.ToString();
+            if (v is FuncVal fv) return "the function " + fv.text;
             return "a value (" + shortName(v) + ")";
         }
 
@@ -619,6 +635,7 @@ namespace Thunder
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => show(e[0]) + ": " + show(e[1]))) + "}";
             if (v is RecordVal r) return r.cls.py + "(" + string.Join(", ", r.cls.fields.Select(f => f.py.Replace("_", " ") + ": " + show(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
             if (v is PyDate dt) return dt.Iso();
+            if (v is FuncVal fv) return "the function " + fv.text;
             return pyStr(v);
         }
 
@@ -857,6 +874,7 @@ namespace Thunder
             if (isNumLike(a) && isNumLike(b)) return numCmp(a, b) == 0;
             if (a is string || b is string) return same(a, b);
             if (a is List<object> la && b is List<object> lb) { if (la.Count != lb.Count) return false; for (int i = 0; i < la.Count; i++) if (!(same(la[i], lb[i]) || eq(la[i], lb[i]))) return false; return true; }
+            if (a is FuncVal fa && b is FuncVal fb) return fa.id == fb.id && fa.caps.Zip(fb.caps, sameOne).All(x => x);
             if (a is Tuple ta && b is Tuple tb) { if (ta.items.Count != tb.items.Count) return false; for (int i = 0; i < ta.items.Count; i++) if (!eq(ta.items[i], tb.items[i])) return false; return true; }
             if (a is PyDict da && b is PyDict db) return da is PySet == db is PySet && da.Size == db.Size && da.Entries().All(e => db.TryGet(e[0], out var other) && eq(e[1], other));
             if (a is RecordVal ra && b is RecordVal rb) return ReferenceEquals(ra.cls, rb.cls) && ra.cls.fields.All(f => eq(ra.f.TryGetValue(f.py, out var x) ? x : null, rb.f.TryGetValue(f.py, out var y) ? y : null));

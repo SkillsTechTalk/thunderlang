@@ -100,6 +100,50 @@ export function parseC(src, lang) {
   try { return p.file(); } catch (e) { if (e instanceof CParseError && p.far && p.far.at > p.p.at) throw p.far.e; throw e; }
 }
 
+const NOT_A_TYPE = new Set('return new in of else throw case await yield instanceof is as typeof delete void do out ref when and or not'.split(' '));
+/** The names a run of tokens gives a value itself: inputs, let x, int n, for (var a of xs), (a, b) => … */
+function boundIn(ts, js) {
+  const out = new Set(), is = (t, ...vs) => t && (t.t === 'op' || t.t === 'id') && vs.includes(t.v);
+  // the names directly inside a bracket that opens at i: (a, b), [p, q], {x, y: z}, (int a, T b)
+  const inside = (i) => { let d = 0; for (let k = i; k < ts.length; k++) { if (is(ts[k], '(', '[', '{')) d++; else if (is(ts[k], ')', ']', '}')) { if (!--d) return; } else if (ts[k].t === 'id' && is(ts[k + 1], ',', ')', ']', '}', ':', '=', '?') && !(js && d === 1 && is(ts[k - 1], ':', '|', '&'))) out.add(ts[k].v); } };
+  const opens = (k) => { let d = 0; for (; k >= 0; k--) { if (is(ts[k], ')', ']', '}')) d++; else if (is(ts[k], '(', '[', '{') && !--d) return k; } return -1; };
+  ts.forEach((t, i) => {
+    const b = ts[i - 1], a = ts[i + 1];
+    if (is(t, '=>', '->')) { if (b?.t === 'id') out.add(b.v); else if (is(b, ')')) inside(opens(i - 1)); return; }
+    if (js && is(t, 'function')) { let k = i; while (k < ts.length && !is(ts[k], '(')) k++; inside(k); return; }
+    if (js ? is(t, 'let', 'const', 'var') : is(t, 'var')) { if (is(a, '[', '{', '(')) inside(i + 1); else if (a?.t === 'id') out.add(a.v); return; }
+    if (js && is(t, '=>') === false && is(t, ')') && (is(a, '{') || is(a, ':'))) { const o = opens(i), f = ts[o - 1]; if (f?.t === 'id' && !is(f, 'if', 'while', 'for', 'switch', 'catch')) inside(o); return; }
+    if (js || t.t !== 'id') { if (js && t.t === 'id' && is(b, ',') && is(a, '=') && out.size) out.add(t.v); return; }
+    if (((b?.t === 'id' && !NOT_A_TYPE.has(b.v)) || is(b, '>', ']', '?')) && (is(a, '=', ';', ',', ')', ':', 'in', '->') || !a)) out.add(t.v);
+    else if (is(b, ',') && is(a, '=', ';')) out.add(t.v);
+  });
+  return out;
+}
+/**
+ * The parts at the top level of a file: [{ names, text, line, uses, value, makes }]. `uses` are the names in it that are
+ * not fields, methods of something, or its own. A part that cannot be read is passed over (it names nothing).
+ */
+export function topParts(src, lang) {
+  let p; try { p = new Parser(src, lang); } catch (e) { if (!(e instanceof CParseError)) throw e; return []; }
+  const parts = [], out = { classes: [], functions: [], values: [], other: [], imports: [] };
+  const usesIn = (from, to, mine) => {
+    const own = new Set([...mine, ...boundIn(p.ts.slice(from, to), p.js)]);
+    const uses = new Set(); for (let i = from; i < to; i++) { const t = p.ts[i], b = p.ts[i - 1], a = p.ts[i + 1]; if (t.t === 'tmpl' || t.parts) for (const m of src.slice(t.at, a?.at ?? src.length).matchAll(/\$?\{([^{}]*)/g)) for (const w of m[1].matchAll(/(?<![\w.])[A-Za-z_]\w*/g)) uses.add(w[0]); if (t.t !== 'id' || own.has(t.v) || (b?.t === 'op' && (b.v === '.' || b.v === '?.')) || (p.js && a?.t === 'op' && a.v === ':' && (b?.v === '{' || b?.v === ','))) continue; uses.add(t.v); } return uses; };
+  while (p.p.t !== 'end') {
+    const i = p.i, n = [out.classes.length, out.functions.length, out.values.length];
+    let read = true; try { p.topLevel(out); } catch (e) { if (!(e instanceof CParseError)) throw e; read = false; }
+    if (!read || p.i === i) { // to the end of the line or the block that could not be read
+      p.i = i; let d = 0; do { if (['{', '(', '['].some((v) => p.is(v))) d++; else if (['}', ')', ']'].some((v) => p.is(v))) d--; p.i++; } while (p.p.t !== 'end' && (d > 0 || !(p.ts[p.i - 1].v === ';' || p.ts[p.i - 1].v === '}') ));
+      parts.push({ names: [], text: '', line: p.ts[i].line, uses: usesIn(i, p.i, new Set()) }); continue;
+    }
+    const classes = out.classes.slice(n[0]), functions = out.functions.slice(n[1]), values = out.values.slice(n[2]);
+    const names = [...classes, ...functions, ...values].map((x) => x.name), own = new Set([...names, ...classes.flatMap((c) => c.methods.map((m) => m.name))]);
+    parts.push({ names, text: src.slice(p.ts[i].at, p.p.t === 'end' ? src.length : p.ts[p.i].at).replace(/\s*(?:(?:\/\/[^\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*$/, '').trimEnd(), line: p.ts[i].line, uses: usesIn(i, p.i, own),
+      ...(values.length ? { value: true, makes: values.every((v) => v.init?.k === 'lambda' || v.isStatic) } : {}) });
+  }
+  return parts;
+}
+
 class Parser {
   constructor(src, lang, line = 1) {
     this.lang = lang; this.js = lang === 'typescript' || lang === 'javascript'; this.ts = tokenize(src, lang); this.i = 0; this.src = src;
@@ -200,7 +244,7 @@ class Parser {
       if (this.eat('{')) { while (!this.eat('}')) this.i++; this.eat(';'); return; } // export { a, b }
       if (this.is('class') || (this.is('abstract') && this.is('class', 1))) { this.eat('abstract'); out.classes.push(this.klass([])); return; }
       if (this.is('interface') && this.at(1).t === 'id') { this.i++; const name = this.id(); const gen = this.generics(); if (this.is('extends')) this.fail('an interface that builds on another one'); const sh = this.attempt(() => this.shape()); if (!sh) { this.skipGroup('{', '}'); out.classes.push({ name, kind: 'interface', line, fields: [], methods: [], classes: [], bases: [], generics: gen }); } else out.classes.push({ name, kind: 'shape', line, fields: sh, methods: [], classes: [], generics: gen }); this.eat(';'); return; }
-      if (this.is('type') && this.at(1).t === 'id' && this.is('=', 2)) { this.i++; const name = this.id(); this.i++; const type = this.tsType(); this.eat(';'); if (type.name === '(shape)') out.classes.push({ name, kind: 'shape', line, fields: type.fields, methods: [], classes: [] }); else (out.aliases ??= new Map()).set(name, type); return; }
+      if (this.is('type') && this.at(1).t === 'id' && (this.is('=', 2) || this.is('<', 2))) { this.i++; const name = this.id(), gen = this.generics(); this.need('='); const type = this.tsType(); if (gen.length) type.gen = gen; this.eat(';'); if (type.name === '(shape)') out.classes.push({ name, kind: 'shape', line, fields: type.fields, methods: [], classes: [] }); else (out.aliases ??= new Map()).set(name, type); return; }
       if (this.is('function') || (this.is('async') && this.is('function', 1))) { out.functions.push(this.func()); return; }
       const s = this.statement();
       if (s.k === 'localFunc') out.functions.push({ ...s.fn, line });
@@ -233,8 +277,8 @@ class Parser {
   }
   skipGroup(a, b) { this.need(a); let d = 1; while (d) { if (this.p.t === 'end') this.fail(`expected ${b}`); if (this.is(a)) d++; if (this.is(b)) d--; this.i++; } }
   klass(mods) {
-    const line = this.p.line, kind = this.id(); if (kind === 'record' && (this.is('struct') || this.is('class'))) this.i++;
-    const name = this.id(), c = { name, kind, line, fields: [], methods: [], classes: [], bases: [], mods, refuse: null, generics: [] };
+    const line = this.p.line, kind = this.id(), struct = kind === 'struct' || (kind === 'record' && this.is('struct')); if (kind === 'record' && (this.is('struct') || this.is('class'))) this.i++;
+    const name = this.id(), c = { name, kind, line, ...(struct ? { struct } : {}), fields: [], methods: [], classes: [], bases: [], mods, refuse: null, generics: [] };
     if (this.eat('<')) { do { c.generics.push(this.id()); if (this.eat('extends') || this.eat('super')) { this.type(); while (this.eat('&')) this.type(); } } while (this.eat(',')); this.closeAngle(); }
     if (kind === 'enum') { c.refuse = 'an enum'; this.skipGroup('{', '}'); return c; }
     if (this.is('(')) c.params = this.params(); // record Pair(int a, int b), or a C# primary constructor
@@ -429,7 +473,7 @@ class Parser {
     const f = v.init, ft = v.type?.name === '(function)' ? v.type : null;
     const body = f.body.k === 'block' ? f.body : { k: 'block', body: [(f.ret ?? ft?.ret)?.name === 'void' ? { k: 'expr', e: f.body, line: f.line } : { k: 'return', e: f.body, line: f.line }], line: f.line };
     let ret = f.ret ?? ft?.ret ?? null; const params = f.params.map((p, i) => ({ ...p, type: p.type ?? ft?.params[i]?.type ?? null }));
-    if (v.type && /^(Func|Action|Predicate)$/.test(v.type.name)) { params.forEach((p, i) => { p.type ??= v.type.args[i] ?? null; }); if (v.type.name === 'Func') ret ??= v.type.args.at(-1); if (v.type.name === 'Action') { ret = { name: 'void', args: [] }; if (f.body.k !== 'block') body.body[0] = { k: 'expr', e: f.body, line: f.line }; } }
+    if (v.type && /^(Func|Action|Predicate|Comparison)$/.test(v.type.name)) { params.forEach((p, i) => { p.type ??= v.type.args[v.type.name === 'Comparison' ? 0 : i] ?? null; }); if (v.type.name === 'Predicate') ret ??= { name: 'bool', args: [] }; if (v.type.name === 'Comparison') ret ??= { name: 'int', args: [] }; if (v.type.name === 'Func') ret ??= v.type.args.at(-1); if (v.type.name === 'Action') { ret = { name: 'void', args: [] }; if (f.body.k !== 'block') body.body[0] = { k: 'expr', e: f.body, line: f.line }; } }
     return { k: 'method', name: v.target, params, ret, isStatic: true, generics: [], body, line, mods: [] };
   }
   eachHead() {
@@ -636,9 +680,9 @@ class Parser {
     if (this.is('<')) { this.i++; if (!this.is('>')) do type.args.push(this.type()); while (this.eat(',')); this.closeAngle(); }
     if (this.lang === 'csharp' && this.is('?') && this.is('[', 1)) { this.i++; type.nullable = true; }
     if (this.is('[')) {
-      const sizes = []; let dims = 0;
-      while (this.is('[')) { this.i++; if (this.is(']')) { this.i++; dims++; continue; } if (dims > sizes.length) break; sizes.push(this.expr()); while (this.lang === 'csharp' && this.eat(',')) { sizes.push(this.expr()); dims++; } this.need(']'); dims++; }
-      let t = type; for (let i = 0; i < dims; i++) t = { name: '[]', args: [t] };
+      const sizes = []; let dims = 0, grid = false;
+      while (this.is('[')) { this.i++; if (this.is(']')) { this.i++; dims++; continue; } if (dims > sizes.length) break; sizes.push(this.expr()); while (this.lang === 'csharp' && this.eat(',')) { sizes.push(this.expr()); dims++; grid = true; } this.need(']'); dims++; }
+      let t = type; for (let i = 0; i < dims; i++) t = { name: '[]', args: [t] }; if (grid) t.grid = true;
       if (this.is('{')) { const l = this.braceList(); return { ...l, type: t, line }; }
       return { k: 'newArray', type: t, sizes, line };
     }

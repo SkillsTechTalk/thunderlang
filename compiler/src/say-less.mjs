@@ -201,7 +201,7 @@ const IDIOM_EXTRA = new Set([
   [/^package$/, /^\s*from\s+\.\w*\s+import\s/],
   [/^(?:called|here)$/, /^\s*(?:from\s+\S+\s+)?import\s.*\bas\b/],
   // What JavaScript's Math calls give, said for exactly these calls.
-  [/^rounded$/, /\bMath\.(?:floor|ceil|round)\(/],
+  [/^rounded$/, /\bMath\.(?:floor|ceil|round)\(|[\w)\]]\s*\/\/=?\s*[\w(]/],
   [/^down$/, /\bMath\.floor\(/],
   [/^up$/, /\bMath\.ceil\(/],
   [/^absolute$/, /\bMath\.abs\(/],

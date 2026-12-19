@@ -3,6 +3,7 @@ import { TerminalBlock } from "@/components/TerminalBlock";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { PageHero, Section } from "@/components/ui";
+import { BetaNote } from "@/components/BetaNote";
 import { ConvertTool } from "@/components/ConvertTool";
 import { JsonLd } from "@/components/JsonLd";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
@@ -26,7 +27,7 @@ export function generateMetadata({ params }: { params: { pair: string } }): Meta
   const description = c.to === "thunder"
     ? `Convert Python to Thunder, the human programming language: readable steps you can edit and run. Free, in your browser, with the open-source Thunder compiler.`
     : c.from === "python"
-      ? `Convert Python to ${to} in your browser with the open-source Thunder compiler: Python becomes Thunder, then ${to} that gives the same results. See what converts.`
+      ? `Convert Python to ${to} in your browser with the open-source Thunder compiler: Python becomes Thunder, then ${to} that runs. See what converts.`
       : `Compile Thunder, the human programming language, to ${to} in your browser: the same program gives the same output in every language. Free and open source.`;
   return pageMeta({ title: c.from === "thunder" ? `Thunder to ${to} Compiler` : `${from} to ${to} Converter`, description, path: `/convert/${c.slug}` });
 }
@@ -61,9 +62,11 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
         intro={c.to === "thunder"
           ? "Paste Python and see it as Thunder: plain steps you can read, change, and run. Every line either converts with the same meaning or is marked as not translated, with the reason. It never guesses."
           : viaCore
-            ? `Paste Python and get ${to}. Thunder reads the Python into Thunder Core, then compiles that to ${to}, with the same compiler as the thunder command. The ${to} gives the same results as the Python. Lines Thunder can't convert with the same meaning are named, never guessed.`
+            ? `Paste Python and get ${to}. Thunder reads the Python into Thunder Core, then compiles that to ${to}, with the same compiler as the thunder command. The ${to} is built to give the same results as the Python. Lines Thunder can't convert with the same meaning are named, never guessed.`
             : `Write a program in Thunder, the human programming language, and get ${to}. The same program gives the same output in all six languages Thunder compiles to.`}
-      />
+      >
+        {c.from !== "thunder" && <BetaNote />}
+      </PageHero>
 
       <Section>
         <ConvertTool mode="convert" from={c.from as Lang} to={c.to as Lang} example={c.example} />
@@ -82,7 +85,7 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
                 </>
               ) : (
                 <>
-                  <li>{to} that runs and gives the same results{viaCore ? " as the Python" : " as every other language Thunder compiles to"}: exact decimals, the same errors, the same output. The same test programs check every target.</li>
+                  <li>{to} that runs{viaCore ? ", built to give the same results as the Python" : " and gives the same results as every other language Thunder compiles to"}: exact decimals, the same errors, the same output. The same test programs check every target.</li>
                   <li><strong>Generated code, not hand-written style.</strong> Values are dynamic, and the code uses a small Thunder runtime file that <code>thunder build</code> writes next to it. It runs, and you can keep and edit it, but it won&apos;t read like {to} a person would write.{viaCore ? " Python type hints don't change the output yet." : ""}</li>
                   <li>Each line ends with a mark showing the Thunder line it came from, so you can trace any line back.</li>
                 </>

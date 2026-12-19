@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { PageHero, Section } from "@/components/ui";
+import { BetaNote } from "@/components/BetaNote";
 import { pageMeta } from "@/lib/seo";
 import { CONVERSIONS, EXPLAINERS, LANGUAGES } from "@/lib/convert.mjs";
 import { MEASURED, MEASURED_ON } from "@/lib/translation-measured";
@@ -24,10 +25,12 @@ export default function ConvertHub() {
         eyebrow="Convert"
         title="Convert code between languages, through a language you can read"
         intro="Thunder reads Python into Thunder, a programming language in plain words, and compiles Thunder to Python, TypeScript, C#, Java, Go, and Rust. Every converter here runs the real Thunder compiler in your browser. Only conversions the compiler really does are listed, and each page says exactly what converts."
-      />
+      >
+        <BetaNote measuredHref="#measured" />
+      </PageHero>
       <Section>
         <h2 className="text-2xl font-semibold text-white">From Python</h2>
-        <p className="mt-2 max-w-3xl text-haze-300">Python becomes Thunder Core, then your language. The result gives the same answers as the Python. A line that can&apos;t convert with the same meaning is named, with the reason.</p>
+        <p className="mt-2 max-w-3xl text-haze-300">Python becomes Thunder Core, then your language. It is built to give the same answers as the Python. A line that can&apos;t convert with the same meaning is named, with the reason.</p>
         <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {fromPython.map((c) => (
             <li key={c.slug}><Link href={`/convert/${c.slug}`} className={card}><span className="font-medium text-white">Python to {name(c.to)}</span><span className="mt-1 block text-sm text-haze-400">{c.to === "thunder" ? "Readable steps you can edit and run" : `Through Thunder Core, the same results`}</span></Link></li>
@@ -53,7 +56,7 @@ export default function ConvertHub() {
         </ul>
       </Section>
       <Section className="border-t border-white/8">
-        <h2 className="text-2xl font-semibold text-white">How much real code becomes Thunder</h2>
+        <h2 id="measured" className="scroll-mt-24 text-2xl font-semibold text-white">How much real code becomes Thunder</h2>
         <p className="mt-2 max-w-3xl text-haze-300">Measured on {MEASURED_ON} with a real data structures and algorithms course: 406 coding tasks, and 106 lesson programs in each language. A program counts only when every line of it becomes Thunder.</p>
         <div className="mt-6 max-w-4xl overflow-x-auto" tabIndex={0} role="region" aria-label="How much real code becomes Thunder, by language">
           <table className="w-full min-w-[36rem] text-left text-sm">
@@ -79,7 +82,7 @@ export default function ConvertHub() {
       <Section className="border-t border-white/8">
         <h2 className="text-2xl font-semibold text-white">What to expect</h2>
         <ul className="mt-4 max-w-3xl list-disc space-y-2 pl-5 text-haze-200">
-          <li>Converted Java, C#, TypeScript, Go, and Rust is generated code. It runs and gives the same results, and it uses a small Thunder runtime file written next to it, so it doesn&apos;t read like code a person would write.</li>
+          <li>Converted Java, C#, TypeScript, Go, and Rust is generated code. It runs, and it uses a small Thunder runtime file written next to it, so it doesn&apos;t read like code a person would write.</li>
           <li>The converters on this page start from Python or Thunder. On your computer, <code className="whitespace-nowrap">thunder read Shop.java --as-core</code> also turns Java, C#, and TypeScript into Thunder.</li>
           <li>Everything runs in your browser. Nothing you paste is sent anywhere. The same conversions run on your computer with the <Link href="/install" className="text-gold-300 hover:text-gold-200">thunder command</Link>.</li>
         </ul>

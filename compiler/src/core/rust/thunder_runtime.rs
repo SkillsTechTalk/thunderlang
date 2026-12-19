@@ -616,9 +616,22 @@ pub enum Value {
     Map(Rc<RefCell<PyDict>>),
     Record(Rc<RefCell<Rec>>),
     Date(i64, i64, i64),
+    Func(Rc<FuncVal>),
     NotGiven,
 }
+/// A function kept as a value (the function double): what it uses of the functions around it, and how to run it.
+pub struct FuncVal { id: &'static str, text: &'static str, n: usize, caps: Vec<Value>, run: fn(Vec<Value>) -> Value }
 use Value::*;
+
+pub fn make_function(id: &'static str, text: &'static str, n: usize, caps: Vec<Value>, run: fn(Vec<Value>) -> Value) -> Value { Func(Rc::new(FuncVal { id, text, n, caps, run })) }
+/// check with x: calls the function a name holds.
+pub fn call_function(f: Value, given: Value) -> Value {
+    let xs: Vec<Value> = py_iter(given).into_iter().collect();
+    let v = match &f { Func(v) => v.clone(), _ => kind_mismatch(format!("This needs a function to call, but it is {}.", describe(&f))) };
+    if xs.len() != v.n { kind_mismatch(format!("\"{}\" receives {} value{}, but {} {} given.", v.text, v.n, if v.n == 1 { "" } else { "s" }, xs.len(), if xs.len() == 1 { "was" } else { "were" })) }
+    let mut all = v.caps.clone(); all.extend(xs);
+    (v.run)(all)
+}
 
 pub const NOT_GIVEN: Value = Value::NotGiven;
 pub const NOTHING: Value = Value::Nothing;
@@ -705,6 +718,7 @@ pub fn type_name(v: &Value) -> String {
         Map(_) => if is_set(v) { "set" } else { "dict" }.into(),
         Date(..) => "datetime.date".into(),
         Record(r) => r.borrow().kind.py.to_string(),
+        Func(_) => "function".into(),
         NotGiven => "_NotGiven".into(),
     }
 }
@@ -718,6 +732,7 @@ pub fn describe(v: &Value) -> String {
         Text(s) => format!("the text \"{}\"", s),
         Int(_) | Dec(_) => format!("the number {}", show_s(v)),
         Money(_) => money_str(v),
+        Func(f) => format!("the function {}", f.text),
         _ => format!("a value ({})", short_name(v)),
     }
 }
@@ -758,6 +773,7 @@ pub fn show_s(v: &Value) -> String {
         Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
         Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py, r.kind.fields.iter().map(|(f, _)| format!("{}: {}", f.replace('_', " "), show_s(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
         Date(y, m, d) => iso(*y, *m, *d),
+        Func(f) => format!("the function {}", f.text),
         _ => py_str_s(v),
     }
 }
@@ -792,6 +808,7 @@ pub fn py_repr(v: &Value) -> String {
         Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", py_repr(k), py_repr(x))).collect::<Vec<_>>().join(", ")),
         Date(y, m, d) => format!("datetime.date({}, {}, {})", y, m, d),
         Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py, r.kind.fields.iter().map(|(f, _)| format!("{}={}", f, py_repr(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
+        Func(f) => format!("the function {}", f.text),
         NotGiven => "not given".into(),
     }
 }
@@ -891,6 +908,7 @@ fn key_text(k: &Value) -> String {
         Tuple(items) => format!("t({})", items.iter().map(key_text).collect::<Vec<_>>().join(",")),
         List(items) => format!("t({})", items.borrow().iter().map(key_text).collect::<Vec<_>>().join(",")),
         NotGiven => "G".into(),
+        Func(_) => kind_mismatch("A function can't be a key, or be in a set.".to_string()),
         _ => type_err(format!("unhashable type: '{}'", type_name(k))),
     }
 }
@@ -1083,6 +1101,7 @@ fn same(a: &Value, b: &Value) -> bool {
         (Tuple(x), Tuple(y)) => Rc::ptr_eq(x, y),
         (Map(x), Map(y)) => Rc::ptr_eq(x, y),
         (Record(x), Record(y)) => Rc::ptr_eq(x, y),
+        (Func(x), Func(y)) => x.id == y.id && x.caps.iter().zip(y.caps.iter()).all(|(p, q)| same(p, q)),
         _ => false,
     }
 }

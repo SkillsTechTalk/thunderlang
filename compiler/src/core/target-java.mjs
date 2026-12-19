@@ -601,6 +601,7 @@ class Gen {
       }
       case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
       case 'when': return `(${this.yn(e.cond, ctx)} ? (Object) ${sub(e.a)} : ${sub(e.b)})`;
+      case 'funcValue': return `T.makeFunction(${javaString(e.id)}, ${javaString(e.text)}, ${e.n}, new Object[] { ${(e.caps ?? []).map(sub).join(', ')} }, a -> ${this.global(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}))`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;
       case 'new': return `T.newRecord(${[this.global(e.py), ...e.fields.flatMap((f) => [javaString(f.py), sub(f.e)])].join(', ')})`;
       case 'field': return e.static ? `T.getAttr(${sub(e.obj)}, ${javaString(e.py)})` : `T.getField(${sub(e.obj)}, ${javaString(e.text)})`;

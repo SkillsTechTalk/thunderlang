@@ -338,6 +338,7 @@ public class ThunderRuntime {
         return b.append(')').toString();
       }
       if (k == NOT_GIVEN) return "G";
+      if (k instanceof FuncVal) throw KindMismatch("A function can't be a key, or be in a set.");
       throw TypeErr("unhashable type: '" + typeName(k) + "'");
     }
     boolean has(Object k) { return m.containsKey(keyOf(k)); }
@@ -390,7 +391,23 @@ public class ThunderRuntime {
   @SuppressWarnings("unchecked") static ArrayList<Object> asList(Object x) { return (ArrayList<Object>) x; }
 
   /** Python's type name, as its error messages print it. */
+  /** A function kept as a value (the function double): what it uses of the functions around it, and how to run it. */
+  public interface Run { Object run(Object[] all); }
+  public static final class FuncVal { String id; String text; int n; Object[] caps; Run run; }
+  public static Object makeFunction(String id, String text, int n, Object[] caps, Run run) { FuncVal f = new FuncVal(); f.id = id; f.text = text; f.n = n; f.caps = caps; f.run = run; return f; }
+  /** check with x: calls the function a name holds. */
+  public static Object callFunction(Object f, Object given) {
+    List<Object> xs = asList(given);
+    if (!(f instanceof FuncVal)) throw KindMismatch("This needs a function to call, but it is " + describe(f) + ".");
+    FuncVal v = (FuncVal) f;
+    if (xs.size() != v.n) throw KindMismatch("\"" + v.text + "\" receives " + v.n + " value" + (v.n == 1 ? "" : "s") + ", but " + xs.size() + (xs.size() == 1 ? " was" : " were") + " given.");
+    Object[] all = java.util.Arrays.copyOf(v.caps, v.caps.length + v.n);
+    for (int i = 0; i < v.n; i++) all[v.caps.length + i] = xs.get(i);
+    return v.run.run(all);
+  }
+
   static String typeName(Object v) {
+    if (v instanceof FuncVal) return "function";
     if (v == null) return "NoneType";
     if (v instanceof Boolean) return "bool";
     if (v instanceof BigInteger) return "int";
@@ -415,12 +432,14 @@ public class ThunderRuntime {
     if (v instanceof String) return "the text \"" + v + "\"";
     if (isNumber(v)) return "the number " + show(v);
     if (v instanceof Money) return v.toString();
+    if (v instanceof FuncVal) return "the function " + ((FuncVal) v).text;
     return "a value (" + shortName(v) + ")";
   }
 
   /** show(v): a value the way Thunder says it. */
   public static String show(Object v) {
     if (v == null) return "nothing";
+    if (v instanceof FuncVal) return "the function " + ((FuncVal) v).text;
     if (Boolean.TRUE.equals(v)) return "yes";
     if (Boolean.FALSE.equals(v)) return "no";
     if (v instanceof Dec) { String t = ((Dec) v).toFixed(); t = t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t; return t.equals("-0") ? "0" : t; } // zero has no sign
@@ -675,6 +694,12 @@ public class ThunderRuntime {
   /** Python ==. */
   public static boolean eq(Object a, Object b) {
     if (a == b && !(a instanceof Dec)) return true;
+    if (a instanceof FuncVal && b instanceof FuncVal) {
+      FuncVal x = (FuncVal) a, y = (FuncVal) b;
+      if (!x.id.equals(y.id)) return false;
+      for (int i = 0; i < x.caps.length; i++) if (!sameOne(x.caps[i], y.caps[i])) return false;
+      return true;
+    }
     if (a instanceof Money || b instanceof Money) {
       Money m = a instanceof Money ? (Money) a : (Money) b;
       Object o = a instanceof Money ? b : a;

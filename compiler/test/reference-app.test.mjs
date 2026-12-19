@@ -4,6 +4,7 @@
 // hidden by an item's field (TC219), and JSON for either/or values.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TS } from './core-engines.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, cpSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -32,7 +33,7 @@ async function appCopy(fn) {
 }
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 
-test('the reference app checks clean, and its tests pass on every engine', async () => {
+test('the reference app checks clean, and its tests pass on every engine', { skip: TS.error ?? false }, async () => {
   await appCopy((dir) => {
     assert.match(thunder(['check', '.'], dir).stdout, /no problems in 2 Thunder Core files/);
     for (const way of WAYS) {
@@ -42,7 +43,7 @@ test('the reference app checks clean, and its tests pass on every engine', async
   });
 });
 
-test('a client session gets the same answers from Python, TypeScript, and the Thunder engine', async () => {
+test('a client session gets the same answers from Python, TypeScript, and the Thunder engine', { skip: TS.error ?? false }, async () => {
   const session = [
     ['POST', '/products', { code: 'DESK', name: 'Desk', price: '250.00', stock: 1 }],
     ['POST', '/products', { code: 'MUG', name: 'Mug', price: '15', stock: 3 }],

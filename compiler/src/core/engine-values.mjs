@@ -317,6 +317,7 @@ export class PyDict {
     // (Each part with its length in front: ["a,sb"] and ["a", "b"] are two keys.)
     if (k instanceof Tuple || Array.isArray(k)) return `t(${(Array.isArray(k) ? k : k.items).map((x) => { const p = PyDict.keyOf(x); return `${p.length}:${p}`; }).join('')})`;
     if (k === NOT_GIVEN) return 'G';
+    if (k instanceof FuncVal) throw KindMismatch("A function can't be a key, or be in a set.");
     throw TypeErr(`unhashable type: '${typeName(k)}'`);
   }
   has(k) { return this.m.has(PyDict.keyOf(k)); }
@@ -335,6 +336,19 @@ export class PySet extends PyDict {}
 /** A record (a Python dataclass): its kind, and its field values in declaration order. */
 export class RecordVal {
   constructor(cls) { this.cls = cls; this.f = new Map(); }
+}
+
+/** A function kept as a value (the function double): what it uses of the functions around it, and how to run it. */
+export class FuncVal {
+  constructor(id, text, n, caps, run) { this.id = id; this.text = text; this.n = n; this.caps = caps; this.run = run; }
+}
+export const makeFunction = (id, text, n, caps, run) => new FuncVal(id, text, n, caps, run);
+const sameFunc = (a, b) => a.id === b.id && a.caps.every((x, i) => sameOne(x, b.caps[i]));
+/** check with x: calls the function a name holds. */
+export function callFunction(f, xs) {
+  if (!(f instanceof FuncVal)) throw KindMismatch(`This needs a function to call, but it is ${describe(f)}.`);
+  if (xs.length !== f.n) throw KindMismatch(`"${f.text}" receives ${f.n} value${f.n === 1 ? '' : 's'}, but ${xs.length} ${xs.length === 1 ? 'was' : 'were'} given.`);
+  return f.run([...f.caps, ...xs]) ?? null;
 }
 
 // ── Kinds ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -361,7 +375,7 @@ export function typeName(v) {
   if (v instanceof PyDate) return 'datetime.date';
   if (v instanceof RecordVal) return v.cls.py;
   if (v === NOT_GIVEN) return '_NotGiven';
-  if (v && v.isFunc) return 'function';
+  if (v instanceof FuncVal || v?.isFunc) return 'function';
   return 'object';
 }
 const shortName = (v) => (v instanceof Dec ? 'Decimal' : v instanceof PyDate ? 'date' : typeName(v));
@@ -373,6 +387,7 @@ export function describe(v) {
   if (typeof v === 'string') return `the text "${v}"`;
   if (isNumber(v)) return `the number ${show(v)}`;
   if (v instanceof Money) return v.toString();
+  if (v instanceof FuncVal) return `the function ${v.text}`;
   return `a value (${shortName(v)})`;
 }
 
@@ -389,6 +404,7 @@ export function show(v) {
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${show(k)}: ${show(x)}`).join(', ')}}`;
   if (v instanceof RecordVal) return `${v.cls.py}(${v.cls.fields.map((f) => `${f.py.replace(/_/g, ' ')}: ${show(v.f.get(f.py))}`).join(', ')})`;
   if (v instanceof PyDate) return v.iso();
+  if (v instanceof FuncVal) return `the function ${v.text}`;
   return pyStr(v);
 }
 
@@ -613,6 +629,7 @@ export function eq(a, b) {
   if (a === null || b === null) return false;
   if (isNumLike(a) && isNumLike(b)) return numCmp(a, b) === 0;
   if (typeof a === 'string' || typeof b === 'string') return a === b;
+  if (a instanceof FuncVal && b instanceof FuncVal) return sameFunc(a, b);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => x === b[i] || eq(x, b[i]));
   if (a instanceof Tuple && b instanceof Tuple) return a.items.length === b.items.length && a.items.every((x, i) => eq(x, b.items[i]));
   if (a instanceof PyDict && b instanceof PyDict) return a instanceof PySet === b instanceof PySet && a.size === b.size && [...a.m.entries()].every(([k, [, v]]) => b.m.has(k) && eq(v, b.m.get(k)[1]));

@@ -18,6 +18,7 @@ const list = (of = K()) => K('list', { of });
 const map = (key = K(), of = K()) => K('map', { key, of });
 const set = (of = K()) => K('set', { of });
 const num = (dec = false) => K('num', { dec });
+const func = (params = [], ret = K()) => K('func', { params, ret });
 
 export function same(a, b) {
   a = a.at; b = b.at;
@@ -39,6 +40,7 @@ export function same(a, b) {
       else { const of = K(); for (const x of [...a.items, ...b.items]) same(x, of); b.k = 'list'; b.of = of; b.items = null; }
     } else if (a.k === 'list' || a.k === 'set') same(a.of, b.of);
     else if (a.k === 'map') { same(a.key, b.key); same(a.of, b.of); }
+    else if (a.k === 'func') { a.params.forEach((p, i) => (b.params[i] ? same(p, b.params[i]) : b.params.push(p))); same(a.ret, b.ret); }
     else if (a.k === 'record' && a.cls !== b.cls) b.k = 'mixed';
     return;
   }
@@ -68,6 +70,7 @@ export function writtenKind(text, classes = new Map()) {
     case 'dict': case 'mapping': case 'defaultdict': return map(of(0), of(1));
     case 'counter': return map(of(0), num());
     case 'tuple': if (!inner.length) return K(); if (inner[1] === '...') return list(of(0)); return K('tuple', { items: inner.map((_, i) => of(i)) });
+    case 'callable': { const m1 = /^\s*\[([\s\S]*)\]\s*$/.exec(inner[0] ?? ''); return func(m1 ? cut(m1[1], ',').map((p) => writtenKind(p, classes)) : [], of(1)); }
     case 'optional': { const k = of(0); k.opt = true; return k; }
     default: return classes.has(m[1]) ? K('record', { cls: m[1] }) : K();
   }
@@ -195,7 +198,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
   const all = (es, sc) => (es ?? []).map((v) => x(v.kind === 'named' || v.kind === 'spread' ? v.value : v, sc));
   const kind = (e, sc) => {
     switch (e.kind) {
-      case 'name': return lookup(sc, e.name) ?? K();
+      case 'name': { const v = lookup(sc, e.name); if (v) return v; const f = funcOf(sc, e.name); return f ? func(f.params.map((p) => p.kind), f.ret) : K(); }
       case 'literal': return e.type === 'number' ? num(/[.e]/i.test(String(e.raw ?? e.value)) && !/^0x/i.test(String(e.raw))) : e.type === 'text' ? K('text') : e.type === 'bool' ? K('bool') : e.type === 'null' ? K('nothing') : K();
       case 'template': for (const p of e.parts ?? []) if (typeof p !== 'string') x(p.expr ?? p, sc); return K('text');
       case 'array': case 'list': {
@@ -240,7 +243,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
       case 'index': return index(e, sc);
       case 'assign': { const v = x(e.value, sc); for (const t of e.target.kind === 'array' ? e.target.items : [e.target]) if (t.kind === 'member') { const o1 = x(t.object, sc); writes.push([o1, t.property]); } if (e.op === '=') { give(e.target, v, sc); return v; } return augmented(e, v, sc); }
       case 'call': return call(e, sc);
-      case 'lambda': return K('func');
+      case 'lambda': return func((e.params ?? []).map(() => K()));
       default: for (const v of Object.values(e)) if (v && typeof v === 'object') (Array.isArray(v) ? v : [v]).forEach((y) => y?.kind && x(y, sc)); return K();
     }
   };
@@ -298,6 +301,8 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     const args = e.args ?? [], c = e.callee;
     const pos = args.filter((a) => a.kind !== 'named' && a.kind !== 'spread');
     const ks = all(args, sc);
+    /** A call of a function that a name or a field holds: what it is given and gives back. */
+    const held = (k) => { const ps = pos.map(() => K()), out = K(); same(k, func(ps, out)); pos.forEach((a, i) => { const g = x(a, sc); later.push({ run: () => passed(g, ps[i]) }); }); return out; };
     // sorted(xs, key=lambda x: …): x is an item of the list.
     for (const a of args) if (a.kind === 'named' && a.value?.kind === 'lambda' && ['key'].includes(a.name)) {
       const list0 = c?.kind === 'member' && c.property === 'sort' ? x(c.object, sc) : pos[0] ? x(pos[0], sc) : null;
@@ -309,6 +314,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
       const f = funcOf(sc, n);
       if (f) { pos.forEach((a, i) => { if (f.params[i]) { const k = x(a, sc); later.push({ run: () => passed(k, f.params[i].kind) }); } }); return f.ret; }
       if (classes.has(n)) { const init = classes.get(n).get('__init__'); if (init?.params) pos.forEach((a, i) => { if (init.params[i + 1]) { const k = x(a, sc); later.push({ run: () => passed(k, init.params[i + 1].kind) }); } }); return K('record', { cls: n }); }
+      const v = lookup(sc, n); if (v && [undefined, null, 'func', 'nothing'].includes(v.at.k)) return held(v);
       const a = ks[0];
       const from = imports.get(n) ?? n;
       switch (from) {
@@ -341,7 +347,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         default: return K();
       }
     }
-    if (c?.kind !== 'member') return K();
+    if (c?.kind !== 'member') return c ? held(x(c, sc)) : K();
     const m = c.property;
     if (c.object.kind === 'name' && imports.has(c.object.name) && !lookup(sc, c.object.name)) {
       const lib = imports.get(c.object.name);
@@ -352,7 +358,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
       return K();
     }
     const o = x(c.object, sc), out = K();
-    const method = () => { const a = o.at; if (a.k !== 'record') return false; const f = classes.get(a.cls)?.get(m); if (f?.params) { pos.forEach((p, i) => { if (f.params[i + 1]) passed(x(p, sc), f.params[i + 1].kind); }); same(f.ret, out); } return true; };
+    const method = () => { const a = o.at; if (a.k !== 'record') return false; const f = classes.get(a.cls)?.get(m); if (!f && fields.has(a.cls)) { same(held(field(a.cls, m)), out); return true; } if (f?.params) { pos.forEach((p, i) => { if (f.params[i + 1]) passed(x(p, sc), f.params[i + 1].kind); }); same(f.ret, out); } return true; };
     const userNames = [...classes].filter(([, ms]) => ms.has(m));
     if (o.at.k === 'record') { method(); return out; }
     const want = userNames.length && !o.at.k ? null : TEXT.has(m) ? K('text') : LIST.has(m) ? list() : SET.has(m) ? set() : MAP.has(m) ? map() : null;

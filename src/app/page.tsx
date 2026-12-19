@@ -82,7 +82,7 @@ export default function HomePage() {
             <h1 className="mt-5 text-balance text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[3.4rem]">
               The <span className="text-gradient-gold">Human</span> Programming Language.
             </h1>
-            <p className="mt-4 text-xl font-medium text-white sm:text-2xl">Read any code. Write once. Run anywhere.</p>
+            <p className="mt-4 text-xl font-medium text-white sm:text-2xl">Read code in plain words. Change it. Run it.</p>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-haze-200">
               Code you can read, and changes you can explain. Write in plain, precise words, run it as Python,
               TypeScript, C#, Java, Go, or Rust, and read the code you already have in Thunder.
@@ -187,7 +187,7 @@ export default function HomePage() {
       <Section id="vision" className="border-t border-white/8 bg-ink-900/40">
         <SectionHeading
           eyebrow="How it works"
-          title="Read anything. Write once. Run anywhere."
+          title="Read it. Change it. Run it."
           intro="People and AI work in Thunder; the Thunder compiler keeps it precise and compiles it to the ecosystem that serves your application. Each part below says what works today."
         />
         <ThunderArchitecture />

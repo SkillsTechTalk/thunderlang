@@ -4,6 +4,7 @@
 // compiled TypeScript, and the Thunder engine must behave the same; other targets refuse (TC411).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TS } from './core-engines.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -107,7 +108,7 @@ test('the value is kept out of reach: shown, printed, or written as JSON it read
   for (const missing of [undefined, '']) assert.throws(() => secretFrom('PAY_KEY', () => missing), (e) => e.code === 'TC511' && /PAY_KEY/.test(e.message));
 });
 
-test('Python, TypeScript, and the engine send it the same way, mask it in messages, and never follow a redirect with it', async () => {
+test('Python, TypeScript, and the engine send it the same way, mask it in messages, and never follow a redirect with it', { skip: TS.error ?? false }, async () => {
   await withService(async (base) => {
     const main = `A Who has:
   Name is text

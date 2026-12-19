@@ -105,7 +105,7 @@ To Account fee with amount:
 
 - `withdraw` assumes: self.can_withdraw() is read as Account's own can_withdraw; a subclass that replaces it would run its own version.
 - `withdraw` assumes: Account can withdraw with self and amount is read as yes/no (Python would also accept other values here); Core stops with an error if it is not yes/no.
-- `fee` assumes: decimal numbers are exact here (28 digits), so a long decimal can differ from Python's in its last digits.
+- `fee` assumes: decimal numbers are exact here (28 digits), so a long decimal can differ from Python's in its last digits, and a test like 0.1 + 0.2 == 0.3 can come out the other way.
 
 ### `Cart`
 

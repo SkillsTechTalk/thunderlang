@@ -23,7 +23,7 @@ function copy(n) {
 function needsWork(n) {
   if (!n || typeof n !== 'object') return false;
   if (Array.isArray(n)) return n.some(needsWork);
-  if (n.k === 'comp' || n.k === 'sortedKey' || n.k === 'setMany' || (n.k === 'func' && n.nested) || (n.k === 'sort' && n.key) || (n.k === 'each' && n.vars.length > 2) || n.inner) return true;
+  if (n.k === 'comp' || n.k === 'callValue' || n.k === 'sortedKey' || n.k === 'setMany' || (n.k === 'func' && n.nested) || (n.k === 'sort' && n.key) || (n.k === 'each' && n.vars.length > 2) || n.inner) return true;
   for (const [k, v] of Object.entries(n)) if (!KEEP.has(k) && v && typeof v === 'object' && needsWork(v)) return true;
   return false;
 }
@@ -131,10 +131,29 @@ class Lower {
       const see = (n) => { if (isLocal(n) && !own.has(n.ref) && owner.get(n.ref.py) !== f && owner.has(n.ref.py)) uses.get(f).set(n.ref.py, n.ref.type ?? n.type ?? U); };
       for (const n of nodes(f.body)) see(n);
     }
-    for (const f of order) for (const n of nodes(f.body)) if (n.k === 'call' && n.inner) calls.get(f).add(byStmt.get(n.inner.py));
+    for (const f of order) for (const n of nodes(f.body)) if ((n.k === 'call' || n.k === 'funcValue') && n.inner) calls.get(f).add(byStmt.get(n.inner.py));
     for (let changed = true; changed;) {
       changed = false;
       for (const { f } of all) for (const g of calls.get(f)) for (const [py, t] of uses.get(g)) if (owner.get(py) !== f && !uses.get(f).has(py)) { uses.get(f).set(py, t); changed = true; }
+    }
+    // A function kept as a value runs later, when a name it uses may hold something else by then: a name that is set
+    // again (or in a loop, or after the function is taken) is shared too, so it is read as it is when the function runs.
+    const asValue = new Set(order.flatMap((f) => [...nodes(f.body)].filter((n) => n.k === 'funcValue' && n.inner).map((n) => byStmt.get(n.inner.py))));
+    for (const g of asValue) for (const py of uses.get(g).keys()) {
+      if (shared.has(py)) continue;
+      const f = owner.get(py);
+      let sets = f.params.some((p) => p.py === py) ? 1 : 0, late = false, taken = false;
+      const walk = (n, loop) => {
+        if (!n || typeof n !== 'object') return;
+        if (Array.isArray(n)) { n.forEach((x) => walk(x, loop)); return; }
+        const inLoop = loop || ['each', 'range', 'while', 'until', 'times', 'repeat'].includes(n.k);
+        for (const [k, v] of Object.entries(n)) if (!KEEP.has(k) && v && typeof v === 'object') walk(v, inLoop);
+        if (n.k === 'funcValue' && n.inner) taken = true;
+        const names = n.k === 'setMany' ? n.targets : n.k === 'set' || ['increase', 'decrease'].includes(n.k) || ((n.k === 'add' || n.k === 'remove') && !['list', 'map', 'set'].includes(n.targetKind)) ? [n.target] : n.k === 'each' ? n.vars.map((v) => ({ k: 'name', ref: v })) : n.k === 'range' ? [{ k: 'name', ref: n.v }] : [];
+        for (const t of names) if (t?.k === 'name' && t.ref?.py === py) { sets++; if (inLoop || taken) late = true; }
+      };
+      walk(f.body, false);
+      if (sets > 1 || late) shared.set(py, `${py}_shared`);
     }
     // Rewrite: a shared name is read and set through its list; a call gives the names the function uses.
     const boxName = (py, t) => this.name(shared.get(py), { k: 'list', of: t ?? U }, line);
@@ -150,6 +169,10 @@ class Lower {
       if (n.k === 'call' && n.inner) {
         const g = byStmt.get(n.inner.py);
         n.args = [...[...uses.get(g)].map(([py, t]) => (shared.has(py) ? boxName(py, t) : this.name(py, t, n.line))), ...n.args];
+        delete n.inner;
+      }
+      if (n.k === 'funcValue' && n.inner) {
+        n.caps = [...uses.get(byStmt.get(n.inner.py))].map(([py, t]) => (shared.has(py) ? boxName(py, t) : this.name(py, t, n.line)));
         delete n.inner;
       }
     };
@@ -242,7 +265,7 @@ class Lower {
     if (e.k === 'comp') return this.comp(e);
     if (e.k === 'sortedKey') {
       const list = this.x(e.list);
-      const py = [...nodes(list)].some((n) => ['call', 'fn', 'comp', 'httpCall', 'dot'].includes(n.k)) ? null : list;
+      const py = [...nodes(list)].some((n) => ['call', 'callValue', 'fn', 'comp', 'httpCall', 'dot'].includes(n.k)) ? null : list;
       // The list is worked out once: inside a small function when working it out could do something.
       if (py) return { k: 'fn', fn: 'sortedBy', args: [list, this.keys(list, e.cond, e.type?.of, e.line), { k: 'bool', v: !!e.desc, line: e.line, type: { k: 'bool' } }], line: e.line, type: e.type };
       const items = this.name('items', { k: 'list', of: e.type?.of ?? U }, e.line);
@@ -252,6 +275,7 @@ class Lower {
       return this.callTo(f, [list, ...args], e);
     }
     for (const [k, v] of Object.entries(e)) if (!KEEP.has(k) && v && typeof v === 'object') e[k] = this.x(v);
+    if (e.k === 'callValue') return { k: 'fn', fn: 'callFunction', args: [e.f, { k: 'list', items: e.args, line: e.line, type: { k: 'list', of: U } }], line: e.line, type: e.type };
     return e;
   }
   callTo(f, args, e) { return { k: 'call', name: f.py, text: f.text, py: f.py, args, line: e.line, type: e.type ?? U }; }
@@ -297,7 +321,7 @@ class Lower {
         }
       }
       const out = {};
-      for (const [k, v] of Object.entries(n)) out[k] = KEEP.has(k) ? v : visit(v, deep || (n.k === 'where' && k === 'cond'));
+      for (const [k, v] of Object.entries(n)) out[k] = KEEP.has(k) ? v : visit(v, deep || ((n.k === 'where' || n.k === 'sortedKey') && k === 'cond'));
       return out;
     };
     const cond = visit(e, itsOwnItem);

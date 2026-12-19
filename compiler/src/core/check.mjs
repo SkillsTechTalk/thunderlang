@@ -40,6 +40,7 @@ export const typeWords = (t) => {
     case 'module': return 'a library';
     case 'set': return 'a set';
     case 'secret': return 'a secret';
+    case 'function': return 'a function';
     default: return 'a value';
   }
 };
@@ -1119,6 +1120,8 @@ class Checker {
       case 'map': return T('map', { key: UNKNOWN, of: UNKNOWN });
       case 'name': return this.name(e, sc, o);
       case 'call': return this.call(e, sc, o);
+      case 'funcValue': return this.funcValue(e, sc);
+      case 'callValue': return this.callValue(e, sc, o);
       case 'new': return this.newRecord(e, sc, o);
       case 'field': {
         const ot = this.ex(e.obj, sc, o);
@@ -1333,6 +1336,12 @@ class Checker {
     const f = inner ? inner.stmt : this.funcs.get(e.name);
     const entry = inner ?? this.global.vars.get(e.name);
     if (inner) e.inner = f;
+    if (!f && near) {
+      // Another function has an inner function of this name; here it is a value.
+      const name = { k: 'name', name: e.name, text: e.text, col: e.col, line: e.line };
+      if (e.bare) { delete e.bare; delete e.args; Object.assign(e, name); } else Object.assign(e, { k: 'callValue', f: name });
+      return this.ex(e, sc, o);
+    }
     if (!f) { this.err('TC201', e.line, `I don't know a function called "${e.text}".`); return UNKNOWN; }
     e.py = f.py;
     e.args.forEach((a, k) => { if (a.k === 'draftHole' && !a.want && f.params[k]?.type) a.expected = f.params[k].type; });
@@ -1344,6 +1353,26 @@ class Checker {
         f.params.length > 1 && ts.length === 1 ? `Separate the values with commas or "and": ${f.text} with ${f.params.map((p) => p.text).join(' and ')}. To give a yes/no made with "and", put it in parentheses.` : null);
     } else f.params.slice(0, ts.length).forEach((p, k) => { if (p.type && known(p.type) && known(ts[k]) && !compatible(p.type, ts[k])) this.err('TC303', e.line, `"${f.text}" receives ${p.text} as ${typeWords(p.type)}, but ${typeWords(ts[k])} was given.`); });
     return entry?.ret ?? UNKNOWN;
+  }
+
+  /** the function double: the function itself. What it uses of the functions around it goes with it (lower.mjs). */
+  funcValue(e, sc) {
+    const near = sc.get(e.name);
+    const inner = near?.kind === 'innerFunc' ? near : null;
+    const f = inner ? inner.stmt : this.funcs.get(e.name);
+    if (!f) { this.err('TC201', e.line, `I don't know a function called "${e.text}".`); return UNKNOWN; }
+    if (inner) e.inner = f;
+    e.py = f.py; e.text = f.text; e.n = f.params.length; e.id = `${f.py}:${f.line}`;
+    return T('function');
+  }
+
+  /** check with x: calls the function a name, a field, or an entry holds. What it gives is not known in advance. */
+  callValue(e, sc, o) {
+    const t = this.ex(e.f, sc, o);
+    for (const a of e.args) this.ex(a, sc, o);
+    const k = t.k === 'optional' ? t.of : t;
+    if (known(k) && k.k !== 'function') this.err('TC305', e.line, `${e.f.text ? `"${e.f.text}"` : 'This'} is ${typeWords(k)}, not a function, so it can't be given values.`, 'A name holds a function after a line such as: Set check to the function double.');
+    return UNKNOWN;
   }
 
   /**

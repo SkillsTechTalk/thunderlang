@@ -3,6 +3,7 @@
 // Thunder engine must answer every request with the same status and the same bytes; other targets refuse (TC411).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TS } from './core-engines.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -93,7 +94,7 @@ test('endpoints check: the path, the inputs, the statuses, and calls in tests sa
   assert.match(problem('Set x to the answer from GET 5\n', 'TC305').message, /The address to call is text/);
 });
 
-test('tests call endpoints directly, the same on every engine, and never open a port', () => {
+test('tests call endpoints directly, the same on every engine, and never open a port', { skip: TS.error ?? false }, () => {
   project({ 'habits.thunder': HABITS }, (dir) => {
     for (const way of WAYS) {
       const r = thunder(['test', 'habits.thunder', ...way], dir);
@@ -102,7 +103,7 @@ test('tests call endpoints directly, the same on every engine, and never open a 
   });
 });
 
-test('Python, compiled TypeScript, and the Thunder engine answer every request the same way, and save after each', async () => {
+test('Python, compiled TypeScript, and the Thunder engine answer every request the same way, and save after each', { skip: TS.error ?? false }, async () => {
   const requests = [
     ['GET', '/habits'],
     ['POST', '/habits', { name: 'walk', pledge: '1.50' }],
@@ -151,7 +152,7 @@ test('Python, compiled TypeScript, and the Thunder engine answer every request t
   for (const other of rest) assert.deepEqual(other, first);
 });
 
-test('calling another service: records read by kind, text as is, and failures in words, the same on every engine', async () => {
+test('calling another service: records read by kind, text as is, and failures in words, the same on every engine', { skip: TS.error ?? false }, async () => {
   const port = await freePort();
   const svc = httpServer((req, res) => {
     let body = '';

@@ -205,7 +205,7 @@ When someone calls GET /deep:
 `;
 const post = (body) => ['POST', '/habits', body];
 
-test('CORE2-06, 08, 10, 11, 25: a request\'s values are read the same way everywhere, and a bad one never breaks the server', { timeout: 180000 }, async () => {
+test('CORE2-06, 08, 10, 11, 25: a request\'s values are read the same way everywhere, and a bad one never breaks the server', { timeout: 180000, skip: TS.error ?? false }, async () => {
   const requests = [
     [post('{"name":"x","streak":1,"cost":"NaN"}'), /^400 .*\\"cost\\" should be money, but the request has \\"NaN\\"/],
     [post('{"name":"x","streak":1,"rate":"Infinity"}'), /^400 /],
@@ -238,7 +238,7 @@ test('CORE2-06, 08, 10, 11, 25: a request\'s values are read the same way everyw
   assert.equal(JSON.parse(r.saved).length, 3);
 });
 
-test('CORE2-07, 21, 25, 36: any address or method gets an answer, and the program keeps answering', { timeout: 180000 }, async () => {
+test('CORE2-07, 21, 25, 36: any address or method gets an answer, and the program keeps answering', { timeout: 180000, skip: TS.error ?? false }, async () => {
   const requests = [
     [['GET', '/habits/%E0%A4%A'], /^400 .*can't be read/], [['GET', '/habits/%'], /^400 /], [['GET', '//'], /^404 /], [['GET', '//habits'], /^200 \[\]$/], [['GET', '/x/../habits'], /^404 /],
     [['GET', '/habits/a%2Fb%20%C3%A9'], /^200 "one: a\/b \u00e9"$/], [['GET', '/caf%C3%A9'], /^200 "coffee"$/], [['GET', 'http://x/habits'], /^200 \[\]$/],
@@ -249,7 +249,7 @@ test('CORE2-07, 21, 25, 36: any address or method gets an answer, and the progra
   requests.forEach(([q, want], i) => assert.match(r.out[i], want, q.join(' ')));
 });
 
-test('CORE2-23: an idle connection or a wrong Content-Length does not stop the others, and a chunked body is read', { timeout: 180000 }, async () => {
+test('CORE2-23: an idle connection or a wrong Content-Length does not stop the others, and a chunked body is read', { timeout: 180000, skip: TS.error ?? false }, async () => {
   for (const way of WAYS) {
     await serving(HABITS, way, async ({ port }) => {
       const idle = [1, 2, 3].map(() => { const s = connect(port, '127.0.0.1'); s.on('error', () => {}); return s; });
@@ -267,7 +267,7 @@ test('CORE2-23: an idle connection or a wrong Content-Length does not stop the o
   }
 });
 
-test('CORE2-24: a port in use is said in a sentence', { timeout: 180000 }, async () => {
+test('CORE2-24: a port in use is said in a sentence', { timeout: 180000, skip: TS.error ?? false }, async () => {
   const taken = createServer();
   await new Promise((ok) => taken.listen(0, '127.0.0.1', ok));
   const { port } = taken.address();

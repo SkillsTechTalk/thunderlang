@@ -294,3 +294,12 @@ test('F108: labels that share their steps are all named', () => {
     assert.equal(s[1], "When it is 'rm' or 'clear' or 'wipe'");
   }
 });
+
+test('the remainder and rounding down are said in words; % that may fill in a text is not', () => {
+  const py = (line) => said(`def f(n):\n    ${line}\n`, 'python')[0];
+  assert.equal(py('return n % 10'), 'Returns the remainder of n divided by 10');
+  assert.equal(py('return n // 2'), 'Returns n divided by 2, rounded down');
+  assert.equal(py('n //= 10'), 'Divides n by 10, rounded down');
+  assert.doesNotMatch(py('return n % name'), /remainder/);
+  assert.equal(said(js('return n % size;'), 'javascript')[0], 'Returns the remainder of n divided by size');
+});

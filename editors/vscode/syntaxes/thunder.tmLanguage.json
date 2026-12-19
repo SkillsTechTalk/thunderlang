@@ -179,7 +179,7 @@
     },
     "core-soft": {
       "comment": "Small words that join a statement's parts.",
-      "match": "\\b(without the remainder|the remainder of|the whole part of|rounded down|rounded up|taken from|paired with|numbered|reversed|the same one as|shifted left|shifted right|bits and|bits or|bits xor|infinity|for any|for every|to|with|by|from|as|at least|at most|more than|less than|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
+      "match": "\\b(without the remainder|the remainder of|the whole part of|rounded down|rounded up|taken from|paired with|numbered|reversed|the same one as|the function|shifted left|shifted right|bits and|bits or|bits xor|infinity|for any|for every|to|with|by|from|as|at least|at most|more than|less than|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
       "name": "keyword.other.thunder"
     },
     "core-value": {

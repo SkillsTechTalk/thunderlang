@@ -386,7 +386,19 @@ export class ExprParser {
       const wrap = (e) => (neg ? { k: 'not', e, line } : e);
       const rel = [[['at', 'least'], '>='], [['at', 'most'], '<='], [['more', 'than'], '>'], [['greater', 'than'], '>'], [['less', 'than'], '<'],
         [['fewer', 'than'], '<'], [['above'], '>'], [['below'], '<'], [['equal', 'to'], '==']];
-      for (const [ws, op] of rel) if (s.words(...ws)) return wrap({ k: 'cmp', op, l, r: this.add(s, o), line });
+      for (const [ws, op] of rel) if (s.words(...ws)) {
+        let e = { k: 'cmp', op, l, r: this.add(s, o), line };
+        // age is at least 18 and less than 65: the same value, asked about again.
+        for (let more = !neg; more;) {
+          more = false;
+          const two = isWord(s.peek(), 'and') ? rel.find(([w]) => w.length === 2 && w[0] !== 'equal' && w.every((x, i) => isWord(s.peek(i + 1), x))) : null;
+          if (!two) break;
+          if (this.asks(l)) s.fail('A value that a function works out can be asked about once here: the function would run twice.', 'Set a name to it first, then ask about the name.', 'TC108');
+          s.i += 3; more = true;
+          e = { k: 'bin', op: 'and', l: e, r: { k: 'cmp', op: two[1], l: JSON.parse(JSON.stringify(l)), r: this.add(s, o), line }, line };
+        }
+        return wrap(e);
+      }
       if (s.word('nothing')) return { k: 'isNothing', e: l, neg, line };
       // x is the same one as y: the very same record, list, or map, not only one that holds the same.
       if (isWord(s.peek(), 'the') && s.words('the', 'same', 'one', 'as')) return wrap({ k: 'fn', fn: 'sameOne', args: [l, this.add(s, o)], line });
@@ -415,6 +427,12 @@ export class ExprParser {
       return { k: 'cmp', op: neg ? '!=' : '==', l, r: this.add(s, o), line };
     }
     return l;
+  }
+  /** Does working this value out run one of the program's own functions, or take something out of a list? */
+  asks(e) {
+    if (!e || typeof e !== 'object') return false;
+    if (Array.isArray(e)) return e.some((x) => this.asks(x));
+    return ['call', 'callValue', 'new'].includes(e.k) || (e.k === 'name' && this.names.known.get(e.name) === 'func') || (e.k === 'fn' && /^take/.test(e.fn)) || Object.values(e).some((x) => this.asks(x));
   }
   add(s, o) {
     let l = this.mul(s, o);
@@ -470,9 +488,15 @@ export class ExprParser {
         s.next();
         const run = this.wordRun(s);
         if (!run.length) s.fail(`I expected a field name after "'s".`, null, 'TC108');
-        const k = this.longest(run, (key) => this.names.fields.has(key)) || run.length;
+        // (A field no "has" names yet ends before "when": node's left when key is 3 otherwise 5.)
+        const when = run.findIndex((w, n) => n > 0 && w.lower === 'when');
+        const k = this.longest(run, (key) => this.names.fields.has(key)) || (when > 0 ? when : run.length);
         s.i -= run.length - k;
         e = { k: 'field', obj: e, name: keyOf(run.slice(0, k)), text: run.slice(0, k).map((w) => w.text).join(' '), col: run[0].col, line: s.line };
+      } else if (isWord(t, 'with') && !o.noWith && ['field', 'paren', 'callValue'].includes(e.k)) {
+        // self's less with a and b, (steps at 1) with x: the function a field or an entry holds, called.
+        s.next();
+        e = { k: 'callValue', f: e, args: this.withArgs(s), line: s.line };
       } else if (isWord(t, 'at') && !isWord(s.peek(1), 'least') && !isWord(s.peek(1), 'most')) {
         s.next();
         const key = this.unary(s, { ...o, noAnd: true });
@@ -525,7 +549,7 @@ export class ExprParser {
         e = { k: 'splitAt', text: e, sep: this.unary(s, { ...o, noAnd: true }), line: s.line };
       } else if (isWord(t, 'replacing')) {
         s.next();
-        const from = this.unary(s, { ...o, noAnd: true });
+        const from = this.unary(s, { ...o, noAnd: true, noWith: true });
         if (!s.word('with')) s.fail('"replacing" needs "with": name replacing "-" with " ".', null, 'TC108');
         e = { k: 'replacing', text: e, from, to: this.unary(s, { ...o, noAnd: true }), line: s.line };
       } else if (isSym(t, '.') && s.peek(1)?.t === 'word') {
@@ -590,6 +614,7 @@ export class ExprParser {
     if (w === 'map') { if (s.word('of')) { const key = this.typeRef(s); if (!s.word('to')) s.fail('"map of" needs "to": map of text to number.', null, 'TC306'); return { k: 'map', key, of: this.typeRef(s) }; } return { k: 'map', key: { k: 'unknown' }, of: { k: 'unknown' } }; }
     const simple = { __proto__: null, number: 'number', numbers: 'number', text: 'text', texts: 'text', 'yes/no': 'bool', money: 'money', date: 'date', integer: 'whole' }[w];
     if (simple) return { k: simple };
+    if (w === 'function' && !this.names.records.has('function')) return { k: 'function' };
     const run = [t, ...this.wordRun(s)];
     const k = this.longest(run, (key) => this.names.records.has(key)) || this.longest(run, (key) => this.names.records.has(key.replace(/s$/, '')));
     if (!k) s.fail(`I don't know the kind of value "${run.map((x) => x.text).join(' ')}".`, 'Kinds: number, whole number, text, yes/no, money, date, list of …, map of … to …, optional …, or a record you defined with "A … has:".', 'TC306');
@@ -680,7 +705,7 @@ export class ExprParser {
     if (isWord(t, 'answer') && isWord(s.peek(1), 'from') && METHODS.includes(s.peek(2)?.lower)) {
       s.i += 2;
       const method = s.next().text.toUpperCase();
-      const url = this.primary(s, { ...o, noAnd: true });
+      const url = this.primary(s, { ...o, noAnd: true, noWith: true });
       let body = null, as = null, using = null;
       if (s.word('with')) {
         body = this.expr(s, { ...o, noAnd: true });
@@ -703,6 +728,15 @@ export class ExprParser {
       }
       if (!as && s.word('as')) as = this.typeRef(s);
       return { k: 'httpCall', method, url, body, as, using, line };
+    }
+    // the function double: the function itself, kept as a value (its name alone would call it).
+    if (isWord(t, 'function')) {
+      const run = [];
+      for (let j = s.i + 1; s.ts[j]?.t === 'word' && !RESERVED.has(s.ts[j].lower); j++) run.push(s.ts[j]);
+      const k = this.longest(run, (key) => this.names.known.get(key) === 'func');
+      // (A value the program itself named "function double" keeps its meaning.)
+      const own = this.longest([t, ...run], (key) => ['var', 'const'].includes(this.names.known.get(key)));
+      if (k && own <= k) { s.i += 1 + k; return { k: 'funcValue', name: keyOf(run.slice(0, k)), text: run.slice(0, k).map((x) => x.text).join(' '), col: run[0].col, line }; }
     }
     // the secret "PAYMENT_KEY": a secret read from the environment while the program runs. Its name is written out,
     // so anyone reading the program (and thunder security) can list every secret it uses.
@@ -888,7 +922,13 @@ export class ExprParser {
         if (this.open) this.open.push(node); // a block of "input: value" lines may fill it
         return node;
       }
-      return { k: 'name', name: key, text, col: run[0].col, line };
+      const name = { k: 'name', name: key, text, col: run[0].col, line };
+      // check with x, check(x): calls the function that "check" holds.
+      if (['var', 'const'].includes(this.names.known.get(key))) {
+        if (isSym(s.peek(), '(')) return { k: 'callValue', f: name, args: this.parenArgs(s), line };
+        if (!o.noWith && s.word('with')) return { k: 'callValue', f: name, args: this.withArgs(s), line };
+      }
+      return name;
     }
     const fk = this.longest(run, (key) => this.names.fields.has(key));
     if (fk) { s.i -= run.length - fk; return { k: 'name', name: keyOf(run.slice(0, fk)), text: run.slice(0, fk).map((x) => x.text).join(' '), col: run[0].col, line, unknown: true }; }
@@ -1443,7 +1483,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     }
   }
   const e = E(ts);
-  if (e.k !== 'call' && !(e.k === 'dot' && e.args)) fail('TC401', `I don't know what to do with "${n.raw}".`, `A line starts with an action: ${STATEMENT_WORDS.slice(0, 12).join(', ')}, …`);
+  if (e.k !== 'call' && e.k !== 'callValue' && !(e.k === 'dot' && e.args)) fail('TC401', `I don't know what to do with "${n.raw}".`, `A line starts with an action: ${STATEMENT_WORDS.slice(0, 12).join(', ')}, …`);
   return { k: 'do', e, line };
 }
 

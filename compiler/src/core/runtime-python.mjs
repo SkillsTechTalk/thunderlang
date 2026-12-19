@@ -11,6 +11,7 @@ The rules implemented here are the Thunder semantics that must be the same in ev
 exact decimals, money, division, rounding, positions that start at 1, "nothing", and errors that name
 the Thunder line (read from the "# thunder:N" comments in the generated files).
 """
+import functools
 import json
 import linecache
 import re
@@ -342,6 +343,37 @@ def yes_no(v):
     raise KindMismatch("This needs a yes/no value, but it is %s. Compare it instead, for example: is 0, is empty, is nothing." % _describe(v))
 
 
+class function:
+    """A function kept as a value (the function double): what it uses of the functions around it, and how to run it."""
+
+    def __hash__(self):
+        raise KindMismatch("A function can't be a key, or be in a set.")
+
+    def __init__(self, id, text, n, caps, run):
+        self.id, self.text, self.n, self.caps, self.run = id, text, n, caps, run
+
+    def __str__(self):
+        return "the function %s" % self.text
+
+    __repr__ = __str__
+
+    def __eq__(self, other):
+        return isinstance(other, function) and self.id == other.id and all(same_one(a, b) for a, b in zip(self.caps, other.caps))
+
+
+def make_function(id, text, n, caps, run):
+    return function(id, text, n, caps, run)
+
+
+def ready_call(f, xs):
+    """check with x: the function a name holds with its values, ready to call (so the call itself is one call deep)."""
+    if not isinstance(f, function):
+        raise KindMismatch("This needs a function to call, but it is %s." % _describe(f))
+    if len(xs) != f.n:
+        raise KindMismatch('"%s" receives %d value%s, but %d %s given.' % (f.text, f.n, "" if f.n == 1 else "s", len(xs), "was" if len(xs) == 1 else "were"))
+    return functools.partial(f.run, *f.caps, *xs)
+
+
 def _describe(v):
     if v is None:
         return "nothing"
@@ -353,6 +385,8 @@ def _describe(v):
         return "the number %s" % show(v)
     if isinstance(v, Money):
         return str(v)
+    if isinstance(v, function):
+        return "the function %s" % v.text
     return "a value (%s)" % ("set" if isinstance(v, ThunderSet) else "list" if isinstance(v, list) else type(v).__name__)
 
 

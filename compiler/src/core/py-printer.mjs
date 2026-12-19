@@ -7,9 +7,13 @@ import { RESERVED } from './parser.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, isBoolish, calleePath, coreName } from './core-printer.mjs';
 import { isInner, signature } from './py-kinds.mjs';
 
-const FLOATS = 'decimal numbers are exact here (28 digits), so a long decimal can differ from Python\'s in its last digits';
+const FLOATS = 'decimal numbers are exact here (28 digits), so a long decimal can differ from Python\'s in its last digits, and a test like 0.1 + 0.2 == 0.3 can come out the other way';
+/** xs[-n], xs[-n:]: what is counted from the end (n), or null. */
+const back = (e) => (e?.kind === 'unary' && e.op === '-' && intOf(e) === null ? e.value ?? e.operand : null);
+const FROM_END = 'what is counted from the end is 1 or more (Python reads -0 as the start)';
 const FROM_ZERO = 'list positions are 0 or more (Python counts a negative one from the end; Core stops)';
 const intOf = (e) => { const l = lit(e); return l?.type === 'number' && /^-?\d[\d_]*$/.test(String(l.raw ?? l.value)) ? Number(String(l.raw ?? l.value).replace(/_/g, '')) : e?.kind === 'unary' && e.op === '-' && intOf(e.value ?? e.operand) !== null ? -intOf(e.value ?? e.operand) : null; };
+const FLIP = { __proto__: null, '<': '>', '<=': '>=', '>': '<', '>=': '<=' };
 const sameExpr = (a, b) => JSON.stringify(a, (k, v) => (k === 'scope' || k === 'line' ? undefined : v)) === JSON.stringify(b, (k, v) => (k === 'scope' || k === 'line' ? undefined : v));
 /** Reading this changes nothing and can be done twice. */
 const pure = (e) => !e || typeof e !== 'object' || (Array.isArray(e) ? e.every(pure) : !(e.kind === 'call' && !(e.callee?.kind === 'name' && PLAIN.has(e.callee.name))) && ![ 'assign', 'comprehension', 'await', 'yield'].includes(e.kind) && Object.values(e).every(pure));
@@ -18,6 +22,9 @@ const PLAIN = new Set(['len', 'ord', 'chr', 'abs', 'min', 'max', 'int', 'str', '
 const namesUsed = (ss, out = new Set()) => { for (const s of ss ?? []) { someNode(s.expr, (n) => { if (n.kind === 'name') out.add(n.name); return false; }); namesUsed(s.children, out); namesUsed(s.otherwise, out); } return out; };
 const someNode = (n, fn) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some((x) => someNode(x, fn)) : (n.kind && fn(n)) || Object.entries(n).some(([k, v]) => k !== 'scope' && v && typeof v === 'object' && someNode(v, fn)));
 const inSteps = (steps, fn) => (steps ?? []).some((s) => someNode(s.expr, fn) || inSteps(s.children, fn) || inSteps(s.otherwise, fn));
+/** As inSteps, but not where the loop is left right after (a change made then is never gone through). */
+const leaves = (s) => s?.expr?.jump === 'break' || ['return', 'throw'].includes(s?.expr?.kind) || s?.kind === 'return' || /^(?:break|return\b|raise\b)/.test(String(s?.code ?? '').trim());
+const goingOn = (steps, fn) => (steps ?? []).some((s, i) => (someNode(s.expr, fn) && !steps.slice(i + 1).some(leaves)) || goingOn(s.children, fn) || goingOn(s.otherwise, fn));
 
 export class PyPrinter extends FunctionPrinter {
   constructor(fn, own, src, o = {}) {
@@ -186,7 +193,7 @@ export class PyPrinter extends FunctionPrinter {
       const first = [];
       for (const n of f.uses ?? []) {
         const core = this.scope.names.get(n);
-        if (!core || !this.lines.slice(to).some((l) => l.trim().startsWith(`Set ${core} to `)) || this.lines.slice(0, to).some((l) => l.trim().startsWith(`Set ${core} to `))) continue;
+        if (!core || !this.lines.slice(to).some((l) => l.trim().startsWith(`Set ${core} to `) || (/^For each /.test(l.trim()) && new RegExp(`^For each (?:[\\w ]+, )*(?:[\\w ]+ and )?${core}(?:,| and | in | from )`).test(l.trim()))) || this.lines.slice(0, to).some((l) => l.trim().startsWith(`Set ${core} to `))) continue;
         first.push(`${'  '.repeat(at)}Set ${core} to nothing`);
       }
       this.lines.splice(to, 0, ...first, ...moved);
@@ -363,7 +370,7 @@ export class PyPrinter extends FunctionPrinter {
     if (c?.kind === 'member' && !lib && ['append', 'add', 'extend', 'appendleft', 'update'].includes(c.property)) {
       // m.setdefault(key, []).append(x), or m[key].append(x) on a defaultdict: the entry first, when it is missing.
       const o = c.object, sd = o.kind === 'call' && o.callee?.kind === 'member' && o.callee.property === 'setdefault' && o.args.length === 2;
-      const mp = sd ? o.callee.object : o.kind === 'index' && ['list', 'set'].includes(this.kindOf(o.object).zero) ? o.object : null;
+      const mp = sd ? o.callee.object : o.kind === 'index' && !o.sure && ['list', 'set'].includes(this.kindOf(o.object).zero) ? o.object : null;
       if (mp) {
         const key = sd ? o.args[0] : o.index;
         if (!pure(mp) || (!sd && !pure(key))) nt('an entry worked out by a call, used twice');
@@ -372,8 +379,13 @@ export class PyPrinter extends FunctionPrinter {
         if (!pure(key)) { const n = this.freshName('key'); this.emit(d, `Set ${n} to ${this.value(key)}`); this.scope.names.set(n, n); this.scope.vars.set(n, this.kindOf(key)); k0 = n; return this.withKey(e, mp, k0, M, o, d, n); }
         this.emit(d, `When not (${k0} is in ${M}):`);
         this.emit(d + 1, `Set ${this.entry(M, k0)} to ${sd ? this.value(o.args[1]) : this.kindOf(mp).zero === 'set' ? 'an empty set' : '[]'}`);
-        if (sd) return this.callStatement({ ...e, callee: { ...c, object: this.k.adopt({ kind: 'index', object: mp, index: key, sure: true }, this.kindOf(o)) } }, d);
+        return this.callStatement({ ...e, callee: { ...c, object: this.k.adopt({ kind: 'index', object: mp, index: key, sure: true }, this.kindOf(o)) } }, d);
       }
+    }
+    // row_for(u).append(x): the list a function of the file gives back, by a name of its own.
+    if (c?.kind === 'member' && !lib && c.object.kind === 'call' && c.object.callee?.kind === 'name' && (this.own.has(c.object.callee.name) || this.innerFunc(c.object.callee.name)) && (this.kind(c.object) === 'list' || (!this.kind(c.object) && c.property === 'append')) && ['append', 'extend', 'insert', 'pop', 'sort', 'reverse', 'clear'].includes(c.property)) {
+      const n = this.freshName('row'); this.emit(d, `Set ${n} to ${this.value(c.object)}`); this.scope.names.set(n, n); const k = this.kindOf(c.object).k ? this.kindOf(c.object) : { k: 'list' }; this.scope.vars.set(n, k);
+      return this.callStatement({ ...e, callee: { ...c, object: this.k.adopt({ kind: 'name', name: n }, k) } }, d);
     }
     // self.append(x) is the class's own append, when it has one.
     const ownMethod = c?.kind === 'member' && isName(c.object, this.fn.method?.self) && this.classMethods?.has(c.property);
@@ -388,7 +400,7 @@ export class PyPrinter extends FunctionPrinter {
         if (m === 'extend') return this.emit(d, `Add each of ${paren(this.value(pos[0]))} to ${own()}`);
         if (m === 'popleft') return this.emit(d, `Remove the first from ${own()}`);
         if (m === 'pop') return this.emit(d, `Remove ${pos.length ? this.itemWords(o, pos[0]) : 'the last'} from ${own()}`);
-        if (m === 'insert') { const n = intOf(pos[0]); if (n === null || n < 0) this.assume('insert() is given a position that is in the list, or just after it (Core stops for any other; Python moves it into range)'); return this.emit(d, `Insert ${this.item(pos[1])} at ${paren(this.position(o, pos[0], true))} in ${own()}`); }
+        if (m === 'insert') { const n = intOf(pos[0]); if (n !== 0) this.assume('insert() is given a position that is in the list, or just after it (Core stops for any other; Python moves it into range)'); return this.emit(d, `Insert ${this.item(pos[1])} at ${paren(this.position(o, pos[0], true))} in ${own()}`); }
         if (m === 'reverse') return this.emit(d, `Reverse ${own()}`);
         if (m === 'remove') return this.emit(d, `Remove ${this.item(pos[0])} from ${own()}`);
         if (m === 'sort') return this.sortStatement(e, d);
@@ -409,7 +421,7 @@ export class PyPrinter extends FunctionPrinter {
     }
     const called = this.callOwnFunction(e);
     if (called) return this.emit(d, called);
-    if (c?.kind === 'name' && this.isLocal(c.name)) nt(`calls ${c.name}, which is a value here, not a function Core knows`);
+    { const h = this.callHeld(e); if (h) return this.emit(d, h); }
     return super.callStatement(e, d);
   }
   withKey(e, mp, k0, M, o, d, n) {
@@ -451,7 +463,27 @@ export class PyPrinter extends FunctionPrinter {
       this.emit(d, `Repeat while ${p} is at most (the count of ${this.named(over)}):`);
       return this.loopBody(s, d, [`Set ${this.named(targets[0].name)} to ${this.named(over)} at ${p}`, `Increase ${p} by 1`]);
     }
-    const unpacked = [];
+    // An item set on the way: Python's loop sees it, Core's copy does not. By position, or read again from its place.
+    const seq = over ? it : it?.kind === 'call' && it.callee?.kind === 'name' && ['enumerate', 'reversed', 'zip', 'sorted'].includes(this.library(it)) && this.library(it) !== 'sorted' ? it.args : it?.kind === 'call' && it.callee?.kind === 'member' && ['items', 'values'].includes(it.callee.property) ? it.callee.object : null;
+    const sets = (n, safe) => goingOn(s.children, (x) => x.kind === 'assign' && x.target?.kind === 'index' && isName(x.target.object, n) && !(safe && isName(x.target.index, safe)));
+    const grown = (n) => goingOn(s.children, (x) => x.kind === 'call' && x.callee?.kind === 'member' && isName(x.callee.object, n) && ['append', 'pop', 'insert', 'remove', 'extend', 'popleft', 'appendleft', 'clear', 'sort', 'reverse'].includes(x.callee.property));
+    let again = null;
+    if (over && ['list', null].includes(this.kind(it)) && targets.length === 1 && targets[0].kind === 'name' && sets(over)) {
+      const p = this.freshName('place');
+      this.emit(d, `For each ${p} from 1 to the count of ${this.named(over)}:`);
+      return this.loopBody(s, d, [`Set ${this.named(targets[0].name)} to ${this.named(over)} at ${p}`]);
+    }
+    if (over && ['list', null].includes(this.kind(it)) && sets(over)) nt(`the loop sets items of ${over} while going through it, which Core does on a copy`);
+    if (seq && !over) {
+      const first = targets[0]?.kind === 'name' ? targets[0].name : null, en = Array.isArray(seq) && this.library(it) === 'enumerate';
+      for (const x of [].concat(seq)) if (x?.kind === 'name') {
+        if (Array.isArray(seq) && grown(x.name)) nt(`the loop changes ${x.name} while going through it, which Core does on a copy`);
+        if (!sets(x.name, en && it.args.length > 1 ? null : en || !Array.isArray(seq) ? first : null)) continue;
+        if (en && it.args.length === 1 && targets.length === 2 && first && targets[1].kind === 'name') again = `Set ${this.named(targets[1].name)} to ${this.named(x.name)} at (${this.named(first)} + 1)`;
+        else nt(`the loop sets items of ${x.name} while going through it, which Core does on a copy`);
+      }
+    }
+    const unpacked = again ? [again] : [];
     const names = targets.map((t) => {
       if (t.kind === 'name') return this.named(t.name);
       if (t.kind !== 'array') nt('this loop keeps each item in something other than a name');
@@ -521,6 +553,7 @@ export class PyPrinter extends FunctionPrinter {
   position(obj, idx) {
     const n = intOf(idx);
     if (n !== null && n < 0) return n === -1 ? `the count of ${paren(this.value(obj))}` : `(the count of ${paren(this.value(obj))}) - ${-n - 1}`;
+    const b = back(idx); if (b && this.sure(b)) { if (!pure(obj)) nt('a place counted from the end of a computed list'); if (this.from !== 'csharp') this.assume(FROM_END); return `(the count of ${paren(this.value(obj))}) - ${paren(this.value(b))} + 1`; }
     // xs[len(xs) - 1] is the last one.
     if (n === null && !(idx.kind === 'binary' && idx.op === '-' && idx.left?.kind === 'call' && this.library(idx.left) === 'len')) this.assume(FROM_ZERO);
     if (!['num', null].includes(this.kind(idx)) || this.kindOf(idx).dec) nt('this position is not a whole number');
@@ -555,9 +588,24 @@ export class PyPrinter extends FunctionPrinter {
     if (k.k === 'num') return `${paren(this.value(e, item))} is${not} 0`;
     return null;
   }
+  /** Can be worked out twice: it changes nothing, or it asks a text, a list, or a map something (not an object of the file's own). */
+  twice(e) { if (e?.kind === 'call' && e.callee?.kind === 'member' && ['get', 'strip', 'lstrip', 'rstrip', 'lower', 'upper', 'split', 'replace', 'join', 'find', 'count'].includes(e.callee.property) && ['map', 'text', 'list'].includes(this.kind(e.callee.object))) return this.twice(e.callee.object) && (e.args ?? []).every((a) => this.twice(a)); return pure(e); }
+  /** 0 <= i < n, and i >= 0 and i < n: one value between two others, said once ("i is at least 0 and less than n"). */
+  bounds(a, b, item) {
+    if (!FLIP[a.op] || !FLIP[b.op] || a.op[0] === b.op[0] || !pure(a.left)) return null;
+    const [x, y] = [a, b].map((c) => this.compare({ kind: 'compare', ...c }, item)), m = /^(.+) is ((?:at least|at most|more than|less than) .+)$/.exec(y);
+    return m && x.startsWith(`${m[1]} is `) ? `${x} and ${m[2]}` : null;
+  }
   logic(e, item) {
-    const ops = e.operands ?? [];
-    return ops.map((x) => { const t = this.condition(x, null, item); return (x.kind === 'logic' && x.op !== e.op) || x.kind === 'chain' || / for (any|every) /.test(t) ? paren(t) : t; }).join(e.op === 'and' ? ' and ' : ' or ');
+    const ops = [...(e.operands ?? [])];
+    if (e.op === 'and') for (let i = 0; i + 1 < ops.length; i++) {
+      const [a, b] = [ops[i], ops[i + 1]]; if (a.kind !== 'compare' || b.kind !== 'compare' || a.chain || b.chain) continue;
+      // (Each side as it is written, or turned around: 1 < x is x > 1.)
+      const sides = (c) => (FLIP[c.op] ? [c, { op: FLIP[c.op], left: c.right, right: c.left }] : []);
+      const same = sides(a).flatMap((p) => sides(b).map((q) => [p, q])).find(([p, q]) => p.left.kind !== 'literal' && sameExpr(p.left, q.left));
+      const says = same && this.bounds(same[0], same[1], item); if (says) ops.splice(i, 2, { kind: 'said', says });
+    }
+    return ops.map((x) => { if (x.kind === 'said') return x.says;  const t = this.condition(x, null, item); return (x.kind === 'logic' && x.op !== e.op) || x.kind === 'chain' || / for (any|every) /.test(t) ? paren(t) : t; }).join(e.op === 'and' ? ' and ' : ' or ');
   }
 
   // ── values ──
@@ -572,7 +620,7 @@ export class PyPrinter extends FunctionPrinter {
     if (!e) nt('a value Thunder did not read');
     switch (e.kind) {
       case 'name':
-        if (this.innerFunc(e.name)) nt(`passes the function ${e.name} itself as a value; in Core, writing a function's name calls it`);
+        { const f = this.functionValue(e.name); if (f) return f; }
         if (this.itemName && e.name === this.itemName) return 'it';
         if (this.classes.has(e.name) && !this.isLocal(e.name)) nt(`uses the class ${e.name} itself as a value`);
         if (this.lookupName(e.name) !== null) return this.lookupName(e.name);
@@ -593,6 +641,7 @@ export class PyPrinter extends FunctionPrinter {
       case 'chain': {
         const ops = e.ops, xs = e.operands;
         for (const x of xs.slice(1, -1)) if (!pure(x)) nt('a chained comparison whose middle value is worked out by a call (it would be worked out twice)');
+        if (ops.length === 2) { const t = this.bounds({ op: FLIP[ops[0]], left: xs[1], right: xs[0] }, { op: ops[1], left: xs[1], right: xs[2] }, item); if (t) return t; }
         return ops.map((op, i) => this.compare({ kind: 'compare', op, left: xs[i], right: xs[i + 1] }, item)).join(' and ');
       }
       case 'conditional': {
@@ -604,7 +653,9 @@ export class PyPrinter extends FunctionPrinter {
         // a or b gives back one of the two values, so it is a yes/no only when both are.
         const ops = e.operands;
         if (ops.every((x) => isBoolish(x) || x.kind === 'chain' || x.kind === 'logic' || this.kind(x) === 'bool')) return this.logic(e, item);
-        if (ops.length === 2 && pure(ops[0])) { const t = this.condition(ops[0], null, item); const [a, b] = [this.item(ops[0], item), this.item(ops[1], item)]; return e.op === 'or' ? `${a} when ${t} otherwise ${b}` : `${b} when ${t} otherwise ${a}`; }
+        if (ops.length > 2) return this.value({ ...e, operands: [ops[0], { ...e, operands: ops.slice(1) }] }, item);
+        if (ops.length === 2 && !this.twice(ops[0])) nt(`gives back one of two values with "${e.op}", and the first is worked out by a call (it would be worked out twice)`);
+        if (ops.length === 2) { const t = this.condition(ops[0], null, item); const [a, b] = [this.item(ops[0], item), this.item(ops[1], item)]; return e.op === 'or' ? `${a} when ${t} otherwise ${b}` : `${b} when ${t} otherwise ${a}`; }
         return super.value(e, item);
       }
       case 'array': case 'list': {
@@ -662,7 +713,7 @@ export class PyPrinter extends FunctionPrinter {
   holder(e, item) { return e.kind === 'name' || e.kind === 'member' ? this.value(e, item) : paren(this.value(e, item)); }
   owner(e, item = null) {
     if (e.kind === 'name' || e.kind === 'member') return this.value(e, item);
-    if (e.kind === 'index' && !['slice'].includes(e.index?.kind)) return this.value(e, item); // grid at (r + 1) at (c + 1)
+    if (e.kind === 'index' && !['slice'].includes(e.index?.kind)) { const v = this.value(e, item); return /^the /.test(v) ? paren(v) : v; } // grid at (r + 1) at (c + 1)
     return paren(this.value(e, item));
   }
 
@@ -683,6 +734,8 @@ export class PyPrinter extends FunctionPrinter {
       if (op === '-') return `a set of (${n} for each ${n} in ${L()} where not (${n} is in ${R()}))`;
     }
     if (['&', '|', '^'].includes(op)) {
+      if (op === '^' && (l.k === 'set' || r.k === 'set')) nt('what is in only one of two sets has no Core form yet');
+      if (!l.k && !r.k) this.assume(`${op} is used on whole numbers here, not on sets`);
       if (l.k === 'bool' && r.k === 'bool') nt(`${op} between two yes/no values has no Core form yet`);
       return `${L()} bits ${{ '&': 'and', '|': 'or', '^': 'xor' }[op]} ${R()}`;
     }
@@ -691,7 +744,7 @@ export class PyPrinter extends FunctionPrinter {
     if (op === '**') {
       if (r.dec) nt('a power that is not a whole number (a root) has no exact answer');
       this.floats(left);
-      return `${L()} ** ${R()}`;
+      const base = L(); return `${/^-/.test(base) ? `(${base})` : base} ** ${R()}`;
     }
     if (op === '%' && l.k === 'text') nt('% formats text here, which has no Core form yet');
     if (op === '*' && [l.k, r.k].some((k) => k === 'list' || k === 'text' || k === 'tuple')) return `${L()} * ${R()}`;
@@ -734,12 +787,16 @@ export class PyPrinter extends FunctionPrinter {
     if (st === -1 && !start && !end) return `${o} reversed`;
     if (st !== 1) nt('a slice with a step has no Core form yet');
     const a = start ? intOf(start) : 0, b = end ? intOf(end) : null;
-    const count = `(the count of ${o})`;
+    const count = `(the count of ${o})`, sb = back(start), eb = back(end);
+    if (sb || eb) {
+      if (!pure(e.object)) nt('a slice counted from the end of a computed list');
+      if (this.from !== 'csharp') this.assume(FROM_END); if (sb && !end) return `the last ${paren(this.value(sb))} of ${o}`;
+    }
     if (!pure(e.object) && ((a !== null && a < 0) || (b !== null && b < 0))) nt('a slice counted from the end of a computed list');
-    for (const p of [start, end]) if (p && intOf(p) === null && !(p.kind === 'call' && this.library(p) === 'len')) this.assume('slice positions are 0 or more (Python counts a negative one from the end)');
+    for (const p of [start, end]) if (p && !back(p) && intOf(p) === null && !(p.kind === 'call' && this.library(p) === 'len')) this.assume('slice positions are 0 or more (Python counts a negative one from the end)');
     if (a !== null && a < 0 && !end) return `the last ${-a} of ${o}`;
-    const from = a !== null && a < 0 ? `${count} - ${-a - 1}` : start ? this.plus(start, 1) : '1';
-    const to = !end ? 'the end' : b !== null && b < 0 ? `${count} - ${-b}` : this.value(end, item);
+    const from = sb ? `${count} - ${paren(this.value(sb))} + 1` : a !== null && a < 0 ? `${count} - ${-a - 1}` : start ? this.plus(start, 1) : '1';
+    const to = !end ? 'the end' : eb ? `${count} - ${paren(this.value(eb))}` : b !== null && b < 0 ? `${count} - ${-b}` : this.value(end, item);
     if (!end && from === '1') return k.k === 'text' ? o : `${o} as list`;
     if (end && from === '1' && !(b !== null && b < 0)) return `the first ${/^(?:count|length|size|total|sum|average|smallest|largest|first|last|keys|values|parts|lowercase|uppercase|trimmed|code|character)$/i.test(to) ? `(${to})` : paren(to)} of ${o}`;
     return `items ${paren(from)} to ${end ? paren(to) : to} of ${o}`;
@@ -747,6 +804,7 @@ export class PyPrinter extends FunctionPrinter {
 
   compare(e, item) {
     const l = this.kindOf(e.left), r = this.kindOf(e.right), none = lit(e.right)?.type === 'null';
+    if (l.k === 'set' && r.k === 'set' && ['<', '<=', '>', '>='].includes(e.op)) nt('asks whether one set is inside another, which Core has no words for');
     if (!none) {
       const shared = (k) => ['record', 'list', 'map', 'set'].includes(k.k);
       const byId = ['==', '!='].includes(e.op) && l.k === 'record' && r.k === 'record' && !this.classes.get(l.cls)?.methods.has('__eq__');
@@ -768,8 +826,10 @@ export class PyPrinter extends FunctionPrinter {
   }
 
   template(e, item) {
+    const said = this.said === e; // (what is printed, and nothing else: its values are written as print() would be)
     for (const p of e.parts ?? []) if (typeof p !== 'string') {
       const k = this.kindOf(p.expr ?? p);
+      if (said && !k.opt && (k.dec || ['bool', 'list', 'map', 'set', 'tuple'].includes(k.k))) { this.assume('what is printed is written the way Core writes it (yes and no, 4 and not 4.0)'); continue; }
       if (['bool', 'list', 'map', 'set', 'tuple', 'nothing', 'record'].includes(k.k) || k.opt) nt('Python writes this kind of value in text differently than Core does (True, None, or text in quotes)');
       if (k.dec) nt('Python may write this decimal differently in text than Core does');
     }
@@ -793,7 +853,8 @@ export class PyPrinter extends FunctionPrinter {
         const conds = (c.conds ?? []).map((q) => this.condition(q));
         out.push(`for ${mode} ${ids.join(', ')} ${over}${conds.length ? ` where ${conds.map((q) => (conds.length > 1 || / for (?:each|any|every) /.test(q) ? paren(q) : q)).join(' and ')}` : ''}`);
       }
-      return `${print(sc)} ${out.join(' ')}`;
+      const said = print(sc); // (one "for any" inside another is a value of its own)
+      return `${mode !== 'each' && / for (?:each|any|every) /.test(said) ? paren(said) : said} ${out.join(' ')}`;
     } finally { this.scope = was; }
   }
   comprehension(e) {
@@ -848,7 +909,8 @@ export class PyPrinter extends FunctionPrinter {
   /** lambda x: (x[1], -x[0]) → (it at 2, -(it at 1)) */
   keyWords(k, of) {
     if (k.kind === 'name' && k.name === 'len' && this.builtin('len')) return '(the count of it)';
-    if (k.kind !== 'lambda') nt('a sort key that is a function\'s name has no Core form yet');
+    if (k.kind === 'name') { const x = { kind: 'name', name: ' it' }; this.k.adopt(x, of ?? { k: null }); const was = this.itemName; this.itemName = ' it'; try { return `(${this.value({ kind: 'call', callee: k, args: [x] })})`; } finally { this.itemName = was; } }
+    if (k.kind !== 'lambda') nt('a sort key worked out by a call has no Core form yet');
     const ps = (k.params ?? []).map((p) => (typeof p === 'string' ? p : p.name));
     if (ps.length !== 1) nt('a sort key with more than one input');
     const body = k.body;
@@ -871,8 +933,30 @@ export class PyPrinter extends FunctionPrinter {
     if (o.k !== 'record') return null;
     const cls = this.classes.get(o.cls);
     const m = cls?.methods.get(c.property);
+    if (!m && this.fieldOf(o.cls, c.property)) return null; // (a function kept in a field: callHeld)
     if (!m) nt(`calls ${c.property}(), which is not a method written in ${o.cls} here${isName(c.object, this.fn.method?.self) ? ' (it may come from a parent class)' : ''}`);
     return { cls: o.cls, m, self: c.object };
+  }
+  /** A function itself, as a value: the function double. */
+  functionValue(id) {
+    const inner = this.innerFunc(id), top = !inner && !this.isLocal(id) && this.own.has(id) ? this.k?.tops.get(id) : null;
+    const f = inner ?? top; if (!f) return null;
+    const ps = signature(this.src, f.line).inputs, name = inner ? inner.core : this.own.get(id);
+    if (ps.some((p) => p.name.startsWith('*'))) nt(`passes the function ${id}, which takes *args or **kwargs`);
+    if (ps.some((p) => p.dflt)) nt(`passes the function ${id} itself as a value while it has an input that is filled in when it is not given (in Core a function kept as a value needs every input)`);
+    return `the function ${name}`;
+  }
+  /** check(x), self.less(a, b), steps[0](x): calls the function that a name, a field, or an entry holds. */
+  callHeld(e, item = null) {
+    const c = e.callee, args = e.args ?? [];
+    if (c?.kind === 'name') { if (this.lookupName(c.name) === null) return null; if (!['func', null, undefined].includes(this.kind(c))) nt(`calls ${c.name}, which is a value here, not a function Core knows`); }
+    else if (c?.kind === 'member') { const o = this.kindOf(c.object); if (o.k !== 'record' || this.classes.get(o.cls)?.methods.has(c.property) || !this.fieldOf(o.cls, c.property)) return null; }
+    else if (!['index', 'call'].includes(c?.kind)) return null;
+    if (args.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
+    if (args.some((a) => a.kind === 'named')) nt('a named input of a function kept as a value (Core gives its inputs in order)');
+    const f = this.value(c, item), vs = args.map((a) => this.item(a, item));
+    const held = c.kind === 'name' || (c.kind === 'member' && /^[\w ]+'s [\w ]+$/.test(f)) ? f : paren(f);
+    return vs.length ? `${held} with ${vs.length === 1 ? vs[0] : `${vs.slice(0, -1).join(', ')} and ${vs.at(-1)}`}` : `${held}()`;
   }
   callOwnFunction(e, item = null) {
     const c = e.callee, args = e.args ?? [];
@@ -936,7 +1020,7 @@ export class PyPrinter extends FunctionPrinter {
     const own = this.callOwnFunction(e, item);
     if (own) return own;
     const c = e.callee;
-    if (c?.kind === 'name' && this.isLocal(c.name)) nt(`calls ${c.name}, which is a value here, not a function Core knows`);
+    { const h = this.callHeld(e, item); if (h) return h; }
     if (pos.some((a) => a.kind === 'spread')) nt('*args in a call has no Core form');
     const lib = this.library(e), v = (i) => paren(this.value(pos[i], item)), k = (i) => this.kindOf(pos[i]);
     const gen = pos.length === 1 && pos[0].kind === 'comprehension';
@@ -949,7 +1033,7 @@ export class PyPrinter extends FunctionPrinter {
         case 'int':
           if (n !== 1) break;
           if (pos[0].kind === 'binary' && pos[0].op === '/' && this.sure(pos[0].left) && this.sure(pos[0].right)) return `${paren(this.value(pos[0].left, item))} / ${paren(this.value(pos[0].right, item))} without the remainder`;
-          if (k(0).k === 'text') return `${v(0)} as whole number`;
+          if (k(0).k === 'text') { if (!['typescript', 'javascript'].includes(this.from)) this.assume('text read as a whole number holds only digits (Python stops for "1.0"; Core reads it as 1)'); return `${v(0)} as whole number`; }
           if (!k(0).k) { this.assume(`${v(0)} is a whole number, or text that reads as one (Core stops for any other)`); return `${v(0)} as whole number`; }
           if (k(0).k === 'bool') return `1 when ${this.condition(pos[0], null, item)} otherwise 0`;
           if (this.sure(pos[0])) return this.value(pos[0], item);
@@ -983,7 +1067,7 @@ export class PyPrinter extends FunctionPrinter {
           if (of?.k === 'bool') { const x = this.freshName('answer'); return `${x} for ${mode} ${x} in ${v(0)}`; }
           break;
         }
-        case 'sorted': { const { key, down } = this.sortParts(args, this.elementKind(pos[0])); return `${v(0)} sorted${key ? ` by ${key}` : ''}${down ? ' descending' : ''}`; }
+        case 'sorted': { const { key, down } = this.sortParts(args, this.elementKind(pos[0])); const from = k(0).k === 'map' && !/ of /.test(v(0)) ? `(the keys of ${v(0)})` : v(0); return `${from} sorted${key ? ` by ${key}` : ''}${down ? ' descending' : ''}`; }
         case 'reversed': return `${v(0)} reversed`;
         case 'list': case 'tuple': case 'deque':
           if (named.maxlen || n > 1) nt('a deque with a longest length has no Core form');
@@ -998,6 +1082,13 @@ export class PyPrinter extends FunctionPrinter {
         case 'set': case 'frozenset': if (!n) return 'an empty set'; return gen ? `a set of ${paren(this.comprehension({ ...pos[0], form: 'list' }))}` : `a set of ${v(0)}`;
         case 'dict': if (!n && !args.length) return 'an empty map'; if (n === 1 && ['map', 'list'].includes(k(0).k)) return `a map of ${v(0)}`; break;
         case 'enumerate': return `${v(0)} numbered from ${n > 1 ? v(1) : named.start ? paren(this.value(named.start, item)) : '0'}`;
+        case 'filter': {
+          if (n !== 2) break;
+          const f = pos[0], ps = f.kind === 'lambda' ? (f.params ?? []).map((p) => (typeof p === 'string' ? p : p.name)) : null;
+          if (ps ? ps.length !== 1 : f.kind !== 'name') break;
+          const x = { kind: 'name', name: ps ? ps[0] : 'x' }; if (!ps) this.k.adopt(x, this.elementKind(pos[1]) ?? { k: null });
+          return this.comprehension({ kind: 'comprehension', form: 'list', item: x, clauses: [{ targets: [x], iter: pos[1], conds: [ps ? f.body : { kind: 'call', callee: f, args: [x] }] }] });
+        }
         case 'map': {
           if (n !== 2) break;
           const x = { kind: 'name', name: 'x' }, f = pos[0];
@@ -1019,7 +1110,7 @@ export class PyPrinter extends FunctionPrinter {
         case 'heappush': case 'heapify': case 'heapreplace': case 'heappushpop': return nt(`${lib}() used as a value has no Core form`);
         case 'math.floor': if (pos[0].kind === 'binary' && pos[0].op === '/') return `${paren(this.value(pos[0].left, item))} / ${paren(this.value(pos[0].right, item))} rounded down`; return `${paren(v(0))} rounded down`;
         case 'math.ceil': return `${paren(v(0))} rounded up`; case 'math.trunc': return `the whole part of ${v(0)}`;
-        case 'round': if (n === 1 && this.sure(pos[0])) return this.value(pos[0], item); break;
+        case 'round': if (n === 1 && this.sure(pos[0])) { if (!lit(pos[0])) this.assume('round() is given a whole number here, so it changes nothing'); return this.value(pos[0], item); } break;
         default:
       }
     }

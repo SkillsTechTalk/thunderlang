@@ -2,6 +2,7 @@
 // last check that what was printed compiles. Python's own printer is py-printer.mjs, the others' is in from-code.mjs.
 // Browser-safe (no Node APIs). The rule everywhere is "never a guess": see from-python.mjs.
 
+import { marked } from './comments.mjs';
 import { beautifyCore } from './beautify.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { RESERVED } from './parser.mjs';
@@ -13,10 +14,12 @@ export const nt = (why) => { throw new NotTranslated(String(why).replace(/\s*\n\
 // Statement words Core reads at the start of a line: a name equal to one is kept as its Python spelling.
 const STATEMENT_START = new Set(['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'for', 'repeat', 'to', 'receive', 'expect', 'never', 'use', 'test', 'add', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'round', 'read', 'each', 'until', 'while', 'otherwise', 'has', 'have', 'fails', 'this', 'error']);
 
+const lowerIt = (id) => String(id).toLowerCase() === 'it';
 /** A Python identifier as a Core name: snake_case becomes words ("tax_rate" → "tax rate") unless a word belongs to Thunder. */
 export function coreName(id, local = false) {
   const words = String(id).split('_').filter(Boolean);
   const ok = words.length > 0 && !String(id).startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase()) && !STATEMENT_START.has(w.toLowerCase()));
+  if (lowerIt(id)) return `${id}_`; // ("it" is the item a list is sorted or kept by)
   if (ok) return words.join(' ');
   // (`is_member` is "member": "is" is a Thunder word, and a yes/no reads as its name: `When member`.)
   // (Not when the function also has a name the shorter one would be: `member` and `is_member` stay two names.)
@@ -50,14 +53,14 @@ export const lit = (e) => (e?.kind === 'literal' ? e : null);
 // A value needs no parentheses when it is one thing: a number, a text, a name (words), or a field chain (o's a's b).
 const ATOM = /^(-?\d[\d.]*|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*(?: [A-Za-z_]\w*)*(?:'s [A-Za-z_]\w*)*|\((?:[^()]|\([^()]*\))*\)|\[(?:[^[\]"]|"(?:[^"\\]|\\.)*")*\])$/;
 // (A run of words is one name only when none of them belongs to Thunder: "price of item with tax" is not a name.)
-export const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase()))) ? s : `(${s})`);
+export const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && (/^the (?:first|last) of /.test(s) || s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase())))) ? s : `(${s})`);
 
 /**
  * The printed Core must compile, whatever the source looked like: the shared last step of every language's printer.
  * `out` is the lines before the functions, `printed` each function's { lines, info }. Gives back the Core text.
  */
 export function finishCore(out, printed, top, label = 'Python') {
-  for (const p of printed) p.lines = beautifyCore(p.lines);
+  for (const p of printed) { p.lines[0] = marked(p.lines[0], p.info.line); p.lines = beautifyCore(p.lines); }
   const assemble = () => [...out, ...printed.flatMap((p) => [...p.lines, ''])].join('\n').replace(/\n+$/, '\n');
   for (let round = 0; round <= printed.length + out.length; round++) {
     const text = assemble();
@@ -174,7 +177,12 @@ export class FunctionPrinter {
     };
   }
 
-  emit(depth, text) { this.lines.push(`${'  '.repeat(depth)}${text}`); }
+  emit(depth, text) {
+    // ("the last" would be the value named last here.)
+    const end = /^Remove the (first|last) from (.+)$/.exec(text);
+    if (end && (this.src ?? []).some((l) => new RegExp(`\\b${end[1]}\\b`, 'i').test(typeof l === 'string' ? l : l?.text ?? ''))) text = end[1] === 'first' ? `Remove item 1 from ${end[2]}` : `Remove item (the count of ${end[2]}) from ${end[2]}`;
+    this.lines.push(marked(`${'  '.repeat(depth)}${text}`, this.line));
+  }
 
   block(steps, depth) {
     for (const s of steps || []) {
@@ -277,7 +285,7 @@ export class FunctionPrinter {
       if ((e.args || []).some((a) => a.kind === 'named' || a.kind === 'spread')) nt('print with sep=, end= or file= has no Core form');
       const args = e.args || [];
       if (!args.length) nt('an empty print() prints a blank line, which Core has no form for yet');
-      if (args.length === 1) return this.emit(d, `say ${this.value(args[0])}`);
+      if (args.length === 1) { this.said = args[0]; return this.emit(d, `say ${this.value(args[0])}`); }
       // print(a, b) separates its values with one space; text written in the call is kept as text.
       return this.emit(d, `say "${args.map((a) => (lit(a)?.type === 'text' && !a.bytes ? this.textOf(a.value).slice(1, -1) : `{${this.value(a)}}`)).join(' ')}"`);
     }
@@ -516,7 +524,7 @@ export class FunctionPrinter {
       if (m === 'get' && args.length === 2) return `(${this.owner(e.callee.object, item)} at ${paren(this.value(args[0], item))} otherwise ${paren(this.value(args[1], item))})`;
       const pos = args.filter((a) => a.kind !== 'named');
       if (args.some((a) => a.kind === 'named')) nt(`.${m}() with name=value inputs has no Core form yet`);
-      const obj = () => this.owner(e.callee.object, item);
+      const obj = () => { const o = this.owner(e.callee.object, item); return / at [A-Za-z_][\w ']*$/.test(o) ? `(${o})` : o; }; // (so "split at" is not read with the key)
       if (m === 'split' && !args.length) return `the parts of ${obj()}`;
       if (m === 'split' && pos.length === 1) return `${obj()} split at ${paren(this.value(pos[0], item))}`;
       if (m === 'split') nt('split() with a maximum number of parts has no Core form yet');

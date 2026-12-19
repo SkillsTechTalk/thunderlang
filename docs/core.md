@@ -401,6 +401,7 @@ Kinds can be named where needed: `number`, `whole number`, `text`, `yes/no`, `mo
   zero stops with "You divided by zero." (TC501). The words belong to the `/` just before them:
   `10 / 4 without the remainder * 2` is `4`.
 - Comparisons: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `is between 1 and 10`,
+  `is at least 18 and less than 65` (one value asked about twice, said once),
   `is in`, `contains`, `does not contain`, `is empty`, `is positive`, `is negative`, `is zero`, `is nothing`.
 - Logic: `and`, `or`, `not`.
 - Built-ins written `the <op> of <value>`: `sum` (`total`), `average`, `count`, `smallest`, `largest`, `length`,
@@ -494,6 +495,60 @@ say count up with 4
 ```
 
 `a is the same one as b` asks whether two names mean the same list or record. `is` compares what is in them.
+
+### A function kept as a value
+
+`double with 4` calls a function. `the function double` is the function itself: give it to another function, or keep
+it in a name, a field, a list, or a map. Whoever has it calls it the same way, with `with`:
+
+```thunder
+To check big with x:
+  Give x is more than 10
+
+To keep with xs and check:
+  Give x for each x in xs where check with x
+
+say keep with [4, 20, 11] and the function check big
+```
+
+This says `[20, 11]`. Inside `keep`, `check` is whatever function it was given.
+
+```text
+  check big with 20            the function check big
+  ───────────────────          ──────────────────────
+  runs now, gives yes          runs later, when someone calls it
+```
+
+| Write | Means |
+| --- | --- |
+| `the function double` | the function itself |
+| `check with x`, `check(x)` | call the function that `check` holds |
+| `next up()` | call one that takes no inputs |
+| `heap's less with a and b` | call the one a field holds |
+| `(steps at 2) with 11` | call the one an entry holds |
+
+- A function made inside another keeps the names it uses, with their latest values. Each call of the outer function
+  makes a new one with names of its own, so two counters count apart:
+
+```thunder
+To counter with start:
+  Set n to start
+  To next up:
+    Increase n by 1
+    Give n
+  Give the function next up
+
+Set c to counter with 5
+say c()
+say c()
+```
+
+- The kind is written `function`: `Receive check as function`, `less is a function`.
+- A function kept as a value needs every input: `(1 if not given)` is not filled in. Too few or too many stops with
+  `"two" receives 2 values, but 1 was given.` Calling something else stops with `This needs a function to call, but it
+  is the number 4.` (TC506)
+- It can be compared (`f is the function double`) and said (`the function double`), but it can't be a map's key, be in
+  a set, or become JSON. A secret can't be given to one (TC307).
 
 ### More numbers
 
@@ -1205,8 +1260,21 @@ A function with such a line is **not safe to edit**. `--as-core` says so on stde
 - Bytes.
 - Tuples outside `in`.
 - Decorators.
-- A function passed as a value: in Core, writing a function's name calls it.
-- Special methods (`__len__`, `__eq__`, `__repr__`, …), inner functions, and methods of nested classes.
+- A function passed as a value when it has an input with a default, `*args`, or a method of an object (`self.visit`).
+- One value taken out of a list by its place (`a, = xs`).
+- Special methods (`__len__`, `__eq__`, `__repr__`, …) and methods of nested classes.
+
+**Little functions get a name.** Core has no lambda. Each one becomes a small `To` block just before the line that
+uses it, named after the input it fills, and the line gives `the function <name>`:
+
+```python
+print(keep([4, 20], lambda x: x > 10))      To want rule with x:
+                                              Give x is more than 10
+
+                                            say keep with [4, 20] and the function want rule
+```
+
+A lambda Core says in its own words stays in the line: `sorted(xs, key=lambda p: p[1])` is `xs sorted by (it at 2)`.
 
 **Methods.** A method of a class becomes a Core function that receives the object first. Core has functions and
 records, not methods:
@@ -1240,7 +1308,13 @@ printed, and any error. The page also measures how far the reader's English (Thu
 ```sh
 thunder read Pricing.java --as-core          # the language comes from the extension
 thunder read pricing.txt --as-core --from go # or say it
+thunder read search.py --as-core --uses node.py # with what it uses from another file
 ```
+
+Code often builds on other code: a function that walks a tree needs to know what a `Node` is. `--uses` names a file to look
+in (Python, Java, C#, TypeScript, and JavaScript; say it more than once for more files). Thunder takes only the functions,
+classes, and constants the code needs from there, and prints them first, so the result is a whole program. In JavaScript:
+`codeToCore(code, 'python', { earlier: [nodeCode] })` gives back the code's own `core`, and `needs.core` for the rest.
 
 `--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift. The reader gives the same meaning tree
 for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
@@ -1250,20 +1324,26 @@ guess.
 the lines a file runs when it starts are translated too. Thunder first writes the program with its types spelled out,
 then prints it as Core; every line number, name, and reason you see is from your own file.
 
+**Functions as values** are translated from all four: arrow functions and lambdas, `Func`, `Action`, `Predicate`, and
+`Comparison` in C#, the interfaces of `java.util.function` and `Comparator` in Java, and functions given by name
+(`Main::twice`, `System.out::println`). One case is refused: a little function made in a loop that reads a name made
+again on each turn. There each turn's function keeps its own copy; in Core they would share one. A Java or C# file
+whose classes have one `main` runs it.
+
 **How much of real code this covers, measured on December 18, 2026** with a data structures and algorithms course that
 Thunder's authors did not write for Thunder: 406 coding tasks, and 106 lesson programs in each language.
 
 | Language | Translated whole | Checked by running |
 | --- | --- | --- |
-| Python | 381 of 406 task solutions, 71 of 106 lesson programs | same answers in 362 of 365 solutions with known answers; same printed output in all 55 lesson programs that print |
-| Java | 382 of 406 task solutions, 72 of 106 lesson programs | same answers in 361 of 363 solutions with known answers |
-| TypeScript | 71 of 106 lesson programs | same printed output in all 55 that print |
-| C# | 67 of 106 lesson programs | same printed output in all 67 |
+| Python | 382 of 406 task solutions, 75 of 106 lesson programs (84 with the lessons before them) | same answers in 363 of 366 solutions with known answers; same printed output in all 58 lesson programs that print |
+| Java | 382 of 406 task solutions, 73 of 106 lesson programs (81 with the lessons before them) | same answers in 361 of 363 solutions with known answers |
+| TypeScript | 77 of 106 lesson programs (87 with the lessons before them) | same printed output in all 59 that print |
+| C# | 71 of 106 lesson programs | same printed output in all 71 |
 
 The answers that differ are the last digits of a decimal (Core's decimals are exact, binary floats are not), and one
-Python function that uses `1` as yes: Core stops there instead of guessing. Some lesson programs are parts of a longer
-one and use a class from an earlier lesson, so they cannot be translated alone. The rest use something Core does not
-have yet, and the file says which line and why: functions kept in a value, values given one at a time (`yield`),
+Python function that uses `1` as yes: Core stops there instead of guessing. Some lesson programs use a class from an
+earlier lesson: `--uses` translates them together with it. The rest use something Core does not have yet, and the file
+says which line and why: values that functions share and change, values given one at a time (`yield`),
 logarithms and `exp`, bit counts, number formats, and text read from the keyboard.
 
 **Checks written in front of a line.** Some lines mean the same in Core only for some inputs. Thunder writes a

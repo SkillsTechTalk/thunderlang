@@ -1530,6 +1530,7 @@ function headerEnd(p, node) {
   if (t.t === 'op' && (t.v === '{' || t.v === ':')) return node;
   if (t.t === 'id' && (t.v === 'then' || t.v === 'do')) return node;
   if (t.t === 'op' && t.v === ';' && p.fam !== 'go') return node;
+  if (p.fam === 'py') fail('more on this line than was read');
   // A one-line if: `if (x) return y;` — the statement after the condition is the step's child.
   return { ...node, inline: true };
 }
@@ -1931,6 +1932,7 @@ function forHeader(p) {
     p.noIf = true;
     while (!p.isId('in')) { if (p.peek().t === 'eof') fail('for without in'); if (p.isOp(',')) { p.next(); continue; } targets.push(p.expr(8.5)); }
     p.next();
+    if (fam === 'py') p.noIf = false; // (for c in xs if ready else ys:)
     const iterable = valueList(p);
     p.noIf = false;
     if (p.isId('do')) p.next();

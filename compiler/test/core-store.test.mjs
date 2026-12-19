@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
 import { findPython } from '../src/core/project.mjs';
-import { GO } from './core-engines.mjs';
+import { TS, GO } from './core-engines.mjs';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
 const PY = findPython();
@@ -75,7 +75,7 @@ test('tests start with an empty store and never save', () => {
   });
 });
 
-test('a damaged file says where and what is wrong, the same on every engine, and is left as it was', () => {
+test('a damaged file says where and what is wrong, the same on every engine, and is left as it was', { skip: TS.error ?? false }, () => {
   project(HABITS, (dir) => {
     mkdirSync(join(dir, 'data'));
     const damaged = '[{"name":"walk","streak":"many","pledge":"1.50","started":"2026-11-27"}]\n';
@@ -90,7 +90,7 @@ test('a damaged file says where and what is wrong, the same on every engine, and
   });
 });
 
-test('Python, compiled TypeScript, and the Thunder engine read and write the same file', { skip: PY.error ? `no Python: ${PY.error}` : false }, () => {
+test('Python, compiled TypeScript, and the Thunder engine read and write the same file', { skip: PY.error ? `no Python: ${PY.error}` : TS.error ?? false }, () => {
   project(HABITS, (dir) => {
     assert.equal(thunder(['run', 'habits.thunder', '--core'], dir).stdout, '2 habits; walk streak 1\n');
     assert.equal(thunder(['run', '--engine', 'thunder', 'habits.thunder'], dir).stdout, '2 habits; walk streak 2\n');
@@ -108,7 +108,7 @@ test('Python, compiled TypeScript, and the Thunder engine read and write the sam
   });
 });
 
-test('compiled TypeScript keeps a stored list, and a program that stops saves nothing', () => {
+test('compiled TypeScript keeps a stored list, and a program that stops saves nothing', { skip: TS.error ?? false }, () => {
   project(HABITS, (dir) => {
     assert.equal(thunder(['run', 'habits.thunder', '--core', '--target', 'typescript'], dir).stdout, '2 habits; walk streak 1\n');
     assert.equal(thunder(['run', 'habits.thunder', '--core', '--target', 'typescript'], dir).stdout, '2 habits; walk streak 2\n');
@@ -129,7 +129,7 @@ test('every other target refuses a stored list (TC410)', () => {
   });
 });
 
-test('compiled Go takes turns on the same file, byte for byte', { skip: GO.error ? `Go cannot run here: ${GO.error}` : false }, () => {
+test('compiled Go takes turns on the same file, byte for byte', { skip: GO.error ? `Go cannot run here: ${GO.error}` : TS.error ?? false }, () => {
   project(HABITS, (dir) => {
     const go = ['run', 'habits.thunder', '--core', '--target', 'go'];
     assert.equal(thunder(go, dir).stdout, '2 habits; walk streak 1\n');
