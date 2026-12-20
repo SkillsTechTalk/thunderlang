@@ -26,6 +26,8 @@ type RunResponse = {
   decisions?: Array<{ name: string; inputs: string[] }>;
   lifecycles?: Array<{ name: string; states: string[] }>;
   decisionRuns?: DecisionRun[];
+  /** Decisions that were not run, because a number typed for them could not be read. */
+  notRead?: { decision: string; inputs: { input: string; typed: string; why: string }[] }[];
   lifecycleSims?: LifecycleSim[];
 };
 
@@ -260,6 +262,12 @@ export function RuntimeClient() {
     (res?.decisions ?? []).forEach((d) => d.inputs.forEach((n) => names.add(n)));
     return [...names];
   }, [res]);
+  // Inputs whose typed number could not be read on the last run (each once, though several decisions may take it).
+  const unread = useMemo(() => {
+    const seen = new Map<string, { input: string; why: string }>();
+    (res?.notRead ?? []).forEach((d) => d.inputs.forEach((u) => seen.set(u.input, u)));
+    return [...seen.values()];
+  }, [res]);
 
   async function run(override?: { source?: string; inputs?: Record<string, string>; events?: string }) {
     setBusy(true);
@@ -267,11 +275,11 @@ export function RuntimeClient() {
     const src = override?.source ?? source;
     const rawInputs = override?.inputs ?? inputValues;
     const evts = override?.events ?? events;
-    // Coerce numeric-looking inputs so `age >= 18` compares as numbers.
-    const inputs: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rawInputs)) {
-      inputs[k] = v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : v;
-    }
+    // Each value is sent as it was typed, under its input's name (a field is labeled "amount: Money"; the input is
+    // amount). The runtime reads it as its input's type, the way the code made from the decision takes it: "18" for
+    // a number input is 18, and a postal code "02134" for a text input keeps its zero.
+    const inputs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawInputs)) inputs[k.split(":")[0].trim()] = v.trim();
     try {
       const r = await fetch("/api/run", {
         method: "POST",
@@ -343,28 +351,35 @@ export function RuntimeClient() {
 
           {inputNames.length > 0 && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-haze-300">Decision inputs</label>
-              <div className="flex flex-wrap gap-2">
+              <p id="runtime-inputs" className="mb-1.5 block text-xs font-medium text-haze-300">Decision inputs</p>
+              <div role="group" aria-labelledby="runtime-inputs" className="flex flex-wrap gap-2">
                 {inputNames.map((name) => (
                   <label key={name} className="flex items-center gap-1.5 text-[13px] text-haze-400">
                     <span className="font-mono text-haze-500">{name}</span>
                     <input
                       value={inputValues[name] ?? ""}
                       onChange={(e) => setInputValues((v) => ({ ...v, [name]: e.target.value }))}
-                      className={input + " w-24"}
+                      aria-invalid={unread.some((u) => u.input === name) || undefined}
+                      aria-describedby={unread.some((u) => u.input === name) ? "runtime-unread" : undefined}
+                      className={input + " w-24 aria-[invalid=true]:border-amber-300/70"}
                     />
                   </label>
                 ))}
+              </div>
+              {/* Why a decision has no answer, said at the fields (and read out when it appears). */}
+              <div id="runtime-unread" aria-live="polite" className="mt-1.5 space-y-1 text-[13px] text-amber-200">
+                {unread.map((u) => <p key={u.input}><span className="font-mono">{u.input}</span>: {u.why}</p>)}
               </div>
             </div>
           )}
 
           {(res?.lifecycles?.length ?? 0) > 0 && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-haze-300">
+              <label htmlFor="runtime-events" className="mb-1.5 block text-xs font-medium text-haze-300">
                 Lifecycle events <span className="text-haze-600">(comma-separated)</span>
               </label>
               <input
+                id="runtime-events"
                 value={events}
                 onChange={(e) => setEvents(e.target.value)}
                 className={input + " w-full font-mono"}
@@ -414,12 +429,18 @@ export function RuntimeClient() {
               {res.decisionRuns?.map((d) => (
                 <DecisionCard key={d.decision} d={d} />
               ))}
+              {res.notRead?.map((d) => (
+                <div key={d.decision} className="rounded-xl border border-amber-300/30 bg-amber-300/5 p-4 text-sm text-amber-100">
+                  <p className="font-semibold">{d.decision}: no answer yet</p>
+                  <p className="mt-1 text-haze-200">This decision was not run, because {d.inputs.map((u) => u.input).join(" and ")} could not be read as {d.inputs.length === 1 ? "a number" : "numbers"}. Fix {d.inputs.length === 1 ? "it" : "them"} on the left and run again.</p>
+                </div>
+              ))}
 
               {res.lifecycleSims?.map((s) => (
                 <LifecycleCard key={s.lifecycle} s={s} />
               ))}
 
-              {!res.decisionRuns?.length && !res.lifecycleSims?.length && (
+              {!res.decisionRuns?.length && !res.notRead?.length && !res.lifecycleSims?.length && (
                 <div className="rounded-xl border border-dashed border-white/12 p-6 text-center text-xs text-haze-500">
                   No decision or lifecycle found in this intent. Add a <span className="font-mono text-haze-400">decision</span> or{" "}
                   <span className="font-mono text-haze-400">lifecycle</span> block and run again.

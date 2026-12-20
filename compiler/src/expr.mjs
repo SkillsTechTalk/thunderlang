@@ -136,18 +136,37 @@ export const parseExpr = (src) => parse(tokenize(src));
 // Resolve a dotted path (a.b.c) against the inputs object. Bare identifiers that are not
 // present resolve to a Symbol so that `status == active` treats `active` as the literal
 // string "active" (decision tables commonly use bare enum tokens on the right-hand side).
+// Only a value the inputs hold themselves counts: "constructor" or "toString" is not an input.
 const UNRESOLVED = Symbol('unresolved');
 function resolve(path, inputs) {
+  // An example names a field by its whole path ("given user.vip false").
+  if (inputs != null && typeof inputs === 'object' && Object.hasOwn(inputs, path)) return inputs[path];
   let cur = inputs;
   for (const part of path.split('.')) {
-    if (cur != null && typeof cur === 'object' && part in cur) cur = cur[part];
+    if (cur != null && typeof cur === 'object' && Object.hasOwn(cur, part)) cur = cur[part];
     else return UNRESOLVED;
   }
   return cur;
 }
 
-// Numeric coercion for comparisons: if both sides look numeric, compare as numbers.
-const asNum = (v) => (typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)) ? Number(v) : null));
+// The one reading of "is this a number", for the runtime, the examples and every target: a finite number, or a
+// text written in plain decimal ("70", "-17.5"). JavaScript's Number() also reads "0x10" as 16, "1e2" as 100
+// and " 5 " as 5; no target reads a text that way, so a rule true here would be false in the code made from it.
+const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+/** The number a value stands for (a finite number, or a plain decimal text), or null for any other value. */
+export const asNum = (v) => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && PLAIN_NUMBER.test(v) ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+// A side of a comparison as a number: a number, or a plain decimal text next to a number (a value that arrives
+// as text still matches its rule: "70" == 70). Two texts are compared as written, as every target compares them.
+const numbers = (a, b) => {
+  if (typeof a !== 'number' && typeof b !== 'number') return null;
+  const na = asNum(a); const nb = asNum(b);
+  return na != null && nb != null ? [na, nb] : null;
+};
+// An operand of arithmetic: a text counts only when it is a plain decimal.
+const operand = (v) => (typeof v === 'string' ? asNum(v) ?? NaN : Number(v));
 
 function evalNode(n, inputs) {
   switch (n.k) {
@@ -155,14 +174,18 @@ function evalNode(n, inputs) {
     case 'list': return n.items.map((x) => evalNode(x, inputs));
     case 'ref': {
       const v = resolve(n.path, inputs);
-      return v === UNRESOLVED ? n.path : v; // bare token -> its own name (enum literal)
+      if (v !== UNRESOLVED) return v;
+      // bare token -> its own name (enum literal). A field the input does not have is no value, never its name:
+      // read as text, a missing user.vip would be a yes.
+      const root = n.path.split('.')[0];
+      return root !== n.path && inputs != null && Object.hasOwn(inputs, root) ? undefined : n.path;
     }
     case 'or': return !!(evalNode(n.a, inputs) || evalNode(n.b, inputs));
     case 'and': return !!(evalNode(n.a, inputs) && evalNode(n.b, inputs));
     case 'not': return !evalNode(n.a, inputs);
-    case 'neg': { const r = -Number(evalNode(n.a, inputs)); return Number.isFinite(r) ? r : null; }
+    case 'neg': { const r = -operand(evalNode(n.a, inputs)); return Number.isFinite(r) ? r : null; }
     case 'arith': {
-      const a = Number(evalNode(n.a, inputs)); const b = Number(evalNode(n.b, inputs));
+      const a = operand(evalNode(n.a, inputs)); const b = operand(evalNode(n.b, inputs));
       // Thunder numbers are decimals: + - * are exact on decimal operands (0.1 + 0.2 == 0.3), so a
       // money or percentage rule never decides on a binary floating point artefact.
       const exact = decimalArith(n.op, a, b);
@@ -184,8 +207,11 @@ function evalNode(n, inputs) {
       // An unknown / neutralized operand (null: a missing value or a divide-by-zero) cannot be
       // ordered; every ordering comparison against it is false, never JS's null->0 coercion.
       if (a === null || b === null) return false;
-      const na = asNum(a); const nb = asNum(b);
-      const [x, y] = (na != null && nb != null) ? [na, nb] : [a, b];
+      // Only two numbers or two texts can be put in order. Anything else (a number and "0x10", a yes/no)
+      // is false, never JavaScript's own reading of it ("Infinity" > 3).
+      const pair = numbers(a, b) ?? (typeof a === 'string' && typeof b === 'string' ? [a, b] : null);
+      if (!pair) return false;
+      const [x, y] = pair;
       if (n.op === '>=') return x >= y;
       if (n.op === '<=') return x <= y;
       if (n.op === '>') return x > y;
@@ -227,8 +253,8 @@ function decimalArith(op, a, b) {
 }
 
 function eq(a, b) {
-  const na = asNum(a); const nb = asNum(b);
-  if (na != null && nb != null) return na === nb;
+  const pair = numbers(a, b);
+  if (pair) return pair[0] === pair[1];
   return String(a) === String(b);
 }
 

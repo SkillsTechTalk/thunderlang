@@ -13,6 +13,26 @@
  * meant to make an example fail (the failure is the lesson).
  */
 
+/** The lesson's guided edit: one replacement of tryThis.find (the text as written, never a pattern). */
+export const applyTry = (source, tryThis) => source.replace(tryThis.find, () => tryThis.replace);
+
+/**
+ * What the page may say after running the examples: how many ran and how many passed. The purpose sentence is
+ * written by a person and is not run, so a pass is never reported as "the rule does what you said".
+ * @param {{ total: number, failed: number }} tests
+ */
+export function checkedSummary(tests) {
+  const { total, failed } = tests;
+  if (!total) return { ok: false, headline: "No examples ran, so nothing was checked.", note: "Add a case under examples to check the rule." };
+  const examples = `${total} example${total === 1 ? "" : "s"}`;
+  if (failed) return { ok: false, headline: `${failed} of ${examples} failed.`, note: "The rule and these examples disagree. Change whichever one is wrong." };
+  return {
+    ok: true,
+    headline: total === 1 ? "The 1 example passed." : `All ${examples} passed.`,
+    note: `Thunder ran the rule on ${total === 1 ? "this 1 example" : `these ${examples}`}. It does not check the purpose sentence: that is yours to keep true.`,
+  };
+}
+
 /** @type {Lesson[]} */
 export const LESSONS = [
   {
@@ -35,14 +55,34 @@ decision ShippingFee(total: number)
   otherwise -> Standard
 
 examples ShippingFee
+  case "exactly $50": (total: 50) -> Free
+  case "just under $50": (total: 49) -> Standard
   case "a big order": (total: 80) -> Free
   case "a small order": (total: 20) -> Standard
 `,
+    // One edit moves everything that names the threshold: the purpose, the rule, and the two examples on the line.
+    // Changing only the rule would leave the purpose promising $50 while the rule gives $75.
     tryThis: {
-      prompt: "Raise the free-shipping threshold to $75.",
-      find: "when total >= 50",
-      replace: "when total >= 75",
-      expect: "Every language updates at once: 50 becomes 75 in TypeScript, Python, Go, Rust, C#, and Java. You changed the rule in one place.",
+      prompt: "Raise the free-shipping threshold to $75. The purpose, the rule, and the two examples on the line change together.",
+      find: `purpose Orders of $50 or more ship free.
+
+decision ShippingFee(total: number)
+  when total >= 50 -> Free
+  otherwise -> Standard
+
+examples ShippingFee
+  case "exactly $50": (total: 50) -> Free
+  case "just under $50": (total: 49) -> Standard`,
+      replace: `purpose Orders of $75 or more ship free.
+
+decision ShippingFee(total: number)
+  when total >= 75 -> Free
+  otherwise -> Standard
+
+examples ShippingFee
+  case "exactly $75": (total: 75) -> Free
+  case "just under $75": (total: 74) -> Standard`,
+      expect: "The purpose, the rule, and the examples on the line now all say $75, so a $50 order no longer ships free. Every language updates at once: 50 becomes 75 in TypeScript, Python, Go, Rust, C#, and Java.",
       breaksExamples: false,
     },
   },
@@ -171,7 +211,7 @@ examples LoanDecision
       prompt: "Add a rule: loans over $50,000 are always reviewed. Put it first.",
       find: "  when amount <= 5000",
       replace: "  when amount > 50000 -> Review\n  when amount <= 5000",
-      expect: "A new if appears at the top of every generated function, and all four examples still pass.",
+      expect: "A new if appears at the top of every generated function, and all four examples still pass. None of them is over $50,000, so the new rule is not checked yet: add a case for it.",
       breaksExamples: false,
     },
   },

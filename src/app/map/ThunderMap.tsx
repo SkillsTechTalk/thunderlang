@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { Integration, MapItem, ThunderMap as TMap } from "@/lib/thunder-map";
 import { explainPlain, formatValue } from "../../../compiler/src/plain-contract.mjs";
 import { HighlightedCode } from "@/lib/highlight";
+import { AmountField } from "@/components/AmountField";
 import { AnswerView, RulePictureStatic } from "@/app/try/RuleVisual";
 import { StepsView, type Step } from "@/app/try/StepsView";
 import {
@@ -129,6 +130,8 @@ function ItemView({ map, item, onOpen }: { map: TMap; item: MapItem; onOpen: (id
     return [i.id, i.kind === "yesno" ? true : (lits.length ? Math.max(...lits) : 0)];
   })) : {}, [card]);
   const [values, setValues] = useState<Record<string, number | boolean | string>>(initial);
+  // Inputs whose typed text is not a number: no answer is shown until each one is.
+  const [unread, setUnread] = useState<string[]>([]);
   const source = map.sources[item.file] ?? "";
   const lines = source.split("\n");
   // The next item that is not inside this one: an error this function raises is part of it.
@@ -150,11 +153,13 @@ function ItemView({ map, item, onOpen }: { map: TMap; item: MapItem; onOpen: (id
             {card.inputs.map(i => i.kind === "yesno"
               ? <button key={i.id} type="button" aria-pressed={values[i.id] === true} onClick={() => setValues({ ...values, [i.id]: !values[i.id] })}
                   className={`rounded-lg border border-white/15 px-3 py-1 text-sm tok-id ${focusRing}`}>{formatValue(i, values[i.id] as boolean)}</button>
-              : <label key={i.id} className="flex items-center gap-1.5 text-sm"><span className="tok-id">{i.label.replace(/^the /, "")}</span>
-                  <input type="number" value={String(values[i.id])} onChange={e => e.target.value !== "" && Number.isFinite(Number(e.target.value)) && setValues({ ...values, [i.id]: Number(e.target.value) })}
-                    className={`w-24 rounded-md border border-white/25 bg-white/[0.06] px-2 py-1 tok-num ${focusRing}`} /></label>)}
+              : <label key={i.id} className="flex items-start gap-1.5 text-sm"><span className="tok-id py-1">{i.label.replace(/^the /, "")}</span>
+                  <AmountField value={values[i.id] as number} money={i.kind === "dollars"} inputClassName="w-full"
+                    boxClassName="w-24 rounded-md border border-white/25 bg-white/[0.06] px-2 py-1 tok-num focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-gold-300"
+                    onRead={n => { setUnread(u => u.filter(id => id !== i.id).concat(n == null ? [i.id] : [])); if (n != null) setValues({ ...values, [i.id]: n }); }} /></label>)}
           </div>
-          <AnswerView model={card} values={values} explanation={explainPlain(card, values)} context={""} />
+          {unread.length ? <p className="text-sm text-haze-200">No answer yet. The rule is asked once every value above can be read.</p>
+            : <AnswerView model={card} values={values} explanation={explainPlain(card, values)} context={""} />}
         </div>
       </div> : item.steps ? <div className="mt-4">
         <p className="mb-3 text-sm text-haze-300">Read as steps (not rules): what this function does, in order.</p>

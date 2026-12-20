@@ -230,6 +230,13 @@ The reader recognizes the common ways code chooses an answer:
 
 Conditions can use comparisons, `&&`, `||`, `!`, `and`, `or`, `not`, parentheses, literals, inputs, and fields such as `order.total`. Java's `equals` becomes `==`, and enum answers such as `Verdict::Block` read as `Block`.
 
+What a `!` or a `not` applies to is kept, by each language's own rules. `!(status === "cancelled")` reads as "status is not
+"cancelled"". In `!status === "cancelled"` the `!` applies to `status` alone, so a yes or no is compared with a text: that
+is listed under "Not read" with this reason, and its step shows the condition as code. `!ready == done` reads as "(not
+ready) is done". Python's and Ruby's word `not` covers the whole comparison after it. In Ruby and PHP the words `and`,
+`or`, and `not` hold more loosely than `&&` and `||`, and the reading has the brackets that shows: `a || b and c` is "(a or
+b) and c". A bare value beside `and` or `or` (`x == 1 or 2`) is not read as "x is 1 or 2".
+
 Anything else is listed under "Not read" with the line and the reason. That includes answers that are computed, conditions that call functions with arguments, loops, and side effects. The reader never fills a gap with a guess.
 
 ## Turn a reading into a rule

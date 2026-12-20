@@ -18,6 +18,8 @@ const list = (of = K()) => K('list', { of });
 const map = (key = K(), of = K()) => K('map', { key, of });
 const set = (of = K()) => K('set', { of });
 const num = (dec = false) => K('num', { dec });
+/** A number only because it is used as one (-x, x * 2): nothing says it is whole, so int() of it is not left out. */
+const taken = () => K('num', { dec: false, taken: true });
 const func = (params = [], ret = K()) => K('func', { params, ret });
 
 export function same(a, b) {
@@ -34,6 +36,7 @@ export function same(a, b) {
   if (a.k === 'nothing' || b.k === 'nothing') { const [n, o] = a.k === 'nothing' ? [a, b] : [b, a]; n.to = o; o.opt = true; return; }
   a.to = b;
   for (const f of ['opt', 'heap', 'dec', 'guessed', 'zero']) if (a[f]) b[f] = a[f];
+  if (b.taken && !a.taken) b.taken = false;
   if (a.k === b.k) {
     if (a.k === 'tuple') {
       if (a.items.length === b.items.length) a.items.forEach((x, i) => same(x, b.items[i]));
@@ -230,7 +233,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         return K('bool');
       }
       case 'logic': { const ks = (e.operands ?? []).map((o) => x(o, sc)); if (ks.every((k) => k.at.k === 'bool')) return K('bool'); const out = K(); later.push({ run: () => { if (!ks.every((k) => k.at.k)) return false; const a = ks[0].at; if (ks.every((k) => k.at.k === a.k)) same(out, shape(a)); else out.at.k = 'mixed'; return true; } }); return out; }
-      case 'unary': { const k = x(e.value ?? e.operand, sc); if (!k.at.k) same(k, num()); return num(k.at.dec); }
+      case 'unary': { const k = x(e.value ?? e.operand, sc); if (!k.at.k) same(k, taken()); return num(k.at.dec); }
       case 'binary': return binary(e, sc);
       case 'member': {
         const o = x(e.object, sc);
@@ -268,9 +271,9 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
   const binary = (e, sc) => {
     const l = x(e.left, sc), r = x(e.right, sc), op = e.op;
     if (op === '%' && l.at.k === 'text') return K('text');
-    if (['/', '//', '%', '**', '<<', '>>'].includes(op)) { for (const k of [l, r]) if (!k.at.k) same(k, num()); return num(op === '/' || (op !== '<<' && op !== '>>' && (l.at.dec || r.at.dec))); }
+    if (['/', '//', '%', '**', '<<', '>>'].includes(op)) { for (const k of [l, r]) if (!k.at.k) same(k, ['<<', '>>'].includes(op) ? num() : taken()); return num(op === '/' || (op !== '<<' && op !== '>>' && (l.at.dec || r.at.dec))); }
     const out = K();
-    later.push({ run: () => arith(op, l, r, out), guess: () => { if (op !== '+' || !l.at.k) { if (!l.at.k) same(l, num()); if (!r.at.k && l.at.k === 'num') same(r, num()); } } });
+    later.push({ run: () => arith(op, l, r, out), guess: () => { if (op !== '+' || !l.at.k) { if (!l.at.k) same(l, taken()); if (!r.at.k && l.at.k === 'num') same(r, taken()); } } });
     return out;
   };
   const augmented = (e, v, sc) => {

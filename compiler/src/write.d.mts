@@ -1,6 +1,8 @@
 export const WRITE_SCHEMA: 'thunder-write-v1';
 export interface ChangedCase { inputs: Record<string, string | number | boolean>; before: string; after: string }
-export interface ChangedCases { checked: number; changed: ChangedCase[]; note: string }
+export interface ChangedCases { checked: number; changed: ChangedCase[];
+  /** Where the list comes from: Thunder's reading of the rule before and after. The code is not run. */
+  basis: 'reading'; note: string }
 export interface WriteChange { line: number; column: number; before: string; after: string }
 export function writeRule(args: {
   source: string; language?: string; file?: string; decision: string; line?: number | null;

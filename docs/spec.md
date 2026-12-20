@@ -382,14 +382,14 @@ Each kind of word keeps one hue everywhere it appears: in the picture, in Thunde
 | failure | orange, always with ✕ and "Fails" | Ways a function fails |
 | **pass** | **green** | **Only** a check that ran and passed |
 | **fail** | **red** | **Only** a check that ran and failed |
-| unread | grey, dashed | Not established |
+| unread | gray, dashed | Not established |
 
 **Solid lines** mean established: read exactly, or confirmed by a person. **Dashed lines** mean not established: not
 read, partly read, an AI summary, or not yet run.
 
 ## 8. Where each piece came from
 
-Every element carries one provenance chip. The words are shared with OpenThunder (ADR 0035). Chips are neutral grey
+Every element carries one provenance chip. The words are shared with OpenThunder (ADR 0035). Chips are neutral gray
 with a solid or dashed outline, and never borrow a word role's color, so yellow always means a fact.
 
 | Chip | Line | Meaning |

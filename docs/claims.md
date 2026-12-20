@@ -247,8 +247,28 @@ the change, on edge cases. A claim that no longer holds is a risk, with the inpu
 before, and where the claim is.
 
 **The claims from before the change decide.** If a change also edits, removes, or breaks a claims file, the earlier claims
-are still checked, and the edit is shown for someone to approve. A claim that was already broken is shown, but not blamed
-on this change.
+are still checked, and the edit is shown for someone to approve.
+
+**A claim that was already broken** is shown, and this change is blamed only for the cases it newly breaks. Both versions of
+the rule are tried on the same inputs, the limits of each, under the claim from before. Say the claim is "refunds are
+approved only up to 100":
+
+| The rule approved up to | Now it approves up to | The review says | A blocking claim |
+| --- | --- | --- | --- |
+| 100 | 1000 | No longer holds: 101 is approved (was review). | blocks |
+| 101 | 1000 | Already broken, and this change breaks it in more cases: 102, 999, 1000. 101 was broken before. | blocks |
+| 101 | 101 (another edit) | Already broken, and still is. This change breaks it in no more of the cases tried. | does not block |
+| 1000 | 101 | Already broken, and still is. It now holds in cases where it was broken before. | does not block |
+| 101 | 100 | Was broken, and holds now on the cases tried. | does not block |
+
+Each new case is run again on the rule from before, and shown with what it gave then. The counts are of the cases tried:
+edge cases are not every input, so the review never says how many inputs there are in all. When the cases that break the
+claim now cannot be tried on the rule from before, the review says it could not check, and a blocking claim blocks until it can.
+
+**One decision.** A claim blocks when it says `"enforce": "block"` and the review found a risk for it. The sentence "This
+claim blocks the change", the item's `blocks`, the review's `blocked`, "Blocked by a claim." in the summary line, and the
+exit code 1 of `thunder review` all come from that one decision. With `"enforce": "report"` the same risk is shown and
+nothing blocks.
 
 ## What "Proven" covers
 
@@ -307,3 +327,9 @@ r.status; // "proven", "violated", or "incomplete"
 ```
 
 `--json` gives the same (`thunder-claims-proof-v1`). The shape of a claims file is in `claims.schema.json` in the package.
+
+In a review (`thunder review --format json`, or `thunderReview` with `reviewClaims`), each claim in `claims` has `before`
+and `evidenceLevel` (its evidence word on each side), `change` (`broken`, `worse`, `still-broken`, `better`, `repaired`, or
+`unknown`), and `blocks`. A claim's item has `blocks: true` when it blocks, and its `evidence` has the `examples` this
+change broke (each with `before`, what the rule gave then) and the counts `newlyBroken`, `stillBroken`, `noLongerBroken`,
+`notCompared`, and `tried`. `blocked` is true when any item blocks.

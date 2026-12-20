@@ -40,7 +40,7 @@ You can also open those contracts in the browser and choose **Import OpenThunder
 
 A snapshot matches only when both its exact source hash and compiler version match the local evaluation. File paths join first; if a browser omits directories, a source hash must be unique on both sides. Atlas never joins by basename alone. Duplicate file paths or mission identities require review. Any source edit, including a comment, invalidates the corresponding source hash.
 
-“Matched” describes source and compiler identity, not authenticity or implementation correctness. Imported statuses never promote local claim verdicts. A compiler version change requires regenerating evidence with the matching compiler. OpenThunder's installed 0.4.2 dependency therefore appears stale against the local 0.5.0 compiler; release the compiler and update OpenThunder's dependency before expecting matching reports in normal installations.
+“Matched” describes source and compiler identity, not authenticity or implementation correctness. Imported statuses never promote local claim verdicts. A compiler version change requires regenerating evidence with the matching compiler. A report made by an OpenThunder that carries an older compiler than yours therefore appears stale; update OpenThunder's compiler, or regenerate the evidence, before expecting matching reports.
 
 Even with matching identity, missing checks, unavailable strict claim bindings, or case results inconsistent with local execution remain unavailable. A matching snapshot reporting a failed check stays flagged for review.
 

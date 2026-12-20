@@ -574,7 +574,7 @@ export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
   return { ok: true, file: model.file, line: model.line, language: model.language, notes: model.notes, inputs: model.inputs.map((x) => x.says), checked: inside.length, all, identity: claimIdentity(files, set, model), claims };
 }
 
-const shownExample = (model, r) => ({ ...(model.language === 'thunder' && r.line ? { line: r.line } : {}), values: r.values, says: valuesText(model, r.values), answer: r.answer, ...(r.moves ? { moves: r.moves } : {}), ...(r.stops == null ? {} : { stops: r.stops }) });
+export const shownExample = (model, r) => ({ ...(model.language === 'thunder' && r.line ? { line: r.line } : {}), values: r.values, says: valuesText(model, r.values), answer: r.answer, ...(r.moves ? { moves: r.moves } : {}), ...(r.stops == null ? {} : { stops: r.stops }) });
 /** Does an example have an amount in it that is not whole dollars? */
 const hasCents = (model, values) => model.inputs.some((x) => baseKind(x) === 'money' && /\.\d*[1-9]/.test(String(values[x.name])));
 /** An input written the way a report says it ("amount is $10 and sender is $25"), as values. null when it is not one. */

@@ -5,10 +5,12 @@ import { LEVEL_NAMES, buildSharePath, parseSharePath, parseShareQuery } from "@/
 import { readingOgImage } from "@/lib/reading-og";
 import { GitHubReading } from "./GitHubReading";
 
-type Props = { params: { slug: string[] }; searchParams: Record<string, string | string[] | undefined> };
+type Props = { params: Promise<{ slug: string[] }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 // The server sees only the names in the URL; the browser fetches and reads the code.
-export function generateMetadata({ params, searchParams }: Props): Metadata {
+export async function generateMetadata({ params: given, searchParams: asked }: Props): Promise<Metadata> {
+  const params = await given;
+  const searchParams = await asked;
   const parsed = parseSharePath(params.slug);
   if (!parsed.ok) return { title: "Shared reading", robots: { index: false } };
   const { owner, repo, ref, path } = parsed.value;
@@ -28,7 +30,9 @@ export function generateMetadata({ params, searchParams }: Props): Metadata {
   };
 }
 
-export default function SharedReadingPage({ params, searchParams }: Props) {
+export default async function SharedReadingPage({ params: given, searchParams: asked }: Props) {
+  const params = await given;
+  const searchParams = await asked;
   const parsed = parseSharePath(params.slug);
   if (!parsed.ok) {
     return (

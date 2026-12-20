@@ -427,8 +427,11 @@ primary := number | string | ('true'|'false') | ident('.'ident)*
 
 Identifiers resolve against the inputs object (dotted paths supported). A bare
 identifier that is not an input resolves to its own name, so `status == active` treats
-`active` as the literal `"active"`. Numeric coercion applies to comparisons, so a string
-input `"20"` compares numerically with `18`.
+`active` as the literal `"active"`. A declared input that is given no value has no value:
+it is not its own name. A text in plain decimal compares as its number next to a number,
+so a string input `"20"` compares numerically with `18`; `"1e2"`, `"0x10"` and `" 5 "` are
+text. Two texts compare as written (`"1.0"` is not `"1"`). In a decision each input is first
+read as its type, the type the generated code gives it, so both give the same answer.
 
 ## 19. Semantic types
 

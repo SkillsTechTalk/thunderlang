@@ -150,6 +150,8 @@ let READING_RUST = false;
 // Only JavaScript and TypeScript put values with code of their own inside backtick text.
 let READING_JS = false;
 let READING_PHP = false;
+// Only Ruby gives the words `and` and `or` the same strength.
+let READING_RUBY = false;
 
 /** For C# and Java: a flag per character, 1 inside text ("…", $"…", @"…", '…', """…""") or a comment. */
 function textRanges(src) {
@@ -2028,7 +2030,7 @@ function readKotlinIf(text, inputs, rules, unread, line, setOtherwise) {
     const after = rest.slice(elseAt).trim();
     if (!/^else\b/.test(after)) return false;
     const when = toThunderCondition(cond, inputs), result = thenPart == null ? null : toThunderOutcome(thenPart);
-    if (!when || !result) { unread.push({ line, text: `if (${cond.trim()})`, reason: 'This choice uses a condition or answer that is not a fixed value.' }); return true; }
+    if (!when || !result) { unread.push({ line, text: `if (${cond.trim()})`, reason: (when ? null : conditionLimit(cond, inputs)) ?? 'This choice uses a condition or answer that is not a fixed value.' }); return true; }
     local.push({ when, result, line });
     s = after.replace(/^else\s*/, '');
   }
@@ -2113,22 +2115,103 @@ function lex(text) {
 const ESCAPES = { __proto__: null, t: '\t', n: '\n', r: '\r', 0: '\0', '\\': '\\', '"': '"', "'": "'", '`': '`' };
 const unquote = (t) => t.slice(1, -1).replace(/\\([tnr0\\"'`])/g, (m, c) => ESCAPES[c]);
 
+// How tightly each language's own operators hold, kept while a condition is put into Thunder's words.
+//
+//   !status === "cancelled"      `!` holds `status` alone: (not status) is compared with the text
+//   !(status === "cancelled")    the brackets make it the whole comparison: not (status == "cancelled")
+//   not status == "cancelled"    the word `not` (Python, Ruby) is looser than a comparison, as in Thunder
+//   a || b and c                 Ruby and PHP: the words are looser than the signs: (a or b) and c
+//
+// The signs `!`, `&&`, `||` are written here as marks of their own, so they are told from the words until grouped.
+const SIGN_NOT = '\u0001!', SIGN_AND = '\u0001&&', SIGN_OR = '\u0001||';
+const COMPARES = new Set(['==', '!=', '<', '>', '<=', '>=']);
+const LITERAL = /^(?:"|-?\d)/;
+const asCode = (x) => (LITERAL.test(x) || /^(true|false)$/.test(x) ? x : `\`${x}\``);
+
+/**
+ * The flat words of a condition as a tree, by the source language's own precedence, then written in Thunder's with the
+ * brackets its meaning needs. Gives { when } or { limit: why this cannot be said in Thunder }, or null (not a condition).
+ */
+function groupCondition(toks) {
+  let pos = 0, limit = null;
+  const fail = (why) => { limit ??= why; throw fail; };
+  const peek = () => toks[pos];
+  // Ruby gives its words `and` and `or` the same strength, read from the left; elsewhere `and` holds tighter.
+  const wordOr = () => {
+    let n = READING_RUBY ? wordNot() : wordAnd();
+    while (peek() === 'or' || (READING_RUBY && peek() === 'and')) { const k = toks[pos++]; n = { k, a: n, b: READING_RUBY ? wordNot() : wordAnd() }; }
+    return n;
+  };
+  const wordAnd = () => { let n = wordNot(); while (peek() === 'and') { pos++; n = { k: 'and', a: n, b: wordNot() }; } return n; };
+  const wordNot = () => { if (peek() === 'not') { pos++; return { k: 'not', a: wordNot() }; } return signOr(); };
+  const signOr = () => { let n = signAnd(); while (peek() === SIGN_OR) { pos++; n = { k: 'or', a: n, b: signAnd() }; } return n; };
+  const signAnd = () => { let n = compare(); while (peek() === SIGN_AND) { pos++; n = { k: 'and', a: n, b: compare() }; } return n; };
+  const compare = () => {
+    const a = unary();
+    if (!COMPARES.has(peek())) return a;
+    const op = toks[pos++], b = unary();
+    if (COMPARES.has(peek())) throw fail; // a < b < c: two comparisons, or one that takes the first's answer, by language
+    for (const [x, other] of [[a, b], [b, a]]) {
+      if (x.k !== 'not' || !x.sign) continue;
+      // `!x` beside a comparison is a yes/no of its own. It can only be the same as, or not the same as, another yes/no.
+      const what = x.a.k === 'atom' ? asCode(x.a.v) : 'what follows it';
+      if (x.a.k === 'not') fail(`Here \`!!\` turns ${x.a.a.k === 'atom' ? asCode(x.a.a.v) : 'a value'} into a yes or no before it is compared. Thunder does not read that as a rule. Without \`!!\`, the value itself is compared.`);
+      if (!/^[!=]=$/.test(op) || (other.k === 'atom' && LITERAL.test(other.v))) fail(`Here \`!\` applies to ${what} alone, before the comparison, so a yes or no is compared with ${other.k === 'atom' ? asCode(other.v) : 'the other side'}. Thunder does not read that as a rule. To negate the whole comparison, the code needs brackets: \`!(…)\`.`);
+    }
+    return { k: 'cmp', op, a, b };
+  };
+  const unary = () => { if (peek() === SIGN_NOT) { pos++; return { k: 'not', sign: true, a: unary() }; } return primary(); };
+  const primary = () => {
+    const t = toks[pos++];
+    if (t === '(') { const n = wordOr(); if (toks[pos++] !== ')') throw fail; return { k: 'group', a: n }; }
+    if (t == null || t === ')' || t === 'and' || t === 'or' || t === 'not' || t === SIGN_AND || t === SIGN_OR || COMPARES.has(t)) throw fail;
+    return { k: 'atom', v: t };
+  };
+  let tree;
+  try { tree = wordOr(); if (pos !== toks.length) throw fail; } catch (e) { if (e !== fail) throw e; return limit ? { limit } : null; }
+  // A bare number or text beside and/or/not is not compared with anything: `x == 1 or 2` is not "x is 1 or 2".
+  const inner = (n) => (n.k === 'group' ? inner(n.a) : n);
+  const bare = (n, word) => { const x = inner(n); if (x.k === 'atom' && LITERAL.test(x.v)) limit ??= `Here ${x.v} stands alone beside \`${word}\`: it is not compared with anything. Thunder does not read a bare value as a yes or no. Each side of \`${word}\` needs a comparison of its own.`; };
+  const PREC = { __proto__: null, or: 1, and: 2, not: 3, cmp: 4, atom: 5 };
+  const say = (n0, need = 0) => {
+    const n = inner(n0);
+    let out;
+    if (n.k === 'atom') return need > PREC.cmp && !LITERAL.test(n.v) && / /.test(n.v) ? `(${n.v})` : n.v; // (a.equals(b) is written as its own comparison)
+    if (n.k === 'not') { const a = inner(n.a); if (a.k === 'not') return say(a.a, need); bare(n.a, 'not'); out = `not ${say(n.a, PREC.not)}`; } // !!x is x
+    else if (n.k === 'cmp') out = `${say(n.a, PREC.cmp + 1)} ${n.op} ${say(n.b, PREC.cmp + 1)}`;
+    else { bare(n.a, n.k); bare(n.b, n.k); out = `${say(n.a, PREC[n.k])} ${n.k} ${say(n.b, PREC[n.k] + 1)}`; }
+    return PREC[n.k] < need ? `(${out})` : out;
+  };
+  const when = say(tree);
+  return limit ? { limit } : { when };
+}
+
 /** Convert a condition to ThunderLang, or return null with nothing guessed. */
-export function toThunderCondition(text, inputs = []) {
+export function toThunderCondition(text, inputs = []) { return readCondition(text, inputs)?.when ?? null; }
+
+/**
+ * Why a condition that is valid code is not read into a rule, when Thunder knows exactly why: the code groups it in a
+ * way Thunder's words would lose. Null when there is nothing more exact to say than "not read".
+ */
+export function conditionLimit(text, inputs = []) { return readCondition(text, inputs)?.limit ?? null; }
+
+function readCondition(text, inputs = []) {
   // (A condition of thousands of parts, or hundreds of brackets deep, is not read into a rule.)
   if (String(text).length > 20000) return null;
   const toks = lex(text);
   let deep = 0;
   for (const t of toks ?? []) if (t === '(') { if (++deep > 200) return null; } else if (t === ')') deep--;
   if (!toks || !toks.length) return null;
+  const toThunderCondition = (t, ins) => readCondition(t, ins)?.when ?? null;
   const out = [];
   for (let i = 0; i < toks.length; i++) {
     let t = toks[i];
     const next = toks[i + 1];
     if (t === 'this' || t === 'self') { if (next === '.') i++; continue; }
-    if (t === '&&' || t === 'and') { out.push('and'); continue; }
-    if (t === '||' || t === 'or') { out.push('or'); continue; }
-    if (t === '!' || t === 'not') { out.push('not'); continue; }
+    if (t === '&&') { out.push(SIGN_AND); continue; }
+    if (t === '||') { out.push(SIGN_OR); continue; }
+    if (t === '!') { out.push(SIGN_NOT); continue; }
+    if (t === 'and' || t === 'or' || t === 'not') { out.push(t); continue; }
     if (t === '===' || t === '==') { out.push('=='); continue; }
     if (t === '!==' || t === '!=') { out.push('!='); continue; }
     if (['>', '<', '>=', '<=', '(', ')'].includes(t)) { out.push(t); continue; }
@@ -2188,9 +2271,10 @@ export function toThunderCondition(text, inputs = []) {
     return null;
   }
   for (let k = 0; k < out.length; k++) if (/^[<>]=?$/.test(out[k]) && (/^"/.test(out[k - 1] || '') || /^"/.test(out[k + 1] || ''))) return null; // text ordering differs by language
-  const expr = out.join(' ').replace(/\( /g, '(').replace(/ \)/g, ')').replace(/not \(/g, 'not (').replace(/\bnot not /g, ''); // !!x is x
-  try { compileExpr(expr, { inputs }); } catch { return null; }
-  return simplifyExpr(expr);
+  const grouped = groupCondition(out);
+  if (!grouped?.when) return grouped;
+  try { compileExpr(grouped.when, { inputs }); } catch { return null; }
+  return { when: simplifyExpr(grouped.when) };
 }
 
 function findClose(toks, open) {
@@ -2212,6 +2296,10 @@ function splitArgs(toks) {
   return args;
 }
 
+// Words that are an answer of their own kind when written without quotes (`return false`, `return True`, `return NaN`):
+// as a text they keep their quotes, so "false" is never read as No. (A bare null, None, or nil is not read as an answer
+// at all, so the text "None" has nothing to be confused with and stays a plain name.)
+const NOT_A_NAME = /^(?:true|false|nan)$/i;
 /** An answer a decision can return: a string, enum member, number, or boolean. Null otherwise. */
 export function toThunderOutcome(text) {
   let s = String(text).trim().replace(/;$/, '').trim();
@@ -2226,7 +2314,8 @@ export function toThunderOutcome(text) {
     if (m[1] != null && /#\{|\$\{|\$[A-Za-z_]/.test(m[1])) return null;
     const v = m[1] ?? m[2] ?? m[3];
     if (v === '') return null; // an empty string is not an answer a reader can act on
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(v) ? v : JSON.stringify(v);
+    // (The text "false" is not the value false: a caller that asks "is it true?" gets yes for the text. It stays quoted.)
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(v) && !NOT_A_NAME.test(v) ? v : JSON.stringify(v);
   }
   if (/^-?\d+(\.\d+)?(f64|f32|[fFdDmMlL])?$/.test(s)) return s.replace(/(f64|f32|[fFdDmMlL])$/, '');
   if (/^(true|false|True|False)$/.test(s)) return s.toLowerCase();
@@ -2709,7 +2798,7 @@ function readBraceStatements(stmts, language, inputs) {
   const take = (cond, outcomeText, line) => {
     const when = cond == null ? null : toThunderCondition(cond, inputs);
     const result = toThunderOutcome(outcomeText);
-    if (cond != null && !when) { unread.push({ line, text: `if ${cond}`, reason: 'This condition uses something besides comparisons and and/or/not.' }); return false; }
+    if (cond != null && !when) { unread.push({ line, text: `if ${cond}`, reason: conditionLimit(cond, inputs) ?? 'This condition uses something besides comparisons and and/or/not.' }); return false; }
     if (!result) { unread.push({ line, text: outcomeText.trim(), reason: 'This answer is computed, not a fixed value.' }); return false; }
     if (when == null) otherwise = { result, line }; else rules.push({ when, result, line });
     return true;
@@ -2878,7 +2967,7 @@ function readTernary(text, inputs, rules, unread, line, setOtherwise) {
     if (c < 0) return false;
     const when = toThunderCondition(s.slice(0, q), inputs);
     const result = toThunderOutcome(s.slice(q + 1, c));
-    if (!when || !result) { unread.push({ line, text: s.slice(0, 120), reason: 'This choice uses a condition or answer that is not a fixed value.' }); return true; }
+    if (!when || !result) { unread.push({ line, text: s.slice(0, 120), reason: (when ? null : conditionLimit(s.slice(0, q), inputs)) ?? 'This choice uses a condition or answer that is not a fixed value.' }); return true; }
     local.push({ when, result, line });
     s = s.slice(c + 1).trim();
   }
@@ -2964,7 +3053,7 @@ function readPythonBody(body, inputs) {
       }
       if (!r || (!inline && deeper.length > 1)) { unread.push({ line, text: text.slice(0, 120), reason: 'This branch does more than choose an answer.' }); continue; }
       const when = toThunderCondition(m[1], inputs), result = toThunderOutcome(r[1]);
-      if (!when) { unread.push({ line, text: `if ${m[1]}`, reason: 'This condition uses something besides comparisons and and/or/not.' }); continue; }
+      if (!when) { unread.push({ line, text: `if ${m[1]}`, reason: conditionLimit(m[1], inputs) ?? 'This condition uses something besides comparisons and and/or/not.' }); continue; }
       if (!result) { unread.push({ line, text: r[1], reason: 'This answer is computed, not a fixed value.' }); continue; }
       rules.push({ when, result, line });
       continue;
@@ -2980,7 +3069,7 @@ function readPythonBody(body, inputs) {
       if (tern) {
         const when = toThunderCondition(tern[2], inputs), a = toThunderOutcome(tern[1]), b = toThunderOutcome(tern[3]);
         if (when && a && b) { rules.push({ when, result: a, line }); otherwise = { result: b, line }; }
-        else unread.push({ line, text: m[1].slice(0, 120), reason: 'This choice uses a condition or answer that is not a fixed value.' });
+        else unread.push({ line, text: m[1].slice(0, 120), reason: (when ? null : conditionLimit(tern[2], inputs)) ?? 'This choice uses a condition or answer that is not a fixed value.' });
         continue;
       }
       const result = toThunderOutcome(m[1]);
@@ -3134,6 +3223,7 @@ function rbExpr(text) {
   return bad ? null : out;
 }
 const rbCond = (text, inputs, negate = false) => { const e = rbExpr(text); return e == null ? null : toThunderCondition(negate ? `!(${e})` : e, inputs); };
+const rbLimit = (text, inputs) => { const e = rbExpr(text); return e == null ? null : conditionLimit(e, inputs); };
 const rbOutcome = (text) => { const e = rbExpr(String(text).replace(/^return\s+/, '')); return e == null ? null : toThunderOutcome(e); };
 
 /** Ruby ranges as the reader's range forms: a..b is inclusive (a..=b), a...b excludes b (a..b). */
@@ -3169,7 +3259,7 @@ function readRubyBody(body, inputs) {
       const stmt = m[1].trim();
       const fixed = /^return\s+\S/.test(stmt) ? rbOutcome(stmt) : null;
       if (fixed) {
-        if (!when) unread.push({ line: st.line, text: t.slice(0, 120), reason: 'This condition uses something besides comparisons and and/or/not.' });
+        if (!when) unread.push({ line: st.line, text: t.slice(0, 120), reason: rbLimit(m[3], inputs) ?? 'This condition uses something besides comparisons and and/or/not.' });
         else rules.push({ when, result: fixed, line: st.line });
         return;
       }
@@ -3218,7 +3308,7 @@ function readRubyBody(body, inputs) {
         if (!result) { unread.push({ line: p.line, text: p.cond ? `${p.negate ? 'unless' : 'if'} ${p.cond}` : 'else', reason: 'This branch does more than choose an answer.' }); return; }
         if (p.cond == null) { fallback = { result, line: p.line }; continue; }
         const when = rbCond(p.cond, inputs, p.negate);
-        if (!when) { unread.push({ line: p.line, text: `if ${p.cond}`, reason: 'This condition uses something besides comparisons and and/or/not.' }); return; }
+        if (!when) { unread.push({ line: p.line, text: `if ${p.cond}`, reason: rbLimit(p.cond, inputs) ?? 'This condition uses something besides comparisons and and/or/not.' }); return; }
         local.push({ when, result, line: p.line });
       }
       rules.push(...local);
@@ -3614,6 +3704,7 @@ export function readCode(source, opts = {}) {
   // (Set before anything looks at the text: how a quote ends must not depend on which file was read before this one.)
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';
+  READING_RUBY = lang === 'ruby';
   READING_JS = lang === 'javascript' || lang === 'typescript';
   forgetSteps(); SPLIT.clear(); STRIPPED.clear();
   // Literals whose inside looks like code (patterns, text blocks, heredocs) are held aside while the code is read.
@@ -3688,6 +3779,7 @@ function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';
+  READING_RUBY = lang === 'ruby';
   READING_JS = lang === 'javascript' || lang === 'typescript';
   // SQL is read by its own reader: tables, rules (CHECK, UNIQUE), views, functions, procedures, triggers.
   if (lang === 'sql') return sqlReading(src);

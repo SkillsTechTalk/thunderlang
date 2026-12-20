@@ -10,6 +10,9 @@
 # To release: bump the version (compiler/package.json, CHANGELOG.md, COMPILER_VERSION in compiler/src/emit.mjs,
 # and editors/vscode/package.json to match), merge to main. Then update PUBLISHED_VERSION in src/lib/facts.ts.
 #
+# Actions are pinned to a full commit, with the version it is in a comment. To move to a newer version, look up the
+# commit its tag points to (gh api repos/actions/checkout/git/ref/tags/<tag>) and change both together.
+#
 # Before a release, run this workflow by hand with trust_check on: it asks npm for a publish token exactly as
 # `npm publish` would, reports whether npm granted it, and throws the token away. Nothing is published.
 
@@ -28,9 +31,10 @@ on:
         type: boolean
         default: false
 
+# The workflow itself can only read the repository. The identity token a registry verifies (instead of a stored
+# token) is given to each publishing job below, and to nothing else.
 permissions:
   contents: read
-  id-token: write # lets each registry verify this workflow instead of a stored token
 
 concurrency:
   group: release
@@ -41,6 +45,9 @@ jobs:
     name: npm trust check (publishes nothing)
     if: inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # asks npm for a token exactly as a publish would
     steps:
       - name: Ask npm for a publish token, then discard it
         run: |
@@ -60,13 +67,18 @@ jobs:
     name: npm (@skillstech/thunderlang)
     if: ${{ !inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang' }} # the public repository only: registries trust it by name
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm verifies this job; no stored token
     defaults:
       run:
         working-directory: compiler
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -98,13 +110,18 @@ jobs:
     name: VS Code Marketplace (openthunder.thunderlang)
     if: ${{ !inputs.trust_check && github.repository == 'SkillsTechTalk/thunderlang' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the Marketplace verifies this job; no stored token
     defaults:
       run:
         working-directory: editors/vscode
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 

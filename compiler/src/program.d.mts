@@ -21,7 +21,7 @@ export function formatDiagnostic(...args: unknown[]): string;
 export function runInProcess(options: { entry: CoreResult; cwd: string; deeper?: boolean; readText?: ReadText }): RunOutput;
 export function recordedRun(options: { entry: CoreResult; cwd: string; readText?: ReadText }): Recording;
 export function testInProcess(options: { results: CoreResult[]; cwd: string; deeper?: boolean; readText?: ReadText }): RunOutput;
-export interface ScreenAppHandle { render(): unknown; readonly screen: string | null; press(label: string, nth?: number): { off: boolean; tree: unknown }; type(label: string, text: string, nth?: number): { tree: unknown } }
+export interface ScreenAppHandle { render(): unknown; readonly screen: string | null; press(label: string, nth?: number): { off: boolean; tree: unknown }; type(label: string, text: string, nth?: number): { tree: unknown; problem: string | null } }
 /** The same handle, by the name apps expect. */
 export type ScreenApp = ScreenAppHandle;
 export function screenApp(options: { entry: CoreResult; cwd?: string; readText?: ReadText }): ScreenAppHandle;
@@ -35,7 +35,7 @@ export function goNamespaces(results: CoreResult[]): Map<string, unknown>;
 export function toRust(program: unknown, info: unknown, options?: { source?: string; imports?: unknown[] }): string;
 export function toReact(program: unknown, info: unknown, options?: { source?: string }): string;
 export function hasScreens(info: unknown): boolean;
-export function pythonToCore(source: string): { core: string; functions: Array<{ name: string; exact: boolean }>; [k: string]: unknown };
+export function pythonToCore(source: string): { core: string; functions: Array<{ name: string; exact: boolean; conditional: boolean }>; [k: string]: unknown };
 /**
  * Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md).
  * `earlier`: the code this builds on, oldest first. What it needs from there is translated with it and given in `needs`.
@@ -44,7 +44,7 @@ export function codeToCore(source: string, language: string, options?: { earlier
   needs?: { names: string[]; core: string; functions: Array<{ name: string; exact: boolean; [k: string]: unknown }>; notTranslated: Array<{ line: number | null; code: string; why: string }> };
   core: string;
   language: string;
-  functions: Array<{ name: string; coreName: string | null; line: number; exact: boolean; notTranslated: Array<{ line: number | null; code: string; why: string }>; assumptions: Array<{ line: number | null; says: string }>; [k: string]: unknown }>;
+  functions: Array<{ name: string; coreName: string | null; line: number; exact: boolean; /** Exact only while what it assumes holds; the assumptions are not checked when it runs. */ conditional: boolean; notTranslated: Array<{ line: number | null; code: string; why: string }>; assumptions: Array<{ line: number | null; says: string }>; [k: string]: unknown }>;
   module: { notTranslated: Array<{ line: number | null; code: string; why: string }> };
 };
 /** The language of a file name when Thunder prints it as Core ('java', 'go', …), or null. */

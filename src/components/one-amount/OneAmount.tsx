@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { HighlightedCode } from "@/lib/highlight";
 import FOUND from "@/lib/one-amount.json";
-import { centsOf, dollars, RECIPIENT, SENDER } from "./amounts.mjs";
+import { centsOf, dollars, RECIPIENT, SENDER, whyNot } from "./amounts.mjs";
 
 type Try = { cents: number; sender: string; recipient: string; right: boolean };
 const IDEAS = [1000, 4999, 1];
@@ -16,9 +16,9 @@ export function OneAmount() {
   const [busy, setBusy] = useState(false);
   const last = tries[0] ?? null, found = tries.some((t) => !t.right);
 
-  async function run(cents: number | null) {
+  async function run(cents: number | null, why = "") {
     if (busy) return;
-    if (cents == null) { setProblem(`Type an amount from $0.01 to $${SENDER}.00.`); return; }
+    if (cents == null) { setProblem(why || `Type an amount from $0.01 to $${SENDER}.00.`); return; }
     setProblem(""); setBusy(true); setText(dollars(cents).slice(1));
     try { const { transfer } = await import("./rule.mjs"); const r = transfer(cents); setTries((was) => [{ cents, ...r }, ...was.filter((t) => t.cents !== cents)]); }
     catch { setProblem("The transfer could not run here. Reload the page to try again."); }
@@ -31,7 +31,7 @@ export function OneAmount() {
         <h2 className="text-2xl font-semibold text-white">All {FOUND.tests} tests pass. One amount is still wrong.</h2>
         <p className="mt-2 text-haze-200">A transfer takes an amount from the sender and gives it to the recipient. Someone hid one wrong line in its code. Can you find the amount that goes wrong?</p>
 
-        <form className="mt-5" onSubmit={(e) => { e.preventDefault(); run(centsOf(text)); }} noValidate>
+        <form className="mt-5" onSubmit={(e) => { e.preventDefault(); run(centsOf(text), whyNot(text)); }} noValidate>
           <label htmlFor="one-amount" className="text-sm text-haze-100">The sender has ${SENDER}, the recipient ${RECIPIENT}. Send:</label>
           <div className="mt-2 flex gap-2">
             <span className="flex min-w-0 flex-1 items-center rounded-xl border border-white/25 bg-ink-950 px-3 focus-within:outline focus-within:outline-2 focus-within:outline-gold-300">

@@ -144,9 +144,14 @@ function TutorialContent({ storage, storageKey = "thunder-beginner-v1", onOpenAp
     /* @__PURE__ */ jsxs(View, { accessibilityLiveRegion: "polite", style: { gap: 10 }, children: [
       result?.ok && /* @__PURE__ */ jsxs(Fragment, { children: [
         /* @__PURE__ */ jsx(Text, { style: { color: ink, fontWeight: "700" }, children: result.complete ? "Lesson checked" : "Keep going" }),
-        /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: ink, fontFamily: mono }, children: result.output || (result.tests ? result.tests.passed ? "Test passed" : "Test failed" : "Nothing displayed.") }),
-        /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: result.feedback }),
-        result.tests && !result.tests.passed && /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: muted }, children: result.tests.output })
+        result.tests && !result.tests.passed ? /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(Text, { style: { color: t.warning, lineHeight: 24 }, children: result.feedback }),
+          /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: muted }, children: result.tests.output }),
+          result.output ? /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: ink, fontFamily: mono }, children: result.output }) : null
+        ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
+          /* @__PURE__ */ jsx(Text, { selectable: true, style: { color: ink, fontFamily: mono }, children: result.output || (result.tests ? "Test passed" : "Nothing displayed.") }),
+          /* @__PURE__ */ jsx(Text, { style: { color: muted, lineHeight: 24 }, children: result.feedback })
+        ] })
       ] }),
       result && !result.ok && (() => {
         const p = result.problem ?? { line: null, code: null, message: copy.stopped, hint: copy.stoppedHint };

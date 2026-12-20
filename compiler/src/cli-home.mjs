@@ -5,7 +5,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { findPython, findProjectRoot } from './core/project.mjs';
+import { findPython, findProjectRoot, TARGETS, TARGET_NAMES } from './core/project.mjs';
 import { paint, useColor } from './term.mjs';
 
 /** The commands `thunder` understands besides those listed in the full help (kept in sync by a test). */
@@ -16,6 +16,9 @@ export function knownCommands(fullHelp) {
   const listed = [...fullHelp.matchAll(/^ {2}([a-z][a-z0-9-]*(?: \| [a-z][a-z0-9-]*)*)(?=[\s<[]|$)/gm)].flatMap((m) => m[1].split(' | '));
   return [...new Set([...listed, ...EXTRA_COMMANDS])].sort();
 }
+
+// The languages a program builds to, from the list `thunder build --target` accepts (React builds an app, not a program).
+const LANGUAGES_BUILT = ((names) => `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`)(TARGETS.filter((t) => t !== 'react').map((t) => TARGET_NAMES[t]));
 
 /** The home screen: the few things most people need, with real examples. */
 export function homeText(version, commandCount) {
@@ -35,7 +38,7 @@ More
   thunder doctor           check that your computer is ready
   thunder completion zsh   press Tab to complete commands (also bash, fish)
 
-Programs you write in Thunder run as Python today. Docs: https://thunderlang.dev/docs`;
+Thunder programs build to ${LANGUAGES_BUILT}. Docs: https://thunderlang.dev/docs`;
 }
 
 /** Commands the full help names only as another name, or not at all. */

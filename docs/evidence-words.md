@@ -28,7 +28,9 @@ versions of a function, cross-language conformance) is **Tested**, and says how 
   try, it says how many of how many were tried and does not say *same*), Partially checked when steps were compared only by reading.
 - `thunder review`: a rule whose code changed but whose answers match on every edge case tried is marked Tested;
   "Only the form changed" is kept for code that is identical apart from spacing, comments, or its own names.
-- `thunder write`: Proven for the code's shape, Tested for `--test` and `--behaviour` runs, Violated when either fails.
+- `thunder write`: Proven for the code's shape, Tested for `--test` and `--behavior` runs, Violated when either fails.
+  The list of answers that change when a rule is edited is none of these: it is worked out from Thunder's reading of
+  the rule before and after, and says so. The code is not run for it.
 - `thunder coverage` and `thunder report` count claims that *name* a check. Naming a check is not running it, and
   they say so.
 - The [proof matrix](/proof), the [Atlas](/atlas), and the playground use the same words.

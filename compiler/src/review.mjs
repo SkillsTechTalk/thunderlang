@@ -10,7 +10,8 @@
 // leave some details out. Pure and browser-safe: takes [{ path, source }] for each side; the CLI does the git work.
 import { thunderModel, readLevel, modelText } from './model.mjs';
 import { codeTokens, sameTokens, headValues, bodyEnd, IMPORT_LINE, FRAME_LINE } from './code-tokens.mjs';
-import { comparePlainRules, nameKey } from './same.mjs';
+import { comparePlainRules, nameKey, answerForms } from './same.mjs';
+import { sayCondition } from './read.mjs';
 import { readableLanguage } from './read-repo.mjs';
 import { byText } from './text-order.mjs';
 import { isCoreProgram } from './core/kind.mjs';
@@ -24,7 +25,7 @@ export const REVIEW_MARKER = '<!-- thunder-review -->';
 
 const SEVERITY_ORDER = ['risk', 'meaning', 'form'];
 // Within a severity, what a reviewer should read first.
-const KIND_ORDER = ['claim-broken', 'claim-changed', 'claim-unchecked', 'unreadable', 'test-fails', 'access-wider', 'callers', 'input-renamed', 'promise-changed', 'needs-changed', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
+const KIND_ORDER = ['claim-broken', 'claim-changed', 'claim-unchecked', 'claim-repaired', 'unreadable', 'test-fails', 'access-wider', 'callers', 'input-renamed', 'promise-changed', 'needs-changed', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
   'rule-limit', 'rule-answer', 'value-changed', 'rule-new-answer', 'rule-removed-answer', 'rule-facts', 'input-added', 'input-removed',
   'gives-back-added', 'gives-back-removed', 'gives-back-changed', 'effect-removed', 'effect-changed', 'relies-on', 'hidden',
   'steps', 'outside', 'added', 'removed', 'thing', 'renamed', 'moved', 'proof-step', 'form'];
@@ -197,6 +198,64 @@ function item(kind, severity, subject, where, says, evidence) {
 const whereOf = (e, line) => ({ file: e.m.file, line: line ?? e.m.lines[0] });
 const subjectOf = (e) => (e.m.route ? e.m.route : `${e.m.label}${e.m.yesNo ? '?' : ''}`);
 
+// ── Answers as the code writes them ──────────────────────────────────────────────────────────────────────────
+//
+//   return "false"   ->  the text "false"        return "priority_delivery"  ->  the text "priority_delivery"
+//   return false     ->  No, a yes/no value      return "priorityDelivery"   ->  the text "priorityDelivery"
+//
+// In words both pairs read alike (No; Priority delivery), and a caller treats them differently. So an answer is
+// compared as the value the code writes, and its readable name is made only for showing it.
+
+/** An answer with its kind, read from the rule's own line: { type, value, says }. */
+function typedAnswer(e, result, line) {
+  const r = String(result), made = (type, value, says) => ({ type, value, says });
+  if (/^"/.test(r)) { let v = r.slice(1, -1); try { v = JSON.parse(r); } catch { /* as written */ } return made('text', v, `the text ${JSON.stringify(v)}`); }
+  if (/^(true|false)$/.test(r)) return made('yes/no', r === 'true', `${r === 'true' ? 'Yes' : 'No'}, a yes/no value`);
+  if (/^-?\d/.test(r)) return made('number', r, `the number ${r}`);
+  // A bare word is a text ("Approve") or a name the code declares (Status.Approve): its own line says which.
+  const esc = r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const forms = (code) => ({ text: new RegExp(`(["'\`])${esc}\\1`).test(code), name: code.match(new RegExp(`(?<![\\w"'\`.:])(?:[A-Za-z_]\\w*(?:\\.|::))*${esc}(?![\\w"'\`])`))?.[0] });
+  const own = line == null ? null : e.code[line - e.m.lines[0]];
+  let f = own == null ? { text: false, name: null } : forms(own);
+  if (f.text === !!f.name) f = forms(e.code.join('\n'));
+  if (f.text && !f.name) return made('text', r, `the text ${JSON.stringify(r)}`);
+  if (f.name && !f.text) return made('name', f.name, `the name ${f.name}`);
+  return made('unknown', r, `${r} (Thunder could not tell whether the code writes this as a text or as a name)`);
+}
+/** Where a rule gives an answer: the line of the first rule that gives it. */
+const answerLine = (e, result) => { const it = e.m.item; return [...(it?.rules ?? []), it?.otherwise].find((r) => r && String(r.result) === String(result))?.line ?? null; };
+/**
+ * Both sides of a changed answer for showing: the readable names when they tell the two apart and are one kind of
+ * value, else each value as the code writes it. The values themselves are always given (beforeValue, afterValue).
+ */
+function answerPair(o, n, old, now, lineOld = answerLine(o, old), lineNew = answerLine(n, now)) {
+  const a = typedAnswer(o, old, lineOld), b = typedAnswer(n, now, lineNew);
+  // (Readable names drop capitals, quotes, and the marks between words: "next-day" and "next_day" are one name.)
+  const plain = a.type === b.type && a.type !== 'unknown' && nameKey(answerWords(old)).replace(/"/g, '') !== nameKey(answerWords(now)).replace(/"/g, '');
+  return { before: plain ? answerWords(old) : a.says, after: plain ? answerWords(now) : b.says, beforeValue: { type: a.type, value: a.value }, afterValue: { type: b.type, value: b.value } };
+}
+const sameAnswer = (p) => p.beforeValue.type === p.afterValue.type && p.beforeValue.value === p.afterValue.value;
+
+/**
+ * Two versions that ask the same questions in the same order and give another answer to some: each is said with both
+ * values as the code writes them. For rules that could not be drawn as cards (a text answer such as "false" or "on hold").
+ * Gives back whether anything was said.
+ */
+function answerChanges(o, n, items) {
+  const a = o.m.item, b = n.m.item;
+  if (a?.kind !== 'decision' || b?.kind !== 'decision' || !a.otherwise || !b.otherwise || a.rules.length !== b.rules.length || a.rules.some((r, i) => r.when !== b.rules[i].when)) return false;
+  const subject = subjectOf(n), label = n.m.label + (n.m.yesNo ? '?' : ''), from = items.length;
+  const lines = (it) => [...it.rules.map((r) => `${r.result} when ${sayCondition(r.when)}`), `${it.otherwise.result} otherwise`];
+  [...a.rules, a.otherwise].forEach((r, i) => {
+    const r2 = b.rules[i] ?? b.otherwise, pair = answerPair(o, n, r.result, r2.result, r.line, r2.line);
+    if (sameAnswer(pair)) return;
+    const facts = i < a.rules.length ? sayCondition(r.when) : a.rules.length ? 'no rule before it holds' : null;
+    items.push(item('rule-answer', 'meaning', subject, whereOf(n, r2.line), `${label}: ${facts ? `when ${facts}, ` : ''}it now gives ${pair.after} (was ${pair.before}).`,
+      { before: lines(a), after: lines(b), counterexample: { facts: facts ?? 'always', ...pair } }));
+  });
+  return items.length > from;
+}
+
 /** Pair two lists by a key, keeping order: [[a, b]] with a or b missing when it has no partner. */
 function pairBy(as, bs, key) {
   const left = new Map();
@@ -221,14 +280,17 @@ function ruleChanges(o, n, r, items) {
   if (r.counterexample) {
     const ins = r.inputs ?? o.m.rule.inputs;
     const facts = ins.map((i) => { const v = r.counterexample.values[i.id]; return i.kind === 'yesno' ? (v ? i.yes ?? `${i.label} is yes` : i.no ?? `${i.label} is no`) : `${i.label.replace(/^the /, '')} is ${v}`; }).join(' and ');
-    evidence.counterexample = { facts, before: answerWords(r.counterexample.old), after: answerWords(r.counterexample.new), values: r.counterexample.values };
+    evidence.counterexample = { facts, ...answerPair(o, n, r.counterexample.old, r.counterexample.new), values: r.counterexample.values };
   }
+  // Answers that differ only in how the code writes them read alike here: then both lists show them as written.
+  const written = (e) => { const it = e.m.item; return it?.kind === 'decision' && it.otherwise ? [...it.rules.map((x) => `${x.result} when ${sayCondition(x.when)}`), `${it.otherwise.result} otherwise`] : null; };
+  if (evidence.before.join('\n') === evidence.after.join('\n') && written(o) && written(n)) Object.assign(evidence, { before: written(o), after: written(n) });
   let said = false;
   // Someone who was kept out is now let in: said first, with every such case.
   const wider = accessWidened(n.m.name, o.m.rule, n.m.rule);
   if (wider) {
     const inWords = (values) => wider.inputs.map((i) => { const v = values[i.id]; return i.kind === 'yesno' ? (v ? i.yes ?? `${i.label} is yes` : i.no ?? `${i.label} is no`) : `${i.label.replace(/^the /, '')} is ${v}`; }).join(' and ');
-    const cases = wider.cases.map((c) => ({ facts: inWords(c.values), before: answerWords(c.before), after: answerWords(c.after), values: c.values }));
+    const cases = wider.cases.map((c) => ({ facts: inWords(c.values), ...answerPair(o, n, c.before, c.after), values: c.values }));
     evidence.counterexample = cases[0]; evidence.newlyAllowed = cases; evidence.reasons = wider.why;
     items.push(item('access-wider', 'risk', subject, whereOf(n), `${label}: may now let more through. ${cases.slice(0, 3).map((c) => `When ${c.facts}, it now gives ${c.after} (was ${c.before}).`).join(' ')}${cases.length > 3 ? ` ${cases.length - 3} more such ${cases.length === 4 ? 'case is' : 'cases are'} in the details.` : ''} It reads as a permission (${wider.why.join(', ')}): check that this is meant.`, evidence));
     return;
@@ -429,6 +491,11 @@ function compareInputNames(o, n, items, S, renames, { only = false } = {}) {
   return items.length > from;
 }
 
+/** The same code apart from the fixed values written in it (texts, numbers, yes and no). */
+const VALUE_WORD = /^(?:true|false|True|False)$/;
+const onlyValuesDiffer = (a, b) => a.length === b.length && a.exact == null && b.exact == null
+  && a.every((x, i) => x.t === b[i].t || ((x.k === 'str' || x.k === 'num' || VALUE_WORD.test(x.t)) && (b[i].k === 'str' || b[i].k === 'num' || VALUE_WORD.test(b[i].t))));
+
 function compareMember(o, n, items, { extracted = false, S = null } = {}) {
   if ((o.m.contract || n.m.contract) && compareContracts(o, n, items) && sameTokens(o.tokens, n.tokens)) return 'changed';
   const subject = subjectOf(n);
@@ -475,6 +542,12 @@ function compareMember(o, n, items, { extracted = false, S = null } = {}) {
         items.push(item('hidden', 'meaning', subject, whereOf(n), `Changed, check: the answers are the same, but the values its inputs start with changed${valueChanges(o, n)}.`, lineChanges(o.code, n.code)));
         return 'changed';
       }
+      // The same names for the answers, written as another kind of value ("Active" became Status.Active): not the same.
+      if (o.m.language === n.m.language && o.m.item && n.m.item && answerForms(o.m.item, o.code.join('\n')) !== answerForms(n.m.item, n.code.join('\n'))) {
+        noteMove();
+        if (!answerChanges(o, n, items)) items.push(item('hidden', 'meaning', subject, whereOf(n), `Changed, check: the answers read the same, but the code writes them differently: ${answerForms(o.m.item, o.code.join('\n'))} became ${answerForms(n.m.item, n.code.join('\n'))}.`, lineChanges(o.code, n.code)));
+        return 'changed';
+      }
       // Not "only the form": the code changed and the answers matched where they were tried. That is Tested evidence
       // (docs/evidence-words.md), so it says how many cases, and that other inputs were not tried.
       items.push(item(renamedOrMoved.length ? moveKind : 'form', 'form', subject, whereOf(n),
@@ -487,7 +560,10 @@ function compareMember(o, n, items, { extracted = false, S = null } = {}) {
   }
   noteMove();
   const start = items.length;
+  // Only answers changed, and nothing else in the code but values: said rule by rule, with nothing left to check by eye.
+  const answered = answerChanges(o, n, items);
   compareFacets(o, n, items);
+  if (answered && onlyValuesDiffer(o.tokens, n.tokens)) return 'changed';
   const flat = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '');
   const facetEvidence = flat(items.slice(start).map((x) => JSON.stringify(x.evidence ?? '') + x.says).join(' '));
   if (sameThunder) {
@@ -908,7 +984,7 @@ export function addServiceCallers(review, impact) {
   review.items.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
     || byText(String(a.where.file), String(b.where.file)) || (a.where.line ?? 0) - (b.where.line ?? 0));
   for (const s of ['meaning', 'risk', 'form']) review.summary[s] = review.items.filter((x) => x.severity === s).length;
-  review.says = summaryLine(review.summary);
+  review.says = `${summaryLine(review.summary)}${review.blocked ? ' Blocked by a claim.' : ''}`; // (the same decision as before the callers were added)
   return review;
 }
 

@@ -1,28 +1,18 @@
 import { NextResponse } from "next/server";
 import { verifyDiff } from "../../../../compiler/src/verify-diff.mjs";
+import { readJson, verifyDiffFields, MAX_BODY } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  let intentText = "";
-  let before: string | null = null;
-  let after = "";
-  let language = "typescript";
+  // An unauthenticated request cannot make the server read or parse an unbounded body.
+  const read = await readJson(request, MAX_BODY.verifyDiff);
+  if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+  const fields = verifyDiffFields(read.body);
+  if (!fields.ok) return NextResponse.json({ error: fields.error }, { status: fields.status });
   try {
-    const body = await request.json();
-    intentText = typeof body?.intentText === "string" ? body.intentText : "";
-    before = typeof body?.before === "string" && body.before.trim() ? body.before : null;
-    after = typeof body?.after === "string" ? body.after : "";
-    if (typeof body?.language === "string") language = body.language;
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  }
-  if (!intentText.trim() || !after.trim()) {
-    return NextResponse.json({ error: "Need an intent and the proposed (after) code." }, { status: 422 });
-  }
-  try {
-    const res = verifyDiff(intentText, { before, after, language });
+    const res = verifyDiff(fields.intentText, { before: fields.before, after: fields.after, language: fields.language });
     // verifyDiff returns its own `ok` (no blocking findings); here `ok: true`
     // means the request succeeded. The gate signal lives in verdict/blocking.
     return NextResponse.json({ ...res, ok: true });

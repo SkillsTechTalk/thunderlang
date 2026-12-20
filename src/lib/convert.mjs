@@ -11,6 +11,7 @@
 // Other languages are read into plain English but not converted to Core, so they get explainer pages, not converters.
 
 import { pythonToCore } from "../../compiler/src/core/from-python.mjs";
+import { briefAssumption } from "../../compiler/src/core/assume-words.mjs";
 import { compileCore } from "../../compiler/src/core/index.mjs";
 import { toPython } from "../../compiler/src/core/target-python.mjs";
 import { toTypeScript } from "../../compiler/src/core/target-typescript.mjs";
@@ -36,17 +37,19 @@ export const LANGUAGES = {
 /** The languages Thunder Core compiles to, in the order the site lists them. */
 export const CORE_TARGETS = ["python", "typescript", "csharp", "java", "go", "rust"];
 
-const PYTHON_EXAMPLE = `def shipping_cost(weight, express):
-    """Five dollars plus two per kilo; express costs half as much again."""
+// Type hints and whole dollars, so the first thing a visitor sees converts with nothing assumed (a test holds it to
+// that). Without hints, or with a decimal like 1.5, the converter lists what it assumes under the result.
+const PYTHON_EXAMPLE = `def shipping_cost(weight: int, express: bool) -> int:
+    """Five dollars plus two per kilo; express costs twice as much."""
     if weight <= 0:
         raise ValueError("weight must be positive")
     cost = 5 + weight * 2
     if express:
-        cost = cost * 1.5
+        cost = cost * 2
     return cost
 
 
-def grade(score):
+def grade(score: int) -> str:
     if score >= 90:
         return "A"
     elif score >= 80:
@@ -56,7 +59,7 @@ def grade(score):
     return "F"
 
 
-def total(prices):
+def total(prices: list[int]) -> int:
     result = 0
     for price in prices:
         result = result + price
@@ -69,7 +72,7 @@ const THUNDER_EXAMPLE = `To shipping cost:
     Stop with "weight must be positive"
   Set cost to 5 + weight * 2
   When express is true:
-    Set cost to cost * 1.5
+    Set cost to cost * 2
   Give cost
 
 To grade:
@@ -101,24 +104,24 @@ export const conversionBySlug = (slug) => CONVERSIONS.find((c) => c.slug === slu
 
 /**
  * Convert source from one language to another, with the real compiler.
- * Returns { ok, output, core, exact, total, notTranslated: [{ fn, line, why }], assumptions: [...], problems: [...] }.
+ * Returns { ok, output, core, exact, conditional, total, assumed: [...], notTranslated: [{ fn, line, why }], assumptions: [{ fn, line, says, brief }], problems: [...] }.
+ * conditional: how many of the exact functions are exact only while what they assume holds; assumed: those
+ * assumptions in short, each once; assumptions: the same, one per function and line, for listing under the result.
  * ok is false when nothing could be written; output may still hold a partial conversion with its problems named.
  */
 export function convert(source, from, to) {
-  const result = { ok: false, output: "", core: "", exact: 0, total: 0, notTranslated: [], assumptions: [], problems: [] };
+  const result = { ok: false, output: "", core: "", exact: 0, conditional: 0, assumed: [], total: 0, notTranslated: [], assumptions: [], problems: [] };
   let core = source;
   if (from === "python") {
     let r;
     try { r = pythonToCore(source); } catch (e) { result.problems.push(messageOf(e)); return result; }
     core = r.core;
     result.core = r.core;
-    result.total = r.functions.length;
-    result.exact = r.functions.filter((f) => f.exact).length;
+    Object.assign(result, summarizeFunctions(r.functions));
     result.notTranslated = [
       ...r.module.notTranslated.map((n) => ({ fn: "", line: n.line, why: n.why })),
       ...r.functions.flatMap((f) => f.notTranslated.map((n) => ({ fn: f.name, line: n.line, why: n.why }))),
     ];
-    result.assumptions = r.functions.flatMap((f) => f.assumptions.map((a) => ({ fn: f.name, line: a.line, says: a.says })));
     if (!r.functions.length && !core.trim()) { result.problems.push("No function Thunder can read yet: write a def."); return result; }
     if (to === "thunder") { result.ok = true; result.output = core; return result; }
   } else if (from !== "thunder") {
@@ -148,6 +151,37 @@ export function convert(source, from, to) {
   } catch (e) { result.problems.push(`This program can't be written in ${LANGUAGES[to].name} yet: ${messageOf(e)}`); return result; }
   result.ok = true;
   return result;
+}
+
+/**
+ * Count what the translator said about each function: how many it converted, and how many of those are exact only
+ * while what they assume holds (`conditional`: a decimal that Python rounds, text that must read as a number).
+ * `assumptions` names each one with its function and line; `assumed` is the same claims in short, each once.
+ */
+export function summarizeFunctions(functions) {
+  const conditional = functions.filter((f) => f.conditional);
+  const assumptions = conditional.flatMap((f) => f.assumptions.map((a) => ({ fn: f.name, line: a.line, says: a.says, brief: briefAssumption(a.says) })));
+  return {
+    total: functions.length,
+    exact: functions.filter((f) => f.exact).length,
+    conditional: conditional.length,
+    assumed: [...new Set(assumptions.map((a) => a.brief))],
+    assumptions,
+  };
+}
+
+/**
+ * The one sentence every page shows under a conversion. It says "exactly" only when nothing is assumed: a function
+ * converted under an assumption gives the same answers as the original only while that assumption holds.
+ */
+export function conversionSays({ exact, total, conditional, assumptions }, original = "Python") {
+  const converted = `${exact} of ${total} function${total === 1 ? "" : "s"} converted`;
+  if (!conditional) return { text: `${converted} exactly.`, exactly: true, assumptions: [] };
+  const when = `only when the assumption${assumptions.length === 1 ? " below holds" : "s below hold"}`;
+  const text = conditional === exact
+    ? `${converted}. ${exact === 1 ? "It gives" : "They give"} the same answers as the ${original} ${when}.`
+    : `${converted}: ${exact - conditional} exactly, ${conditional} ${when}.`;
+  return { text, exactly: false, assumptions };
 }
 
 /** The languages the explainer reads, each with a small example. */

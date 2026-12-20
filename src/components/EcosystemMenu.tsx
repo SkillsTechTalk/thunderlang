@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-// Skills Tech ecosystem app-switcher (the 9-dots menu): every product with the one label that says what it is,
+// SkillsTech ecosystem app-switcher (the 9-dots menu): every product with the one label that says what it is,
 // so a visitor knows each one at a glance. Self-contained: no app
 // brand deps, dark-theme friendly. Pass `current` to mark this app.
 const PRODUCTS = [
@@ -33,8 +33,8 @@ export function EcosystemMenu({ current }: { current?: string }) {
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        title="Skills Tech ecosystem"
-        aria-label="Skills Tech ecosystem"
+        title="SkillsTech ecosystem"
+        aria-label="SkillsTech ecosystem"
         aria-expanded={open}
         className="flex h-9 w-9 items-center justify-center rounded-lg opacity-70 transition hover:bg-white/10 hover:opacity-100"
       >
@@ -48,7 +48,7 @@ export function EcosystemMenu({ current }: { current?: string }) {
       {open && (
         <div className="absolute right-0 top-full z-50 mt-2 w-72 rounded-2xl border border-white/10 bg-neutral-900/95 p-2 shadow-xl backdrop-blur">
           <p className="px-2 py-1.5 text-[12px] sm:text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
-            Skills Tech ecosystem
+            SkillsTech ecosystem
           </p>
           {PRODUCTS.map((p) => {
             const isCurrent = p.name === current;

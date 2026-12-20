@@ -1028,8 +1028,9 @@ function main() {
         if (r.needs) console.error(`\n${r.needs.names.join(', ')}: taken from ${args.uses.map((f) => basename(f)).join(', ')}, because this file uses ${r.needs.names.length === 1 ? 'it' : 'them'}${r.needs.notTranslated.length ? `; not translated there: ${r.needs.notTranslated.map((n) => n.why).join('; ')}` : ''}.`);
         const all = r.functions.flatMap((f) => f.notTranslated);
         const outside = r.module.notTranslated;
-        const exact = r.functions.filter((f) => f.exact);
-        console.error(`\nthunder read --as-core: ${exact.length} of ${r.functions.length} function${r.functions.length === 1 ? '' : 's'} printed exactly as Thunder Core${all.length ? `; ${all.length} line${all.length === 1 ? '' : 's'} not translated (each stops with a clear error if it runs)` : ''}.`);
+        const exact = r.functions.filter((f) => f.exact), conditional = exact.filter((f) => f.conditional).length;
+        // (Exact with something assumed is said apart: it holds for the inputs assumed, and was not checked for others.)
+        console.error(`\nthunder read --as-core: ${exact.length} of ${r.functions.length} function${r.functions.length === 1 ? '' : 's'} printed exactly as Thunder Core${conditional ? ` (${conditional === exact.length ? (conditional === 1 ? 'it holds' : 'they hold') : `${conditional} of them hold${conditional === 1 ? 's' : ''}`} only while what ${conditional === 1 ? 'it assumes' : 'they assume'} is true: not checked when it runs)` : ''}${all.length ? `; ${all.length} line${all.length === 1 ? '' : 's'} not translated (each stops with a clear error if it runs)` : ''}.`);
         for (const n of outside) console.error(`  outside the functions${n.line ? `, line ${n.line}` : ''}: not translated: ${n.why}`);
         for (const f of r.functions.filter((x) => !x.exact)) console.error(`  ${f.name}: not safely editable: ${f.notTranslated.map((n) => `line ${n.line}: ${n.why}`).join('; ')}`);
         // (Written in the Core already, `# assumes: …`, they are counted here, not said twice; full reasons: --json.)
@@ -2119,7 +2120,7 @@ Test "minor":
     let decisions = ast.decisions || [];
     if (args.decision) decisions = decisions.filter((d) => slug(d.name) === slug(args.decision));
     if (!decisions.length) { console.error('thunder run: no decision to run' + (args.decision ? ` matching "${args.decision}"` : '')); process.exit(2); return; }
-    const runs = decisions.map((d) => evaluateDecision(d, inputs));
+    const runs = decisions.map((d) => evaluateDecision(d, inputs, { ast }));
     if (args.json) { console.log(JSON.stringify(runs.length === 1 ? runs[0] : runs, null, 2)); return; }
     for (const r of runs) {
       console.log(`decision ${r.decision}: ${r.result === null ? '(undecided)' : r.result}${r.matched ? `  [rule: ${r.matched}]` : ''}`);

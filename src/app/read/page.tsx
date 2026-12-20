@@ -2,6 +2,7 @@ import Link from "next/link";
 import { PageHero, Section } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
 import { ReadClient } from "./ReadClient";
+import { READ_COUNT, readLanguageList } from "@/lib/read-languages.mjs";
 import { OpenThunderLink } from "@/components/OpenThunderLink";
 
 export const metadata = pageMeta({
@@ -16,7 +17,7 @@ export default function ReadPage() {
       <PageHero
         eyebrow="Thunder Code · No install · No AI"
         title="AI wrote the code. Now see what it does."
-        intro="Paste a file or open a folder in any of 18 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Rattle, Kotlin, PHP, Ruby, Swift, C, C++, SQL, R, shell, and PowerShell), or a CI, Docker, Terraform, or Kubernetes file. Every rule Thunder can read becomes a picture you can ask questions; everything else is marked for a person to read. A quick, visual way to read, understand, and review code, including code AI wrote."
+        intro={`Paste a file or open a folder in any of ${READ_COUNT} languages (${readLanguageList()}), or a CI, Docker, Terraform, or Kubernetes file. Every rule Thunder can read becomes a picture you can ask questions; everything else is marked for a person to read. A quick, visual way to read, understand, and review code, including code AI wrote.`}
       >
         <p className="text-sm text-haze-300">
           <Link href="/gallery" className="tap font-medium text-gold-300 hover:text-gold-200">See it on famous code →</Link>

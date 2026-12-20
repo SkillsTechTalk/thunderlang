@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { knownCommands, suggest, doctor, completionScript, nearbyProjects } from '../src/cli-home.mjs';
 import { COMPILER_VERSION } from '../src/emit.mjs';
+import { TARGETS, TARGET_NAMES } from '../src/core/project.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
@@ -25,6 +26,12 @@ test('thunder with nothing shows a short home screen (exit code 2, as before); -
   for (const s of ['thunder new hello', 'thunder run hello', 'thunder read app.py', 'thunder help --all', 'thunder doctor']) assert.ok(r.stdout.includes(s), s);
   assert.equal(run(['--help']).status, 0);
   assert.equal(run(['help']).stdout, r.stdout);
+});
+
+test('the home screen names every language Thunder builds to, from the compiler\'s own list', () => {
+  const out = run(['--help']).stdout;
+  for (const t of TARGETS.filter((t) => t !== 'react')) assert.ok(out.includes(TARGET_NAMES[t]), `the home screen leaves out ${TARGET_NAMES[t]}`);
+  assert.doesNotMatch(out, /run as Python today/);
 });
 
 test('thunder help --all is the full list; thunder help <command> is just that command', () => {

@@ -4,7 +4,7 @@
 
 // The version npm installs today. Update this when a new release is published, so the install page
 // never promises a command people can't run yet.
-export const PUBLISHED_VERSION = "2.6.0";
+export const PUBLISHED_VERSION = "2.6.1";
 
 export const PROJECT_FACTS: { value: string; label: string; href?: string }[] = [
   // The living version of this claim: /proof is generated from the repo's own
@@ -19,4 +19,8 @@ export const PROJECT_FACTS: { value: string; label: string; href?: string }[] = 
 ];
 
 export const NPM_PACKAGE = "@skillstech/thunderlang";
+
+// The oldest Node.js the thunder command runs on: the compiler package's "engines" (a test holds the two together).
+// Every page that says which Node.js to use takes the number from here.
+export const NODE_MINIMUM = 18;
 

@@ -9,23 +9,21 @@ and code generators. Existing contracts and tools keep working.
 
 ## Run it locally
 
-Use Node.js 20 or later. Download the source from the browser demo, then run the
-versioned compiler distributed directly by this site:
+Use Node.js 18 or newer. Download the source from the browser demo, then run it
+with the published compiler, `@skillstech/thunderlang` on npm:
 
 ```sh
-npx --yes --package=https://thunderlang.dev/downloads/skillstech-thunderlang-0.5.2.tgz thunder human RefundReview.thunder-human
+npx --yes --package=@skillstech/thunderlang thunder human RefundReview.thunder-human
 ```
 
-For repeated use, install that same package:
+For repeated use, install the package:
 
 ```sh
-npm install -g https://thunderlang.dev/downloads/skillstech-thunderlang-0.5.2.tgz
+npm install -g @skillstech/thunderlang
 thunder human RefundReview.thunder-human
 thunder human RefundReview.thunder-human --format source > RefundReview.thunder
 thunder test RefundReview.thunder
 ```
-
-This direct download contains the new command. Older npm registry releases do not.
 
 ## Read the rule
 
@@ -71,6 +69,6 @@ expectations are errors with a source line. Untyped signatures remain valid.
 Annotations do not add runtime validation to arbitrary application calls or
 introduce money/currency types. The compiled source uses the existing runtime.
 
-OpenThunder 0.5.4 reads `.thunder-human` directly. Its report shows **Contract
+OpenThunder (0.5.4 and newer) reads `.thunder-human` directly. Its report shows **Contract
 examples** and **Application examples** separately, including when application
 code was not executed. Existing `.thunder`, `.tl`, and `.intent` files keep working.

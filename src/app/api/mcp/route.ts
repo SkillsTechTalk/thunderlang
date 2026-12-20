@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 // other remote MCP clients can use the compiler. It serves only tools that are pure functions of
 // their arguments: nothing here reads the server's files, git, or environment.
 import { createMcpHandler, REMOTE_SAFE_TOOLS } from "../../../../compiler/src/mcp.mjs";
+import { readLimited } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,22 +31,6 @@ const allow = (ip: string, messages: number, now = Date.now()) => take(`ip ${ip}
 const tooMany = (wait: number) =>
   NextResponse.json({ jsonrpc: "2.0", id: null, error: { code: -32000, message: `Too many requests. Try again in ${wait} seconds.` } }, { status: 429, headers: { "Retry-After": String(wait) } });
 
-/** Stops reading at the limit, whatever the stated size claims. */
-async function readLimited(request: Request): Promise<string | null> {
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const decoder = new TextDecoder();
-  let text = "", size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > MAX_BODY) { await reader.cancel().catch(() => undefined); return null; }
-    text += decoder.decode(value, { stream: true });
-  }
-}
-
 const clientIp = (request: Request) =>
   request.headers.get("x-real-ip") || request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "unknown";
 
@@ -55,7 +40,8 @@ export async function POST(request: Request) {
   const ip = clientIp(request);
   const wait = allow(ip, 1);
   if (wait) return tooMany(wait);
-  const raw = await readLimited(request);
+  // A body that stops arriving is answered like one that is not JSON.
+  const raw = await readLimited(request, MAX_BODY).catch(() => "");
   if (raw === null) {
     return NextResponse.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request is larger than 256 KB. Send one file or module at a time." } }, { status: 413 });
   }

@@ -85,8 +85,8 @@ function assertion(text, dec) {
   return { text, field, op: m[2], expected: m[3] };
 }
 
-function violation(dec, expects, inputs) {
-  const run = evaluateDecision(dec, inputs);
+function violation(dec, expects, inputs, ast) {
+  const run = evaluateDecision(dec, inputs, { ast });
   if (!run.ok) throw new Error('a decision condition failed to evaluate');
   if (run.undecided || run.result == null) throw new Error('decision produced no result');
   for (const { text, field, op, expected } of expects) {
@@ -97,11 +97,11 @@ function violation(dec, expects, inputs) {
 
 // Try to reduce a witness, retaining its violated assertion and every constraint. Disjoint domains
 // and non-monotonic rules need not have a globally minimal witness.
-function shrink(vars, dec, expects, sample, failure) {
+function shrink(vars, dec, expects, sample, failure, ast) {
   const inputs = { ...sample };
   for (const { name, min, accepts } of vars) {
     if (min == null || inputs[name] < min || !Number.isSafeInteger(inputs[name] - min)) continue;
-    const fails = (val) => accepts(val) && violation(dec, expects, { ...inputs, [name]: val })?.expect === failure.expect;
+    const fails = (val) => accepts(val) && violation(dec, expects, { ...inputs, [name]: val }, ast)?.expect === failure.expect;
     if (fails(min)) { inputs[name] = min; continue; }
     let lo = min, hi = inputs[name];
     while (hi - lo > 1) {
@@ -110,7 +110,7 @@ function shrink(vars, dec, expects, sample, failure) {
     }
     inputs[name] = hi;
   }
-  return { inputs, ...violation(dec, expects, inputs) };
+  return { inputs, ...violation(dec, expects, inputs, ast) };
 }
 
 export function runProperties(ast, { cases = 100, seed = 424242 } = {}) {
@@ -136,9 +136,9 @@ export function runProperties(ast, { cases = 100, seed = 424242 } = {}) {
       const rnd = mulberry32(seed);
       while (report.cases < cases) {
         const inputs = Object.fromEntries(vars.map((v) => [v.name, v.draw(rnd)]));
-        const failure = violation(dec, expects, inputs);
+        const failure = violation(dec, expects, inputs, ast);
         report.cases++;
-        if (failure) return { ...report, failure: shrink(vars, dec, expects, inputs, failure) };
+        if (failure) return { ...report, failure: shrink(vars, dec, expects, inputs, failure, ast) };
       }
       return { ...report, ok: true, failure: null };
     } catch (e) { return { ...report, error: e.message }; }

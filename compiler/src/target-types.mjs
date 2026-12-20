@@ -1,30 +1,46 @@
 // Browser-safe helpers shared by the target adapters and the in-browser translator.
 // No Node imports here, so the website can bundle this file.
 import { moneyTypeMinorUnits } from './money.mjs';
-import { parseExpr } from './expr.mjs';
+import { parseExpr, asNum } from './expr.mjs';
 import { translateRule } from './target-result.mjs';
 
 export const inputNames = (dec) => (dec.inputs || []).map((i) => String(i).split(':')[0].trim()).filter(Boolean);
 
+// An example value as it is written in a mission ("given amount 120, region US"): a plain decimal is a number,
+// true/false a yes/no, anything else text. Quotes say text and are dropped: "high" is high.
+const unquoted = (s) => (s.length >= 2 && (s[0] === '"' || s[0] === "'") && s.at(-1) === s[0] ? s.slice(1, -1) : null);
 export function coerceVal(v) {
   if (v == null || typeof v !== 'string') return v;
   const s = v.trim();
-  if (/^-?\d+(\.\d+)?$/.test(s)) return Number(s);
+  if (unquoted(s) != null) return unquoted(s);
   if (s === 'true') return true;
   if (s === 'false') return false;
-  return v;
+  return asNum(s) ?? s;
 }
 
-// Every case-call we will emit, in a stable order: { key, fn, given: {name: coercedValue} }.
+// A value given for an input, read as the input's type. This is the one place a value changes kind, for the
+// runtime and for the arguments every target is run with, so both decide on the same value: a number input reads
+// plain decimal text as its number ("10.00" is 10), a text input keeps a number as its text.
+export function readInput(type, v) {
+  if (typeof v === 'string') {
+    if (type === 'number' || type === 'money') return asNum(v) ?? v;
+    if (type === 'bool') return v === 'true' ? true : v === 'false' ? false : v;
+  }
+  return type === 'string' && typeof v === 'number' ? String(v) : v;
+}
+/** An example value read as its input's type; a text input keeps what was written (02134 keeps its zero). */
+export const readGiven = (type, raw) => (type === 'string' && typeof raw === 'string' ? unquoted(raw.trim()) ?? raw.trim() : readInput(type, coerceVal(raw)));
+
+// Every case-call we will emit, in a stable order: { key, fn, given: {name: value read as the input's type} }.
 export function buildCases(ast) {
   const cases = [];
   for (const t of ast.tests || []) {
     const dec = (ast.decisions || []).find((d) => d.name === t.name);
     if (!dec) continue;
-    const names = inputNames(dec);
+    const names = inputNames(dec); const types = inferInputTypes(ast, dec);
     for (const c of t.cases || []) {
       const given = {}; const raw = {};
-      for (const n of names) { raw[n] = (c.given || {})[n]; given[n] = coerceVal(raw[n]); }
+      for (const n of names) { raw[n] = (c.given || {})[n]; given[n] = readGiven(types[n], raw[n]); }
       cases.push({ key: `${t.name} / ${c.name || 'case'}`, fn: t.name, given, raw });
     }
   }
@@ -85,7 +101,8 @@ function usageTypes(dec, names) {
 
 // Infer one type per input for a decision. A declared type wins; then the values the decision's examples give
 // (numeric wins, so a relational comparison compiles, then boolean); then how the rules use the input.
-// Falls back to 'string'.
+// Falls back to 'string'. An input the rules only compare with text is text even when its examples look like
+// numbers (a postal code 02134 matched against "02134").
 export function inferInputTypes(ast, dec) {
   const names = inputNames(dec);
   const declared = Object.fromEntries((dec.inputs || []).map((raw) => [String(raw).split(':')[0].trim(), declaredInputType(raw)]));
@@ -105,7 +122,7 @@ export function inferInputTypes(ast, dec) {
       }
       if (t === 'number') break;
     }
-    types[n] = t ?? usage[n] ?? 'string';
+    types[n] = (t === 'number' && usage[n] === 'string' ? null : t) ?? usage[n] ?? 'string';
   }
   return types;
 }

@@ -251,7 +251,7 @@ const TOOLS = [
       const ast = parseIntent(String(source));
       const d = decision ? (ast.decisions || []).find((x) => x.name === decision) : (ast.decisions || [])[0];
       if (!d) return { error: decision ? `no decision "${decision}"` : 'no decision declared' };
-      return evaluateDecision(d, inputs);
+      return evaluateDecision(d, inputs, { ast });
     },
   },
   {

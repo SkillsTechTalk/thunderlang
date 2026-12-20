@@ -289,19 +289,41 @@ namespace Thunder
         Node first, last;
         /** A list used as a key is kept as it was then: changing the list later does not change the key. */
         static object KeyCopy(object k) => k is List<object> l ? l.Select(KeyCopy).ToList() : k is Tuple t ? new Tuple(t.items.Select(KeyCopy).ToList()) : k;
-        Node Find(object k)
+        Node Slot(object k)
         {
             k ??= SameKey.NOTHING;
             if (m.Count == 0) SameKey.It.GetHashCode(k); // a value that can't be a key is an error in an empty map too
             return m.TryGetValue(k, out var n) ? n : null;
         }
+        /**
+         * Whether two keys Python counts as one are one key in Thunder too. Yes/no is not a number, so true is not the
+         * key 1 and false is not the key 0 (in Python they are), also inside a list used as a key.
+         */
+        static bool Alike(object a, object b)
+        {
+            if (a is bool || b is bool) return a is bool && b is bool;
+            var xs = a is List<object> l ? l : a is Tuple t ? t.items : null;
+            if (xs == null) return true;
+            var ys = b is List<object> l2 ? l2 : ((Tuple)b).items;
+            for (int i = 0; i < xs.Count; i++) if (!Alike(xs[i], ys[i])) return false;
+            return true;
+        }
+        /** The entry for k: the one Python finds, unless one key is yes/no and the other a number. */
+        Node Find(object k) { var n = Slot(k); return n != null && Alike(n.k, k) ? n : null; }
         public bool Has(object k) => Find(k) != null;
         public bool TryGet(object k, out object v) { var n = Find(k); v = n?.v; return n != null; }
         public object Get(object k) => Find(k)?.v;
         public void Set(object k, object v)
         {
-            var n = Find(k);
-            if (n != null) { n.v = v; return; }
+            var n = Slot(k);
+            if (n != null)
+            {
+                // Yes and 1 (or no and 0) can't both be keys: not every language Thunder runs on can keep them apart here.
+                if (!Alike(n.k, k)) throw T.KindMismatch(this is PySet
+                    ? "This set already holds " + T.show(n.k) + ", so " + T.show(k) + " can't be in it too. Keep yes/no and numbers in separate sets."
+                    : "This map already has the key " + T.show(n.k) + ", so " + T.show(k) + " can't be a key in it too. Keep yes/no and numbers in separate maps.");
+                n.v = v; return;
+            }
             n = new Node { k = KeyCopy(k), v = v, before = last };
             m[n.k ?? SameKey.NOTHING] = n;
             if (last == null) first = n; else last.after = n;
@@ -633,7 +655,7 @@ namespace Thunder
             if (v is Tuple tu) return "[" + string.Join(", ", tu.items.Select(show)) + "]";
             if (v is PySet set) return "{" + string.Join(", ", set.Keys().Select(show)) + "}";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => show(e[0]) + ": " + show(e[1]))) + "}";
-            if (v is RecordVal r) return r.cls.py + "(" + string.Join(", ", r.cls.fields.Select(f => f.py.Replace("_", " ") + ": " + show(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
+            if (v is RecordVal r) return r.cls.py.TrimEnd('_') + "(" + string.Join(", ", r.cls.fields.Select(f => f.py.Replace("_", " ").Trim() + ": " + show(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
             if (v is PyDate dt) return dt.Iso();
             if (v is FuncVal fv) return "the function " + fv.text;
             return pyStr(v);
@@ -871,6 +893,7 @@ namespace Thunder
                 return Dec.Cmp(m.amount, moneyOther(o, "compare")) == 0;
             }
             if (a == null || b == null) return false;
+            if (a is bool || b is bool) return false; // yes/no is not a number: true is not 1 (in Python it is)
             if (isNumLike(a) && isNumLike(b)) return numCmp(a, b) == 0;
             if (a is string || b is string) return same(a, b);
             if (a is List<object> la && b is List<object> lb) { if (la.Count != lb.Count) return false; for (int i = 0; i < la.Count; i++) if (!(same(la[i], lb[i]) || eq(la[i], lb[i]))) return false; return true; }
@@ -1458,15 +1481,20 @@ namespace Thunder
         }
 
         // ── conversions and text helpers ────────────────────────────────────────────────────────────────────────────
-        static readonly System.Text.RegularExpressions.Regex NUMBER = new System.Text.RegularExpressions.Regex(@"^[+-]?([0-9][0-9_]*)(\.[0-9]+)?$");
+        // Digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a point. A comma
+        // anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the one written.
+        static readonly System.Text.RegularExpressions.Regex NUMBER = new System.Text.RegularExpressions.Regex(@"^[+-]?([0-9][0-9_]*|[1-9][0-9]{0,2}(,[0-9]{3})+)(\.[0-9]+)?$");
+        const string COMMA_HINT = " Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5).";
+        static string commaHint(string x) => x.Contains(',') ? COMMA_HINT : "";
         public static object toNumber(object x)
         {
             if (isNumber(x)) return x;
             if (x is Money m) return m.amount;
             if (x is string str)
             {
-                var s = pyStrip(str).Replace(",", "");
-                if (NUMBER.IsMatch(s)) return s.Contains('.') ? (object)Dec.Parse(s) : BigInteger.Parse(s.Replace("_", ""));
+                var s = pyStrip(str);
+                if (NUMBER.IsMatch(s)) { var digits = s.Replace(",", "").Replace("_", ""); return s.Contains('.') ? (object)Dec.Parse(digits) : BigInteger.Parse(digits); }
+                throw ConversionFailed(describe(x) + " is not a number." + commaHint(str));
             }
             throw ConversionFailed(describe(x) + " is not a number.");
         }
@@ -1483,11 +1511,11 @@ namespace Thunder
             if (x is Money) return x;
             if (x is string str)
             {
-                var s = pyStrip(str).Replace(",", "");
+                var s = pyStrip(str);
                 bool negative = s.StartsWith("-");
                 s = s.TrimStart('-').TrimStart('$');
-                if (NUMBER.IsMatch(s)) return Money.Of((negative ? "-" : "") + s);
-                throw ConversionFailed(describe(x) + " is not an amount of money.");
+                if (NUMBER.IsMatch(s)) return Money.Of((negative ? "-" : "") + s.Replace(",", ""));
+                throw ConversionFailed(describe(x) + " is not an amount of money." + commaHint(str));
             }
             return new Money(toDec(toNumber(x)));
         }

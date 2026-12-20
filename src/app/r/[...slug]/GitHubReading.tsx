@@ -7,6 +7,7 @@ import type { ReadingView } from "@/components/thunder/ReadingLevels";
 import { focus } from "@/components/thunder/ThunderParts";
 import { MAX_FILE_BYTES, buildSharePath, githubFileUrl, isReadablePath, rawFileUrl, type FileLocation, type ShareLevel } from "@/lib/share-link.mjs";
 import { makeGitHubLink } from "@/lib/share-messages";
+import { readLanguageList } from "@/lib/read-languages.mjs";
 import { SharedView } from "../SharedView";
 
 type Load =
@@ -81,7 +82,7 @@ export function GitHubReading({ loc, fn, level }: { loc: FileLocation; fn: strin
     const ext = /\.[^./]+$/.exec(loc.path)?.[0];
     return (
       <ErrorPanel title="Thunder doesn't read this kind of file" fileLink={fileLink}
-        body={`${ext ? `“${ext}” files aren't code Thunder reads.` : "Thunder can't tell what language this file is in."} It reads Python, TypeScript, JavaScript, Go, Rust, Java, C#, C, C++, Kotlin, PHP, Ruby, Swift, SQL, R, shell, and PowerShell, plus Dockerfiles, Terraform, Bicep, Kubernetes and Compose YAML, and GitHub Actions workflows.`} />
+        body={`${ext ? `“${ext}” files aren't code Thunder reads.` : "Thunder can't tell what language this file is in."} It reads ${readLanguageList()}, plus Dockerfiles, Terraform, Bicep, Kubernetes and Compose YAML, and GitHub Actions workflows.`} />
     );
   }
   if (load.state === "loading") {

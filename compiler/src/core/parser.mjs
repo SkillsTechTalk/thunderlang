@@ -1178,8 +1178,13 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     const place = (ts0) => {
       const targetTs = stripArticle(ts0);
       if (!targetTs.length) fail('TC108', '"Set" is missing the name to set.');
-      const target = allWords(targetTs) && !targetTs.some((t) => RESERVED.has(t.lower)) ? { k: 'name', ...nameWords(targetTs, line, '"Set"'), line } : E(targetTs);
-      if (!['name', 'field', 'at'].includes(target.k)) fail('TC305', 'Only a name, a field (customer\'s balance), or an entry (counts at word) can be set.');
+      if (allWords(targetTs) && !targetTs.some((t) => RESERVED.has(t.lower))) return { k: 'name', ...nameWords(targetTs, line, '"Set"'), line };
+      // Only words, one of them Thunder's own ("in stock", "total with tax"): unless they read as an entry
+      // (counts at word), a name was meant, so say which word it can't contain, as the "To" line does.
+      const asName = () => { if (allWords(targetTs)) nameWords(targetTs, line, '"Set"'); };
+      let target;
+      try { target = E(targetTs); } catch (e) { asName(); throw e; }
+      if (!['name', 'field', 'at'].includes(target.k)) { asName(); fail('TC305', 'Only a name, a field (customer\'s balance), or an entry (counts at word) can be set.'); }
       return target;
     };
     const several = commaNames(rest.slice(0, at));
@@ -1373,6 +1378,8 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       try {
         if (isWord(c.tokens[0], 'never')) { rules.push(parseNever(c.tokens, c.line, ep)); continue; }
         const k = c.tokens.findIndex((t) => isWord(t, 'is') || isWord(t, 'are'));
+        // (Is active is yes/no: the name starts with a word of Thunder's, so say that, as a "To" line does.)
+        if (k === 0 && c.tokens.slice(1).some((t) => isWord(t, 'is') || isWord(t, 'are'))) nameWords(c.tokens.slice(0, 1), c.line, 'A field');
         if (k <= 0) throw new CoreError(diag('TC108', c.line, 'A field is written "<name> is <kind>", for example: Balance is money.'));
         fields.push({ ...nameWords(c.tokens.slice(0, k), c.line, 'A field'), type: typeOf(ep, c.tokens.slice(k + 1), c.line), line: c.line });
       } catch (e) { if (e instanceof CoreError) diagnostics.push(e.diagnostic); else throw e; }

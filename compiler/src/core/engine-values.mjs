@@ -305,7 +305,24 @@ export function wasSet(v, py) { if (v === undefined || v === NOT_GIVEN) throw Un
 /** A list used as a key is kept as it was then: changing the list later does not change the key. */
 const keyCopy = (k) => (Array.isArray(k) ? k.map(keyCopy) : k);
 
-/** A Python dict: insertion order kept; keys equal the way Python compares them (1 == 1.0 == True). */
+/**
+ * Whether two keys Python counts as one are one key in Thunder too. Yes/no is not a number, so `true` is not the key
+ * `1` and `false` is not the key `0` (in Python they are), also inside a list used as a key.
+ */
+function alike(a, b) {
+  if (typeof a === 'boolean' || typeof b === 'boolean') return typeof a === typeof b;
+  const xs = Array.isArray(a) ? a : a instanceof Tuple ? a.items : null;
+  if (!xs) return true;
+  const ys = Array.isArray(b) ? b : b.items;
+  return xs.every((x, i) => alike(x, ys[i]));
+}
+
+/** Yes and 1 (or no and 0) can't both be keys of one map or set: not every language Thunder runs on can keep them apart there. */
+const keyClash = (d, kept, k) => KindMismatch(d instanceof PySet
+  ? `This set already holds ${show(kept)}, so ${show(k)} can't be in it too. Keep yes/no and numbers in separate sets.`
+  : `This map already has the key ${show(kept)}, so ${show(k)} can't be a key in it too. Keep yes/no and numbers in separate maps.`);
+
+/** A Python dict: insertion order kept; 1 and 1.0 are one key. Yes/no is never the key 1 or 0 (see alike). */
 export class PyDict {
   constructor() { this.m = new Map(); }
   static keyOf(k) {
@@ -320,10 +337,17 @@ export class PyDict {
     if (k instanceof FuncVal) throw KindMismatch("A function can't be a key, or be in a set.");
     throw TypeErr(`unhashable type: '${typeName(k)}'`);
   }
-  has(k) { return this.m.has(PyDict.keyOf(k)); }
-  get(k) { const e = this.m.get(PyDict.keyOf(k)); return e ? e[1] : undefined; }
-  set(k, v) { const id = PyDict.keyOf(k); const e = this.m.get(id); if (e) e[1] = v; else this.m.set(id, [keyCopy(k), v]); }
-  delete(k) { this.m.delete(PyDict.keyOf(k)); }
+  /** The entry for k: the one Python finds, unless one key is yes/no and the other a number (alike). */
+  entry(k) { const e = this.m.get(PyDict.keyOf(k)); return e && alike(e[0], k) ? e : undefined; }
+  has(k) { return this.entry(k) !== undefined; }
+  get(k) { const e = this.entry(k); return e ? e[1] : undefined; }
+  set(k, v) {
+    const id = PyDict.keyOf(k), e = this.m.get(id);
+    if (!e) this.m.set(id, [keyCopy(k), v]);
+    else if (alike(e[0], k)) e[1] = v;
+    else throw keyClash(this, e[0], k);
+  }
+  delete(k) { if (this.entry(k)) this.m.delete(PyDict.keyOf(k)); }
   get size() { return this.m.size; }
   keys() { return [...this.m.values()].map((e) => e[0]); }
   values() { return [...this.m.values()].map((e) => e[1]); }
@@ -391,6 +415,9 @@ export function describe(v) {
   return `a value (${shortName(v)})`;
 }
 
+/** A record's or a field's name as it was written: without the "_" added to keep clear of a word of the target language (type_, Decimal_). */
+const writtenName = (py) => py.replace(/_/g, ' ').trim();
+
 /** show(v): a value the way Thunder says it. */
 export function show(v) {
   if (v === null || v === undefined) return 'nothing';
@@ -402,7 +429,7 @@ export function show(v) {
   if (v instanceof Tuple) return `[${v.items.map(show).join(', ')}]`;
   if (v instanceof PySet) return `{${v.keys().map(show).join(', ')}}`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${show(k)}: ${show(x)}`).join(', ')}}`;
-  if (v instanceof RecordVal) return `${v.cls.py}(${v.cls.fields.map((f) => `${f.py.replace(/_/g, ' ')}: ${show(v.f.get(f.py))}`).join(', ')})`;
+  if (v instanceof RecordVal) return `${v.cls.py.replace(/_+$/, '')}(${v.cls.fields.map((f) => `${writtenName(f.py)}: ${show(v.f.get(f.py))}`).join(', ')})`;
   if (v instanceof PyDate) return v.iso();
   if (v instanceof FuncVal) return `the function ${v.text}`;
   return pyStr(v);
@@ -617,7 +644,7 @@ export function roundDown(x) { const n = wholeNear(x, 'down'); return numCmp(n, 
 export function roundUp(x) { const n = wholeNear(x, 'up'); return numCmp(n, x) < 0 ? n + 1n : n; }
 function wholeNear(x, way) { if (!isNumber(x)) throw KindMismatch(`Only a number can be rounded ${way}, but this is ${describe(x)}.`); return roundTo(x); }
 
-/** Python ==. */
+/** Python ==, except that yes/no equals only yes/no (in Python, True == 1). */
 export function eq(a, b) {
   if (a instanceof Secret || b instanceof Secret) return secretEquals(a, b);
   if (a === b && !(a instanceof Dec)) return true;
@@ -627,12 +654,13 @@ export function eq(a, b) {
     return Dec.cmp(m.amount, moneyOther(o, 'compare')) === 0;
   }
   if (a === null || b === null) return false;
+  if (typeof a === 'boolean' || typeof b === 'boolean') return false; // yes/no is not a number: true is not 1 (in Python it is)
   if (isNumLike(a) && isNumLike(b)) return numCmp(a, b) === 0;
   if (typeof a === 'string' || typeof b === 'string') return a === b;
   if (a instanceof FuncVal && b instanceof FuncVal) return sameFunc(a, b);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => x === b[i] || eq(x, b[i]));
   if (a instanceof Tuple && b instanceof Tuple) return a.items.length === b.items.length && a.items.every((x, i) => eq(x, b.items[i]));
-  if (a instanceof PyDict && b instanceof PyDict) return a instanceof PySet === b instanceof PySet && a.size === b.size && [...a.m.entries()].every(([k, [, v]]) => b.m.has(k) && eq(v, b.m.get(k)[1]));
+  if (a instanceof PyDict && b instanceof PyDict) return a instanceof PySet === b instanceof PySet && a.size === b.size && [...a.m.entries()].every(([k, [key, v]]) => b.m.has(k) && alike(key, b.m.get(k)[0]) && eq(v, b.m.get(k)[1]));
   if (a instanceof RecordVal && b instanceof RecordVal) return a.cls === b.cls && a.cls.fields.every((f) => eq(a.f.get(f.py), b.f.get(f.py)));
   if (a instanceof PyDate && b instanceof PyDate) return a.num() === b.num();
   return false;
@@ -1200,14 +1228,19 @@ export const CHECKS = { __proto__: null,
 };
 
 
-const NUMBER = /^[+-]?(\d[\d_]*)(\.\d+)?$/;
+// Digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a point. A comma
+// anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the one written.
+const NUMBER = /^[+-]?(\d[\d_]*|[1-9]\d{0,2}(,\d{3})+)(\.\d+)?$/;
+const COMMA_HINT = ' Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5).';
+const commaHint = (x) => (x.includes(',') ? COMMA_HINT : '');
 
 export function toNumber(x) {
   if (isNumber(x)) return x;
   if (x instanceof Money) return x.amount;
   if (typeof x === 'string') {
-    const s = pyStrip(x).replace(/,/g, '');
-    if (NUMBER.test(s)) return s.includes('.') ? Dec.parse(s) : BigInt(s.replace(/_/g, ''));
+    const s = pyStrip(x);
+    if (NUMBER.test(s)) { const digits = s.replace(/[,_]/g, ''); return s.includes('.') ? Dec.parse(digits) : BigInt(digits); }
+    throw ConversionFailed(`${describe(x)} is not a number.${commaHint(x)}`);
   }
   throw ConversionFailed(`${describe(x)} is not a number.`);
 }
@@ -1220,11 +1253,11 @@ export function toWhole(x) {
 export function toMoney(x) {
   if (x instanceof Money) return x;
   if (typeof x === 'string') {
-    let s = pyStrip(x).replace(/,/g, '');
+    let s = pyStrip(x);
     const negative = s.startsWith('-');
     s = s.replace(/^-+/, '').replace(/^\$+/, '');
-    if (NUMBER.test(s)) return Money.of((negative ? '-' : '') + s);
-    throw ConversionFailed(`${describe(x)} is not an amount of money.`);
+    if (NUMBER.test(s)) return Money.of((negative ? '-' : '') + s.replace(/,/g, ''));
+    throw ConversionFailed(`${describe(x)} is not an amount of money.${commaHint(x)}`);
   }
   return new Money(toDec(toNumber(x)));
 }

@@ -20,10 +20,11 @@ const markdown = new Marked({ renderer: {
 } });
 
 export async function generateMetadata({
-  params,
+  params: given,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
+  const params = await given;
   const a = await getArticle(params.slug);
   if (!a) return { title: "Article not found" };
   const canonical = absoluteUrl(`/articles/${a.slug}`);
@@ -38,7 +39,8 @@ export async function generateMetadata({
   };
 }
 
-export default async function ArticlePage({ params }: { params: { slug: string } }) {
+export default async function ArticlePage({ params: given }: { params: Promise<{ slug: string }> }) {
+  const params = await given;
   const a = await getArticle(params.slug);
   if (!a) notFound();
 

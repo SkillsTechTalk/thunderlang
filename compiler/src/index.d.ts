@@ -453,7 +453,7 @@ export interface LifecycleSim {
   valid: boolean;
   endedTerminal: boolean;
 }
-export function evaluateDecision(dec: IntentAst['decisions'][number], inputs?: Record<string, unknown>): DecisionRun;
+export function evaluateDecision(dec: IntentAst['decisions'][number], inputs?: Record<string, unknown>, opts?: { ast?: IntentAst }): DecisionRun;
 export function simulateLifecycle(lc: IntentAst['lifecycles'][number], events?: string[]): LifecycleSim;
 export function checkDecisionCases(dec: IntentAst['decisions'][number], cases?: Array<{ name?: string; inputs?: Record<string, unknown>; expect?: unknown }>): { schema: string; decision: string; total: number; passed: number; results: Array<{ case: string; inputs: Record<string, unknown>; expected: unknown; actual: string | null; matched: string | null; pass: boolean }> };
 

@@ -15,7 +15,16 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 - A result keeps **28 significant digits**. A longer one is rounded to 28 digits, half to even: `1 / 3` is
   `0.3333333333333333333333333333`. Very small and very large decimals stay exact: `1` divided by 10 forty times is
   `0.0000000000000000000000000000000000000001`.
-- A whole number and a decimal mix exactly. `1 is 1.0` is yes, and `1` and `1.0` are the same key in a map.
+- A whole number and a decimal mix exactly while the result fits in 28 digits. `1 is 1.0` is yes, and `1` and `1.0`
+  are the same key in a map. A whole number longer than 28 digits is rounded like any decimal once it is divided with
+  `/` or mixed with a decimal or money (`99999999999999999999999999999 / 1` is `100000000000000000000000000000`), and
+  no message says so. With other whole numbers it stays exact (section 8).
+- The rounding to 28 digits shows in later steps: `1 / 3 * 3` is `0.9999999999999999999999999999`, so
+  `1 / 3 + 1 / 3 + 1 / 3 is 1` is no. Round before comparing or showing such a result.
+- **Yes/no is not a number.** `true` is not `1` and `false` is not `0`: `true is in [1, 2]` is no, `the position of`
+  and `the count of` do not find one for the other, and `true` does not find the entry a map keeps for `1`. One map
+  or set can't have both `true` and `1` (or `false` and `0`) as keys: adding the second one stops with "This map
+  already has the key 1, so yes can't be a key in it too. Keep yes/no and numbers in separate maps." (TC506).
 - Showing a decimal drops trailing zeros (`say 2.50` shows `2.5`); JSON text keeps the digits as held (`2.50`).
 - A Python float that reaches Thunder (an input, a field of a Python object) becomes the exact decimal it is written
   as (`19.99`, never `19.989999999999998`). This only happens on Python, the one target with Python objects.
@@ -26,10 +35,12 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | `core-engine.test.mjs` | both engines agree: "exact decimals: long division, trailing zeros, negative zero"; "comparisons across kinds of numbers"; "maps: … 1 and 1.0 are one key" |
 | `core-stdlib.test.mjs` | "JSON: numbers are read exactly…" |
 | `core-meaning.test.mjs` | "decimals keep 28 significant digits; tiny and huge decimals stay exact" |
+| `core-values.test.mjs` | "yes/no is never the number 1 or 0…"; "past 28 digits a result is rounded…" |
 
 ## 2. Division
 
-- Division is **exact and never cut to a whole number**: `7 / 2` is `3.5`.
+- Division **keeps the fraction and is never cut to a whole number**: `7 / 2` is `3.5`. It is exact up to 28
+  significant digits; a longer result is rounded (section 1).
 - Money divided by a number is money; money divided by money is a plain number. A plain number divided by money stops
   with "A plain number can't be divided by money." (TC506).
 - Dividing by zero, with `/`, `mod`, or money, stops with "You divided by zero." (TC501).
@@ -74,6 +85,11 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   the end of a word becomes `ς`, and `İ` becomes `i̇`.
 - Putting a value inside text (`"total {x}"`) shows it in Thunder's words: yes/no, nothing, lists.
 - Turning text into a number checks it: `"abc" as number` stops with `the text "abc" is not a number.` (TC509).
+  Commas are read only between groups of three digits: `"1,234"` is `1234` and `"$1,234.50" as money` is `$1,234.50`.
+  A comma anywhere else (`"1,23"`, `"12,5"`, `"1.234,5"`) stops with TC509 and says what to write; it is never
+  dropped to make a different number. The same holds for money and whole numbers, and for a number typed into a box
+  on a screen.
+- A record is shown under the names it was written with: `Ticket(type: bug, id: 7)`.
 
 | Checked by | |
 |---|---|
@@ -81,11 +97,14 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | `core-stdlib.test.mjs` | "text: joined with, split at…"; "kinds are checked…" |
 | `core-engine.test.mjs` | both engines agree: "text: interpolation of every kind, words, lines, case, trimming"; "positions that are not there"; "a position that is not a whole number"; "conversions and their errors" |
 | `core-meaning.test.mjs` | "text: length counts code points; comparing and sorting follow code points, not a language"; "uppercase and lowercase follow Unicode as Python and JavaScript do" |
+| `core-values.test.mjs` | "text with commas is read as a number only when the commas group three digits…"; "a record and its fields are shown under the names they were written with…" |
 
 ## 5. Nothing
 
 - `nothing` is a value of its own: not zero, not empty, not false. It shows as `nothing` and is tested with
-  `is nothing`; `nothing is nothing` is yes, and nothing equals any other value.
+  `is nothing`; `nothing is nothing` is yes, and nothing equals no other value.
+- A function that ends without `Give` gives nothing, and that shows as `nothing` wherever it is shown (`say`,
+  `"{…}"`, `Stop with`, a screen), also when the function's other ways give text or a number.
 - Using nothing where a value is needed (arithmetic, ordering, `between`) is an error. The checker reports it when it
   can tell in advance (TC305); otherwise the program stops while running with "A value was nothing where a value was
   needed." (TC502).
@@ -96,6 +115,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | `core-run.test.mjs` | "nothing: shown as "nothing"…"; "using nothing where a value is needed…" |
 | `core-engine.test.mjs` | both engines agree: "nothing where a value is needed"; "optional fields and lists left out of a record" |
 | `core-meaning.test.mjs` | "nothing cannot be ordered: comparing it with a number stops with TC502" |
+| `core-values.test.mjs` | "a function that ends without Give shows as nothing…" |
 
 ## 6. Changing values, and Never rules
 
@@ -134,8 +154,9 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   reading the name stops with `"y" has no value here: the line that sets it has not run.` (TC503), never as nothing.
 - `Expect … to fail with "…"` checks the problem in words, the same words `error` has.
 - A function that calls itself more than 997 levels deep stops with "A function called itself too deeply (more than 997 calls inside each other), so it was stopped." (TC512)
-- **Nothing is silently changed.** When code cannot do what it says, it fails with a message in words; Thunder never
-  substitutes a different behaviour.
+- **Nothing else is silently changed.** When code cannot do what it says, it fails with a message in words; Thunder never
+  substitutes a different behavior. The one thing that happens without a message is the rounding to 28 digits in
+  section 1.
 
 | Checked by | |
 |---|---|
@@ -186,7 +207,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 
 ## Not covered by a cross-target test yet
 
-Written down so nobody mistakes them for checked behaviour:
+Written down so nobody mistakes them for checked behavior:
 
 - A decimal with an exponent beyond about ±999,999 (Python's limit; the other engines have none).
 - `today` (its value changes, so it is checked only on each engine alone).

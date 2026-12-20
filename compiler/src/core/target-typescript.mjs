@@ -294,7 +294,7 @@ export class Gen {
   stmt(s, isVoid) {
     const L = s.line;
     switch (s.k) {
-      case 'say': this.line(L, `T.say(${s.e.type?.k === 'text' ? `T.pyStr(${this.x(s.e)})` : `T.show(${this.x(s.e)})`});`); return;
+      case 'say': this.line(L, `T.say(${this.said(s.e)});`); return;
       case 'set': {
         const t = s.target;
         if (t.k === 'name') { this.assign(s, t.ref.py, this.x(s.e)); return; }
@@ -307,7 +307,7 @@ export class Gen {
         this.line(L, isVoid ? 'return;' : `return ${s.e.k === 'nothing' ? 'null' : this.x(s.e)};`); return;
       case 'stop': {
         const v = this.x(s.e);
-        const msg = s.e.type?.k === 'text' ? `T.pyStr(${v})` : `T.show(${v})`;
+        const msg = this.said(s.e, v);
         this.line(L, s.status != null ? `throw T.stopWith(${msg}, ${s.status});` : `throw T.Stop(${msg});`); return;
       }
       case 'if': {
@@ -582,12 +582,17 @@ export class Gen {
     }
   }
 
-  /** Text with {holes}: text and whole numbers as they are, anything else shown the Thunder way. */
+  /**
+   * A value as "say", "Stop with", and a {hole} show it. Only text written in the program is used as it is: a value
+   * whose kind says text can still be nothing (a function that ended without Give), and that shows as "nothing".
+   */
+  said(e, code = this.x(e)) { return e.k === 'str' ? `T.pyStr(${code})` : `T.show(${code})`; }
+
+  /** Text with {holes}: each value shown the Thunder way. */
   str(e, ctx) {
     const parts = e.parts.filter((p) => p !== '').map((p) => {
       if (typeof p === 'string') return js(p);
-      const t = p.e.type?.k;
-      return t === 'text' || t === 'whole' ? `T.pyStr(${this.x(p.e, ctx)})` : `T.show(${this.x(p.e, ctx)})`;
+      return this.said(p.e, this.x(p.e, ctx));
     });
     if (!parts.length) return '""';
     return parts.length === 1 ? parts[0] : `(${parts.join(' + ')})`;

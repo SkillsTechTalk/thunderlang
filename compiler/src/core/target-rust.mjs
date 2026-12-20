@@ -275,7 +275,7 @@ class Gen {
   stmt(s) {
     const L = s.line;
     switch (s.k) {
-      case 'say': this.line(L, `T::say(${s.e.type?.k === 'text' ? `T::py_str(${this.x(s.e)})` : `T::show(${this.x(s.e)})`});`); return;
+      case 'say': this.line(L, `T::say(${this.said(s.e)});`); return;
       case 'set': {
         const t = s.target;
         if (t.k === 'name') { this.assign(s, t.ref.py, this.x(s.e)); return; }
@@ -284,7 +284,7 @@ class Gen {
         return;
       }
       case 'give': this.line(L, this.giveCode(s.e.k === 'nothing' ? 'T::NOTHING' : this.x(s.e))); return;
-      case 'stop': { const v = this.x(s.e); this.line(L, `T::stop_with(${s.e.type?.k === 'text' ? `T::py_str(${v})` : `T::show(${v})`});`); return; }
+      case 'stop': { const v = this.x(s.e); this.line(L, `T::stop_with(${this.said(s.e, v)});`); return; }
       case 'if': {
         this.emit(`T::set_line(${L});`, L);
         s.branches.forEach((b, k) => {
@@ -594,12 +594,17 @@ class Gen {
     }
   }
 
-  /** Text with {holes}: text and whole numbers as they are, anything else shown the Thunder way. */
+  /**
+   * A value as "say", "Stop with", and a {hole} show it. Only text written in the program is used as it is: a value
+   * whose kind says text can still be nothing (a function that ended without Give), and that shows as "nothing".
+   */
+  said(e, code = this.x(e)) { return e.k === 'str' ? `T::py_str(${code})` : `T::show(${code})`; }
+
+  /** Text with {holes}: each value shown the Thunder way. */
   str(e, ctx) {
     const parts = e.parts.filter((p) => p !== '').map((p) => {
       if (typeof p === 'string') return `T::text(${rs(p)})`;
-      const t = p.e.type?.k;
-      return t === 'text' || t === 'whole' ? `T::py_str(${this.x(p.e, ctx)})` : `T::show(${this.x(p.e, ctx)})`;
+      return this.said(p.e, this.x(p.e, ctx));
     });
     if (!parts.length) return 'T::text("")';
     return parts.length === 1 && parts[0].startsWith('T::text(') ? parts[0] : `T::cat(vec![${parts.join(', ')}])`;

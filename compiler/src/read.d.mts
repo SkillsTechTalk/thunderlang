@@ -88,5 +88,7 @@ export function readCode(source: string, options?: { language?: string; file?: s
 export function searchReading(reading: Reading, filter?: { query?: string; kinds?: Array<ReadKind | 'route' | 'guard'>; status?: string[] }): ReadItem[];
 export function terminatorEffect(stmt: string, language: string): ReadGuard['effect'] | { kind: 'passes-error' } | null;
 export function toThunderCondition(text: string, inputs?: string[]): string | null;
+/** Why a condition is not read into a rule, when the code groups it in a way Thunder's words would lose (`!status === "x"`). Null when there is no more exact reason. */
+export function conditionLimit(text: string, inputs?: string[]): string | null;
 export function toThunderOutcome(text: string): string | null;
 export function sayCondition(cond: string): string;

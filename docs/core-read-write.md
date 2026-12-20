@@ -155,6 +155,11 @@ To Cart_len with self:
 
 - `__len__` not translated: __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say.
 
+A function that assumes something is exact only while that is true. The assumption is not checked when the program
+runs, so for an input outside it the Core can give another answer than the Python. `thunder read --as-core` says how
+many functions this applies to, and `--json` marks each one `"conditional": true` beside `"exact": true`. In the
+[evidence words](./evidence-words.md), agreeing on the examples that ran is **Tested**, never **Proven**.
+
 ## The reader's English (Thunder Text)
 
 Thunder Text describes code for people ("Sets total to 0"); it is not meant to compile. These numbers show how far

@@ -279,6 +279,7 @@ export function PlaygroundClient() {
   const [liftBusy, setLiftBusy] = useState(false);
   const [approvedIntent, setApprovedIntent] = useState<string | null>(null);
   const [driftResult, setDriftResult] = useState<any>(null);
+  const [liftError, setLiftError] = useState("");
   const [gateAfter, setGateAfter] = useState(GATE_BAD_EDIT);
   const [gateBefore, setGateBefore] = useState("");
   const [showGateBefore, setShowGateBefore] = useState(false);
@@ -315,48 +316,69 @@ export function PlaygroundClient() {
     }
   }
 
+  // A refused request says why, where its button is: the reason the server gives, or that the network failed.
+  function liftFailed(data: { error?: string } | null, fallback: string) {
+    setLiftError(data?.error ?? fallback);
+  }
+
   async function approveDraft() {
     if (!liftResult?.intentText) return;
-    const res = await fetch("/api/approve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        intentText: liftResult.intentText,
-        approvedAt: new Date().toISOString(),
-      }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      setApprovedIntent(data.text);
-      setDriftResult(null);
+    setLiftError("");
+    try {
+      const res = await fetch("/api/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intentText: liftResult.intentText,
+          approvedAt: new Date().toISOString(),
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setApprovedIntent(data.text);
+        setDriftResult(null);
+      } else liftFailed(data, "Approve failed.");
+    } catch {
+      liftFailed(null, "Network error. Please try again.");
     }
   }
 
   async function checkDrift() {
     if (!approvedIntent) return;
-    const res = await fetch("/api/drift", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intentText: approvedIntent, source: liftCode, language: liftLang }),
-    });
-    const data = await res.json();
-    if (data.ok) setDriftResult(data);
+    setLiftError("");
+    try {
+      const res = await fetch("/api/drift", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intentText: approvedIntent, source: liftCode, language: liftLang }),
+      });
+      const data = await res.json();
+      if (data.ok) setDriftResult(data);
+      else liftFailed(data, "Drift check failed.");
+    } catch {
+      liftFailed(null, "Network error. Please try again.");
+    }
   }
 
   async function openThunderHandoff() {
     if (!approvedIntent) return;
-    const res = await fetch("/api/handoff", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intentText: approvedIntent }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      download(
-        `${data.pack.mission}.drift-handoff.json`,
-        JSON.stringify(data.pack, null, 2),
-        "application/json",
-      );
+    setLiftError("");
+    try {
+      const res = await fetch("/api/handoff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intentText: approvedIntent }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        download(
+          `${data.pack.mission}.drift-handoff.json`,
+          JSON.stringify(data.pack, null, 2),
+          "application/json",
+        );
+      } else liftFailed(data, "Handoff failed.");
+    } catch {
+      liftFailed(null, "Network error. Please try again.");
     }
   }
   // Monaco editor instance (set on mount). Completions + hover are inline,
@@ -368,6 +390,7 @@ export function PlaygroundClient() {
     setLiftResult(null);
     setApprovedIntent(null);
     setDriftResult(null);
+    setLiftError("");
     try {
       const res = await fetch("/api/lift", {
         method: "POST",
@@ -490,6 +513,7 @@ export function PlaygroundClient() {
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
                 <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+                  aria-label="The code to read"
                   value={liftCode}
                   onChange={(e) => setLiftCode(e.target.value)}
                   spellCheck={false}
@@ -505,6 +529,7 @@ export function PlaygroundClient() {
                     {liftBusy ? "Lifting…" : "Lift to Intent"}
                   </button>
                   <select
+                    aria-label="The language of the code"
                     value={liftLang}
                     onChange={(e) => setLiftLang(e.target.value)}
                     className="rounded-md border border-white/12 bg-ink-900 px-2 py-1 text-xs text-haze-200 outline-none focus:border-gold-300/40"
@@ -587,6 +612,11 @@ export function PlaygroundClient() {
 
                     {/* Round-trip: approve, then check the code against it */}
                     <div className="mt-3 border-t border-white/8 pt-3">
+                      {liftError && (
+                        <div role="alert" className="mb-3 rounded-lg border border-red-400/30 bg-red-400/[0.06] p-3 text-[12px] sm:text-[11px] text-red-200">
+                          {liftError}
+                        </div>
+                      )}
                       {!approvedIntent ? (
                         <div className="flex items-center gap-3">
                           <button
@@ -1224,10 +1254,11 @@ export function PlaygroundClient() {
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium uppercase tracking-[0.16em] text-haze-400">
+              <label htmlFor="gate-after" className="mb-1.5 block text-xs font-medium uppercase tracking-[0.16em] text-haze-400">
                 The AI&apos;s proposed change
               </label>
               <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+                id="gate-after"
                 value={gateAfter}
                 onChange={(e) => setGateAfter(e.target.value)}
                 spellCheck={false}
@@ -1246,6 +1277,7 @@ export function PlaygroundClient() {
               </button>
               {showGateBefore && (
                 <textarea autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-form-type="other"
+                  aria-label="Original code, before the change (optional)"
                   value={gateBefore}
                   onChange={(e) => setGateBefore(e.target.value)}
                   spellCheck={false}

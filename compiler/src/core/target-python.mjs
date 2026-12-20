@@ -40,6 +40,9 @@ const pyType = (t) => {
 
 const singular = (n) => (n.endsWith('ies') ? `${n.slice(0, -3)}y` : n.endsWith('ses') || n.endsWith('xes') ? n.slice(0, -2) : n.endsWith('s') && !n.endsWith('ss') ? n.slice(0, -1) : null);
 
+// The expressions that make their value where they stand, so it is never nothing (see neverNothing).
+const MADE_HERE = new Set(['str', 'num', 'bin', 'neg', 'conv', 'count', 'length', 'lowercase', 'uppercase', 'trimmed', 'joined', 'replacing', 'jsonText', 'code', 'character', 'abs', 'round', 'sum']);
+
 export function toPython(program, info, { source = 'main.thunder', imports = [] } = {}) {
   const g = new Gen(program, info, source);
   return g.module(imports);
@@ -245,7 +248,7 @@ class Gen {
     }
     if (t.k === 'at') {
       if (t.objKind === 'list') this.emit(`${this.R('set_item')}(${this.x(t.obj).c}, ${this.x(t.key).c}, ${v})`, L);
-      else if (t.objKind === 'map') this.emit(`${wrap(this.x(t.obj), P.atom)}[${this.key(t.key, this.x(t.key).c)}] = ${v}`, L);
+      else if (t.objKind === 'map' && this.keyAsWritten(t.key, t.obj.type?.key)) this.emit(`${wrap(this.x(t.obj), P.atom)}[${this.x(t.key).c}] = ${v}`, L);
       else this.emit(`${this.R('set_entry')}(${this.x(t.obj).c}, ${this.x(t.key).c}, ${v})`, L);
     }
   }
@@ -260,7 +263,7 @@ class Gen {
     switch (s.k) {
       case 'say': {
         const v = this.x(s.e);
-        this.emit(`print(${s.e.type?.k === 'text' ? v.c : `${this.R('show')}(${v.c})`})`, L);
+        this.emit(`print(${s.e.type?.k === 'text' && this.neverNothing(s.e) ? v.c : `${this.R('show')}(${v.c})`})`, L);
         return;
       }
       case 'set': {
@@ -279,7 +282,7 @@ class Gen {
         if (s.status != null) this.emit(`${this.R('answer_status')}(${s.status})`, L);
         this.emit(s.e.k === 'nothing' ? 'return None' : `return ${this.x(s.e).c}`, L); return;
       case 'stop': {
-        const msg = s.e.type?.k === 'text' ? this.x(s.e).c : `${this.R('show')}(${this.x(s.e).c})`;
+        const msg = s.e.type?.k === 'text' && this.neverNothing(s.e) ? this.x(s.e).c : `${this.R('show')}(${this.x(s.e).c})`;
         this.emit(s.status != null ? `raise ${this.R('stop_with')}(${msg}, ${s.status})` : `raise ${this.R('Stop')}(${msg})`, L); return;
       }
       case 'if':
@@ -486,7 +489,7 @@ class Gen {
       case 'field': return e.static ? A(`${wrap(sub(e.obj), P.atom)}.${e.py}`) : A(`${this.R('get_field')}(${sub(e.obj).c}, ${py(e.text)})`);
       case 'at': {
         const o = sub(e.obj), k = sub(e.key);
-        if (e.objKind === 'map') return A(e.dflt ? `${wrap(o, P.atom)}.get(${this.key(e.key, k.c)}, ${sub(e.dflt).c})` : `${wrap(o, P.atom)}[${this.key(e.key, k.c)}]`);
+        if (e.objKind === 'map' && this.keyAsWritten(e.key, e.obj.type?.key)) return A(e.dflt ? `${wrap(o, P.atom)}.get(${k.c}, ${sub(e.dflt).c})` : `${wrap(o, P.atom)}[${k.c}]`);
         if (e.objKind === 'list') return A(`${this.R('item_at')}(${o.c}, ${k.c}${e.dflt ? `, ${sub(e.dflt).c}` : ''})`);
         return A(`${this.R('entry')}(${o.c}, ${k.c}${e.dflt ? `, ${sub(e.dflt).c}` : ''})`);
       }
@@ -561,10 +564,19 @@ class Gen {
       case 'cmp': {
         const l = sub(e.l), r = sub(e.r);
         if (e.r.k === 'bool' && (e.op === '==' || e.op === '!=')) return { c: `${wrap(this.yn(e.l, ctx), P.cmp + 1)} ${e.op === '==' ? 'is' : 'is not'} ${r.c}`, p: P.cmp };
+        // "is" between kinds Python might count as equal when Thunder does not (yes/no and a number): asked of the runtime.
+        if ((e.op === '==' || e.op === '!=') && !(this.sameKinds(e.l.type, e.r.type) || this.neverYesNo(e.l) || this.neverYesNo(e.r))) {
+          const same = `${this.R('same_as')}(${this.numv(e.l, l).c}, ${this.numv(e.r, r).c})`;
+          return e.op === '==' ? A(same) : { c: `not ${same}`, p: P.not };
+        }
         return { c: `${wrap(this.numv(e.l, l), P.cmp + 1)} ${e.op} ${wrap(this.numv(e.r, r), P.cmp + 1)}`, p: P.cmp };
       }
       case 'between': { const part = (k) => wrap(this.numv(k, sub(k)), P.cmp + 1); return { c: `${part(e.lo)} <= ${part(e.e)} <= ${part(e.hi)}`, p: P.cmp }; }
-      case 'contains': return { c: `${['list', 'text'].includes(e.l.type?.k) ? wrap(sub(e.r), P.cmp + 1) : this.key(e.r, sub(e.r).c) === sub(e.r).c ? wrap(sub(e.r), P.cmp + 1) : this.key(e.r, sub(e.r).c)} in ${wrap(sub(e.l), P.cmp + 1)}`, p: P.cmp };
+      case 'contains': {
+        const inside = e.l.type ?? {};
+        const asWritten = inside.k === 'text' || (inside.k === 'list' ? this.neverYesNo(e.r) || this.sameKinds(e.r.type, inside.of) : this.keyAsWritten(e.r, inside.k === 'map' ? inside.key : inside.k === 'set' ? inside.of : null));
+        return asWritten ? { c: `${wrap(sub(e.r), P.cmp + 1)} in ${wrap(sub(e.l), P.cmp + 1)}`, p: P.cmp } : A(`${this.R('is_in')}(${sub(e.r).c}, ${sub(e.l).c})`);
+      }
       case 'affix': return A(`${this.R(e.end ? 'ends_with' : 'starts_with')}(${sub(e.l).c}, ${sub(e.r).c})`);
       case 'sortedValues': return A(`${this.R('sorted_values')}(${sub(e.list).c}${e.desc ? ', True' : ''})`);
       case 'joined': return A(`${this.R('joined')}(${sub(e.list).c}, ${sub(e.sep).c})`);
@@ -573,24 +585,88 @@ class Gen {
       case 'adj': {
         const v = sub(e.e);
         if (e.adj === 'empty') return { c: `len(${v.c}) == 0`, p: P.cmp };
+        if (e.adj === 'zero' && !['whole', 'number', 'money'].includes(e.e.type?.k)) return A(`${this.R('same_as')}(${v.c}, 0)`); // (no is not zero)
         return { c: `${wrap(v, P.cmp + 1)} ${{ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj]} 0`, p: P.cmp };
       }
-      case 'isNothing': return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
+      case 'isNothing': {
+        // A number or text written out is never nothing, and Python warns about "is" next to one (SyntaxWarning).
+        let of = e.e; while (of.k === 'paren') of = of.e;
+        if (of.k === 'num' || (of.k === 'str' && of.parts.every((p) => typeof p === 'string'))) return A(e.neg ? 'True' : 'False');
+        return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
+      }
       case 'hole': return A('None');
       // "is paid" on a value whose kind is not known (the checker could not say which data type): it stops here, in words.
       default: return A(`None  # not generated: ${e.k}`);
     }
   }
-  /** A map key, or what is looked for: a list is compared by what is in it (Python can't use a list as a key). */
-  key(e, c) { return ['list', 'unknown', 'optional', 'pair', undefined].includes(e.type?.k) && !['num', 'str'].includes(e.k) ? `${this.R('keyed')}(${c})` : c; }
+  // Yes/no is not a number, but in Python True == 1, and the two are one key of a dict. So "is", "is in", and a key
+  // are written as Python's own ==, in, and [key] only where no yes/no value can meet a number; elsewhere the
+  // runtime decides (same_as, is_in, entry, set_entry, map_of).
+  /** Two kinds, both known and the same, so Python compares their values as Thunder does. */
+  sameKinds(a, b) {
+    while (a?.k === 'optional') a = a.of;
+    while (b?.k === 'optional') b = b.of;
+    if (!a || !b) return false;
+    const number = (t) => t.k === 'whole' || t.k === 'number';
+    if (number(a) && number(b)) return true;
+    if (a.k !== b.k) return false;
+    if (a.k === 'list' || a.k === 'set') return this.sameKinds(a.of, b.of);
+    return ['text', 'money', 'date', 'bool', 'nothing'].includes(a.k);
+  }
+  /** A value that is never yes/no, 0, or 1 (text, a date, money, nothing, any other number written out), so Python's == is right whatever it meets. */
+  neverYesNo(e) {
+    while (e.k === 'paren') e = e.e;
+    return e.k === 'str' || e.k === 'nothing' || (e.k === 'num' && ![0, 1].includes(Number(e.text))) || ['text', 'date', 'money'].includes(e.type?.k);
+  }
+  /** A key Python can look up as it is written: of the kind the map's keys are known to have, or never yes/no, 0, or 1. */
+  keyAsWritten(e, keyKind) { return this.neverYesNo(e) || (['whole', 'number', 'bool'].includes(e.type?.k) && this.sameKinds(e.type, keyKind)); }
   fnCode(e, ctx) {
     const args = e.args.map((a) => this.x(a, ctx).c);
     if (e.fn === 'callFunction') return `${this.R('ready_call')}(${args.join(', ')})()`;
     if (e.fn === 'infinity') { this.needDecimal = true; return 'Decimal("Infinity")'; }
-    if (e.fn === 'mapOf') { const out = []; for (let i = 0; i < args.length; i += 2) out.push(`${this.key(e.args[i], args[i])}: ${args[i + 1]}`); return `{${out.join(', ')}}`; }
+    if (e.fn === 'mapOf') {
+      const keys = e.args.filter((_, i) => i % 2 === 0), pairs = keys.map((_, i) => [args[2 * i], args[2 * i + 1]]);
+      if (keys.every((k) => this.keyAsWritten(k, keys[0].type))) return `{${pairs.map(([k, v]) => `${k}: ${v}`).join(', ')}}`;
+      return `${this.R('map_of')}(${pairs.map(([k, v]) => `(${k}, ${v})`).join(', ')})`;
+    }
     return `${this.R(FN_NAMES[e.fn] ?? e.fn.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`))}(${args.join(', ')})`;
   }
   withItem(v, fn) { (this.stack ??= []).push(v); try { return fn(); } finally { this.stack.pop(); } }
+
+  /**
+   * Whether a value can be printed as it is, because it is never nothing. A kind of text or whole number does not say
+   * so on its own: a function that ends without Give gives nothing, whatever its other ways give, and Python would
+   * print that as "None". So only a value made right here counts (text, a number, a sum, a count), and a name every
+   * "Set" of which gives such a value. Anything else goes through show(), which says "nothing".
+   */
+  neverNothing(e) {
+    if (e.k === 'paren') return this.neverNothing(e.e);
+    if (e.k === 'name') return this.setNames().get(e.name) === true;
+    return MADE_HERE.has(e.k);
+  }
+  /** Each name and whether every line that gives it a value is a "Set" to a value that is never nothing. */
+  setNames() {
+    if (this.sureNames) return this.sureNames;
+    const sets = new Map(), other = new Set(), names = this.sureNames = new Map();
+    const seen = new WeakSet(); // (the checker's notes on a line can lead back to it)
+    const walk = (n) => {
+      if (Array.isArray(n)) { n.forEach(walk); return; }
+      if (!n || typeof n !== 'object' || seen.has(n)) return;
+      seen.add(n);
+      if (n.k === 'set' && n.target?.k === 'name') { sets.set(n.target.name, [...(sets.get(n.target.name) ?? []), n.e]); walk(n.e); return; }
+      // (Any other line that names what it fills: an input, the name a loop counts with, "Set a, b to …".)
+      if (typeof n.name === 'string' && n.k !== 'name') other.add(n.name);
+      if (n.k !== 'name') for (const t of [n.target, n.v, ...(Array.isArray(n.targets) ? n.targets : []), ...(Array.isArray(n.vars) ? n.vars : [])]) if (t && typeof t.name === 'string') other.add(t.name);
+      for (const [key, x] of Object.entries(n)) if (key !== 'type' && key !== 'ref') walk(x);
+    };
+    walk(this.p);
+    // A name set from another name is as sure as that one: start from none, and add names until no more are found.
+    for (let found = true; found;) {
+      found = false;
+      for (const [name, values] of sets) if (!names.get(name) && !other.has(name) && values.every((v) => this.neverNothing(v))) { names.set(name, true); found = true; }
+    }
+    return names;
+  }
 
   // Text with {holes} becomes an f-string; a value that is not text is shown the Thunder way (yes/no, $1.00, nothing).
   str(e, ctx) {
@@ -599,7 +675,7 @@ class Gen {
       if (typeof p === 'string') return null;
       const t = p.e.type?.k;
       const c = this.x(p.e, ctx).c;
-      return t === 'text' || t === 'whole' ? c : `${this.R('show')}(${c})`;
+      return (t === 'text' || t === 'whole') && this.neverNothing(p.e) ? c : `${this.R('show')}(${c})`;
     });
     const code = holes.filter(Boolean).join('');
     const q = !code.includes('"') ? '"' : !code.includes("'") ? "'" : null;

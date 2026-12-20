@@ -10,11 +10,12 @@ export function generateStaticParams() {
   return getExampleList().map((e) => ({ slug: e.slug }));
 }
 
-export function generateMetadata({
-  params,
+export async function generateMetadata({
+  params: given,
 }: {
-  params: { slug: string };
-}): Metadata {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const params = await given;
   const ex = getExample(params.slug);
   if (!ex)
     return pageMeta({ title: "Examples", description: "", path: "/examples" });
@@ -25,11 +26,12 @@ export function generateMetadata({
   });
 }
 
-export default function ExampleFilePage({
-  params,
+export default async function ExampleFilePage({
+  params: given,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
+  const params = await given;
   const ex = getExample(params.slug);
   if (!ex) notFound();
 

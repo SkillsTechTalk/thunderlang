@@ -95,12 +95,52 @@ export function thunder(source, language) {
   let q; try { q = runInProcess({ entry: c, cwd: '.' }); } catch (e) { return { crash: e.stack, core: r.core }; }
   return { out: q.stdout, failed: q.stderr ? q.stderr.trim() : undefined, core: r.core, assumes };
 }
-const words = (s) => s.replace(/\bTrue\b|\btrue\b/g, 'yes').replace(/\bFalse\b|\bfalse\b/g, 'no').replace(/['"]/g, '').split(/([\s,[\]<>|]+)/).filter((w) => w !== '');
-/** The same text; numbers may be written differently (2.0 and 2) but must be the same number. */
-export function same(a, b) { a = a.trimEnd(); b = b.trimEnd(); if (a === b) return true; const p = words(a), q = words(b); return p.length === q.length && p.every((w, i) => w === q[i] || (w.trim() !== '' && q[i].trim() !== '' && !isNaN(w) && !isNaN(q[i]) && Math.abs(w - q[i]) <= 1e-9 * Math.max(1, Math.abs(w)))); }
-/** null when they agree; otherwise what differs. */
-export function differs(o, t) {
+/**
+ * The original's output with what only its language writes taken off: inside a list or a map Python puts text in quotes
+ * (['a', "O'Neil"]) where Thunder writes [a, O'Neil]. Quotes anywhere else were printed by the program and stay.
+ */
+function unquoted(s) {
+  let out = '', depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if ('[({'.includes(c)) depth++; else if ('])}'.includes(c)) depth = Math.max(0, depth - 1); else if (c === '\n') depth = 0;
+    if (depth && (c === "'" || c === '"') && /[[({,:\s]/.test(s[i - 1] ?? '')) {
+      let j = i + 1, text = '';
+      while (j < s.length && s[j] !== c && s[j] !== '\n') { if (s[j] === '\\' && j + 1 < s.length) j++; text += s[j++]; }
+      if (s[j] === c && /[\])},:]/.test(s[j + 1] ?? '')) { out += text; i = j; continue; }
+    }
+    out += c;
+  }
+  return out;
+}
+const words = (s) => s.split(/([\s,[\]<>|]+)/).filter((w) => w !== '');
+const WHOLE = /^-?\d+$/, NUMBER = /^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i, DECIMAL = /[.e]/i;
+/**
+ * Is what the original printed (a) what Thunder printed (b)? { same, approximate }. Text is compared letter for
+ * letter and whole numbers digit for digit. Three things are the same value written another way: True/true is yes
+ * and False/false is no (the original's word on the left only); a number written as 2.0 and 2; and text Python
+ * quotes inside a list. Only two decimals may differ, in their last digits (binary floats against Thunder's exact
+ * decimals), and `approximate` says when that was needed.
+ */
+export function compared(a, b) {
+  a = a.trimEnd(); b = b.trimEnd(); if (a === b) return { same: true, approximate: false };
+  const p = words(unquoted(a)), q = words(b); let approximate = false;
+  const one = (w, v) => {
+    if (w === v) return true;
+    if ((/^(?:True|true)$/.test(w) && v === 'yes') || (/^(?:False|false)$/.test(w) && v === 'no')) return true;
+    if (!NUMBER.test(w) || !NUMBER.test(v) || (WHOLE.test(w) && WHOLE.test(v))) return false;
+    if (Number(w) === Number(v)) return Number.isSafeInteger(Number(w)) || (DECIMAL.test(w) && DECIMAL.test(v));
+    if (!DECIMAL.test(w) || !DECIMAL.test(v) || Math.abs(w - v) > 1e-9 * Math.max(1, Math.abs(w))) return false;
+    approximate = true; return true;
+  };
+  const same = p.length === q.length && p.every((w, i) => one(w, q[i]));
+  return { same, approximate: same && approximate };
+}
+export const same = (a, b) => compared(a, b).same;
+/** null when they agree; otherwise what differs. (`note.approximate`: they agree only within a decimal's last digits.) */
+export function differs(o, t, note = {}) {
   if (o.invalid || t.refused) return null; if (t.crash) return 'crash';
   if (!!o.failed !== !!t.failed) return o.failed ? 'only the original stops' : 'only Thunder stops';
-  return same(o.out, t.out) ? null : 'prints something else';
+  const c = compared(o.out, t.out); if (c.approximate) note.approximate = true;
+  return c.same ? null : 'prints something else';
 }

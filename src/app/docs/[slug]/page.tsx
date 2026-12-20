@@ -10,11 +10,12 @@ export function generateStaticParams() {
   return getDocSlugs().map((slug) => ({ slug }));
 }
 
-export function generateMetadata({
-  params,
+export async function generateMetadata({
+  params: given,
 }: {
-  params: { slug: string };
-}): Metadata {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const params = await given;
   const doc = getDoc(params.slug);
   if (!doc) return pageMeta({ title: "Docs", description: "", path: "/docs" });
   return pageMeta({
@@ -24,7 +25,8 @@ export function generateMetadata({
   });
 }
 
-export default function DocPage({ params }: { params: { slug: string } }) {
+export default async function DocPage({ params: given }: { params: Promise<{ slug: string }> }) {
+  const params = await given;
   const doc = getDoc(params.slug);
   if (!doc) notFound();
 

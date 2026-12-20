@@ -32,22 +32,47 @@ export function callTrace(source, values) {
   const driver = `${definitionsOnly(source, { preserveLines: true })}\n\nsay suggested order with (${values[0]}) and (${values[1]})\n`;
   return { call, trace: stepsOf(driver) };
 }
+// A box that could not hold what was typed keeps its last value in the engine. Replay remembers the entry, so a
+// press cannot save that older value as if it were the entry: no button is pressed until the box is corrected.
+const boxKey = a => `${a.label}\u0000${a.nth ?? 1}`;
+const eachNode = (n, visit) => { visit(n); for (const c of n.children ?? []) eachNode(c, visit); for (const item of n.items ?? []) for (const c of item) eachNode(c, visit); };
 function runApp(source, actions = []) {
   const app = screenApp({ entry: compileCore(source, { file: WORKSHOP_FILE }) });
-  const failures = [];
+  const failures = [], held = new Map();
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i];
     try {
-      if (a.kind === 'type') app.type(a.label, a.value, a.nth ?? 1);
-      else if (a.kind === 'press') app.press(a.label, a.nth ?? 1);
-      else throw new Error('Unknown app action.');
+      if (a.kind === 'type') {
+        const { problem } = app.type(a.label, a.value, a.nth ?? 1);
+        if (problem === null) held.delete(boxKey(a)); else held.set(boxKey(a), { label: a.label, text: String(a.value), message: problem });
+      } else if (a.kind === 'press') {
+        if (held.size) {
+          const [box] = held.values();
+          failures.push({ at: i, blocked: true, message: `“${a.label}” was not pressed. Correct “${box.label}” first: ${box.message}` });
+          continue;
+        }
+        app.press(a.label, a.nth ?? 1);
+      } else throw new Error('Unknown app action.');
       const problems = [];
-      const visit = n => { if (n.k === 'problem' || n.k === 'failed') problems.push(n.text); for (const c of n.children ?? []) visit(c); for (const item of n.items ?? []) for (const c of item) visit(c); };
-      visit(app.render());
+      eachNode(app.render(), n => { if (n.k === 'problem' || n.k === 'failed') problems.push(n.text); });
       if (problems.length) failures.push({ at: i, message: problems.join(' ') });
     } catch (e) { failures.push({ at: i, message: e.message }); }
   }
-  return { tree: app.render(), failures };
+  const tree = app.render();
+  if (!held.size) return { tree, failures };
+  // Mark each box that still holds a refused entry, counted as the hosts count boxes: by label, in screen order.
+  const counts = new Map();
+  const mark = n => {
+    let node = n;
+    if (n.k === 'textbox' || n.k === 'numberbox') {
+      const nth = (counts.get(n.label) ?? 0) + 1;
+      counts.set(n.label, nth);
+      const entry = held.get(boxKey({ label: n.label, nth }));
+      if (entry) node = { ...n, invalid: { text: entry.text, message: entry.message } };
+    }
+    return { ...node, ...(n.children ? { children: n.children.map(mark) } : {}), ...(n.items ? { items: n.items.map(item => item.map(mark)) } : {}) };
+  };
+  return { tree: mark(tree), failures };
 }
 export function reviewWorkshop(before, after, values = ['20', '30']) {
   const problems = [...problemsOf(before), ...problemsOf(after)];

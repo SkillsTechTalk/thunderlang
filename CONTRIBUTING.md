@@ -76,7 +76,7 @@ npm run build          # production build + type check
 ## Ground rules
 
 - **Keep the compiler test suite green.** Add tests for new behavior.
-- **Grammar is stable pre-1.0.** Do not rename the `mission` keyword or break
+- **Grammar is stable within 2.x.** Do not rename the `mission` keyword or break
   files that already parse without a versioned migration.
 - **Vocabulary.** Only the product name is ThunderLang. Keep the concept terms:
   Intent-Oriented Programming, Intent Graph, Intent Atlas, Intent Contracts,

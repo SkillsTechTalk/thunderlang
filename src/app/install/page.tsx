@@ -2,7 +2,7 @@ import Link from "next/link";
 import { TerminalBlock } from "@/components/TerminalBlock";
 import { PageHero, Section } from "@/components/ui";
 import { pageMeta } from "@/lib/seo";
-import { NPM_PACKAGE, PUBLISHED_VERSION } from "@/lib/facts";
+import { NODE_MINIMUM, NPM_PACKAGE, PUBLISHED_VERSION } from "@/lib/facts";
 import { JsonLd, COMPILER_LD } from "@/components/JsonLd";
 export const metadata = pageMeta({
   title: "Install Thunder",
@@ -42,7 +42,7 @@ export default function InstallPage() {
               >
                 Node.js
               </a>{" "}
-              first if you need it. Use Node.js 22 or newer for this setup.
+              first if you need it. Thunder needs Node.js {NODE_MINIMUM} or newer.
             </p>
             <Code>{`npm install -g ${NPM_PACKAGE}
 thunder --version

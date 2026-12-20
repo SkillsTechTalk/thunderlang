@@ -341,14 +341,33 @@ public class ThunderRuntime {
       if (k instanceof FuncVal) throw KindMismatch("A function can't be a key, or be in a set.");
       throw TypeErr("unhashable type: '" + typeName(k) + "'");
     }
-    boolean has(Object k) { return m.containsKey(keyOf(k)); }
+    /**
+     * Whether two keys Python counts as one are one key in Thunder too. Yes/no is not a number, so true is not the
+     * key 1 and false is not the key 0 (in Python they are), also inside a list used as a key.
+     */
+    static boolean alike(Object a, Object b) {
+      if (a instanceof Boolean || b instanceof Boolean) return a instanceof Boolean && b instanceof Boolean;
+      if (!(a instanceof Tuple || isList(a))) return true;
+      Iterator<Object> ys = pyIter(b).iterator();
+      for (Object x : pyIter(a)) if (!alike(x, ys.next())) return false;
+      return true;
+    }
+    boolean has(Object k) { return find(k) != null; }
     /** The entry for a key ({ key, value }), or null when there is none. */
-    Object[] find(Object k) { return m.get(keyOf(k)); }
+    Object[] find(Object k) { Object[] e = m.get(keyOf(k)); return e != null && alike(e[0], k) ? e : null; }
     Object get(Object k) { Object[] e = find(k); return e == null ? null : e[1]; }
-    void set(Object k, Object v) { String id = keyOf(k); Object[] e = m.get(id); if (e != null) e[1] = v; else m.put(id, new Object[] { keyCopy(k), v }); }
+    void set(Object k, Object v) {
+      String id = keyOf(k); Object[] e = m.get(id);
+      if (e == null) { m.put(id, new Object[] { keyCopy(k), v }); return; }
+      // Yes and 1 (or no and 0) can't both be keys: not every language Thunder runs on can keep them apart here.
+      if (!alike(e[0], k)) throw KindMismatch(this instanceof PySet
+        ? "This set already holds " + show(e[0]) + ", so " + show(k) + " can't be in it too. Keep yes/no and numbers in separate sets."
+        : "This map already has the key " + show(e[0]) + ", so " + show(k) + " can't be a key in it too. Keep yes/no and numbers in separate maps.");
+      e[1] = v;
+    }
     /** A list used as a key is kept as it was then: changing the list later does not change the key. */
     static Object keyCopy(Object k) { if (!isList(k)) return k; ArrayList<Object> out = new ArrayList<>(); for (Object x : asList(k)) out.add(keyCopy(x)); return out; }
-    void delete(Object k) { m.remove(keyOf(k)); }
+    void delete(Object k) { if (find(k) != null) m.remove(keyOf(k)); }
     int size() { return m.size(); }
     ArrayList<Object> keys() { ArrayList<Object> out = new ArrayList<>(); for (Object[] e : m.values()) out.add(e[0]); return out; }
     ArrayList<Object> values() { ArrayList<Object> out = new ArrayList<>(); for (Object[] e : m.values()) out.add(e[1]); return out; }
@@ -449,8 +468,8 @@ public class ThunderRuntime {
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(show(e[0])).append(": ").append(show(e[1])); } return b.append('}').toString(); }
     if (v instanceof RecordVal) {
       RecordVal r = (RecordVal) v;
-      StringBuilder b = new StringBuilder(r.cls.py).append('(');
-      for (int i = 0; i < r.cls.fields.size(); i++) { Field f = r.cls.fields.get(i); if (i > 0) b.append(", "); b.append(f.py.replace('_', ' ')).append(": ").append(show(r.f.get(f.py))); }
+      StringBuilder b = new StringBuilder(r.cls.py.replaceAll("_+$", "")).append('(');
+      for (int i = 0; i < r.cls.fields.size(); i++) { Field f = r.cls.fields.get(i); if (i > 0) b.append(", "); b.append(f.py.replace('_', ' ').trim()).append(": ").append(show(r.f.get(f.py))); }
       return b.append(')').toString();
     }
     if (v instanceof PyDate) return ((PyDate) v).iso();
@@ -707,6 +726,7 @@ public class ThunderRuntime {
       return Dec.cmp(m.amount, moneyOther(o, "compare")) == 0;
     }
     if (a == null || b == null) return false;
+    if (a instanceof Boolean || b instanceof Boolean) return a.equals(b); // yes/no is not a number: true is not 1 (in Python it is)
     if (isNumLike(a) && isNumLike(b)) return numCmp(a, b) == 0;
     if (a instanceof String || b instanceof String) return a.equals(b);
     if (isList(a) && isList(b)) {
@@ -724,7 +744,7 @@ public class ThunderRuntime {
     if (a instanceof PyDict && b instanceof PyDict) {
       PyDict x = (PyDict) a, y = (PyDict) b;
       if (a instanceof PySet != b instanceof PySet || x.size() != y.size()) return false;
-      for (Map.Entry<String, Object[]> e : x.m.entrySet()) { Object[] o = y.m.get(e.getKey()); if (o == null || !eq(e.getValue()[1], o[1])) return false; }
+      for (Map.Entry<String, Object[]> e : x.m.entrySet()) { Object[] o = y.m.get(e.getKey()); if (o == null || !PyDict.alike(e.getValue()[0], o[0]) || !eq(e.getValue()[1], o[1])) return false; }
       return true;
     }
     if (a instanceof RecordVal && b instanceof RecordVal) {
@@ -1245,14 +1265,19 @@ public class ThunderRuntime {
 
   // ── conversions and text helpers (thunder_runtime.py) ──────────────────────────────────────────────────────────
 
-  static final Pattern NUMBER = Pattern.compile("^[+-]?(\\d[\\d_]*)(\\.\\d+)?$");
+  // Digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a point. A comma
+  // anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the one written.
+  static final Pattern NUMBER = Pattern.compile("^[+-]?(\\d[\\d_]*|[1-9]\\d{0,2}(,\\d{3})+)(\\.\\d+)?$");
+  static final String COMMA_HINT = " Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5).";
+  static String commaHint(String x) { return x.contains(",") ? COMMA_HINT : ""; }
 
   public static Object toNumber(Object x) {
     if (isNumber(x)) return x;
     if (x instanceof Money) return ((Money) x).amount;
     if (x instanceof String) {
-      String s = pyStrip((String) x).replace(",", "");
-      if (NUMBER.matcher(s).matches()) return s.contains(".") ? Dec.parse(s) : new BigInteger(s.replace("_", ""));
+      String s = pyStrip((String) x);
+      if (NUMBER.matcher(s).matches()) { String digits = s.replace(",", "").replace("_", ""); return s.contains(".") ? Dec.parse(digits) : new BigInteger(digits); }
+      throw ConversionFailed(describe(x) + " is not a number." + commaHint((String) x));
     }
     throw ConversionFailed(describe(x) + " is not a number.");
   }
@@ -1266,11 +1291,11 @@ public class ThunderRuntime {
   public static Object toMoney(Object x) {
     if (x instanceof Money) return x;
     if (x instanceof String) {
-      String s = pyStrip((String) x).replace(",", "");
+      String s = pyStrip((String) x);
       boolean negative = s.startsWith("-");
       s = s.replaceAll("^-+", "").replaceAll("^\\$+", "");
-      if (NUMBER.matcher(s).matches()) return Money.of((negative ? "-" : "") + s);
-      throw ConversionFailed(describe(x) + " is not an amount of money.");
+      if (NUMBER.matcher(s).matches()) return Money.of((negative ? "-" : "") + s.replace(",", ""));
+      throw ConversionFailed(describe(x) + " is not an amount of money." + commaHint((String) x));
     }
     return new Money(toDec(toNumber(x)));
   }

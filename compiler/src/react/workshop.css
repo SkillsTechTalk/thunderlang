@@ -31,6 +31,8 @@
 .tws-app-row p { margin: 4px 0; }
 .tws-small, .tws-notice, .tws-footer { font-size: 12px; color: var(--tws-muted); }
 .tws-problem { color: #ffce94; border-left: 3px solid #d99b53; padding-left: 12px; overflow-wrap: anywhere; }
+.tws-field-error { font-size: 12px; color: #ffce94; overflow-wrap: anywhere; }
+.tws input[aria-invalid=true] { border-color: #d99b53; }
 .tws-answer { font-size: 23px; color: #b9d8ff; padding: 14px 0; }
 .tws-trace { list-style: none; padding: 0; }
 .tws-trace li { border-left: 2px solid #6b9edc; padding: 8px 14px 18px; position: relative; }

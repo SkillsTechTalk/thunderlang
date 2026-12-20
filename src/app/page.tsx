@@ -6,6 +6,7 @@ import { CodeLegend } from "@/components/CodeLegend";
 import { ECOSYSTEMS, READ_PROGRAMMING, TARGETS } from "@/lib/positioning";
 import { StarMark } from "@/components/StarMark";
 import { StatusBadge } from "@/components/StatusBadge";
+import { STATUS_STYLE } from "@/lib/capabilities";
 import { ThunderArchitecture } from "@/components/thunder/ThunderArchitecture";
 import { ThunderedTabs, type ThunderedSample } from "@/components/ThunderedTabs";
 import { THUNDERED_SAMPLES } from "@/lib/thundered-samples";
@@ -20,6 +21,7 @@ import { compileCore } from "../../compiler/src/core/index.mjs";
 import { runInProcess } from "../../compiler/src/core/engine-core.mjs";
 import { prefetchOf } from "@/lib/prefetch";
 import { OneAmount } from "@/components/one-amount/OneAmount";
+import { readLanguageList } from "@/lib/read-languages.mjs";
 
 // The preview and its editable link use one source. A broken example fails the site build.
 const compiled = compileCore(SITE_STARTER, { file: "boxes.thunder" });
@@ -223,7 +225,7 @@ export default function HomePage() {
           <SectionHeading
             eyebrow="Try it with your own code"
             title="Paste anything. See what it does."
-            intro="Python, JavaScript, TypeScript, Java, C#, Go, Rust, Ruby, PHP, Kotlin, Swift, C, C++, SQL, or a shell script. Thunder names the language, points out lines to check, and says what the code decides and does, step by step, each tied to its line."
+            intro={`${readLanguageList("or")}. Thunder names the language, points out lines to check, and says what the code decides and does, step by step, each tied to its line.`}
           />
           <div className="min-w-0 rounded-[1.35rem] border border-white/10">
             <PasteReader />
@@ -282,19 +284,24 @@ export default function HomePage() {
       <Section id="ecosystems" className="border-t border-white/8">
         <SectionHeading
           eyebrow="Every ecosystem"
-          title="Thunder opens each ecosystem rather than recreating it."
-          intro="Python for artificial intelligence. TypeScript for the web. Java and C# for enterprise software. Go for distributed systems. Rust for systems programming. One language for the people building them."
+          title="Thunder uses each language's libraries rather than rebuilding them."
+          intro="A program compiles to Python, TypeScript, C#, Java, Go, or Rust. Today it can use libraries from the first three. One line names the library, and the program is then built for that language."
         />
-        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ECOSYSTEMS.map((e) => (
             <li key={e.name} className="rounded-2xl border border-white/10 bg-ink-850/40 p-5">
-              <h3 className="text-lg font-semibold text-white">{e.name}</h3>
-              <ul className="mt-3 space-y-1.5 text-sm text-haze-300">
-                {e.libraries.map((l) => <li key={l}>{l}</li>)}
-              </ul>
+              <h3 className="flex flex-wrap items-center justify-between gap-2 text-lg font-semibold text-white">
+                {e.name}
+                {e.available ? <StatusBadge status="available" /> : <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[12px] font-medium sm:text-[11px] ${STATUS_STYLE.planned}`}>Not available yet</span>}
+              </h3>
+              <p className="mt-2 text-sm text-haze-200">{e.available ? `Use ${e.libraries}:` : `Programs compile to ${e.name}. ${e.libraries.replace(/^./, (c) => c.toUpperCase())} can't be used from Thunder yet.`}</p>
+              {e.available && <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-ink-950/70 px-3 py-2 font-mono text-[13px] leading-6"><code><HighlightedSource source={e.example} /></code></pre>}
             </li>
           ))}
         </ul>
+        <p className="mt-6 text-sm text-haze-300">
+          <Link href="/docs/core#libraries" className="text-gold-200 underline underline-offset-4">How libraries work, and what crosses into them</Link>
+        </p>
       </Section>
 
       <Section id="status" className="border-t border-white/8 bg-ink-900/40">

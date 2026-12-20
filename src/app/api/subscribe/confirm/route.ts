@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { readToken } from "@/lib/subscribe-token.mjs";
+import { readJson, MAX_BODY } from "@/lib/api-body.mjs";
 
 /**
  * Thunder Challenge sign-up, step 2 of 2: the person opened the link we emailed. Only now is the address added, to the
@@ -13,8 +14,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const { RESEND_API_KEY: key, SUBSCRIBE_SECRET: secret, RESEND_SEGMENT_ID: segment } = process.env;
   if (!key || !secret || !segment) return NextResponse.json({ status: "unconfigured" }, { status: 503 });
-  let token = "";
-  try { const body = await request.json(); token = typeof body?.token === "string" ? body.token : ""; } catch { /* below */ }
+  const body = await readJson(request, MAX_BODY.form); // a body that cannot be read has no token: refused below
+  const token = body.ok && typeof body.body?.token === "string" ? body.body.token : "";
   const read = await readToken(token, secret);
   if (!read.ok) return NextResponse.json({ status: read.reason }, { status: 400 });
 

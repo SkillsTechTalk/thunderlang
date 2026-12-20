@@ -4,7 +4,7 @@ The goal: a person who knows Thunder can read, check, change, and run any applic
 programming languages underneath, which become to them what assembly language is to a Python programmer: real,
 running, and rarely read.
 
-Today Thunder reads software in seventeen languages plus pipelines and images, and its readings are checked so they
+Today Thunder reads software in eighteen languages plus pipelines and images, and its readings are checked so they
 never state something false (the faithfulness gate). Reading is close. Being the *last* language needs seven more
 things, built in this order because each rests on the one before.
 

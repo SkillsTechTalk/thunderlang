@@ -4,7 +4,7 @@
 // visitor allows it. Nothing is loaded before that. Addresses are counted without what follows `#` (a shared reading's
 // code is there). Global Privacy Control counts as "no", and the choice can be
 // changed from the footer ("Analytics choices").
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Script from "next/script";
 import { Analytics } from "@vercel/analytics/react";
@@ -32,20 +32,49 @@ function forgetCookies() {
 export function SiteAnalytics() {
   const [choice, setChoice] = useState<Choice>(null);
   const [asking, setAsking] = useState(false);
+  const box = useRef<HTMLElement>(null);
+  const no = useRef<HTMLButtonElement>(null);
+  // The control that opened the question from the footer: the keyboard goes back to it after the answer.
+  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!realSite()) return;
     const c = saysNo() ? "no" : saved();
     setChoice(c);
     setAsking(c === null);
-    const open = () => setAsking(true);
+    const open = () => { opener.current = document.activeElement as HTMLElement | null; setAsking(true); };
     window.addEventListener(OPEN, open);
     return () => window.removeEventListener(OPEN, open);
   }, []);
 
+  // The question is fixed to the bottom of the screen. The page is told its height (--consent-height), so the end
+  // of the page can scroll clear of it and a control reached by keyboard is never under it (globals.css).
+  useEffect(() => {
+    const el = box.current, root = document.documentElement;
+    if (!asking || !el) return;
+    const set = () => root.style.setProperty("--consent-height", `${el.offsetHeight}px`);
+    set();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(set);
+    watch?.observe(el);
+    // A browser does not always scroll for a control that is already on screen, so a control that takes the focus
+    // while it sits under the question is moved clear of it.
+    const clear = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || el.contains(target)) return;
+      const under = target.getBoundingClientRect().bottom - el.getBoundingClientRect().top;
+      if (under > 0) window.scrollBy({ top: under + 16, behavior: "instant" });
+    };
+    document.addEventListener("focusin", clear);
+    // Asked for from the footer: the question is at the top of the keyboard order, so move there.
+    if (opener.current) no.current?.focus();
+    return () => { watch?.disconnect(); document.removeEventListener("focusin", clear); root.style.removeProperty("--consent-height"); };
+  }, [asking]);
+
   const choose = (c: "yes" | "no") => {
     try { localStorage.setItem(KEY, c); } catch { /* (the choice lasts for this page) */ }
     setAsking(false);
+    opener.current?.focus?.();
+    opener.current = null;
     const before = choice;
     setChoice(c);
     // What was already loaded stops with the page.
@@ -75,15 +104,15 @@ gtag('config', '${GA_ID}');`}
         </>
       )}
       {asking && (
-        <section aria-label="Analytics choices" className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-ink-900/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
-          <div className="container-x flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
+        <section ref={box} aria-label="Analytics choices" className="fixed inset-x-0 bottom-0 z-40 border-t border-white/15 bg-ink-900/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+          <div className="container-x flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-8 sm:py-4">
             <p className="text-sm text-haze-200">
               May we count visits? It shows us which pages help. Nothing is counted unless you allow it.{" "}
               <Link href="/privacy" className="text-gold-300 underline underline-offset-2 hover:text-gold-200">Privacy</Link>
             </p>
             <div className="flex shrink-0 gap-3">
-              <button type="button" onClick={() => choose("no")} className="btn-ghost min-h-11 flex-1 sm:flex-none">No thanks</button>
-              <button type="button" onClick={() => choose("yes")} className="btn-ghost min-h-11 flex-1 sm:flex-none">Allow</button>
+              <button ref={no} type="button" onClick={() => choose("no")} className="btn-ghost min-h-11 flex-1 sm:min-w-[7.5rem] sm:flex-none">No thanks</button>
+              <button type="button" onClick={() => choose("yes")} className="btn-ghost min-h-11 flex-1 sm:min-w-[7.5rem] sm:flex-none">Allow</button>
             </div>
           </div>
         </section>

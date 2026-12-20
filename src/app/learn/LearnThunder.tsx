@@ -2,6 +2,7 @@
 // Learn Thunder (the Thunder V1 tutorial). Everything shown was produced at build time by the Thunder compiler; this
 // component only lays it out: the idea, a picture to hold in mind, the code, Thunder, Thunder Text, and questions you
 // answer before revealing ours.
+import { READ_COUNT_WORD } from "@/lib/read-languages.mjs";
 import { useState } from "react";
 import { HighlightedCode } from "@/lib/highlight";
 import { HighlightedIfThunder, HighlightedReading } from "@/lib/reading";
@@ -41,7 +42,7 @@ function Shapes() {
 function HowTo() {
   const ways = [
     { title: "Semantic Zoom", where: "In your browser", what: "Paste code and read it at three depths: big picture, flow, details.", href: "/zoom", cta: "Open Semantic Zoom" },
-    { title: "Thunder Code", where: "In your browser", what: "Paste a file in any of eighteen languages, C, C++, Swift, R, shell, PowerShell, and SQL included, and read it in Thunder.", href: "/read", cta: "Open Thunder Code" },
+    { title: "Thunder Code", where: "In your browser", what: `Paste a file in any of ${READ_COUNT_WORD} languages, C, C++, Swift, R, shell, PowerShell, and SQL included, and read it in Thunder.`, href: "/read", cta: "Open Thunder Code" },
     { title: "OpenThunder", where: "A whole app", what: "Open a repository and read it in Thunder, from the app down to one rule, then change it safely.", href: "https://openthunder.dev", cta: "Open OpenThunder ↗" },
   ];
   const commands = [

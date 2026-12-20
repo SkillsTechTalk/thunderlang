@@ -10,7 +10,7 @@ Guarantee a request is fulfilled or refused within the statutory window
   Checked by sla-timer test
 
 Never disclose one customer's data to another person
-  Checked by test CanFulfil
+  Checked by test CanFulfill
 
 # Governed data elements: each names why it is held, how long, and on what lawful basis,
 # so the compiler can enforce purpose limitation (see the IL-DATA-* diagnostics).
@@ -35,12 +35,12 @@ Data customer.orderHistory:
 # Whether the request can be fulfilled as filed. Run it:
 #   intent run CustomerDataRequest.thunder
 #     --inputs '{"identityVerified":true,"withinWindow":true,"requestType":"access"}'
-To can fulfil:
+To can fulfill:
   Receive identity verified, within window, and request type
   Give RefuseUnverified when identity verified is false (unverified)
   Give RefuseOutOfWindow when within window is false (expired)
   Give QueueErasure when request type is "erasure" (erasure)
-  Give Fulfil
+  Give Fulfill
 
 # The life of a request. Walk it: intent simulate CustomerDataRequest.thunder
 #   --events verify,gather,respond
@@ -66,16 +66,16 @@ Lifecycle RequestLifecycle:
 
 # The spec proves itself: intent test CustomerDataRequest.thunder
 Test "verified in window is fulfilled":
-  Expect can fulfil with identity verified true and within window true and request type "access" to be Fulfil
+  Expect can fulfill with identity verified true and within window true and request type "access" to be Fulfill
 
 Test "unverified is refused":
-  Expect can fulfil with identity verified false and within window true and request type "access" to be RefuseUnverified
+  Expect can fulfill with identity verified false and within window true and request type "access" to be RefuseUnverified
 
 Test "out of window is refused":
-  Expect can fulfil with identity verified true and within window false and request type "access" to be RefuseOutOfWindow
+  Expect can fulfill with identity verified true and within window false and request type "access" to be RefuseOutOfWindow
 
 Test "erasure is queued":
-  Expect can fulfil with identity verified true and within window true and request type "erasure" to be QueueErasure
+  Expect can fulfill with identity verified true and within window true and request type "erasure" to be QueueErasure
 
 Test RequestLifecycle:
   Scenario verified and answered:

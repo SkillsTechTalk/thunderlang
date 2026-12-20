@@ -11,7 +11,8 @@
 //
 // Every example is run again through the decision runtime (runtime.mjs) before it is reported.
 
-import { parseExpr, compileExpr } from './expr.mjs';
+import { parseExpr, compileExpr, asNum } from './expr.mjs';
+import { inferInputTypes, readGiven } from './target-types.mjs';
 import { evaluateDecision } from './runtime.mjs';
 import { nameWords, titleWords, exprToCondition } from './mission-sentences.mjs';
 
@@ -25,7 +26,9 @@ const isRefusal = (r) => {
   return /^(den|block|refus|reject|forbid|halt|stop|throttl|quarantin|drop|escalat|review|needsreview|fail)/i.test(w) || /^(No|Not)([A-Z]|$)/.test(w) || /^(no|not)$/i.test(w);
 };
 const norm = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-const numLike = (v) => (typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' && !isNaN(Number(v)) ? Number(v) : null));
+// A value the rules name, as a number to try around: a number, or a text that is that number as written ("100").
+// "1.10" and "1e2" are texts to try as they are: the runtime (expr.mjs) does not compare two texts as numbers.
+const numLike = (v) => (typeof v === 'number' || String(asNum(v)) === v ? asNum(v) : null);
 const decimals = (n) => { const m = String(n).match(/\.(\d+)$/); return m ? m[1].length : 0; };
 const tidy = (n, scale) => Number(n.toFixed(Math.min(scale, 20)));
 
@@ -35,6 +38,7 @@ function readConditions(dec) {
   const declared = new Set((dec.inputs || []).map(String));
   const vars = new Map(); // path -> { bools, nums: Set, names: Set }
   const used = []; // per rule: the inputs it reads
+  const pairs = []; // two inputs put in order by one condition: [path, path]
   let partial = null; // the first rule whose condition is not "an input compared with a fixed value"
   const entry = (path) => { if (!vars.has(path)) vars.set(path, { bools: false, nums: new Set(), names: new Set() }); return vars.get(path); };
   // A fixed value: a literal, a negative number, or a bare name that is not a declared input (an enum value such as
@@ -77,7 +81,11 @@ function readConditions(dec) {
       if (n.k === 'cmp') {
         let [x, y] = [n.a, n.b];
         if (x.k !== 'ref' && y.k === 'ref' && constant(x) && declared.has(y.path)) [x, y] = [y, x]; // "100 < amount"
-        if (x.k === 'ref' && y.k === 'ref' && declared.has(y.path)) { mark('compares two inputs'); return; }
+        if (x.k === 'ref' && y.k === 'ref' && declared.has(y.path)) {
+          mark('compares two inputs');
+          if (!['==', '!='].includes(n.op)) { pairs.push([x.path, y.path]); seen.add(x.path); seen.add(y.path); }
+          return;
+        }
         const c = x.k === 'ref' ? constant(y) : null;
         if (!c) { mark([x.k, y.k].includes('arith') ? 'does arithmetic' : 'compares with something that is not a fixed value'); return; }
         if (!add(x.path, c, !['==', '!='].includes(n.op))) { mark('puts names in order'); return; }
@@ -87,7 +95,22 @@ function readConditions(dec) {
     };
     walk(tree);
   }
-  return { vars, used, partial };
+  return { vars, used, partial, pairs };
+}
+
+/**
+ * The same inputs, with numbers to try for two that a rule puts in order (spend is at least budget): the numbers
+ * either is compared with elsewhere, or 1 (candidates adds one more and one less). Not every case, so the decision
+ * still counts as partly tried, but a case found this way is a real one.
+ */
+function withPairs(vars, pairs) {
+  const out = new Map([...vars].map(([p, e]) => [p, { ...e, nums: new Set(e.nums) }]));
+  for (const pair of pairs) {
+    const es = pair.map((p) => { if (!out.has(p)) out.set(p, { bools: false, nums: new Set(), names: new Set() }); return out.get(p); });
+    const nums = new Set([...es[0].nums, ...es[1].nums]);
+    for (const e of es) for (const n of nums.size ? nums : [1]) e.nums.add(n);
+  }
+  return out;
 }
 
 // ── 2. The values worth trying for each input ────────────────────────────────────────────────────────────────────
@@ -135,14 +158,18 @@ export function findDecisionCases(dec, { tests = [], words = false } = {}) {
   if (!rules.some((r) => r.when)) return { ...base, skipped: 'no conditions' };
   const read = readConditions(dec);
   if ('unreadable' in read) return { ...base, skipped: `rule "${read.unreadable}" is not a condition Thunder can run` };
-  const { vars, used, partial } = read;
-  const paths = [...vars.keys()];
-  const lists = paths.map((p) => candidates(vars.get(p)));
-  const total = lists.reduce((n, l) => n * l.length, 1);
+  const { used, partial } = read;
+  const conditioned = rules.filter((r) => r.when).length;
+  const plan = (vars) => {
+    const paths = [...vars.keys()], lists = paths.map((p) => candidates(vars.get(p)));
+    return { paths, lists, total: lists.reduce((n, l) => n * l.length, 1) };
+  };
+  // (Numbers for two inputs compared with each other, unless that makes more cases than Thunder tries.)
+  const more = read.pairs.length ? plan(withPairs(read.vars, read.pairs)) : null;
+  const { paths, lists, total } = more && more.total <= MAX_CASES && more.total * conditioned <= MAX_WORK ? more : plan(read.vars);
   if (total > MAX_CASES) {
     return { ...base, skipped: 'too many cases', findings: [{ code: 'IL-DEC-008', message: `Decision "${D}": not every case was tried (${total} cases, the limit is ${MAX_CASES}). Splitting it into smaller decisions lets Thunder check each one.` }] };
   }
-  const conditioned = rules.filter((r) => r.when).length;
   if (total * conditioned > MAX_WORK) {
     return { ...base, skipped: 'too many cases', findings: [{ code: 'IL-DEC-008', message: `Decision "${D}": not every case was tried (${total} cases for ${conditioned} rules is more than Thunder tries at once). Splitting it into smaller decisions lets Thunder check each one.` }] };
   }
@@ -180,10 +207,13 @@ export function findDecisionCases(dec, { tests = [], words = false } = {}) {
 
   const findings = [];
   const complete = !partial;
+  // The examples take part in what type each input has, in the runtime as in the code made from the decision.
+  const ast = { tests: [{ name: dec.name, cases: tests }] };
+  const types = inferInputTypes(ast, dec);
   const relevant = (...js) => paths.filter((p) => js.some((j) => used[j].has(p)));
   const confirm = (point, expected) => {
     const inputs = {}; for (const p of paths) setPath(inputs, p, point[p]);
-    const r = evaluateDecision(dec, inputs);
+    const r = evaluateDecision(dec, inputs, { ast });
     return expected === undefined ? r.undecided : r.matched === expected;
   };
   // Rules that refuse are often listed first on purpose (check what stops the action, then allow the rest), so most
@@ -199,7 +229,7 @@ export function findDecisionCases(dec, { tests = [], words = false } = {}) {
     // A test that gives a case both rules match and expects the first rule's answer says the order is on purpose.
     const pinnedBy = tests.find((c) => {
       if (c.expect === undefined || norm(c.expect) !== norm(a.result)) return false;
-      const inputs = {}; for (const [k, val] of Object.entries(c.given || {})) setPath(inputs, k, val);
+      const inputs = {}; for (const [k, val] of Object.entries(c.given || {})) setPath(inputs, k, readGiven(types[k], val));
       return preds[i](inputs) && preds[j](inputs);
     });
     if (isRefusal(b.result) && !isRefusal(a.result) && !pinnedBy) {

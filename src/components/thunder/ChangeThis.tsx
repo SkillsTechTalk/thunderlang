@@ -7,6 +7,7 @@ import { thunderWrite } from "../../../compiler/src/write-steps.mjs";
 import type { ThunderWriteResult } from "../../../compiler/src/write-steps.d.mts";
 import { readCode } from "../../../compiler/src/read.mjs";
 import { focus } from "./ThunderParts";
+import { readAmount } from "@/lib/amount.mjs";
 
 type Step = { line: number; says?: string; kind?: string; expr?: unknown; children?: Step[]; otherwise?: Step[] };
 type Limit = { line: number; says: string; value: number };
@@ -47,10 +48,11 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
   if (!item?.steps?.length) return null;
   const member = { file, name, line };
   const firstStep = item.steps[0];
+  const typed = readAmount(value, { money: false });
   const edit = kind === "limit"
-    ? (chosen && value.trim() !== "" && Number.isFinite(Number(value)) ? { op: "setValue" as const, member, step: `line:${chosen.line}`, from: chosen.value, to: Number(value) } : null)
+    ? (chosen && typed.ok ? { op: "setValue" as const, member, step: `line:${chosen.line}`, from: chosen.value, to: typed.value } : null)
     : (when.trim() && message.trim() ? { op: "addStop" as const, member, before: `line:${firstStep.line}`, when: when.trim(), message: message.trim() } : null);
-  const why = kind === "limit" ? (!chosen ? "This function's questions have no single number to change." : "Type a number.") : "Write a condition and the message the person sees.";
+  const why = kind === "limit" ? (!chosen ? "This function's questions have no single number to change." : typed.ok ? "" : typed.why) : "Write a condition and the message the person sees.";
 
   const write = () => { if (edit) { setResult(thunderWrite([{ path: file, source }], edit) as ThunderWriteResult); setUsed(null); } };
   const ok = result?.status === "written";
@@ -79,7 +81,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
             </select>
           </label>
           <label className="grid gap-1 text-sm text-haze-300">New number (now {chosen?.value})
-            <input type="number" inputMode="decimal" value={value} onChange={(e) => { setValue(e.target.value); setResult(null); }} className={`min-h-11 rounded-lg border border-white/15 bg-ink-950 px-3 font-mono text-white ${focus}`} />
+            <input inputMode="decimal" autoComplete="off" value={value} aria-invalid={!typed.ok} aria-describedby={!typed.ok ? "change-why" : undefined} onChange={(e) => { setValue(e.target.value); setResult(null); }} className={`min-h-11 rounded-lg border border-white/15 bg-ink-950 px-3 font-mono text-white ${focus}`} />
           </label>
         </div>
       ) : <p className="mt-4 text-sm text-haze-300">This function&apos;s questions have no single number to change. Try &ldquo;Add a Stop&rdquo;.</p>)}
@@ -97,7 +99,7 @@ export function ChangeThis({ source, file, name, line, onUse }: { source: string
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button type="button" onClick={write} disabled={!edit} aria-describedby={!edit ? "change-why" : undefined} className={`min-h-11 rounded-xl bg-gold-400 px-4 text-sm font-semibold text-ink-950 disabled:cursor-not-allowed disabled:opacity-50 ${focus}`}>Write the code and prove it</button>
-        {!edit && <span id="change-why" className="text-sm text-haze-400">{why}</span>}
+        <span id="change-why" aria-live="polite" className="text-sm text-haze-300">{!edit && why}</span>
       </div>
 
       <div aria-live="polite">

@@ -10,6 +10,7 @@ import { translateDecisions } from "../../../compiler/src/translate.mjs";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
 import type { CodeLang } from "@/lib/code-tokens";
 import { sourceLines } from "@/lib/source-tokens.mjs";
+import { READ_INFRA_NAMES, READ_PROGRAMMING_NAMES } from "@/lib/read-languages.mjs";
 import { plainFromReading } from "../../../compiler/src/plain-contract.mjs";
 import type { PlainModel } from "../../../compiler/src/plain-contract.d.mts";
 import { RulePictureStatic } from "@/app/try/RuleVisual";
@@ -25,11 +26,7 @@ export const KNOW: { key: CodeLang; label: string }[] = [
   { key: "java", label: "Java" },
 ];
 
-export const LANG_LABEL: Record<string, string> = {
-  typescript: "TypeScript", javascript: "JavaScript", python: "Python", go: "Go", rust: "Rust", csharp: "C#", java: "Java", kotlin: "Kotlin", php: "PHP", ruby: "Ruby",
-  sql: "SQL", c: "C", cpp: "C++", swift: "Swift", r: "R", shell: "Shell (Bash)", powershell: "PowerShell",
-  dockerfile: "Dockerfile", "github-actions": "GitHub Actions", terraform: "Terraform", bicep: "Bicep", kubernetes: "Kubernetes", "docker-compose": "Docker Compose",
-};
+export const LANG_LABEL: Record<string, string> = { ...Object.fromEntries([...READ_PROGRAMMING_NAMES, ...READ_INFRA_NAMES]), shell: "Shell (Bash)" };
 
 /** Filter chips. "route" and "guard" match items that have a route or checks, whatever their kind. */
 export type ReadFacet = ReadKind | "route" | "guard";

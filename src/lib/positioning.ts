@@ -131,11 +131,5 @@ export const TARGETS: Target[] = TARGET_ROLES.map(([key, role]) => ({
   program: key === "python" ? capability("thunderCore").status : key === "typescript" ? capability("coreTypeScript").status : key === "csharp" ? capability("coreCsharp").status : key === "rust" ? capability("coreRust").status : key === "go" ? capability("coreGo").status : key === "java" ? capability("coreJava").status : "planned",
 }));
 
-/** Thunder gives access to each ecosystem's libraries rather than recreating them. */
-export const ECOSYSTEMS: { name: string; libraries: string[] }[] = [
-  { name: "Python", libraries: ["NumPy", "pandas", "PyTorch", "TensorFlow", "FastAPI"] },
-  { name: "Java", libraries: ["Spring Boot", "Hibernate", "Kafka", "Maven"] },
-  { name: ".NET", libraries: ["ASP.NET Core", "Entity Framework", "Azure SDK"] },
-  { name: "TypeScript", libraries: ["React", "Next.js", "Node.js", "npm"] },
-  { name: "Go", libraries: ["cloud infrastructure", "Kubernetes", "networking"] },
-];
+/** Whose libraries a Thunder program can use today, and whose it can't yet (src/lib/ecosystems.mjs, held to the compiler by a test). */
+export { ECOSYSTEMS } from "./ecosystems.mjs";

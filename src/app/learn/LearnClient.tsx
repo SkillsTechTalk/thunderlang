@@ -3,7 +3,7 @@
 import { TerminalBlock } from "@/components/TerminalBlock";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { LESSONS } from "./lessons.mjs";
+import { LESSONS, applyTry, checkedSummary } from "./lessons.mjs";
 import { ThunderEditor } from "@/components/ThunderEditor";
 import { LanguageOutput, OUTPUT_TABS, type OutputKey } from "@/components/LanguageOutput";
 import { compileContract, type Compiled } from "@/lib/thunder-compile";
@@ -28,7 +28,6 @@ function useCompiled(source: string) {
 export function LearnClient() {
   const [index, setIndex] = useState(0);
   const [sources, setSources] = useState<string[]>(() => LESSONS.map((l) => l.source));
-  const [tried, setTried] = useState<boolean[]>(() => LESSONS.map(() => false));
   const [lang, setLang] = useState<OutputKey>("typescript");
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -36,8 +35,11 @@ export function LearnClient() {
   const source = sources[index];
   const { compiled, error } = useCompiled(source);
   const tests = compiled?.report.tests;
-  const failing = !error && tests ? tests.results.filter((r) => !r.pass) : [];
+  const summary = !error && tests ? checkedSummary(tests) : null;
   const canTry = source.includes(lesson.tryThis.find);
+  // "What happened" describes the guided edit only. It shows while the code is exactly that edit, so typing over it
+  // or resetting the lesson can never leave the page describing a change that is no longer there.
+  const showsTry = source === applyTry(lesson.source, lesson.tryThis);
 
   // Remember the reader's language between visits (a per-viewer convenience only).
   useEffect(() => {
@@ -54,13 +56,11 @@ export function LearnClient() {
   function setSource(next: string) {
     setSources((all) => all.map((s, i) => (i === index ? next : s)));
   }
-  function applyTry() {
-    setSource(source.replace(lesson.tryThis.find, lesson.tryThis.replace));
-    setTried((all) => all.map((t, i) => (i === index ? true : t)));
+  function makeChange() {
+    setSource(applyTry(source, lesson.tryThis));
   }
   function reset() {
     setSource(lesson.source);
-    setTried((all) => all.map((t, i) => (i === index ? false : t)));
   }
   function go(next: number) {
     setIndex(next);
@@ -143,12 +143,9 @@ export function LearnClient() {
               {error}
             </p>
           ) : (
-            <div id="learn-status" role="status" aria-live="polite" className={`rounded-lg border p-3 text-sm ${failing.length ? "border-red-400/40 bg-red-400/10" : "border-emerald-400/30 bg-emerald-400/[0.06]"}`}>
-              <p className={`font-semibold ${failing.length ? "text-red-200" : "text-emerald-200"}`}>
-                {failing.length
-                  ? `${failing.length} of ${tests?.total} examples ${failing.length === 1 ? "fails" : "fail"}. The rule does not match what you said it should do.`
-                  : `All ${tests?.total} examples pass. The rule does what you said it should.`}
-              </p>
+            <div id="learn-status" role="status" aria-live="polite" className={`rounded-lg border p-3 text-sm ${summary?.ok ? "border-emerald-400/30 bg-emerald-400/[0.06]" : "border-red-400/40 bg-red-400/10"}`}>
+              <p className={`font-semibold ${summary?.ok ? "text-emerald-200" : "text-red-200"}`}>{summary?.headline}</p>
+              <p className="mt-1 text-haze-300">{summary?.note}</p>
               <ul className="mt-2 space-y-1">
                 {tests?.results.map((r) => (
                   <li key={r.case} className="flex gap-2 text-haze-200">
@@ -168,15 +165,15 @@ export function LearnClient() {
             <p className="text-xs font-semibold uppercase tracking-wide text-gold-300">Try this</p>
             <p className="mt-1 text-haze-100">{lesson.tryThis.prompt}</p>
             <div className="mt-3 flex flex-wrap gap-3">
-              <button type="button" className={`${btn} border-gold-300/50`} onClick={applyTry} disabled={!canTry}>
+              <button type="button" className={`${btn} border-gold-300/50`} onClick={makeChange} disabled={!canTry}>
                 Make this change
               </button>
               <button type="button" className={btn} onClick={reset} disabled={source === lesson.source}>
                 Reset lesson
               </button>
             </div>
-            {!canTry && !tried[index] && <p className="mt-2 text-xs text-haze-400">You have edited this line already. Reset the lesson to try the change.</p>}
-            {tried[index] && <p className="mt-3 text-sm text-haze-200"><strong className="text-white">What happened: </strong>{lesson.tryThis.expect}</p>}
+            {!canTry && !showsTry && <p className="mt-2 text-xs text-haze-400">You have edited the lines this change replaces. Reset the lesson to try the change.</p>}
+            {showsTry && <p className="mt-3 text-sm text-haze-200"><strong className="text-white">What happened: </strong>{lesson.tryThis.expect}</p>}
           </div>
 
           {compiled && (

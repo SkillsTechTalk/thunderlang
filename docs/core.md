@@ -390,7 +390,9 @@ thunder format --check      # exit 1 if a file is not in the Thunder style (for 
 
 Kinds can be named where needed: `number`, `whole number`, `text`, `yes/no`, `money`, `date`, `list of …`,
 `map of … to …`, `optional …`, or a record name. Convert with `as`: `"42" as whole number`,
-`row's amount as money`, `rows as list`.
+`row's amount as money`, `rows as list`. Text is read as a number only when it is written as one: digits, a point
+before the decimals, and commas only between groups of three digits (`"1,234.50"`, `"$1,234.50"` as money). Anything
+else, such as `"1,23"` or `"1.234,5"`, stops with TC509 instead of being read as a different number.
 
 ### Expressions
 
@@ -575,28 +577,39 @@ equals contains between joined split replacing starts ends`. A yes/no function t
 The short version. [What Thunder means](./meaning.md) has every rule, topic by topic, with the tests that check it on
 every target.
 
-1. **Division is exact.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`. To divide whole numbers and keep a
+1. **Division keeps the fraction.** `7 / 2` is `3.5`, never `3`. `0.1 + 0.2` is `0.3`. A result is exact up to 28
+   digits; one that needs more, such as `1 / 3`, is rounded to 28 digits (rule 6). To divide whole numbers and keep a
    whole number, say how: `7 / 2 without the remainder` is `3` and `-7 / 2 without the remainder` is `-3` (the
    fraction is dropped, toward zero); `-7 / 2 rounded down` is `-4` (rounded down, toward the smaller number).
 2. **Money is exact.** Money adds to money and multiplies or divides by plain numbers. `$5 + 1` is an error
-   (write `$1`). `$2 * $3` is an error. An average of money keeps every digit; round it to show cents.
+   (write `$1`). `$2 * $3` is an error. An average of money keeps every digit, up to the 28 of rule 6; round it to
+   show cents.
 3. **Rounding** is half away from zero: `round 2.5` is `3`, `round -2.5` is `-3`, and `round $2.345 to 2 places` is
    `$2.35`.
 4. **Positions start at 1.**
 5. **Lists, maps, and records are shared, not copied.** `Set b to a` gives the same list a second name. A Never rule
    is checked before every change is kept, including `Add` and `Remove` on a list it watches.
-6. **Whole numbers have no limit; decimals keep 28 significant digits.**
+6. **Whole numbers have no limit; decimals keep 28 significant digits.** A decimal result that needs more digits is
+   rounded to 28, and no message says so: `1 / 3` is `0.3333333333333333333333333333`, so `1 / 3 * 3` is
+   `0.9999999999999999999999999999`, not `1`, and `$1 / 3 * 3` is one digit short of `$1`. Round before comparing or
+   showing such a result. A whole number longer than 28 digits is rounded the same way once it is divided with `/`
+   or mixed with a decimal or money: `99999999999999999999999999999 / 1` is `100000000000000000000000000000`. It stays
+   exact in `+`, `-`, `*`, `mod`, and `/ … without the remainder` with other whole numbers.
 7. **Nothing is not zero, not empty, and not false.** Using `nothing` where a value is needed is an error.
    The checker reports it when it can tell in advance (TC305). Otherwise the program reports it while
    running (TC502).
 8. **Yes/no is checked.** `When member` needs `member` to be yes/no (`member is true` means the same). Each language treats other values as true or false
    differently, so Thunder does not. When a value's kind is not known in advance (an input, a value from Python),
    a condition, `and`, `or`, `not`, or a comparison with `true`/`false` checks it while running: `1` or `"yes"` stops
-   with "This needs a yes/no value, but it is the number 1", never quietly counted as true or false.
+   with "This needs a yes/no value, but it is the number 1", never quietly counted as true or false. The other way
+   round, yes/no is never counted as a number: `true` is not `1` and `false` is not `0`, so `true is in [1, 2]` is no,
+   and `true` does not find the entry a map keeps for `1`. One map or set can't have both `true` and `1` (or `false`
+   and `0`) as keys: adding the second one stops with TC506.
 9. **A Python float is the exact number it is written as.** A float that reaches Thunder (an input, a field of a
    Python object) becomes the exact decimal `19.99`, never `19.989999999999998`, before any arithmetic or comparison.
-10. **Nothing is silently changed.** If code cannot do what it says, it fails with a message in words. Thunder
-   never substitutes a different behavior.
+10. **Nothing else is silently changed.** If code cannot do what it says, it fails with a message in words. Thunder
+   never substitutes a different behavior. The rounding to 28 digits in rule 6 is the one thing that happens without
+   a message.
 
 ## Either/or data: one of several alternatives
 

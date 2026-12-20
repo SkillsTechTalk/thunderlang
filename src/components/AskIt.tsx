@@ -5,8 +5,10 @@ import type { PlainModel } from "../../compiler/src/plain-contract.d.mts";
 import { explainPlain, formatValue } from "../../compiler/src/plain-contract.mjs";
 import { AnswerView } from "@/app/try/RuleVisual";
 import { ExampleGlyph } from "@/app/try/Glyphs";
+import { AmountField } from "@/components/AmountField";
 
 const ring = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-300";
+const within = "focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-gold-300";
 
 /** Ask a Thunder card about one case: set each fact, see the answer and the reason for every condition. */
 export function AskIt({ model }: { model: PlainModel }) {
@@ -18,6 +20,8 @@ export function AskIt({ model }: { model: PlainModel }) {
     return [i.id, typeof t === "string" ? t : ""];
   })), [model]);
   const [values, setValues] = useState<Record<string, number | boolean | string>>(initial);
+  // Inputs whose typed text is not a number: no answer is shown until each one is.
+  const [unread, setUnread] = useState<string[]>([]);
   const askable = model.inputs.filter((i) => i.kind !== "other");
   let explanation: ReturnType<typeof explainPlain> | null = null;
   try { explanation = explainPlain(model, values); } catch { explanation = null; }
@@ -28,12 +32,15 @@ export function AskIt({ model }: { model: PlainModel }) {
         {askable.map((i) => i.kind === "yesno"
           ? <button key={i.id} type="button" aria-pressed={values[i.id] === true} onClick={() => setValues({ ...values, [i.id]: !values[i.id] })}
               className={`rounded-lg border border-white/15 px-3 py-1 text-sm tok-id ${ring}`}>{formatValue(i, values[i.id] as boolean)}</button>
-          : <label key={i.id} className="flex items-center gap-1.5 text-sm"><span className="tok-id">{i.label.replace(/^the /, "")}</span>
-              <input value={String(values[i.id])} inputMode={i.kind === "text" ? "text" : "decimal"}
-                onChange={(e) => { const raw = e.target.value; if (i.kind === "text") setValues({ ...values, [i.id]: raw }); else if (raw !== "" && Number.isFinite(Number(raw))) setValues({ ...values, [i.id]: Number(raw) }); }}
-                className={`w-24 rounded-md border border-white/25 bg-white/[0.06] px-2 py-1 ${i.kind === "text" ? "tok-str" : "tok-num"} ${ring}`} /></label>)}
+          : <label key={i.id} className="flex items-start gap-1.5 text-sm"><span className="tok-id py-1">{i.label.replace(/^the /, "")}</span>
+              {i.kind === "text"
+                ? <input value={String(values[i.id])} onChange={(e) => setValues({ ...values, [i.id]: e.target.value })}
+                    className={`w-24 rounded-md border border-white/25 bg-white/[0.06] px-2 py-1 tok-str ${ring}`} />
+                : <AmountField value={values[i.id] as number} money={i.kind === "dollars"} boxClassName={`w-24 rounded-md border border-white/25 bg-white/[0.06] px-2 py-1 tok-num ${within}`} inputClassName="w-full"
+                    onRead={(n) => { setUnread((u) => u.filter((id) => id !== i.id).concat(n == null ? [i.id] : [])); if (n != null) setValues({ ...values, [i.id]: n }); }} />}</label>)}
       </div>
-      {explanation ? <AnswerView model={model} values={values} explanation={explanation} context="" />
+      {unread.length ? <p className="text-sm text-haze-200">No answer yet. The rule is asked once every value above can be read.</p>
+        : explanation ? <AnswerView model={model} values={values} explanation={explanation} context="" />
         : <p className="text-sm text-haze-400">Thunder can draw this rule but can&apos;t run it with these values.</p>}
     </div>
   );

@@ -189,3 +189,12 @@ test('many rules over many cases: stops at a work budget so the editor stays fas
   assert.match(r.findings[0].message, /more than Thunder tries at once/);
   assert.ok(MAX_WORK >= MAX_CASES);
 });
+
+test('a rule that compares two inputs is tried with real numbers, so an overlap with it is found and its example runs', () => {
+  const dec = decision(['decision Pay', '  inputs', '    spend', '    budget', '    blocked', '  rule inBudget', '    when budget >= spend', '    return Allow',
+    '  rule stopped', '    when blocked == true', '    return Deny', '  default', '    return Review']);
+  const f = findDecisionCases(dec).findings.find((x) => x.code === 'IL-DEC-005');
+  assert.ok(f, 'the rule that lets a blocked payment through is named');
+  assert.equal(typeof f.example.spend, 'number'); assert.equal(typeof f.example.budget, 'number');
+  assert.equal(evaluateDecision(dec, f.example).matched, 'inBudget');
+});

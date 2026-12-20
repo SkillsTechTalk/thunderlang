@@ -4,10 +4,10 @@
 //
 // Browser-safe: no Node APIs. The import line below is dropped when this file is copied into thunder_runtime.mjs,
 // where these names are already defined above it.
-import { PyDict, RecordVal, show, pyStr, explain, asPyErr, toNumber, toWhole, ConversionFailed } from './engine-values.mjs';
+import { PyDict, RecordVal, show, explain, asPyErr, toNumber, toWhole, ConversionFailed } from './engine-values.mjs';
 
-/** A value as a screen shows it: text and whole numbers as they are, anything else the Thunder way (as in "{…}"). */
-export function shownText(v, kind) { return kind === 'text' || kind === 'whole' ? pyStr(v) : show(v); }
+/** A value as a screen shows it: the Thunder way (as in "{…}"). */
+export function shownText(v) { return show(v); }
 
 /**
  * A copy for a press to change: lists, maps, and records are copied all the way down, so a press that fails part

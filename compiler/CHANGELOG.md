@@ -1,3 +1,42 @@
+# 2.6.1
+
+Answers that were wrong, fixed. Some programs that gave a wrong answer now give another one, or stop and say why; each
+kind is listed here.
+
+**A comma in a number.** `"12,5" as money` was $125.00, and `"1,23" as number` was 123. A comma is now read only between
+groups of three digits (`1,234`); anything else stops and says how to write it.
+
+**Yes is not 1.** `true is in [1, 2]` was yes, and `true` found the key `1` of a map. Yes/no now equals only yes/no, in
+every language. A map or set that already has the key `1` refuses `true` as another key (and `0` refuses `false`).
+
+**Names and nothing.** A record shows its fields as you wrote them (`type`, not `type_`), and a function that ended
+without `Give` shows `nothing`, not `None`.
+
+**A rule and the code made from it answer the same.** A missing input (also one inside a record, like `user.vip`) has no
+value, and never counts as yes. Text is compared with a number only when it is that number.
+
+**Reading code.** A condition with `and`, `or`, and `not` keeps its grouping, and a review compares the answer with its
+kind, so `"1"` becoming `1` is a change. When a claim was already broken and a change breaks it in more cases, `thunder
+review` says so, and the change is blocked if the claim asks for that. Before, it was waved through as already broken.
+
+**Translation never drops a value it was given.** `xs.indexOf(v, 1)`, `s.endsWith(t, n)`, `s.startsWith(t, n)` and the
+others are translated with every argument or refused with the reason. `parseInt(s, 16)` is refused: Thunder reads whole
+numbers in base 10 only. `~~(7 / 2)` is 3, and `Math.floor(n / 2 / 2)` is rounded once, at the end.
+
+**"Exactly" is said only when it is.** A function that holds only while something is true says so: in the summary, under
+the function (`# assumes`), and in `--json` (`"conditional": true`). `exact` keeps its meaning.
+
+**Rule order.** A rule that compares two inputs (spend is at least budget) is tried with real numbers, so the example
+shows them and more overlaps are found.
+
+**Lessons** say what is different about your output: a capital letter, a space, a line too many. **Names** such as
+`Set in stock to 3` now say which word a name cannot contain.
+
+Generated Python that uses a value as a map key or compares it, when its kind is not known, does one more check there:
+a loop that only updates such a map can take about twice as long.
+
+Docs: numbers are exact up to 28 digits; a longer result is rounded there.
+
 # 2.6.0
 
 **All 113 tests pass, and one amount is still wrong.** `node examples/verification/one-amount.mjs` hides one line in the code

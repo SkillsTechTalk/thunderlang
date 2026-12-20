@@ -7,6 +7,7 @@ import { countReading } from "@/lib/count";
 import { takeHandoff } from "@/lib/read-handoff";
 import Link from "next/link";
 import { readCode, searchReading, type ReadItem, type Reading } from "../../../compiler/src/read.mjs";
+import { READ_INFRA_NAMES, READ_PROGRAMMING_NAMES } from "@/lib/read-languages.mjs";
 import { textKind } from "../../../compiler/src/guess-language.mjs";
 import { codeProblems } from "../../../compiler/src/code-problems.mjs";
 import { READ_SAMPLES } from "./samples.mjs";
@@ -18,31 +19,11 @@ import { ShareLink } from "@/components/thunder/ShareLink";
 import { makePastedLink, shareRef } from "@/lib/share-messages";
 import { pastedFileName } from "@/lib/share-link.mjs";
 
+// Every language the reader takes, from the one list the site counts; a few get a longer name in this menu.
+const MENU_NAME: Record<string, string> = { shell: "Shell (Bash)", "github-actions": "GitHub Actions workflow", kubernetes: "Kubernetes YAML" };
 const LANGS: { key: string; label: string }[] = [
   { key: "auto", label: "Detect automatically" },
-  { key: "typescript", label: "TypeScript" },
-  { key: "javascript", label: "JavaScript" },
-  { key: "python", label: "Python" },
-  { key: "go", label: "Go" },
-  { key: "rust", label: "Rust" },
-  { key: "csharp", label: "C#" },
-  { key: "java", label: "Java" },
-  { key: "kotlin", label: "Kotlin" },
-  { key: "php", label: "PHP" },
-  { key: "ruby", label: "Ruby" },
-  { key: "sql", label: "SQL" },
-  { key: "c", label: "C" },
-  { key: "cpp", label: "C++" },
-  { key: "swift", label: "Swift" },
-  { key: "r", label: "R" },
-  { key: "shell", label: "Shell (Bash)" },
-  { key: "powershell", label: "PowerShell" },
-  { key: "dockerfile", label: "Dockerfile" },
-  { key: "github-actions", label: "GitHub Actions workflow" },
-  { key: "terraform", label: "Terraform" },
-  { key: "bicep", label: "Bicep" },
-  { key: "kubernetes", label: "Kubernetes YAML" },
-  { key: "docker-compose", label: "Docker Compose" },
+  ...[...READ_PROGRAMMING_NAMES, ...READ_INFRA_NAMES].map(([key, name]) => ({ key, label: MENU_NAME[key] ?? name })),
 ];
 const KNOW_KEY = "thunderlang-read-language";
 const NOT_CODE: Record<string, string> = {

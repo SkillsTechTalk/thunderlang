@@ -12,11 +12,10 @@ import { HighlightedSentence } from "@/lib/reading";
 import { StepsView, type Step } from "@/app/try/StepsView";
 import { HANDOFF_KEY } from "@/lib/read-handoff";
 import { countReading } from "@/lib/count";
+import { READ_PROGRAMMING_NAMES } from "@/lib/read-languages.mjs";
 
-const LANGS: [string, string][] = [
-  ["python", "Python"], ["javascript", "JavaScript"], ["typescript", "TypeScript"], ["java", "Java"], ["csharp", "C#"], ["go", "Go"],
-  ["rust", "Rust"], ["ruby", "Ruby"], ["php", "PHP"], ["kotlin", "Kotlin"], ["swift", "Swift"], ["c", "C"], ["cpp", "C++"], ["sql", "SQL"], ["shell", "Shell"],
-];
+// Every language the reader takes, from the one list the site counts.
+const LANGS: [string, string][] = READ_PROGRAMMING_NAMES;
 const NAME = Object.fromEntries(LANGS) as Record<string, string>;
 const TIME_LIMIT = 4000;
 

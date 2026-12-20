@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { readAmount } from "@/lib/amount.mjs";
 import type { ReadItem } from "../../../compiler/src/read.mjs";
 import { writeRule, ruleParts, joinRuleParts, COMPARISON_CHOICES, type RulePart, type WriteChange } from "../../../compiler/src/write.mjs";
 
@@ -37,9 +38,12 @@ export function WritePanel({ item, target }: { item: ReadItem; target: WriteTarg
     setOtherAnswer("");
   }
   const original = useMemo(() => (pick == null ? null : pick === "otherwise" ? { when: null, result: item.otherwise!.result } : rules[pick]), [pick, item.otherwise, rules]);
-  const badNumber = draft.some((d) => d.kind === "number" && (d.value.trim() === "" || !Number.isFinite(Number(d.value))));
+  // A number that can't be read is never written into the code: the reason shows under the rule.
+  const numberOf = (text: string) => readAmount(text, { money: false });
+  const unreadNumber = draft.map((d) => (d.kind === "number" ? numberOf(d.value) : null)).find((r) => r && !r.ok) ?? null;
+  const badNumber = unreadNumber != null;
   const newAnswer = answer === OTHER ? otherAnswer.trim() : answer;
-  const when = pick == null || pick === "otherwise" || badNumber ? null : joinRuleParts(draft.map((d) => (d.kind === "number" ? { kind: "number", value: Number(d.value) } : { kind: d.kind, value: d.value }) as RulePart));
+  const when = pick == null || pick === "otherwise" || badNumber ? null : joinRuleParts(draft.map((d) => (d.kind === "number" ? { kind: "number", value: ((r) => (r.ok ? r.value : NaN))(numberOf(d.value)) } : { kind: d.kind, value: d.value }) as RulePart));
   const result = useMemo(() => {
     if (pick == null || !original || badNumber || (answer === OTHER && !newAnswer)) return null;
     const changedWhen = when != null && original.when != null && when !== joinRuleParts(ruleParts(original.when)) ? when : null;
@@ -98,7 +102,7 @@ export function WritePanel({ item, target }: { item: ReadItem; target: WriteTarg
               <span>{pick === "otherwise" ? "Otherwise" : pick === 0 ? "If" : "Otherwise, if"}</span>
               {draft.map((d, k) => {
                 const set = (value: string) => setDraft((ds) => ds.map((x, j) => (j === k ? { ...x, value } : x)));
-                if (d.kind === "number") return <input key={k} aria-label="Number" inputMode="decimal" value={d.value} onChange={(e) => set(e.target.value)} aria-invalid={!Number.isFinite(Number(d.value)) || d.value.trim() === ""} className={`${control} w-24 font-mono`} />;
+                if (d.kind === "number") return <input key={k} aria-label="Number" inputMode="decimal" value={d.value} onChange={(e) => set(e.target.value)} autoComplete="off" aria-invalid={!numberOf(d.value).ok} aria-describedby={!numberOf(d.value).ok ? `${id}-number-why` : undefined} className={`${control} w-24 font-mono`} />;
                 if (d.kind === "text") return <input key={k} aria-label="Text value" value={d.value} onChange={(e) => set(e.target.value)} className={`${control} w-32 font-mono`} />;
                 if (d.kind === "comparison") return (
                   <select key={k} aria-label="Comparison" value={d.value} onChange={(e) => set(e.target.value)} className={control}>
@@ -120,7 +124,7 @@ export function WritePanel({ item, target }: { item: ReadItem; target: WriteTarg
 
           <div id={`${id}-status`} role="status" aria-live="polite" className="space-y-3 text-sm">
             {badNumber ? (
-              <p className="text-amber-100">Enter a number to see the change.</p>
+              <p id={`${id}-number-why`} className="text-amber-100">{unreadNumber && !unreadNumber.ok ? unreadNumber.why : ""} Nothing changes in the code until the number can be read.</p>
             ) : !result ? (
               <p className="text-haze-300">Change a value above to see exactly what changes in the code.</p>
             ) : !result.ok ? (

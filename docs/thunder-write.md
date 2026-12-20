@@ -18,7 +18,7 @@ Code change (only these characters):
 
 Checked by reading the file again: this rule reads as intended; every other rule and function reads exactly as before.
 
-Checked 12 boundary inputs; 4 now get a different answer. These are the values on each side of every limit, not every possible input.
+Checked 12 boundary inputs; 4 now get a different answer. These are the values on each side of every limit, not every possible input. Worked out from Thunder's reading of the rule before and after: the code itself was not run.
   amount 75, isVip false: Approve -> Review
   amount 76, isVip false: Approve -> Review
   amount 99, isVip false: Approve -> Review
@@ -48,8 +48,10 @@ Use `--when "<condition>"` with the rule's condition in Thunder form, `--answer 
 2. It changes only those characters. Indentation, comments, and every other line are untouched.
 3. It reads the changed file again. The edited rule must read exactly as intended, and every other rule,
    answer, and function in the file must read exactly as before.
-4. It runs the old and the new rule on the values on each side of every limit and lists the cases whose
-   answer changes, so you can see the effect before you save.
+4. It works out the old and the new rule on the values on each side of every limit and lists the cases whose
+   answer changes, so you can see the effect before you save. This list comes from Thunder's reading of the rule,
+   not from running your code (`cases.basis` is `"reading"`). It is a prediction: to see what the code does, run it
+   (`--edits … --behaviour` for Python, or your own tests).
 
 If any check fails, nothing is written and Thunder says why. The exit code is 1.
 
@@ -57,6 +59,10 @@ If any check fails, nothing is written and Thunder says why. The exit code is 1.
 
 - **Change a rule's shape** with `--decision`. Adding or removing a condition, an `and`/`or`, or a name is refused
   there; use a step edit (`--edit`, below) or **Propose rule change** for that.
+- **Change a condition it cannot say.** In `if (!status === "cancelled")` the `!` applies to `status` alone, so the
+  code compares a yes or no with a text. That is not "status is not cancelled", and Thunder does not read it as a
+  rule. The edit is refused, with the line and the reason, and the file is untouched. `!(status === "cancelled")`
+  and `status !== "cancelled"` are rules, and can be changed.
 - **Invent a code name.** If the answers are enum members such as `Decision.APPROVE` and the new answer is not
   returned anywhere yet, Thunder write refuses rather than write a name that may not exist. Step edits do the
   same: a word or name that is not in the function, the file, or the language's built-ins (`"amount is big"`,
@@ -75,7 +81,8 @@ if (r.ok) save(r.source); else console.log(r.problems);
 ```
 
 `r.change` lists each edited position (`line`, `column`, `before`, `after`). `r.cases` holds the inputs whose
-answer changes. When `ok` is false, `r.source` is the original and `r.problems` explains why.
+answer changes (`changed`, each with `inputs`, `before`, and `after`), how many were looked at (`checked`), and where
+the list comes from (`basis: "reading"`: Thunder's reading of both versions, not a run of the code). When `ok` is false, `r.source` is the original and `r.problems` explains why.
 
 ## Change any step: inputs, questions, Stops, and steps
 
@@ -138,7 +145,7 @@ it. A line an earlier edit rewrote cannot be found again, and the edit is refuse
    exactly as the edits say, tree for tree, and every other function in the file must mean exactly the same.
 2. **`--test "<cmd>"`** runs your command on the changed code, and the change is saved with `--apply` only if it
    passes.
-3. **`--behaviour`** (Python) runs each edited function before and after the change on inputs made from its own code,
+3. **`--behavior`** (Python; `--behaviour` works too) runs each edited function before and after the change on inputs made from its own code,
    and lists the inputs whose answer changed. You see what the change *does*, not only what it says (here the limit
    `100` became `99`; the first answers are shown):
 
@@ -168,7 +175,7 @@ it. A line an earlier edit rewrote cannot be found again, and the edit is refuse
    agent; its code is checked by the same proof (`--candidate`) and labeled AI-written. Nothing is written silently.
 
 For coding agents, the MCP server (`thunder mcp`) offers the same as `intent_write`: give the files and the edits, get
-the patch, the new files, and the proof. It never writes to disk. `behaviour: true` adds the behaviour check above
+the patch, the new files, and the proof. It never writes to disk. `behaviour: true` adds the behavior check above
 (it runs the code on the machine the MCP server runs on).
 
 ### Measured on real code
@@ -251,7 +258,7 @@ both `subtotal >= 50`): it is probably a different rule that happens to use the 
 words, leaving out words like get, is, and calculate, so `shippingNote`, `ShippingFee`, and `get_shipping_fee` match. Thunder does not
 guess that they are the same rule. Code that computes the same thing in a different shape is not found at all.
 
-**What it does, not only what it says.** Add `--behaviour` and Thunder runs each Python implementation before and
+**What it does, not only what it says.** Add `--behavior` and Thunder runs each Python implementation before and
 after the change, on inputs made from its own numbers, and lists the answers that change:
 
 ```text

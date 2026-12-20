@@ -34,6 +34,7 @@ export function BeginnerTutorial({ execute, storageKey = 'thunder-beginner-v1', 
     catch (err) { if (request === run.current) setResult({ ok: false, problem: { message: err?.message || copy.stopped, hint: copy.stoppedHint } }); }
     finally { if (request === run.current) setBusy(false); }
   };
+  const failedTests = !!result?.ok && !!result.tests && !result.tests.passed;
   return h('section', { className: 'tws tws-beginner', 'aria-label': 'Learn Thunder from scratch' },
     h('header', { className: 'tws-head' }, h('div', null, h('p', { className: 'tws-eyebrow' }, copy.eyebrow), h('h2', null, copy.title), h('p', null, copy.intro)), h('span', { className: 'tws-badge' }, copy.count)),
     h('label', { className: 'tws-lesson-select' }, 'Choose a lesson', h('select', { value: lesson.id, onChange: ev => select(ev.target.value) }, ...BEGINNER_LESSONS.map((l,i) => h('option', { key: l.id, value: l.id }, `${i + 1}. ${l.title}`)))),
@@ -51,7 +52,12 @@ export function BeginnerTutorial({ execute, storageKey = 'thunder-beginner-v1', 
         h('div', { className: 'tws-actions' }, button(busy ? 'Running…' : 'Run my code', check, { disabled: busy || !ready, className: 'tws-primary' }), button('Start this lesson again', () => edit(lesson.source, { replace: true })), undo !== null && button('Undo edit', () => { edit(undo, { replace: true }); typing.current = false; setUndo(null); })),
         h('div', { 'aria-live': 'polite', 'aria-busy': busy, className: 'tws-lesson-result' },
           !result && h('p', { className: 'tws-small' }, busy ? 'Running on the Thunder engine…' : 'Your result will appear here.'),
-          result?.ok && h('div', null, h('strong', null, result.complete ? 'Lesson checked' : 'Keep going'), h('pre', { className: 'tws-source', 'aria-label': 'Program result' }, result.output || (result.tests ? result.tests.passed ? 'Test passed' : 'Test failed' : 'Nothing displayed.')), h('p', null, result.feedback), result.cases?.length > 0 && h(ExampleChecks, { cases: result.cases }), result.tests && !result.tests.passed && h('pre', { className: 'tws-source' }, result.tests.output)),
+          // A failing test comes first: it is the reason the lesson is not checked, whatever the program displayed.
+          result?.ok && h('div', null, h('strong', null, result.complete ? 'Lesson checked' : 'Keep going'),
+            failedTests && h('p', { className: 'tws-problem' }, result.feedback),
+            failedTests && h('pre', { className: 'tws-source', 'aria-label': 'Test results' }, result.tests.output),
+            (!failedTests || result.output) && h('pre', { className: 'tws-source', 'aria-label': 'Program result' }, result.output || (result.tests ? 'Test passed' : 'Nothing displayed.')),
+            !failedTests && h('p', null, result.feedback), result.cases?.length > 0 && h(ExampleChecks, { cases: result.cases })),
           result && !result.ok && h(Problem, { problem: result.problem ?? result.error ?? copy.stopped, source })),
         result?.complete && (index < BEGINNER_LESSONS.length - 1 ? button(`Next: ${BEGINNER_LESSONS[index + 1].title}`, () => select(BEGINNER_LESSONS[index + 1].id), { className: 'tws-primary' }) : h('div', null, h('p', null, copy.finished), onOpenApp ? button(copy.openApp, onOpenApp, { className: 'tws-primary' }) : h('a', { href: appHref, className: 'tws-primary' }, copy.openApp))))),
     h('footer', { className: 'tws-footer' }, h('p', { role: 'status' }, saved), h('p', { className: 'tws-small' }, copy.footer)));

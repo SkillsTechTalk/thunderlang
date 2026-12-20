@@ -279,6 +279,8 @@ function sayLogic(text, depth) {
   if (parts.terms.length === 1) return sayAtom(t);
   const said = [];
   for (const term of parts.terms) {
+    // A bare number or text beside and / or is not compared with anything: `x == 1 or 2` is not "x is 1 or 2".
+    if (/^(?:-?\d[\d_.]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')$/.test(term.trim())) return null;
     const inner = wrapped(term) && splitLogic(term.slice(1, -1))?.terms.length > 1 ? sayLogic(term, depth + 1) : sayAtom(term);
     if (inner == null) return null;
     said.push(wrapped(term) && splitLogic(term.slice(1, -1))?.terms.length > 1 ? `(${inner})` : inner);
@@ -301,10 +303,25 @@ function sayAtom(atom) {
   // The words are checked against the condition's tree when it parses (exact operators, no strings or comments in
   // the way); otherwise against the text.
   const tree = said == null || isCodeWords(said) ? null : parseExpr(gated, readingLanguage());
-  if (said == null || isCodeWords(said) || !accountsFor(gated, said, tree)) return null;
+  if (said == null || isCodeWords(said) || !accountsFor(gated, said, tree) || losesGrouping(tree) > (said.match(/(?<![\w\])])\(/g) ?? []).length) return null;
   // (Python's `0 <= a <= 100`, checked as written, then said the way a person says it.)
   if ((tree?.kind === 'not' ? tree.value : tree)?.kind === 'chain') return chainSaid(said);
   return said;
+}
+
+/**
+ * How many sides of comparisons are themselves a yes or no the code works out first: `!status === "cancelled"` compares
+ * (not status) with the text, and `1 < x < 5` outside Python compares (1 < x) with 5. Words in a row would read as
+ * "status is not cancelled" and "x is between 1 and 5", which is not what the code does. The words must have a bracket
+ * for each such side ("(not a) is b"), or the condition is shown as code.
+ */
+function losesGrouping(tree, depth = 0) {
+  if (!tree || typeof tree !== 'object' || depth > 60) return 0;
+  let n = 0;
+  if (tree.kind === 'compare') n += [tree.left, tree.right].filter((x) => x?.kind === 'not' || x?.kind === 'compare' || x?.kind === 'chain' || x?.kind === 'logic').length;
+  if (tree.kind === 'chain') n += tree.operands.filter((x) => x?.kind === 'not' || x?.kind === 'logic').length;
+  for (const v of Object.values(tree)) for (const x of Array.isArray(v) ? v : [v]) n += losesGrouping(x, depth + 1);
+  return n;
 }
 
 /** True when `request` here is a web framework's request (so `request.body.x` is a field it was sent). */

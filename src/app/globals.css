@@ -390,6 +390,8 @@
   .term-warn { @apply font-semibold text-[#FCD34D]; }
   .term-label { @apply font-semibold text-haze-100; }
   .term-dim { @apply text-haze-400; }
+  /* The lines and arrows of a drawing in a docs block: their own color, 8:1 on ink-900. */
+  .term-line { @apply text-[#9DB2D0]; }
 }
 
 /* Editor colors for code in a real programming language (src/lib/source-tokens.mjs). In the spirit of
@@ -662,6 +664,7 @@ pre.terminal-code code {
 [data-theme="light"] .term-ok { color: #047857; }
 [data-theme="light"] .term-bad { color: #B91C1C; }
 [data-theme="light"] .term-warn { color: #92400E; }
+[data-theme="light"] .term-line { color: #4B5B78; }
 [data-theme="light"] .syn-kw { color: #0000E0; }
 [data-theme="light"] .syn-ctl { color: #9B00C4; }
 [data-theme="light"] .syn-str { color: #A31515; }
@@ -701,6 +704,8 @@ pre.terminal-code code {
 [data-theme="light"] .tws-tabs button[aria-pressed=true] { color: #1E3A8A; border-color: #1D4ED8; background: #EAF1FF; }
 [data-theme="light"] .tws-panel { background: #FBFBFD; }
 [data-theme="light"] .tws-problem { color: #92400E; border-left-color: #D97706; }
+[data-theme="light"] .tws-field-error { color: #92400E; }
+[data-theme="light"] .tws input[aria-invalid=true] { border-color: #B45309; }
 [data-theme="light"] .tws-answer { color: #1E40AF; }
 [data-theme="light"] .tws-trace li { border-left-color: #93B4E8; }
 [data-theme="light"] .tws-trace li:before { background: #1D4ED8; }
@@ -735,6 +740,11 @@ pre.terminal-code code {
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23424B5E' stroke-width='1.8'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
   }
 }
+
+/* While the analytics question is open at the bottom of the screen (SiteAnalytics sets --consent-height), the page
+   keeps that much room: its end scrolls clear, and a control reached by keyboard is scrolled above the question. */
+html { scroll-padding-bottom: var(--consent-height, 0px); }
+body { padding-bottom: var(--consent-height, 0px); }
 
 /* Every control has visible keyboard focus; motion is optional. */
 a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible {

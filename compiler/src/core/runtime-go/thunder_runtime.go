@@ -782,9 +782,47 @@ func keyCopy(k V) V {
 	return &List{items}
 }
 
-func (d *Dict) has(k V) bool { _, ok := d.m[keyOf(k)]; return ok }
-func (d *Dict) get(k V) (V, bool) {
+// alike: whether two keys Python counts as one are one key in Thunder too. Yes/no is not a number, so true is not the
+// key 1 and false is not the key 0 (in Python they are), also inside a list used as a key.
+func alike(a, b V) bool {
+	_, aB := a.(bool)
+	_, bB := b.(bool)
+	if aB || bB {
+		return aB && bB
+	}
+	items := func(k V) ([]V, bool) {
+		switch x := k.(type) {
+		case *List:
+			return x.Items, true
+		case *Tuple:
+			return x.Items, true
+		}
+		return nil, false
+	}
+	xs, ok := items(a)
+	if !ok {
+		return true
+	}
+	ys, _ := items(b)
+	for i := range xs {
+		if i >= len(ys) || !alike(xs[i], ys[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// find: the entry for k, the one Python finds unless one key is yes/no and the other a number.
+func (d *Dict) find(k V) (*dictEntry, bool) {
 	e, ok := d.m[keyOf(k)]
+	if !ok || !alike(e.k, k) {
+		return nil, false
+	}
+	return e, true
+}
+func (d *Dict) has(k V) bool { _, ok := d.find(k); return ok }
+func (d *Dict) get(k V) (V, bool) {
+	e, ok := d.find(k)
 	if !ok {
 		return nil, false
 	}
@@ -793,6 +831,13 @@ func (d *Dict) get(k V) (V, bool) {
 func (d *Dict) set(k, v V) {
 	id := keyOf(k)
 	if e, ok := d.m[id]; ok {
+		// Yes and 1 (or no and 0) can't both be keys: not every language Thunder runs on can keep them apart here.
+		if !alike(e.k, k) {
+			if d.IsSet {
+				panic(KindMismatch("This set already holds " + Show(e.k) + ", so " + Show(k) + " can't be in it too. Keep yes/no and numbers in separate sets."))
+			}
+			panic(KindMismatch("This map already has the key " + Show(e.k) + ", so " + Show(k) + " can't be a key in it too. Keep yes/no and numbers in separate maps."))
+		}
 		e.v = v
 		return
 	}
@@ -802,7 +847,7 @@ func (d *Dict) set(k, v V) {
 }
 func (d *Dict) del(k V) {
 	id := keyOf(k)
-	e, ok := d.m[id]
+	e, ok := d.find(k)
 	if !ok {
 		return
 	}
@@ -1058,9 +1103,9 @@ func Show(v V) string {
 	case *Record:
 		parts := []string{}
 		for _, f := range x.Cls.Fields {
-			parts = append(parts, strings.ReplaceAll(f.Py, "_", " ")+": "+Show(x.F[f.Py]))
+			parts = append(parts, strings.TrimSpace(strings.ReplaceAll(f.Py, "_", " "))+": "+Show(x.F[f.Py]))
 		}
-		return x.Cls.Py + "(" + strings.Join(parts, ", ") + ")"
+		return strings.TrimRight(x.Cls.Py, "_") + "(" + strings.Join(parts, ", ") + ")"
 	case *Date:
 		return x.iso()
 	}
@@ -1625,6 +1670,13 @@ func Eq(a, b V) bool {
 		return true
 	}
 	if a == nil || b == nil {
+		return false
+	}
+	// Yes/no is not a number: true is not 1 (in Python it is).
+	if _, isB := a.(bool); isB {
+		return false
+	}
+	if _, isB := b.(bool); isB {
 		return false
 	}
 	if isNumLike(a) && isNumLike(b) {
@@ -3290,34 +3342,57 @@ func DateOf(text string) V {
 	return d
 }
 
+// isNumberText: digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a
+// point. A comma anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the
+// one written.
 func isNumberText(s string) bool {
-	if s == "" {
-		return false
-	}
+	digit := func(k int) bool { return k < len(s) && s[k] >= '0' && s[k] <= '9' }
 	i := 0
-	if s[0] == '+' || s[0] == '-' {
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i = 1
 	}
-	if i >= len(s) || s[i] < '0' || s[i] > '9' {
+	if !digit(i) {
 		return false
 	}
-	for i < len(s) && ((s[i] >= '0' && s[i] <= '9') || s[i] == '_') {
+	first := i
+	for digit(i) {
 		i++
+	}
+	if i < len(s) && s[i] == ',' {
+		if s[first] == '0' || i-first > 3 {
+			return false
+		}
+		for i < len(s) && s[i] == ',' {
+			if !digit(i+1) || !digit(i+2) || !digit(i+3) || digit(i+4) {
+				return false
+			}
+			i += 4
+		}
+	} else {
+		for i < len(s) && (digit(i) || s[i] == '_') {
+			i++
+		}
 	}
 	if i == len(s) {
 		return true
 	}
-	if s[i] != '.' || i+1 >= len(s) {
+	if s[i] != '.' || !digit(i+1) {
 		return false
 	}
 	i++
-	for i < len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
+	for digit(i) {
 		i++
 	}
-	return true
+	return i == len(s)
+}
+
+const commaHintText = " Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5)."
+
+func commaHint(s string) string {
+	if strings.Contains(s, ",") {
+		return commaHintText
+	}
+	return ""
 }
 
 func ToNumber(x V) V {
@@ -3328,14 +3403,16 @@ func ToNumber(x V) V {
 		return m.Amount
 	}
 	if s, ok := x.(string); ok {
-		t := strings.ReplaceAll(pyStrip(s), ",", "")
+		t := pyStrip(s)
 		if isNumberText(t) {
+			digits := strings.ReplaceAll(strings.ReplaceAll(t, ",", ""), "_", "")
 			if strings.Contains(t, ".") {
-				return ParseDec(t)
+				return ParseDec(digits)
 			}
-			v, _ := new(big.Int).SetString(strings.ReplaceAll(strings.TrimPrefix(t, "+"), "_", ""), 10)
+			v, _ := new(big.Int).SetString(strings.TrimPrefix(digits, "+"), 10)
 			return v
 		}
+		panic(ConversionFailed(describe(x) + " is not a number." + commaHint(s)))
 	}
 	panic(ConversionFailed(describe(x) + " is not a number."))
 }
@@ -3357,17 +3434,18 @@ func ToMoney(x V) V {
 		return m
 	}
 	if s, ok := x.(string); ok {
-		t := strings.ReplaceAll(pyStrip(s), ",", "")
+		t := pyStrip(s)
 		negative := strings.HasPrefix(t, "-")
 		t = strings.TrimLeft(t, "-")
 		t = strings.TrimLeft(t, "$")
 		if isNumberText(t) {
+			t = strings.ReplaceAll(t, ",", "")
 			if negative {
 				t = "-" + t
 			}
 			return moneyOf(t)
 		}
-		panic(ConversionFailed(describe(x) + " is not an amount of money."))
+		panic(ConversionFailed(describe(x) + " is not an amount of money." + commaHint(s)))
 	}
 	return &Money{toDec(ToNumber(x))}
 }

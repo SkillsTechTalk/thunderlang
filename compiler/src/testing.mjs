@@ -3,22 +3,16 @@
 
 import { slug } from './parse.mjs';
 import { evaluateDecision, simulateLifecycle } from './runtime.mjs';
+import { inferInputTypes, readGiven } from './target-types.mjs';
 
 export const TEST_SCHEMA = 'intent-test-v1';
 
-// Coerce declared `given` values: numeric-looking -> number, true/false -> boolean, else
-// string. A value wrapped in matching quotes is treated as a string with the quotes stripped,
-// so `given severity "high"` and `given severity high` behave identically.
-function coerce(given) {
+// Read declared `given` values the way every target is given them (target-types.mjs): each input as its type,
+// any other name as written (a plain decimal is a number, true/false a yes/no, else text; quotes are dropped,
+// so `given severity "high"` and `given severity high` behave identically).
+function coerce(given, types) {
   const out = {};
-  for (const [k, raw] of Object.entries(given || {})) {
-    const v = String(raw).trim();
-    const quoted = v.length >= 2 && ((v[0] === '"' && v[v.length - 1] === '"') || (v[0] === "'" && v[v.length - 1] === "'"));
-    if (quoted) out[k] = v.slice(1, -1);
-    else if (v === 'true' || v === 'false') out[k] = v === 'true';
-    else if (v !== '' && !isNaN(Number(v))) out[k] = Number(v);
-    else out[k] = v;
-  }
+  for (const [k, raw] of Object.entries(given || {})) out[k] = readGiven(types[k], raw);
   return out;
 }
 
@@ -34,14 +28,15 @@ export function runTests(ast, { projectInputs } = {}) {
   for (const t of ast.tests || []) {
     const dec = decisions.find((d) => slug(d.name) === slug(t.name || ''));
     const lc = lifecycles.find((l) => slug(l.name) === slug(t.name || ''));
+    const types = dec ? inferInputTypes(ast, dec) : {};
     if (!t.cases?.length) {
       results.push({ target: t.name, case: '(empty test)', kind: 'unknown', pass: false, error: 'test block has no cases' });
     }
     for (const c of t.cases || []) {
       const label = { target: t.name, case: c.name || `case ${results.length + 1}` };
       if (dec) {
-        const inputs = coerce(c.given);
-        const run = evaluateDecision(dec, inputs);
+        const inputs = coerce(c.given, types);
+        const run = evaluateDecision(dec, inputs, { ast });
         // Only a consumer requesting an explicit projection sees inputs. Keep test and proof JSON unchanged.
         if (projectInputs) label.inputs = projectInputs(inputs);
         const error = !run.ok ? 'a condition failed to evaluate' : c.expect == null ? 'decision case needs an expect assertion' : null;

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { compileSource } from "../../../../compiler/src/compile.mjs";
 import { parseIntent } from "../../../../compiler/src/parse.mjs";
 import { generateWithDiagnostics } from "../../../../compiler/src/codegen.mjs";
+import { readJson, MAX_BODY } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,13 +12,10 @@ export const dynamic = "force-dynamic";
 const MAX_SOURCE = 20000;
 
 export async function POST(request: Request) {
-  let source = "";
-  try {
-    const body = await request.json();
-    source = typeof body?.source === "string" ? body.source : "";
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  }
+  // An unauthenticated request cannot make the server read or parse an unbounded body.
+  const read = await readJson(request, MAX_BODY.compile);
+  if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+  const source = typeof read.body?.source === "string" ? read.body.source : "";
 
   if (!source.trim()) {
     return NextResponse.json({ error: "Write some intent first." }, { status: 422 });

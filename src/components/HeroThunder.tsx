@@ -14,6 +14,7 @@ export function HeroThunder({ source, children }: { source: string; children: Re
   const initial = useMemo(() => parsePlainContract(source), [source]);
   const [model, setModel] = useState<PlainModel>(initial);
   const [lang, setLang] = useState<OutputKey>("python");
+  const [fields, setFields] = useState(0);   // Reset puts the starting numbers back in the boxes
   const preview = useMemo(() => previewPlainContract(model), [model]);
   const compiled = useMemo(() => compileContract(preview.canonicalSource), [preview.canonicalSource]);
   const probe = initial.examples.find(e => e.name === "exactly at the limit")?.values ?? initial.examples[0].values;
@@ -31,14 +32,14 @@ export function HeroThunder({ source, children }: { source: string; children: Re
         <div className="rounded-[1.3rem] bg-ink-900/95 p-7">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">Read in Thunder</p>
-            {edited && <button type="button" onClick={() => setModel(initial)} className="text-xs text-haze-300 underline-offset-4 hover:underline">Reset</button>}
+            {edited && <button type="button" onClick={() => { setModel(initial); setFields(n => n + 1); }} className="text-xs text-haze-300 underline-offset-4 hover:underline">Reset</button>}
           </div>
           <h2 className="mt-3 flex items-center gap-2 text-xl font-semibold text-white"><ContractGlyph className="h-5 w-5" />{model.title}</h2>
           <p className="mt-3 flex items-center gap-2 font-semibold"><DecisionGlyph /><span className="tok-fn">{model.question}</span></p>
           <div className="mt-3 space-y-2 border-l border-white/15 pl-4 text-[15px] text-haze-100">
             {model.rules.map((r, ri) => <div key={ri}>
               <p className="flex flex-wrap items-center gap-2"><Outcome>{r.outcome}</Outcome><span className="tok-key">when {r.join} of these {r.join === "all" ? "are" : "is"} true</span></p>
-              <ul className="mt-2 space-y-1.5 pl-4">{r.conditions.map((c, ci) => <ConditionRow key={ci} model={model} c={c} onChange={n => update(ri, ci, n)} />)}</ul>
+              <ul className="mt-2 space-y-1.5 pl-4">{r.conditions.map((c, ci) => <ConditionRow key={`${ci}-${fields}`} model={model} c={c} onChange={n => update(ri, ci, n)} />)}</ul>
             </div>)}
             <p className="flex flex-wrap items-center gap-2"><span className="tok-key">Otherwise,</span> <Outcome>{model.otherwise}</Outcome></p>
           </div>

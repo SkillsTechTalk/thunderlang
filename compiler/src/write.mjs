@@ -7,7 +7,8 @@
 //
 // Every write is checked by reading the file again: the edited rule must now read exactly as intended, and
 // every other rule, answer, and function in the file must read exactly as before. Otherwise nothing changes.
-// It also runs the old and the new rule on boundary inputs and lists the cases whose answer changes.
+// It also works out, from its reading of the old and the new rule, the boundary inputs whose answer changes. That
+// is a prediction from Thunder's model of the rule (`cases.basis` is 'reading'): the code itself is not run.
 //
 // Deterministic and browser-safe. It edits text only; it never runs the code it edits.
 import { readCode, sayCondition } from './read.mjs';
@@ -157,7 +158,12 @@ export function writeRule({ source, language, file = '', decision: name, line = 
   const reading = readCode(source, { language, file });
   const lang = reading.language;
   const d = findDecision(reading, name, line);
-  if (!d) return fail(`No decision named ${name} was found. Thunder write changes decisions: functions that choose between fixed answers.`);
+  if (!d) {
+    // A function Thunder could not read as rules says which line stopped it, and why: nothing is changed on a guess.
+    const stopped = reading.items.find((i) => i.name === name && i.unread?.length)?.unread[0];
+    return fail(`No decision named ${name} was found. Thunder write changes decisions: functions that choose between fixed answers.`,
+      ...(stopped ? [`Line ${stopped.line} of ${name} was not read as a rule (\`${stopped.text}\`). ${stopped.reason}`] : []));
+  }
   const index = rule === 'otherwise' ? 'otherwise' : Number(rule) - 1;
   if (index !== 'otherwise' && !(Number.isInteger(index) && d.rules[index])) return fail(`${name} has ${d.rules.length} rule${d.rules.length === 1 ? '' : 's'}; there is no rule ${rule}.`);
   if (index === 'otherwise' && when != null) return fail('The fallback answer has no condition to change. Change its answer instead.');
@@ -257,20 +263,21 @@ export function writeRule({ source, language, file = '', decision: name, line = 
 }
 
 /**
- * Run the old and the new decision on the same boundary inputs (both sides of every threshold, every text
- * value) and list the inputs whose answer changes. This covers the inputs checked, not every possible input.
+ * Work out the old and the new decision on the same boundary inputs (both sides of every threshold, every text
+ * value) and list the inputs whose answer changes. This covers the inputs checked, not every possible input, and it
+ * is worked out from Thunder's reading of both versions: `basis: 'reading'`. The code is not run.
  */
 export function changedCases(before, after) {
   const a = recoverModel(before, { extraConditions: after.rules.map((r) => r.when) });
   const b = recoverModel(after, { extraConditions: before.rules.map((r) => r.when) });
-  if (!a.ok || !b.ok) return { checked: 0, changed: [], note: `The cases could not be compared: ${(a.ok ? b : a).reason}` };
+  if (!a.ok || !b.ok) return { checked: 0, changed: [], basis: 'reading', note: `The cases could not be compared: ${(a.ok ? b : a).reason}` };
   const lookup = new Map(b.all.map((x) => [JSON.stringify(x.a), x.r.result]));
   const changed = [];
   for (const x of a.all) {
     const next = lookup.get(JSON.stringify(x.a));
     if (next !== undefined && next !== x.r.result) changed.push({ inputs: x.a, before: x.r.result, after: next });
   }
-  return { checked: a.all.length, changed, note: `Checked ${a.all.length} boundary input${a.all.length === 1 ? '' : 's'}; ${changed.length} now get${changed.length === 1 ? 's' : ''} a different answer. These are the values on each side of every limit, not every possible input.` };
+  return { checked: a.all.length, changed, basis: 'reading', note: `Checked ${a.all.length} boundary input${a.all.length === 1 ? '' : 's'}; ${changed.length} now get${changed.length === 1 ? 's' : ''} a different answer. These are the values on each side of every limit, not every possible input. Worked out from Thunder's reading of the rule before and after: the code itself was not run.` };
 }
 
 const CMP_WORDS = { __proto__: null, '<=': 'at most', '<': 'less than', '>=': 'at least', '>': 'more than', '==': 'is', '!=': 'is not' };

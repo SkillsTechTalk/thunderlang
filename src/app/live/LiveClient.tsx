@@ -15,6 +15,8 @@ import { toJava } from "../../../compiler/src/core/target-java.mjs";
 import { toGo, goNamespaces } from "../../../compiler/src/core/target-go.mjs";
 import { toRust } from "../../../compiler/src/core/target-rust.mjs";
 import { targetRefusals } from "@/lib/core-targets.mjs";
+import { conversionSays, summarizeFunctions } from "@/lib/convert.mjs";
+import { Assumptions } from "@/components/Assumptions";
 
 // ── From your code to Thunder ───────────────────────────────────────────────────────────────────────────────
 const LANGS = [
@@ -230,9 +232,10 @@ export function LiveClient() {
             {reading.core && (
               <>
                 <p className="mb-2 mt-5 text-sm font-medium text-white">As Thunder Core you can edit and run
-                  <span className="ml-2 text-xs font-normal text-haze-400">{reading.core.functions.filter((f: { exact: boolean }) => f.exact).length} of {reading.core.functions.length} functions said exactly; anything else is marked &ldquo;Not translated&rdquo;</span>
+                  <span className="ml-2 text-xs font-normal text-haze-300">{conversionSays(summarizeFunctions(reading.core.functions)).text} Anything else is marked &ldquo;Not translated&rdquo;.</span>
                 </p>
                 <pre className={`${panel} overflow-x-auto p-4 font-mono text-[13px] leading-6`}><code><HighlightedSource source={reading.core.core.trimEnd()} /></code></pre>
+                <Assumptions items={summarizeFunctions(reading.core.functions).assumptions} className="mt-3" />
                 <button className="mt-3 text-sm font-medium text-gold-300 hover:text-gold-200" onClick={() => { if (reading.core) { setThunder(reading.core.core); setMode("from-thunder"); } }}>
                   Open it in &ldquo;Thunder → your language&rdquo; →
                 </button>

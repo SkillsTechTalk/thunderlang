@@ -22,7 +22,7 @@
 
 import { neededFrom, ownPart } from './earlier.mjs';
 import { movedMarks, withComments } from './comments.mjs';
-import { assumesLine } from './assume-words.mjs';
+import { assumesLine, withConditions } from './assume-words.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
@@ -524,12 +524,17 @@ const MODULE_CONST = {
 /**
  * Print source in a language Thunder reads as Thunder Core. Python goes to pythonToCore; Java, JavaScript,
  * TypeScript, C# and Go to the printer here. Gives back the same shape as pythonToCore:
- * { core, language, functions: [{ name, coreName, line, exact, notTranslated, assumptions, inputs }], module }.
+ * { core, language, functions: [{ name, coreName, line, exact, conditional, notTranslated, assumptions, inputs }], module }.
+ * `conditional`: exact only while what the function assumes holds (its assumptions are not checked when it runs).
  *
  * `earlier`: the code this builds on, oldest first (the samples shown before it, the files it uses). The definitions it
  * needs from there are translated with it, and `needs` says which and has their Core; `core` stays the source's own.
  */
-export function codeToCore(source, language, { earlier = [] } = {}) {
+export function codeToCore(source, language, options = {}) {
+  const r = asCore(source, language, options);
+  return { ...r, functions: withConditions(r.functions), ...(r.needs ? { needs: { ...r.needs, functions: withConditions(r.needs.functions) } } : {}) };
+}
+function asCore(source, language, { earlier = [] } = {}) {
   const lang = langName(language), needs = earlier.length && (lang === 'python' || C_LIKE.has(lang)) ? neededFrom(source, lang, earlier) : [];
   if (needs.length) {
     const above = `${needs.map((n) => n.text).join('\n\n')}\n\n`.replace(/\n$/, '');
@@ -2347,6 +2352,9 @@ class CPrinter extends FunctionPrinter {
       // JavaScript: Math.trunc(a / b) and Math.floor(a / b) on whole numbers are Core's whole-number divisions.
       if ((fn === 'trunc' || fn === 'floor') && /script$/.test(this.lang) && args.length === 1 && args[0].kind === 'binary' && args[0].op === '/') {
         const d = args[0];
+        // (n / 2 / 2: the first answer can have something after the point, so only the last one is made whole.)
+        const divides = (x) => !!x && typeof x === 'object' && ((x.kind === 'binary' && x.op === '/') || Object.values(x).some((y) => (Array.isArray(y) ? y.some(divides) : divides(y))));
+        if (divides(d.left) || divides(d.right)) return fn === 'trunc' ? `the whole part of (${this.value(d, item)})` : `(${this.value(d, item)}) rounded down`;
         this.assume(`${this.safeText(d.left)} and ${this.safeText(d.right)} are whole numbers (below 2^53; Core stops if either is not)`);
         return `${paren(this.value(d.left, item))} / ${paren(this.value(d.right, item))} ${fn === 'trunc' ? 'without the remainder' : 'rounded down'}`;
       }

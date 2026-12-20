@@ -30,7 +30,7 @@ export default function ConvertHub() {
       </PageHero>
       <Section>
         <h2 className="text-2xl font-semibold text-white">From Python</h2>
-        <p className="mt-2 max-w-3xl text-haze-300">Python becomes Thunder Core, then your language. It is built to give the same answers as the Python. A line that can&apos;t convert with the same meaning is named, with the reason.</p>
+        <p className="mt-2 max-w-3xl text-haze-300">Python becomes Thunder Core, then your language. It is built to give the same answers as the Python. A line that can&apos;t convert with the same meaning is named, with the reason. Where the result depends on something the code does not say, such as a value being a number, that assumption is listed under the result.</p>
         <ul className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {fromPython.map((c) => (
             <li key={c.slug}><Link href={`/convert/${c.slug}`} className={card}><span className="font-medium text-white">Python to {name(c.to)}</span><span className="mt-1 block text-sm text-haze-400">{c.to === "thunder" ? "Readable steps you can edit and run" : `Through Thunder Core, the same results`}</span></Link></li>

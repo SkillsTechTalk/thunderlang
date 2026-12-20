@@ -108,7 +108,7 @@ const MODEL: PNode = {
           { id: "pg1", kind: "guarantee", label: "inventory is never oversold", status: "partial", intent: "Reservations cannot exceed stock.", provenBy: ["property test (passes)", "load test: pending"] },
         ] },
         { id: "po-events", kind: "group", label: "Events", status: "proven", children: [
-          { id: "pe1", kind: "event", label: "publishes OrderPlaced", status: "proven", intent: "Fulfilment consumes this.", provenBy: ["event-contract test"] },
+          { id: "pe1", kind: "event", label: "publishes OrderPlaced", status: "proven", intent: "Fulfillment consumes this.", provenBy: ["event-contract test"] },
         ] },
         { id: "po-targets", kind: "group", label: "Targets", status: "info", children: [
           { id: "pt1", kind: "target", label: "TypeScript", status: "info" },

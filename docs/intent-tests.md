@@ -45,8 +45,11 @@ thunder test eligibility.thunder
     PASS  CanEnroll / minor
 ```
 
-`given` values are coerced the obvious way: `20` is a number, `true` is a boolean,
-everything else is a string. A failing case exits non-zero and names the gap:
+`given` values are read the obvious way: `20` is a number, `true` is a boolean,
+everything else is text. A number is written in plain decimal (`20`, `-17.5`): `1e2` and
+`0x10` are text. Quotes say text and are dropped, and an input the rules compare with
+text stays text, so `given zip 02134` keeps its zero. The generated code is run with the
+same values. A failing case exits non-zero and names the gap:
 
 ```
     FAIL  CanEnroll / edge  , expected Provisional, got NotEligible

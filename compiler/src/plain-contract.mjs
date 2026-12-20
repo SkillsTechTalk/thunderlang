@@ -7,7 +7,7 @@ import { parseIntent } from './parse.mjs';
 import { compileExpr } from './expr.mjs';
 import { runTests } from './testing.mjs';
 import { evaluateDecision } from './runtime.mjs';
-import { parseMoney, formatMoney, MoneyError } from './money.mjs';
+import { parseMoney, formatMoney, MoneyError, ungroup } from './money.mjs';
 
 
 // A yes/no fact in words. A name that already starts with its verb keeps it: is_member is "is member" / "is not
@@ -58,7 +58,7 @@ function dollarText(value) {
 }
 
 function parseNumber(text, input, line) {
-  const t = text.trim().replace(/,/g, '');
+  const t = ungroup(text.trim());
   const dollars = t.match(/^(-?)\$(-?)(\d+(?:\.\d+)?)$/);
   if (input.kind === 'dollars') {
     if (!dollars) fail(line, `${input.label} is in dollars. Write an amount such as $100.`);
@@ -263,7 +263,7 @@ export function compilePlainContract(source) {
  * check marks come from the same expression engine, condition by condition.
  */
 export function explainPlain(model, values, ast = parseIntent(plainToThunder(model))) {
-  const run = evaluateDecision(ast.decisions[0], values);
+  const run = evaluateDecision(ast.decisions[0], values, { ast });
   const rules = model.rules.map(r => ({
     outcome: r.outcome, join: r.join,
     checks: r.conditions.map(c => ({ text: conditionText(model, c), ok: !!compileExpr(conditionExpr(model, c))(values), actual: formatValue(model.inputs.find(i => i.id === c.input), values[c.input]), input: c.input })),

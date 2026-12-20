@@ -39,6 +39,13 @@ export function moneyTypeMinorUnits(type) {
 
 const DECIMAL = /^([+-])?(\d+)(?:\.(\d+))?$/;
 
+const GROUPED = /^[-+$]*[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/;
+/**
+ * The text without its commas, when they sit between groups of three digits ("$1,234.50"). Any other comma stays
+ * ("1,23", "1.234,5"), so the text is refused instead of being read as a different amount.
+ */
+export function ungroup(text) { return GROUPED.test(text) ? text.replace(/,/g, '') : text; }
+
 /**
  * Parse a decimal amount ("12.30", "-0.1", "$1,234.5" with allowDollar) into exact minor units.
  * Returns a bigint. Throws MoneyError for anything that is not an exact amount at these minor units.
@@ -46,7 +53,7 @@ const DECIMAL = /^([+-])?(\d+)(?:\.(\d+))?$/;
 export function parseMoney(text, { minorUnits = MONEY_DEFAULT_MINOR_UNITS, allowDollar = false } = {}) {
   let t = typeof text === 'number' ? numberToDecimalText(text) : String(text ?? '').trim();
   if (allowDollar) {
-    const d = t.replace(/,/g, '').match(/^(-?)\$(-?)(\d+(?:\.\d+)?)$/);
+    const d = ungroup(t).match(/^(-?)\$(-?)(\d+(?:\.\d+)?)$/);
     if (d) t = `${d[1] || d[2] ? '-' : ''}${d[3]}`;
   }
   const m = t.match(DECIMAL);

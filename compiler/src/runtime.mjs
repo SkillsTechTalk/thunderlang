@@ -6,18 +6,40 @@
 
 import { compileExpr, ExprError } from './expr.mjs';
 import { buildLifecycle } from './lifecycle.mjs';
+import { inferInputTypes, readInput } from './target-types.mjs';
 
 export const RUNTIME_SCHEMA = 'intent-runtime-v1';
+
+// Each input's type, as the code made from the decision has it (so both read a value the same way). The
+// mission's examples take part, as they do there. Kept while the decision's inputs and conditions stay as they
+// are: property tests run one decision many thousands of times.
+const typeCache = new WeakMap();
+function inputTypes(dec, ast) {
+  const key = `${(dec.inputs || []).join()}\n${(dec.rules || []).map((r) => r.when).join('\n')}`;
+  const hit = typeCache.get(dec);
+  if (hit && hit.ast === ast && hit.key === key) return hit.types;
+  const types = Object.entries(inferInputTypes(ast || {}, dec));
+  typeCache.set(dec, { ast, key, types });
+  return types;
+}
 
 /**
  * Evaluate a declared decision (Gap 4) against a concrete inputs object. FIRST-hit: rules
  * are tried in order, the first whose `when` is true wins; the mission `default` is the
  * catch-all. Returns the result plus a full per-rule trace, so the evaluation is auditable.
  * A malformed `when` does not throw , it is recorded as an error in the trace and skipped.
+ * `ast` is the mission the decision is in, when there is one (see `inputTypes`).
  *
  * @returns {{schema, decision, result, matched, trace, ok}}
  */
-export function evaluateDecision(dec, inputs = {}) {
+export function evaluateDecision(dec, inputs = {}, { ast } = {}) {
+  // Each input is read as its type before any rule sees it. One that was not given has no value: it is not
+  // the bare name of itself, which the rules would read as text and as a yes.
+  const values = { ...inputs };
+  for (const [name, type] of inputTypes(dec, ast)) {
+    if (Object.hasOwn(values, name)) values[name] = readInput(type, values[name]);
+    else if (!Object.hasOwn(values, name.split('.')[0])) values[name.split('.')[0]] = undefined;
+  }
   const trace = [];
   let result = null;
   let matched = null;
@@ -26,7 +48,7 @@ export function evaluateDecision(dec, inputs = {}) {
   for (const rule of dec.rules || []) {
     if (!rule.when) { trace.push({ rule: rule.name, when: null, matched: false, note: 'no condition' }); continue; }
     let ok = false; let error = null;
-    try { ok = !!compileExpr(rule.when)(inputs); }
+    try { ok = !!compileExpr(rule.when)(values); }
     catch (e) { error = e instanceof ExprError ? e.message : String(e); }
     trace.push({ rule: rule.name, when: rule.when, matched: ok, ...(error ? { error } : {}) });
     if (ok && matched === null) { result = rule.result; matched = rule.name ?? rule.label; }

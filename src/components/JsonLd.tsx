@@ -2,7 +2,8 @@
 // programming language (also called ThunderLang), its open-source compiler, and the tutorial. Everything here is
 // also said in words on the page it describes.
 import { siteConfig, OPENTHUNDER_URL } from "@/lib/site";
-import { PUBLISHED_VERSION, NPM_PACKAGE } from "@/lib/facts";
+import { PUBLISHED_VERSION, NPM_PACKAGE, NODE_MINIMUM } from "@/lib/facts";
+import { READ_COUNT_WORD } from "@/lib/read-languages.mjs";
 
 const URL = siteConfig.url;
 const REPO = "https://github.com/SkillsTechTalk/thunderlang";
@@ -18,7 +19,7 @@ const LANGUAGE = {
   name: "Thunder™",
   alternateName: ["ThunderLang", "Thunder programming language", "Thunder language"],
   description:
-    "Thunder is the human programming language: a human-native programming language for the AI era. Today its open-source compiler reads code in eighteen languages (C, C++, Swift, R, shell, PowerShell, and SQL included) as pictures and plain words, changes TypeScript, JavaScript, Python, and Go code from Thunder, and compiles rules to six languages. You can also write whole programs in Thunder and run them as Python, TypeScript, C#, Java, Go, or Rust. OpenThunder is the IDE for AI-written code.",
+    `Thunder is the human programming language: a human-native programming language for the AI era. Today its open-source compiler reads code in ${READ_COUNT_WORD} languages (C, C++, Swift, R, shell, PowerShell, and SQL included) as pictures and plain words, changes TypeScript, JavaScript, Python, and Go code from Thunder, and compiles rules to six languages. You can also write whole programs in Thunder and run them as Python, TypeScript, C#, Java, Go, or Rust. OpenThunder is the IDE for AI-written code.`,
   url: `${URL}/language`,
   sameAs: [REPO, NPM],
 };
@@ -50,7 +51,7 @@ export const COMPILER_LD = {
   name: "ThunderLang™ compiler (thunder)",
   alternateName: NPM_PACKAGE,
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "macOS, Windows, Linux (Node.js 18 or newer)",
+  operatingSystem: `macOS, Windows, Linux (Node.js ${NODE_MINIMUM} or newer)`,
   softwareVersion: PUBLISHED_VERSION,
   license: "https://www.apache.org/licenses/LICENSE-2.0",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

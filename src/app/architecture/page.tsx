@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PageHero, Section, SectionHeading, Card, Pill } from "@/components/ui";
 import { IntentCode } from "@/components/IntentCode";
 import { pageMeta } from "@/lib/seo";
@@ -94,7 +95,7 @@ export default function ArchitecturePage() {
           <span className="text-haze-200">ThunderLang</span> is another name for the same language, the way Go is also called Golang; the CLI is{" "}
           <span className="font-mono text-haze-200">thunder</span>. Existing code shown in Thunder is{" "}
           <span className="text-haze-200">Thundered</span>: Thundered Python, Thundered C#, Thundered Java.{" "}
-          <a className="text-gold-300 underline-offset-4 hover:underline" href="/docs/thunder-vocabulary">The vocabulary</a>.
+          <Link className="text-gold-300 underline-offset-4 hover:underline" href="/docs/thunder-vocabulary">The vocabulary</Link>.
         </p>
       </Section>
 

@@ -330,7 +330,8 @@ def show(v):
     if isinstance(v, dict):
         return "{" + ", ".join("%s: %s" % (show(k), show(x)) for k, x in v.items()) + "}"
     if is_dataclass(v) and not isinstance(v, type):
-        return "%s(%s)" % (type(v).__name__, ", ".join("%s: %s" % (f.name.replace("_", " "), show(getattr(v, f.name))) for f in fields(v)))
+        # (A name is shown as it was written: without the "_" added to keep clear of a Python word, as in type_ and Decimal_.)
+        return "%s(%s)" % (type(v).__name__.rstrip("_"), ", ".join("%s: %s" % (f.name.replace("_", " ").strip(), show(getattr(v, f.name))) for f in fields(v)))
     if isinstance(v, date):
         return v.isoformat()
     return str(v)
@@ -392,7 +393,14 @@ def _describe(v):
 
 # ---------------------------------------------------------------- conversions
 
-_NUMBER = re.compile(r"[+-]?([0-9][0-9_]*)(\.[0-9]+)?")
+# Digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a point. A comma
+# anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the one written.
+_NUMBER = re.compile(r"[+-]?([0-9][0-9_]*|[1-9][0-9]{0,2}(,[0-9]{3})+)(\.[0-9]+)?")
+_COMMA_HINT = " Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5)."
+
+
+def _comma_hint(x):
+    return _COMMA_HINT if "," in x else ""
 
 
 def to_number(x):
@@ -403,9 +411,11 @@ def to_number(x):
     if isinstance(x, float):
         return Decimal(repr(x))
     if isinstance(x, str):
-        s = x.strip().replace(",", "")
+        s = x.strip()
         if _NUMBER.fullmatch(s):
-            return int(s.replace("_", "")) if "." not in s else Decimal(s)
+            digits = s.replace(",", "").replace("_", "")
+            return int(digits) if "." not in s else Decimal(digits)
+        raise ConversionFailed("%s is not a number.%s" % (_describe(x), _comma_hint(x)))
     raise ConversionFailed("%s is not a number." % _describe(x))
 
 
@@ -422,12 +432,12 @@ def to_money(x):
     if isinstance(x, Money):
         return x
     if isinstance(x, str):
-        s = x.strip().replace(",", "")
+        s = x.strip()
         neg = s.startswith("-")
         s = s.lstrip("-").lstrip("$")
         if _NUMBER.fullmatch(s):
-            return Money(("-" if neg else "") + s)
-        raise ConversionFailed("%s is not an amount of money." % _describe(x))
+            return Money(("-" if neg else "") + s.replace(",", ""))
+        raise ConversionFailed("%s is not an amount of money.%s" % (_describe(x), _comma_hint(x)))
     return Money(to_number(x))
 
 
@@ -668,7 +678,7 @@ def set_entry(container, key, value):
     if isinstance(container, list):
         set_item(container, key, value)
     elif isinstance(container, dict):
-        container[keyed(key)] = value
+        container[_key_to_keep(container, key)] = value
     elif container is None:
         raise MissingValue("This value is nothing, so it has no entry for %s." % show(key))
     else:
@@ -680,8 +690,9 @@ def entry(container, key, *default):
         return item_at(container, key, *default)
     if isinstance(container, dict):
         key = keyed(key)
-        if key in container:
-            return container[key]
+        kept = _key_found(container, key)
+        if kept is not _NO_KEY:
+            return container[kept]
         if default:
             return default[0]
         raise MissingValue("There is no entry for %s." % show(key))
@@ -734,7 +745,7 @@ def add_to(target, value):
         target.append(value)
         return target
     if isinstance(target, ThunderSet):
-        target[keyed(value)] = True
+        target[_key_to_keep(target, value)] = True
         return target
     return num(target) + num(value)
 
@@ -742,13 +753,15 @@ def add_to(target, value):
 def remove_from(target, value):
     if isinstance(target, dict):
         value = keyed(value)
-        if value not in target:
+        kept = _key_found(target, value)
+        if kept is _NO_KEY:
             raise MissingValue(("%s is not in the set, so it can't be removed." if isinstance(target, ThunderSet) else "There is no entry for %s to remove.") % show(value))
-        del target[value]
+        del target[kept]
         return
-    if value not in target:
+    at = next((i for i, y in enumerate(target) if y is value or same_as(y, value)), -1)
+    if at < 0:
         raise MissingValue("%s is not in the list, so it can't be removed." % show(value))
-    target.remove(value)
+    del target[at]
 
 
 def pairs_of(container):
@@ -849,6 +862,112 @@ class ListKey(list):
 def keyed(v):
     """What a map or set uses to find v (a Python list can't be a key)."""
     return ListKey(v) if isinstance(v, (list, tuple)) and not isinstance(v, ListKey) else v
+
+
+# Yes/no is not a number. Python says it is (True == 1, and they are one key of a dict), so equality and keys are
+# checked here wherever a yes/no value could meet a number.
+
+def same_as(a, b):
+    """a is b, as Thunder means it: Python's ==, except that yes/no equals only yes/no."""
+    if a is b:
+        return True
+    ta, tb = type(a), type(b)
+    if ta is bool or tb is bool:
+        return False
+    if ta is str or tb is str or ta is int or tb is int:
+        return a == b
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return isinstance(a, tuple) == isinstance(b, tuple) and len(a) == len(b) and all(x is y or same_as(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return isinstance(a, ThunderSet) == isinstance(b, ThunderSet) and len(a) == len(b) and all(_key_found(b, k) is not _NO_KEY and same_as(v, b[k]) for k, v in a.items())
+    if is_dataclass(a) and not isinstance(a, type) and type(a) is type(b):
+        return all(same_as(getattr(a, f.name), getattr(b, f.name)) for f in fields(a))
+    return a == b
+
+
+def is_in(x, container):
+    """x is in a list, a set, a map (as a key), or text."""
+    if isinstance(container, dict):
+        return _key_found(container, keyed(x)) is not _NO_KEY
+    if isinstance(container, (list, tuple)):
+        return any(y is x or same_as(y, x) for y in container)
+    return x in container
+
+
+_NO_KEY = object()
+
+
+class _Probe:
+    """Finds the key a dict holds where Python finds the key asked for: the dict asks each candidate whether it equals this."""
+
+    __slots__ = ("key", "kept")
+
+    def __init__(self, key):
+        self.key = key
+        self.kept = _NO_KEY
+
+    def __hash__(self):
+        return hash(self.key)
+
+    def __eq__(self, other):
+        if other == self.key:
+            self.kept = other
+            return True
+        return False
+
+
+def _key_alike(a, b):
+    """Whether two keys Python counts as one are one key in Thunder too: not when just one of them is yes/no."""
+    if a is True or a is False or b is True or b is False:
+        return type(a) is type(b)
+    if isinstance(a, (list, tuple)):
+        return all(_key_alike(x, y) for x, y in zip(a, b))
+    return True
+
+
+def _key_kept(container, key):
+    """The key the map or set holds where Python finds the key asked for, or _NO_KEY. Asked only where yes/no could meet a number."""
+    if key not in container:
+        return _NO_KEY
+    t = type(key)
+    if t is bool or t is int or t is Decimal:
+        probe = _Probe(key)
+        if probe in container and probe.kept is not _NO_KEY:
+            return probe.kept
+    return next(k for k in container if k == key)
+
+
+def _may_differ(key):
+    t = type(key)
+    return t is bool or (t is int and (key == 0 or key == 1)) or t is Decimal or isinstance(key, (list, tuple))
+
+
+def _key_found(container, key):
+    """The key as the map or set holds it, or _NO_KEY when it has none: true does not find the key 1."""
+    if not _may_differ(key):
+        return key if key in container else _NO_KEY
+    kept = _key_kept(container, key)
+    return kept if kept is _NO_KEY or _key_alike(kept, key) else _NO_KEY
+
+
+def _key_to_keep(container, key):
+    """The key to keep a value under. Yes and 1 (or no and 0) can't both be keys: Python can't keep them apart there."""
+    key = keyed(key)
+    if _may_differ(key):
+        kept = _key_kept(container, key)
+        if kept is not _NO_KEY and not _key_alike(kept, key):
+            if isinstance(container, ThunderSet):
+                raise KindMismatch("This set already holds %s, so %s can't be in it too. Keep yes/no and numbers in separate sets." % (show(kept), show(key)))
+            raise KindMismatch("This map already has the key %s, so %s can't be a key in it too. Keep yes/no and numbers in separate maps." % (show(kept), show(key)))
+    return key
+
+
+def map_of(*pairs):
+    """A map written out, where a key could be yes/no next to a number: {key: value, ...} with each key checked."""
+    out = {}
+    for k, v in pairs:
+        out[_key_to_keep(out, k)] = v
+    return out
 
 
 class ThunderSet(dict):
@@ -958,9 +1077,10 @@ def take_largest(v):
 def take_at(key, v):
     if isinstance(v, dict):
         key = keyed(key)
-        if key not in v:
+        kept = _key_found(v, key)
+        if kept is _NO_KEY:
             raise MissingValue("There is no entry for %s to take." % show(key))
-        return v.pop(key)
+        return v.pop(kept)
     item_at(_changeable(v, "Items are taken from"), key)
     return v.pop(key - 1)
 
@@ -977,20 +1097,20 @@ def position_of(x, v):
     if isinstance(v, str):
         i = v.find(x) if isinstance(x, str) else -1
     else:
-        i = next((i for i, y in enumerate(v) if y is x or y == x), -1)
+        i = next((i for i, y in enumerate(v) if y is x or same_as(y, x)), -1)
     if i < 0:
         raise MissingValue("%s is not in %s, so it has no position." % (show(x), "the text" if isinstance(v, str) else "the list"))
     return i + 1
 
 
 def count_in(x, v):
-    return v.count(_text(x, '"the count of \u2026 in" a text')) if isinstance(v, str) else list(v).count(x)
+    return v.count(_text(x, '"the count of \u2026 in" a text')) if isinstance(v, str) else sum(1 for y in v if y is x or same_as(y, x))
 
 
 def set_of(items):
     out = ThunderSet()
     for x in items:
-        out[keyed(x)] = True
+        out[_key_to_keep(out, x)] = True
     return out
 
 
@@ -998,7 +1118,7 @@ def map_from(pairs):
     out = {}
     for pair in pairs_of(pairs):
         k, v = pair
-        out[keyed(k)] = v
+        out[_key_to_keep(out, k)] = v
     return out
 
 
@@ -1073,7 +1193,7 @@ def shifted_right(a, n):
 
 def same_one(a, b):
     """The very same record, list, or map; for other values (numbers, text), the same value."""
-    return a is b or (not isinstance(a, (list, dict)) and not is_dataclass(a) and a == b)
+    return a is b or (not isinstance(a, (list, dict)) and not is_dataclass(a) and same_as(a, b))
 
 
 def is_digit(text):
@@ -1111,8 +1231,8 @@ def expect_true(ok, text):
 
 
 _CHECKS = {
-    "is": lambda a, b: a == b,
-    "is not": lambda a, b: a != b,
+    "is": lambda a, b: same_as(a, b),
+    "is not": lambda a, b: not same_as(a, b),
     "at least": lambda a, b: a >= b,
     "at most": lambda a, b: a <= b,
     "more than": lambda a, b: a > b,
@@ -1122,10 +1242,10 @@ _CHECKS = {
     "empty": lambda a, b: len(a) == 0,
     "positive": lambda a, b: a > 0,
     "negative": lambda a, b: a < 0,
-    "zero": lambda a, b: a == 0,
+    "zero": lambda a, b: same_as(a, 0),
     "between": lambda a, b: b[0] <= a <= b[1],
-    "in": lambda a, b: a in b,
-    "contains": lambda a, b: b in a,
+    "in": lambda a, b: is_in(a, b),
+    "contains": lambda a, b: is_in(b, a),
 }
 
 

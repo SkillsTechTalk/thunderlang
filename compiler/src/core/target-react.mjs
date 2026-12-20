@@ -176,11 +176,10 @@ class ReactGen extends Gen {
     super.stmt(s, isVoid);
   }
 
-  /** A value shown on the screen: text and whole numbers as they are, anything else the Thunder way. */
+  /** A value shown on the screen, the Thunder way (text as it is; nothing as "nothing", also where the kind said text). */
   shown(e) {
     if (e.k === 'str' && e.parts.every((p) => typeof p === 'string')) return js(e.parts.join(''));
-    const k = e.type?.k;
-    return `(F.line = ${e.line}, ${k === 'text' || k === 'whole' ? `T.pyStr(${this.x(e)})` : `T.show(${this.x(e)})`})`;
+    return `(F.line = ${e.line}, T.show(${this.x(e)}))`;
   }
 
   elements(els) {

@@ -68,19 +68,28 @@ function outputLine(line: string): string {
     out += esc(lead[1]) + span(cls, lead[2]);
     rest = line.slice(lead[0].length);
   }
-  // "Label:" at the start (after the mark).
+  // A result word or a [tag] at the start: PASS and OK green, FAIL and BLOCK red, [warning] yellow.
+  const word = rest.match(/^(\s*)(PASS|OK|FAIL|BLOCK|ERROR|\[(?:warning|error|info|note)\])(?=\s|:|$)/);
+  if (word) {
+    out += esc(word[1]) + span(/PASS|OK/.test(word[2]) ? "term-ok" : /warning|info|note/.test(word[2]) ? "term-warn" : "term-bad", word[2]);
+    rest = rest.slice(word[0].length);
+  }
+  // "name = …" at the start, as in a grammar or a setting: the name is a label.
+  const named = rest.match(/^(\s*)([a-z][\w-]*)(?=\s+=\s)/);
+  if (named) { out += esc(named[1]) + span("tok-field", named[2]); rest = rest.slice(named[0].length); }
+
   if ((m = rest.match(/^(\s*)([A-Z][A-Za-z ]{1,22}:)(?=\s|$)/))) { out += esc(m[1]) + span("term-label", m[2]); rest = rest.slice(m[0].length); }
   // Inline: thunder commands, quoted text, money and numbers.
   // A command is "thunder <verb>" and the words after it, one space apart; box-drawing and two spaces end it, and a
   // sentence's closing punctuation is left out of it.
-  const re = /(thunder (?:new|run|build|test|check|format|read|try|why|help|doctor|completion|replay|init|review|same|trace|write|verify|repo|thunderize)(?!\w)(?: [^\s─│▶◀┘└┌┐├┤]+)*)|("[^"\n]*")|(\$-?\d[\d,]*(?:\.\d+)?|(?<![\w.])-?\d+(?:\.\d+)?%?(?![\w.]))/g;
+  const re = /(thunder (?:new|run|build|test|check|format|read|try|why|help|doctor|completion|replay|init|review|same|trace|write|verify|repo|thunderize)(?!\w)(?: [^\s─│▶◀┘└┌┐├┤]+)*)|("[^"\n]*")|(\$-?\d[\d,]*(?:\.\d+)?|(?<![\w.])-?\d+(?:\.\d+)?%?(?![\w.]))|([─│┌┐└┘├┤┬┴┼═║▶◀►◄▼▲→←↓↑]+|-+>(?=\s|$)|(?<=\s|^)<-+)/g;
   let last = 0;
   for (const x of rest.matchAll(re)) {
     out += esc(rest.slice(last, x.index));
     if (x[1]) {
       const trail = x[1].match(/[.?!,;)]+$/)?.[0] ?? "";
       out += span("term-cmd", x[1].slice(0, x[1].length - trail.length)) + esc(trail);
-    } else out += x[2] ? span("tok-str", x[2]) : span("tok-num", x[3]);
+    } else out += x[2] ? span("tok-str", x[2]) : x[3] ? span("tok-num", x[3]) : span("term-line", x[4]); // (a drawing's lines and arrows have their own color)
     last = (x.index ?? 0) + x[0].length;
   }
   out += esc(rest.slice(last));

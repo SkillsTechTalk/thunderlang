@@ -1,26 +1,18 @@
 import { NextResponse } from "next/server";
 import { checkDrift } from "../../../../compiler/src/drift.mjs";
+import { readJson, driftFields, MAX_BODY } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  let intentText = "";
-  let source = "";
-  let language = "typescript";
+  // An unauthenticated request cannot make the server read or parse an unbounded body.
+  const read = await readJson(request, MAX_BODY.drift);
+  if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+  const fields = driftFields(read.body);
+  if (!fields.ok) return NextResponse.json({ error: fields.error }, { status: fields.status });
   try {
-    const body = await request.json();
-    intentText = typeof body?.intentText === "string" ? body.intentText : "";
-    source = typeof body?.source === "string" ? body.source : "";
-    if (typeof body?.language === "string") language = body.language;
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  }
-  if (!intentText.trim() || !source.trim()) {
-    return NextResponse.json({ error: "Need an approved intent and source code." }, { status: 422 });
-  }
-  try {
-    const res = checkDrift(intentText, source, { language });
+    const res = checkDrift(fields.intentText, fields.source, { language: fields.language });
     return NextResponse.json({ ok: true, ...res });
   } catch (e) {
     const message = e instanceof Error ? e.message : "unknown error";

@@ -239,7 +239,7 @@ declare module "*/compiler/src/runtime.mjs" {
     valid: boolean;
     endedTerminal: boolean;
   }
-  export function evaluateDecision(dec: unknown, inputs?: Record<string, unknown>): DecisionRun;
+  export function evaluateDecision(dec: unknown, inputs?: Record<string, unknown>, opts?: { ast?: unknown }): DecisionRun;
   export function simulateLifecycle(lc: unknown, events?: string[]): LifecycleSim;
   export function checkDecisionCases(dec: unknown, cases?: Array<{ name?: string; inputs?: Record<string, unknown>; expect?: unknown }>): { schema: string; decision: string; total: number; passed: number; results: unknown[] };
 }

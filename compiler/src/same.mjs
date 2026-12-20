@@ -34,7 +34,7 @@ function compact(it, key, file, language, tokens, code) {
 
 // How a rule's answers are written: the text "Active", Status.Active, and Other.Active are different values that
 // read as one answer.
-function answerForms(it, code) {
+export function answerForms(it, code) {
   const forms = new Set();
   for (const r of [...(it.rules || []), it.otherwise]) {
     const name = String(r?.result ?? '').replace(/^"|"$/g, '');

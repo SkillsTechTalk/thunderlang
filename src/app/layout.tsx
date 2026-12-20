@@ -90,10 +90,12 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
+        {/* Before the header, so the analytics question is the first thing the keyboard reaches after the skip link.
+            It is drawn at the bottom of the screen. */}
+        <SiteAnalytics />
         <Header />
         <main id="main">{children}</main>
         <Footer />
-        <SiteAnalytics />
         <EcosystemHandoff />
       </body>
     </html>

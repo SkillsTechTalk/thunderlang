@@ -16,6 +16,12 @@ export function briefAssumption(says) {
   return s.replace(/;\s.*$/, '').trim();
 }
 
+/**
+ * Each function with `conditional` said: it is printed exactly, and only while what it assumes holds (true for the
+ * inputs it assumes, not checked for any other). A function with nothing assumed, or one not exact, is not conditional.
+ */
+export const withConditions = (functions) => functions.map((f) => ({ ...f, conditional: !!f.exact && (f.assumptions?.length ?? 0) > 0 }));
+
 /** A function's assumptions as one Core comment line: `# assumes: items is a list; score is a number`. */
 export function assumesLine(assumptions, indent = '  ') {
   const said = [...new Set(assumptions.map((a) => briefAssumption(a.says)))];

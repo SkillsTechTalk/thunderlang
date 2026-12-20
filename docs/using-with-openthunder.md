@@ -42,7 +42,7 @@ openthunder intent prove --repo /path/to/your/project --json
 
 The improved integration reports generated artifacts separately from executed cases. Failed cases include their target, case name, expected result, and actual result. JSON and text modes use the same failure policy.
 
-**Release compatibility:** strict claim binding requires a compiler exporting `resolveObligations`. The local development compiler includes it. OpenThunder’s installed 0.4.2 compiler does not; OpenThunder can run their cases but leaves claim bindings declared and explains the limitation. These integration changes must be released before they are available in an existing installation.
+**Release compatibility:** strict claim binding requires a compiler exporting `resolveObligations`. The published compiler includes it. When OpenThunder is installed with an older compiler that does not, OpenThunder can run their cases but leaves claim bindings declared and explains the limitation. Update OpenThunder's compiler to get strict claim binding.
 
 ## 4. Understand each status
 

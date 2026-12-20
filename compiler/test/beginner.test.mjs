@@ -111,3 +111,114 @@ test('if a second input cannot run, explain the failure and withhold completion'
   assert.equal(result.complete, false);
   assert.match(result.feedback, /stopped with boxes at 1/);
 });
+
+// The test lesson asks for one example: two people need one pack. Only a test that runs that example counts.
+const RULE = 'To packs needed:\n  Receive people as whole number\n  Give back people / 2\n';
+const inTest = (...lines) => `${RULE}\nTest "an example":\n${lines.map(l => `  ${l}`).join('\n')}\n`;
+const testLesson = source => beginnerJob({ lessonId: 'test', source });
+test('the test lesson needs the example it asks for, in any way Thunder lets you write it', () => {
+  for (const line of ['Expect (packs needed with 2) is 1', 'Expect packs needed with 2 to be 1', 'Expect 1 is (packs needed with 2)', 'Expect (packs needed with (2)) is (1)', 'Expect (packs needed with 1 + 1) is 3 - 2']) {
+    const r = testLesson(inTest(line));
+    assert.equal(r.complete, true, line); assert.equal(r.tests.passed, true);
+  }
+  // A named value counts when it is the asked-for number.
+  assert.equal(testLesson(`Keep pair at 2\n${inTest('Expect (packs needed with pair) is 1')}`).complete, true);
+  // The asked-for example next to another true one still counts.
+  assert.equal(testLesson(inTest('Expect (packs needed with 18) is 9', 'Expect (packs needed with 2) is 1')).complete, true);
+});
+test('another passing example, an answer in a note, or a check that runs no rule does not finish the test lesson', () => {
+  const other = testLesson(inTest('Expect (packs needed with 18) is 9'));
+  assert.equal(other.complete, false); assert.equal(other.tests.passed, true);
+  // The feedback describes what was run, not the example the lesson hoped for.
+  assert.match(other.feedback, /18 people/); assert.match(other.feedback, /expects 9/); assert.match(other.feedback, /2 people/);
+  assert.doesNotMatch(other.feedback, /gives 1 for 2 people/);
+  for (const [why, source] of [
+    ['a note holding the answer', inTest('# Expect (packs needed with 2) is 1', 'Expect (packs needed with 4) is 2')],
+    ['a check that calls no rule', inTest('Expect 1 is 1')],
+    ['a looser comparison', inTest('Expect (packs needed with 2) is at least 1')],
+    ['the right input in a test that never states the answer', inTest('Expect (packs needed with 2) is (packs needed with 2)')],
+    ['a named value that is not 2', `Keep pair at 18\n${inTest('Expect (packs needed with pair) is 9')}`],
+  ]) {
+    const r = testLesson(source);
+    assert.equal(r.ok, true, why); assert.equal(r.tests.passed, true, why); assert.equal(r.complete, false, why);
+    assert.doesNotMatch(r.feedback, /gives 1 for 2 people/, why);
+  }
+  assert.match(testLesson(inTest('Expect 1 is 1')).feedback, /does not run packs needed/);
+  // No test at all: say that, not that an example failed.
+  const none = testLesson(RULE);
+  assert.equal(none.complete, false); assert.match(none.feedback, /no Test/i);
+});
+test('a failing example withholds completion in every lesson, is shown first, and a correction completes it', () => {
+  for (const id of ['say', 'keep', 'when', 'rule', 'fix']) {
+    const l = BEGINNER_LESSONS.find(x => x.id === id);
+    const extra = '\nTest "extra":\n  Expect 1 is 2\n';
+    const wrong = beginnerJob({ lessonId: id, source: l.solution + extra });
+    assert.equal(wrong.output, l.expected, id);
+    assert.equal(wrong.tests.passed, false, id); assert.equal(wrong.complete, false, id);
+    assert.match(wrong.feedback, /^The test “extra” failed on line \d+\./, id);
+    assert.notEqual(wrong.feedback, l.explanation);
+    const fixed = beginnerJob({ lessonId: id, source: l.solution + extra.replace('is 2', 'is 1') });
+    assert.equal(fixed.tests.passed, true, id); assert.equal(fixed.complete, true, id);
+    assert.ok(fixed.feedback.endsWith(l.explanation));
+    // Lessons that ask for no test still complete without one.
+    const plain = beginnerJob({ lessonId: id, source: l.solution });
+    assert.equal(plain.complete, true, id); assert.equal(plain.tests, null);
+  }
+  const rule = BEGINNER_LESSONS.find(x => x.id === 'rule');
+  const r = beginnerJob({ lessonId: 'rule', source: rule.solution + '\nTest "example":\n  Expect (packs needed with 2) is 9\n' });
+  assert.equal(r.complete, false);
+  assert.match(r.feedback, /^The test “example” failed on line 8\. packs needed with 2 gives 1, and the test expects 9\./);
+  // In the test lesson, a right example beside a wrong one is not complete either.
+  const mixed = testLesson(inTest('Expect (packs needed with 2) is 1', 'Expect (packs needed with 4) is 3'));
+  assert.equal(mixed.complete, false); assert.match(mixed.feedback, /packs needed with 4 gives 2, and the test expects 3/);
+});
+
+test('the explanation describes the learner’s code only when that code is the lesson’s answer', () => {
+  for (const l of BEGINNER_LESSONS) assert.equal(beginnerJob({ lessonId: l.id, source: `\n# my note\n${l.solution}\n` }).feedback, l.explanation, l.id);
+  // Passing the checks another way is complete, and is not described as if it were the lesson's code.
+  for (const [id, source] of [
+    ['when', 'Keep stock at 40\nWhen stock >= 30:\n  Say "Enough"\nOtherwise:\n  Say "Order"\n'],
+    ['keep', 'Keep boxes at 5\nSay boxes + boxes + boxes + boxes\n'],
+  ]) {
+    const r = beginnerJob({ lessonId: id, source });
+    assert.equal(r.complete, true, id);
+    assert.match(r.feedback, /^Your code passes this lesson's checks in its own way\. In the lesson's version: /, id);
+  }
+});
+test('when the result is close, the feedback names the difference and not the answer', () => {
+  const say = source => beginnerJob({ lessonId: 'say', source });
+  const cases = [
+    ['Say "ready"\n', /displayed “ready”.*only in capital letters/],
+    ['Say "READY"\n', /displayed “READY”.*only in capital letters/],
+    ['Say "Ready!"\n', /displayed “Ready!”.*only in punctuation/],
+    ['Say "Ready."\n', /displayed “Ready\.”.*only in punctuation/],
+    ['Say " Ready"\n', /only in spaces/],
+    ['Say "Rea dy"\n', /only in spaces/],
+    ['Say "Hello"\n', /still displays “Hello”, as it did before/],
+    ['Say "Raedy"\n', /displayed “Raedy”, which is not what the task asks for/],
+    ['Say "Ready"\nSay "again"\n', /displayed 2 lines.*asks for 1/],
+  ];
+  for (const [source, says] of cases) {
+    const r = say(source);
+    assert.equal(r.complete, false, source); assert.match(r.feedback, says, source);
+    // The difference is named; the answer is not spelled out beyond the task the learner already has.
+    assert.ok(r.feedback.endsWith(BEGINNER_LESSONS[0].task), source);
+    assert.doesNotMatch(r.feedback.slice(0, -BEGINNER_LESSONS[0].task.length), /“Ready”|"Ready"/, source);
+  }
+  // The same in another lesson, with a number: the kind of difference, never the number wanted.
+  const keep = beginnerJob({ lessonId: 'keep', source: 'Keep boxes at 3\nSay boxes * 4\n' });
+  assert.match(keep.feedback, /still displays “12”, as it did before/); assert.doesNotMatch(keep.feedback, /“20”/);
+  // The right result reached without the lesson's idea says so, and points at the idea.
+  const hard = beginnerJob({ lessonId: 'keep', source: 'Keep count at 5\nSay count * 4\n' });
+  assert.equal(hard.complete, false); assert.match(hard.feedback, /displays what the task asks for, but not in the way this lesson teaches/);
+});
+test('a different word that Thunder also takes is named, next to the lesson’s word', () => {
+  for (const [id, source, wrote, lesson] of [
+    ['say', 'print("Ready")\n', 'print', 'Say'], ['say', 'Print "Ready"\n', 'Print', 'Say'], ['say', 'say "Ready"\n', 'say', 'Say'],
+    ['keep', 'Keep boxes at 5\nprint(boxes * 4)\n', 'print', 'Say'],
+  ]) {
+    const r = beginnerJob({ lessonId: id, source });
+    assert.equal(r.complete, true, source);
+    assert.ok(r.feedback.startsWith(`You wrote “${wrote}” where the lesson writes “${lesson}”. Thunder takes both, and they do the same thing. In the lesson's version: `), `${source}: ${r.feedback}`);
+  }
+});

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 // IntentLift runs in the compiler core (the backbone). The app only renders it.
 import { liftSource } from "../../../../compiler/src/lift.mjs";
+import { readJson, MAX_BODY } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,15 +9,11 @@ export const dynamic = "force-dynamic";
 const MAX_SOURCE = 40000;
 
 export async function POST(request: Request) {
-  let source = "";
-  let language = "typescript";
-  try {
-    const body = await request.json();
-    source = typeof body?.source === "string" ? body.source : "";
-    if (typeof body?.language === "string") language = body.language;
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  }
+  // An unauthenticated request cannot make the server read or parse an unbounded body.
+  const read = await readJson(request, MAX_BODY.lift);
+  if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+  const source = typeof read.body?.source === "string" ? read.body.source : "";
+  const language = typeof read.body?.language === "string" ? read.body.language : "typescript";
   if (!source.trim()) {
     return NextResponse.json({ error: "Paste some source code first." }, { status: 422 });
   }

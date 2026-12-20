@@ -2,10 +2,9 @@ import { NextResponse } from "next/server";
 // The Intent Runtime runs in the deterministic compiler core (no AI). It EXECUTES intent:
 // decisions evaluate against inputs, lifecycles simulate against events.
 import { parseIntent } from "../../../../compiler/src/parse.mjs";
-import {
-  evaluateDecision,
-  simulateLifecycle,
-} from "../../../../compiler/src/runtime.mjs";
+import { simulateLifecycle } from "../../../../compiler/src/runtime.mjs";
+import { runDecision } from "../../../lib/run-inputs.mjs";
+import { readJson, MAX_BODY } from "../../../lib/api-body.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,23 +12,16 @@ export const dynamic = "force-dynamic";
 const MAX_SOURCE = 20000;
 
 export async function POST(request: Request) {
-  let source = "";
-  let inputs: Record<string, unknown> = {};
-  let events: string[] = [];
-  let decision: string | null = null;
-  let lifecycle: string | null = null;
-  try {
-    const body = await request.json();
-    source = typeof body?.source === "string" ? body.source : "";
-    if (body?.inputs && typeof body.inputs === "object") inputs = body.inputs;
-    if (Array.isArray(body?.events)) {
-      events = body.events.filter((e: unknown): e is string => typeof e === "string");
-    }
-    if (typeof body?.decision === "string") decision = body.decision;
-    if (typeof body?.lifecycle === "string") lifecycle = body.lifecycle;
-  } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
-  }
+  // An unauthenticated request cannot make the server read or parse an unbounded body: the limit covers the
+  // mission and the values and events to run it with.
+  const read = await readJson(request, MAX_BODY.run);
+  if (!read.ok) return NextResponse.json({ error: read.error }, { status: read.status });
+  const body = read.body;
+  const source: string = typeof body?.source === "string" ? body.source : "";
+  const inputs: Record<string, unknown> = body?.inputs && typeof body.inputs === "object" ? body.inputs : {};
+  const events: string[] = Array.isArray(body?.events) ? body.events.filter((e: unknown): e is string => typeof e === "string") : [];
+  const decision: string | null = typeof body?.decision === "string" ? body.decision : null;
+  const lifecycle: string | null = typeof body?.lifecycle === "string" ? body.lifecycle : null;
 
   if (!source.trim()) {
     return NextResponse.json({ error: "Write some intent first." }, { status: 422 });
@@ -58,7 +50,11 @@ export async function POST(request: Request) {
       ? lifecycles.filter((l) => l.name === lifecycle)
       : lifecycles;
 
-    const decisionRuns = pickedDecisions.map((d) => evaluateDecision(d, inputs));
+    // Each value is read as its input's type, the way the code made from the decision takes it.
+    // A number that cannot be read gets no answer: that decision is not run, and the reason is sent instead.
+    const ran = pickedDecisions.map((d) => runDecision(d, inputs, ast));
+    const decisionRuns = ran.flatMap((r) => ("run" in r ? [r.run] : []));
+    const notRead = ran.flatMap((r) => ("notRead" in r ? [{ decision: r.decision, inputs: r.notRead }] : []));
     const lifecycleSims = pickedLifecycles.map((l) => simulateLifecycle(l, events));
 
     return NextResponse.json({
@@ -69,6 +65,7 @@ export async function POST(request: Request) {
       decisions: decisions.map((d) => ({ name: d.name, inputs: d.inputs ?? [] })),
       lifecycles: lifecycles.map((l) => ({ name: l.name, states: l.states ?? [] })),
       decisionRuns,
+      notRead,
       lifecycleSims,
     });
   } catch (e) {

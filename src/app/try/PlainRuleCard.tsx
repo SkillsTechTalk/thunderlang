@@ -9,6 +9,7 @@ import { parseIntent } from "../../../compiler/src/parse.mjs";
 import { toPython } from "../../../compiler/src/codegen.mjs";
 import { ContractGlyph, DecisionGlyph, ExampleGlyph, Outcome } from "./Glyphs";
 import { AnswerView } from "./RuleVisual";
+import { AmountField } from "@/components/AmountField";
 import { ThunderEditor } from "@/components/ThunderEditor";
 import { HighlightedCode, HighlightedPlain, HighlightedSource } from "@/lib/highlight";
 import type { ReactNode } from "react";
@@ -27,19 +28,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const clone = (m: PlainModel): PlainModel => JSON.parse(JSON.stringify(m));
 const values = (m: PlainModel, v: Record<string, number | boolean | string>) => m.inputs.map(i => formatValue(i, v[i.id])).join(", ");
 
-/** A number box that only commits finite numbers, so typing "-" or clearing never corrupts the rule. */
-function NumberBox({ value, dollars, label, onCommit }: { value: number; dollars: boolean; label: string; onCommit: (n: number) => void }) {
-  const [text, setText] = useState(String(value));
-  const [seen, setSeen] = useState(value);
-  if (seen !== value) { setSeen(value); setText(String(value)); }
-  return <span className={`${control} tok-num inline-flex items-center gap-0.5`}>
-    {dollars && <span aria-hidden="true">$</span>}
-    <input aria-label={label} inputMode="decimal" value={text} size={Math.max(2, text.length)}
-      className="w-auto bg-transparent outline-none"
-      onChange={e => { setText(e.target.value); const n = Number(e.target.value); if (e.target.value.trim() !== "" && Number.isFinite(n)) onCommit(n); }}
-      onBlur={() => setText(String(value))} />
-  </span>;
-}
+const box = `${control} tok-num focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-gold-300`;
 
 export function ConditionRow({ model, c, onChange }: { model: PlainModel; c: PlainCondition; onChange: (c: PlainCondition) => void }) {
   const input = model.inputs.find(i => i.id === c.input) as PlainInput;
@@ -55,7 +44,8 @@ export function ConditionRow({ model, c, onChange }: { model: PlainModel; c: Pla
     <select aria-label={`How ${input.label} compares`} className={`${control} tok-op`} value={c.op} onChange={e => onChange({ ...c, op: e.target.value as PlainCondition["op"] })}>
       {COMPARISONS.map(x => <option key={x.op} value={x.op}>{x.words[0]}</option>)}
     </select>
-    <NumberBox value={c.value as number} dollars={input.kind === "dollars"} label={`Limit for ${input.label}`} onCommit={n => onChange({ ...c, value: n })} />
+    <AmountField value={c.value as number} money={input.kind === "dollars"} label={`Limit for ${input.label}`} grow boxClassName={box}
+      keeps={`The rule still uses ${formatValue(input, c.value)}.`} onRead={n => { if (n != null) onChange({ ...c, value: n }); }} />
   </li>;
 }
 
@@ -67,6 +57,9 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
   const [text, setText] = useState(initialSource);
   const [textError, setTextError] = useState("");
   const [probe, setProbe] = useState<Record<string, number | boolean | string>>(() => ({ ...initial.examples[1]?.values ?? {} }));
+  // Inputs whose typed text is not an amount: the rule is not asked until each one is.
+  const [unread, setUnread] = useState<string[]>([]);
+  const [fields, setFields] = useState(0);   // a new number puts the starting amounts back in the boxes
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
   const ids = useId();
@@ -86,8 +79,8 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
     track("plain_card_apply", { failed: failing.length, changed: changed.length });
     setNotice(failing.length ? `Change applied. ${failing.length} example${failing.length > 1 ? "s" : ""} now fail${failing.length > 1 ? "" : "s"}: fix the rule or update the example on purpose.` : "Change applied. Every example still passes.");
   }
-  function undo() { edit(model); setNotice("Change discarded. The rule is back to what it was."); }
-  function reset() { setModel(initial); edit(initial); setProbe({ ...initial.examples[1]?.values ?? {} }); setNotice("Reset to the original refund rule."); }
+  function undo() { edit(model); setFields(n => n + 1); setNotice("Change discarded. The rule is back to what it was."); }
+  function reset() { setModel(initial); edit(initial); setProbe({ ...initial.examples[1]?.values ?? {} }); setUnread([]); setFields(n => n + 1); setNotice("Reset to the original refund rule."); }
   function onText(next: string) {
     setText(next);
     try { const m = parsePlainContract(next); setDraft(m); setTextError(""); }
@@ -113,7 +106,7 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
     {draft.why && <p className="mt-1 text-haze-300"><span className="text-haze-400">Why: </span>{draft.why.replace(/^./, c => c.toLowerCase())}</p>}
 
 
-    <section aria-labelledby="{`${ids}-ask`}" className="mt-6 rounded-xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
+    <section aria-labelledby={`${ids}-ask`} className="mt-6 rounded-xl border border-white/10 bg-white/[0.02] p-4 sm:p-5">
       <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">1 · Ask the rule</p>
       <h4 id={`${ids}-ask`} className="mt-1 flex items-center gap-2 font-semibold text-white"><ExampleGlyph />{ask} {pending && <span className="text-xs font-normal text-haze-400">(using your unapplied change)</span>}</h4>
       <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -125,11 +118,16 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
                 {v ? input.yes : input.no}
               </label>)}
             </fieldset>
-          : <NumberBox key={input.id} value={probe[input.id] as number} dollars={input.kind === "dollars"} label={`Try ${input.label}`} onCommit={n => setProbe({ ...probe, [input.id]: n })} />)}
+          : <AmountField key={`${input.id}-${fields}`} value={probe[input.id] as number} money={input.kind === "dollars"} label={`Try ${input.label}`} grow boxClassName={box}
+              onRead={n => { setUnread(u => u.filter(id => id !== input.id).concat(n == null ? [input.id] : [])); if (n != null) setProbe({ ...probe, [input.id]: n }); }} />)}
       </div>
       <div aria-live="polite" className="mt-4">
-        <AnswerView model={draft} values={probe} explanation={explanation} context={proposed.plainSource} />
-        <button type="button" className={`${button} mt-4`} onClick={saveExample}>Save as an example</button>
+        {unread.length
+          ? <p className="text-haze-200">No answer yet. The rule is asked once {draft.inputs.filter(i => unread.includes(i.id)).map(i => i.label).join(" and ")} above can be read.</p>
+          : <>
+            <AnswerView model={draft} values={probe} explanation={explanation} context={proposed.plainSource} />
+            <button type="button" className={`${button} mt-4`} onClick={saveExample}>Save as an example</button>
+          </>}
       </div>
     </section>
 
@@ -159,7 +157,7 @@ export function PlainRuleCard({ initialSource, breadcrumb, ask = "What does the 
                 : <span className="tok-key">this is true</span>}
             </p>
             <ul className="mt-2 space-y-2 pl-5">
-              {r.conditions.map((c, ci) => <ConditionRow key={ci} model={draft} c={c} onChange={next => updateCondition(ri, ci, next)} />)}
+              {r.conditions.map((c, ci) => <ConditionRow key={`${ci}-${fields}`} model={draft} c={c} onChange={next => updateCondition(ri, ci, next)} />)}
             </ul>
           </div>)}
           <p className="flex flex-wrap items-center gap-2"><span className="tok-key">Otherwise,</span> <Outcome>{draft.otherwise}</Outcome></p>

@@ -96,3 +96,50 @@ test('a review needs a comparison version', () => {
   assert.match(workshopJob({ op: 'review', source: SUPPLY_PLANNER, before: 'x'.repeat(100001) }).error, /100,000/);
   assert.equal(workshopJob({ op: 'review', source: SUPPLY_PLANNER, before: SUPPLY_PLANNER }).ok, true);
 });
+
+// An entry the box cannot hold must never let a press save the value the box held before it.
+const boxes = tree => { const found = []; const visit = n => { if (n.k === 'numberbox' || n.k === 'textbox') found.push(n); for (const c of n.children ?? []) visit(c); for (const item of n.items ?? []) for (const c of item) visit(c); }; visit(tree); return found; };
+const rows = tree => screenOutline(tree).split('\n').filter(l => / in stock; minimum /.test(l));
+test('an entry a number box cannot hold stops the next press, and the box keeps the entry for correction', () => {
+  for (const [label, entry, says] of [['In stock', '7.5', /7\.5 is not a whole number/], ['In stock', 'seven', /not a number/], ['In stock', '', /empty/], ['Minimum stock', '2.25', /2\.25 is not a whole number/]]) {
+    const r = workshopJob({ source: SUPPLY_PLANNER, actions: [type('Supply name', 'Aprons'), type(label, entry), press('Add supply')] });
+    assert.equal(r.ok, true);
+    assert.equal(rows(r.tree).length, 2, `no row is added after ${JSON.stringify(entry)}`);
+    const box = boxes(r.tree).find(b => b.label === label);
+    assert.equal(box.invalid.text, entry); assert.match(box.invalid.message, says);
+    assert.deepEqual(r.failures.map(f => f.at), [1, 2]);
+    assert.equal(r.failures[1].blocked, true);
+    assert.match(r.failures[1].message, new RegExp(`“Add supply” was not pressed.*“${label}”`));
+    // The name the learner typed is still there: nothing was half-saved.
+    assert.equal(boxes(r.tree).find(b => b.label === 'Supply name').value, 'Aprons');
+  }
+});
+test('after the entry is corrected, one press saves one row with the corrected value', () => {
+  const actions = [type('Supply name', 'Aprons'), type('In stock', '7.5'), press('Add supply'), press('Add supply'), type('In stock', '7'), press('Add supply')];
+  const r = workshopJob({ source: SUPPLY_PLANNER, actions });
+  assert.deepEqual(rows(r.tree).filter(l => /Aprons/.test(l)).map(l => l.trim().replace(/^• /, '')), ['Aprons: 7 in stock; minimum 10']);
+  assert.equal(rows(r.tree).length, 3);
+  assert.ok(boxes(r.tree).every(b => !b.invalid));
+  assert.deepEqual(r.failures.map(f => f.at), [1, 2, 3]);
+  // Removing the bad entry (Undo app interaction) also frees the buttons: the box is back at its last accepted value.
+  const undone = workshopJob({ source: SUPPLY_PLANNER, actions: [type('Supply name', 'Aprons'), press('Add supply')] });
+  assert.match(screenOutline(undone.tree), /Aprons: 5 in stock/);
+});
+test('a box whose kind allows decimals accepts them, and a text box accepts any text', () => {
+  const source = 'Screen Prices:\n  Remember prices as a list of number, starting at []\n  Remember price starting at 1.5\n  Remember note as text, starting at ""\n  Show a number box "Price" for price\n  Show a text box "Note" for note\n  Show a button "Add price":\n    When pressed:\n      Add price to prices\n  Show a list with each p in prices:\n    Show "{note} costs {p}"\n';
+  const r = workshopJob({ source, actions: [type('Price', '7.5'), type('Note', '7.5 each'), press('Add price')] });
+  assert.equal(r.ok, true, JSON.stringify(r)); assert.deepEqual(r.failures, []);
+  assert.match(screenOutline(r.tree), /7\.5 each costs 7\.5/);
+  const bad = workshopJob({ source, actions: [type('Price', '7,5.x'), press('Add price')] });
+  assert.equal(boxes(bad.tree).find(b => b.label === 'Price').invalid.text, '7,5.x');
+  assert.doesNotMatch(screenOutline(bad.tree), /costs/);
+});
+test('with two boxes that share a label, only the one with the bad entry is marked, and fixing it frees the press', () => {
+  const source = 'Screen Pair:\n  Remember first starting at 1\n  Remember second starting at 2\n  Remember total starting at 0\n  Show a number box "Count" for first\n  Show a number box "Count" for second\n  Show a button "Sum":\n    When pressed:\n      Set total to first + second\n  Show "Total {total}"\n';
+  const second = v => ({ kind: 'type', label: 'Count', nth: 2, value: v });
+  const bad = workshopJob({ source, actions: [second('x'), press('Sum')] });
+  assert.deepEqual(boxes(bad.tree).map(b => !!b.invalid), [false, true]);
+  assert.match(screenOutline(bad.tree), /Total 0/);
+  const fixed = workshopJob({ source, actions: [second('x'), press('Sum'), second('4'), press('Sum')] });
+  assert.match(screenOutline(fixed.tree), /Total 5/);
+});

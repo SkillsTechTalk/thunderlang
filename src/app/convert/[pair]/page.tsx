@@ -4,12 +4,13 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { PageHero, Section } from "@/components/ui";
 import { BetaNote } from "@/components/BetaNote";
+import { Assumptions } from "@/components/Assumptions";
 import { ConvertTool } from "@/components/ConvertTool";
 import { JsonLd } from "@/components/JsonLd";
 import { HighlightedCode, HighlightedSource } from "@/lib/highlight";
 import { pageMeta } from "@/lib/seo";
 import { absoluteUrl } from "@/lib/site";
-import { PUBLISHED_VERSION } from "@/lib/facts";
+import { NODE_MINIMUM, PUBLISHED_VERSION } from "@/lib/facts";
 import { CONVERSIONS, LANGUAGES, conversionBySlug, convert } from "@/lib/convert.mjs";
 
 type Lang = keyof typeof LANGUAGES;
@@ -20,7 +21,8 @@ export function generateStaticParams() {
 
 const names = (c: { from: string; to: string }) => ({ from: LANGUAGES[c.from as Lang].name, to: LANGUAGES[c.to as Lang].name });
 
-export function generateMetadata({ params }: { params: { pair: string } }): Metadata {
+export async function generateMetadata({ params: given }: { params: Promise<{ pair: string }> }): Promise<Metadata> {
+  const params = await given;
   const c = conversionBySlug(params.pair);
   if (!c) return {};
   const { from, to } = names(c);
@@ -32,7 +34,8 @@ export function generateMetadata({ params }: { params: { pair: string } }): Meta
   return pageMeta({ title: c.from === "thunder" ? `Thunder to ${to} Compiler` : `${from} to ${to} Converter`, description, path: `/convert/${c.slug}` });
 }
 
-export default function ConvertPage({ params }: { params: { pair: string } }) {
+export default async function ConvertPage({ params: given }: { params: Promise<{ pair: string }> }) {
+  const params = await given;
   const c = conversionBySlug(params.pair);
   if (!c) notFound();
   const { from, to } = names(c);
@@ -60,9 +63,9 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
         eyebrow={c.from === "thunder" ? "Compiler" : "Converter"}
         title={c.from === "thunder" ? `Thunder to ${to} compiler` : `${from} to ${to} converter`}
         intro={c.to === "thunder"
-          ? "Paste Python and see it as Thunder: plain steps you can read, change, and run. Every line either converts with the same meaning or is marked as not translated, with the reason. It never guesses."
+          ? "Paste Python and see it as Thunder: plain steps you can read, change, and run. Every line converts with the same meaning, converts with an assumption that is listed under the result, or is marked as not translated, with the reason. It never guesses."
           : viaCore
-            ? `Paste Python and get ${to}. Thunder reads the Python into Thunder Core, then compiles that to ${to}, with the same compiler as the thunder command. The ${to} is built to give the same results as the Python. Lines Thunder can't convert with the same meaning are named, never guessed.`
+            ? `Paste Python and get ${to}. Thunder reads the Python into Thunder Core, then compiles that to ${to}, with the same compiler as the thunder command. The ${to} is built to give the same results as the Python, and where that depends on an assumption, the assumption is listed under the result. Lines Thunder can't convert with the same meaning are named, never guessed.`
             : `Write a program in Thunder, the human programming language, and get ${to}. The same program gives the same output in all six languages Thunder compiles to.`}
       >
         {c.from !== "thunder" && <BetaNote />}
@@ -81,7 +84,7 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
                 <>
                   <li>Each Python function as Thunder Core, the version of Thunder you can edit, run, and compile to six languages.</li>
                   <li>A line Thunder Core can&apos;t say with the same meaning is marked <em>not translated</em> and becomes a line that stops with a clear error if it runs. Nothing is skipped quietly.</li>
-                  <li>Assumptions are written next to the code. For example, <code>if express:</code> becomes <code>When express is true</code>, and stops with an error if <code>express</code> is not yes or no, where Python would accept other values.</li>
+                  <li>Assumptions are listed under the result, each with its function and line. For example, without a type hint, <code>if express:</code> is read as a yes or no value, where Python would accept other values. A decimal such as <code>1.5</code> is kept exact, where Python rounds it.</li>
                 </>
               ) : (
                 <>
@@ -118,11 +121,12 @@ export default function ConvertPage({ params }: { params: { pair: string } }) {
           {viaCore && <Panel title="Thunder Core (the middle step)"><HighlightedSource source={core.trimEnd()} /></Panel>}
           <Panel title={to}>{generated ? <HighlightedCode source={example.output.trimEnd()} lang={LANGUAGES[c.to as Lang].file} /> : <HighlightedSource source={example.output.trimEnd()} />}</Panel>
         </div>
+        {c.from === "python" && <Assumptions items={example.assumptions} className="mt-6 max-w-3xl" />}
       </Section>
 
       <Section className="border-t border-white/8">
         <h2 className="text-2xl font-semibold text-white">On your computer</h2>
-        <p className="mt-2 max-w-3xl text-haze-300">The same conversion with the thunder command (Node.js 18+). Nothing is sent anywhere, and no AI is involved.</p>
+        <p className="mt-2 max-w-3xl text-haze-300">The same conversion with the thunder command (Node.js {NODE_MINIMUM} or newer). Nothing is sent anywhere, and no AI is involved.</p>
         <TerminalBlock className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-900/80 p-4 font-mono text-[13px] leading-6 text-haze-100" text={[
           "npm install -g @skillstech/thunderlang",
           c.from === "python" ? `thunder read ${file} --as-core > shipping.thunder` : null,

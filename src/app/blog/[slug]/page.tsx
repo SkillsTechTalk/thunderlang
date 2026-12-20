@@ -9,11 +9,12 @@ export function generateStaticParams() {
   return posts.filter((p) => !p.custom).map((p) => ({ slug: p.slug })); // custom posts have their own page
 }
 
-export function generateMetadata({
-  params,
+export async function generateMetadata({
+  params: given,
 }: {
-  params: { slug: string };
-}): Metadata {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const params = await given;
   const post = getPost(params.slug);
   if (!post) return pageMeta({ title: "Post", description: "", path: "/blog" });
   return pageMeta({
@@ -23,11 +24,12 @@ export function generateMetadata({
   });
 }
 
-export default function BlogPostPage({
-  params,
+export default async function BlogPostPage({
+  params: given,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
+  const params = await given;
   const post = getPost(params.slug);
   if (!post) notFound();
 

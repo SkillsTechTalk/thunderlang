@@ -41,7 +41,7 @@ pin a commit instead (`SkillsTechTalk/thunderlang@<full commit SHA>`), and set `
           comment: true          # false: only write the job summary
           fail-on: none          # risk: fail the job when something needs a careful look
           paths: 'src/**, api/*.py'   # only review files matching these globs
-          version: 2.6.0         # the @skillstech/thunderlang version that reads the code
+          version: 2.6.1         # the @skillstech/thunderlang version that reads the code
           # base: <sha>          # default: the pull request's base commit
           # head: <sha>          # default: the pull request's head commit
 ```
@@ -126,5 +126,5 @@ npx -y @skillstech/thunderlang review main HEAD --json               # JSON (thu
 npx -y @skillstech/thunderlang review --base main --head HEAD --format markdown --paths 'src/**'
 ```
 
-`--base`, `--head`, `--format`, and `--paths` are in the release after 1.0.4; the first two forms work in 1.0.4. What is
+All three forms work in the current release. What is
 compared, and what Thunder does not read yet: [Review in Thunder](/docs/review-in-thunder).

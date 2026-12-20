@@ -37,6 +37,23 @@ The summary comes first, then the items, most important first:
 | **Changes in meaning** | Anything else that changes what the code does: new Stops, a rule's limits and answers, inputs, what it gives back, what it relies on, new and removed functions, records, imports. |
 | **Only the form changed, or the same answers where tested** | Shown, not guessed: the same code apart from spacing, comments, or names the function declares itself; a renamed or moved function with the same code. A rule whose code changed but which gives the same answer on every edge case tried is here too, marked **Tested** (see [evidence words](./evidence-words.md)): other inputs were not tried. |
 
+## Answers are compared as the code writes them
+
+Thunder shows an answer by a readable name: `false` reads as No, and `"priority_delivery"` as Priority delivery. Two
+different values can share a name, so the review compares the values and makes the names only to show them:
+
+- `return "false"` becomes `return false`: "it now gives No, a yes/no value (was the text "false")". The text "false"
+  counts as yes where the code asks "is it true?", so a caller can now take the other branch.
+- `"priority_delivery"` becomes `"priorityDelivery"`: "it now gives the text "priorityDelivery" (was the text
+  "priority_delivery")".
+- The same for the number `0` and the text `"0"`, the text `"Active"` and the name `Status.Active`, `null` and the
+  text `"null"`.
+
+In the JSON, the example has both: `before` and `after` are what is shown, and `beforeValue` and `afterValue` are
+`{ type, value }` with the type `text`, `number`, `yes/no`, or `name`. When the code does not show which kind a value
+is, the type is `unknown` and the sentence says so. Changing only the quotes around a text, spacing, or a comment
+is still a change of form.
+
 ## Changes whose effect is somewhere else
 
 Some changes do nothing where they are made. The review follows them (Python and TypeScript or JavaScript):

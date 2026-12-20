@@ -248,7 +248,7 @@ export async function publish({ review, inputs, env = process.env, event = null,
   const failed = inputs.failOn === 'risk' && r.summary.risk > 0;
   if (failed) log.error?.(`::error::Thunder review: ${r.says} fail-on: risk, and ${plural(r.summary.risk, 'item needs', 'items need')} a careful look.`);
   const blocked = review.blocked === true;
-  if (blocked) log.error?.(`::error::Thunder review: ${plural((review.items ?? []).filter((x) => /^claim-/.test(x.kind) && x.severity === 'risk').length, 'claim needs', 'claims need')} attention, and the claims file says to block the change until then.`);
+  if (blocked) log.error?.(`::error::Thunder review: ${plural((review.items ?? []).filter((x) => x.blocks).length, 'claim needs', 'claims need')} attention, and the claims file says to block the change until then.`);
   return { exitCode: failed || blocked ? 1 : 0, review: r, summary, comment, outputs };
 }
 

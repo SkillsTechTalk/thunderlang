@@ -101,6 +101,9 @@ export function FolderReader({ know }: { know: CodeLang }) {
           type="file"
           className="sr-only"
           id="folder-picker"
+          // The button beside it opens this picker: the keyboard stops on the button, and this still has its name.
+          aria-label="Choose a folder to read"
+          tabIndex={-1}
           // Directory selection is a non-standard attribute supported by current Chrome, Edge, Firefox, and Safari.
           {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
           multiple

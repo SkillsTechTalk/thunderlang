@@ -13,6 +13,7 @@ import type { RuntimeOverlay, MemberRun, ErrorExplanation } from "../../../compi
 import { Symbol, ThingCard, DataCard, ResourceCard, PermissionList, SettingList, FlowBlocks, HEX, tint, focus, runWords, type SymbolId } from "./ThunderParts";
 import { sourceLines } from "../../lib/source-tokens.mjs";
 import { ChangeThis } from "./ChangeThis";
+import { AmountField } from "@/components/AmountField";
 import { HighlightedReading } from "@/lib/reading";
 import { memberRef } from "../../lib/share-link.mjs";
 
@@ -24,6 +25,8 @@ type PlainInput = { id: string; kind: "number" | "yesno"; label: string; yes?: s
 /** Try a rule exactly as the compiler read it. */
 export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
   const [values, setValues] = useState<Record<string, number | boolean>>(() => Object.fromEntries(rule.inputs.map((i) => [i.id, i.kind === "yesno" ? true : 0])));
+  // Inputs whose typed text is not a number: no answer is shown until each one is.
+  const [unread, setUnread] = useState<string[]>([]);
   const run = useMemo(() => { try { return explainPlain(rule as never, values) as { outcome: string; ruleIndex: number }; } catch { return null; } }, [rule, values]);
   return (
     <div className="rounded-2xl border border-hl-blue/40 bg-hl-blue/[0.05] p-5">
@@ -31,7 +34,9 @@ export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
       <div className="mt-3 flex flex-wrap items-end gap-4">
         {rule.inputs.map((i) => i.kind === "number" ? (
           <label key={i.id} className="flex flex-col gap-1 text-sm text-haze-300">{i.label}
-            <input type="number" value={Number(values[i.id])} onChange={(e) => setValues((v) => ({ ...v, [i.id]: Number(e.target.value) }))} className={`w-28 rounded-lg border border-white/15 bg-ink-950 px-3 py-2 font-mono text-white ${focus}`} />
+            <AmountField value={Number(values[i.id])} money={false} inputClassName="w-full"
+              boxClassName="w-28 rounded-lg border border-white/15 bg-ink-950 px-3 py-2 font-mono text-white focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-gold-300"
+              onRead={(n) => { setUnread((u) => u.filter((id) => id !== i.id).concat(n == null ? [i.id] : [])); if (n != null) setValues((v) => ({ ...v, [i.id]: n })); }} />
           </label>
         ) : (
           <div key={i.id} role="group" aria-label={i.label} className="flex gap-1">
@@ -39,7 +44,8 @@ export function TryRule({ rule }: { rule: { inputs: PlainInput[] } }) {
           </div>
         ))}
       </div>
-      {run && <p className="mt-4 text-[17px] text-white">The rule answers <span className="rounded-full border border-hl-cyan/60 px-3 py-1 text-hl-cyan">{answerWords(run.outcome)}</span> <span className="text-sm text-haze-400">({run.ruleIndex < 0 ? "no rule matched, so the otherwise answer" : `rule ${run.ruleIndex + 1} matched`})</span></p>}
+      {unread.length > 0 && <p className="mt-4 text-sm text-haze-200">No answer yet. The rule is asked once every number above can be read.</p>}
+      {run && !unread.length && <p className="mt-4 text-[17px] text-white">The rule answers <span className="rounded-full border border-hl-cyan/60 px-3 py-1 text-hl-cyan">{answerWords(run.outcome)}</span> <span className="text-sm text-haze-400">({run.ruleIndex < 0 ? "no rule matched, so the otherwise answer" : `rule ${run.ruleIndex + 1} matched`})</span></p>}
       <p className="mt-2 text-xs text-haze-400">This runs the rule exactly as the Thunder compiler read it from the code.</p>
     </div>
   );

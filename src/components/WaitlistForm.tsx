@@ -21,6 +21,7 @@ export function WaitlistForm() {
   const [teamSize, setTeamSize] = useState("");
   const [languages, setLanguages] = useState("");
   const [aiTooling, setAiTooling] = useState("");
+  const [website, setWebsite] = useState(""); // hidden from people; bots fill it in
   const [state, setState] = useState<State>({ kind: "idle" });
 
   async function onSubmit(e: React.FormEvent) {
@@ -35,6 +36,7 @@ export function WaitlistForm() {
           teamSize: teamSize || undefined,
           languages: languages || undefined,
           aiTooling: aiTooling || undefined,
+          website,
         }),
       });
       const data = await res.json();
@@ -165,6 +167,8 @@ export function WaitlistForm() {
         />
       </div>
 
+      <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={website} onChange={(e) => setWebsite(e.target.value)} className="hidden" />
+
       <button
         type="submit"
         disabled={state.kind === "loading"}
@@ -174,7 +178,7 @@ export function WaitlistForm() {
       </button>
 
       {state.kind === "error" && (
-        <p className="text-sm text-red-300">{state.message}</p>
+        <p role="alert" className="text-sm text-red-300">{state.message}</p>
       )}
       <p className="text-xs text-haze-500">
         No spam. We&apos;ll only follow up about your pilot request. You can

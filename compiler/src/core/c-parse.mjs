@@ -573,7 +573,7 @@ class Parser {
         if (op === 'as') { const type = this.type(); l = this.js ? { k: 'cast', type, e: l, soft: true, line: t.line } : this.fail('a conversion with as'); continue; }
         this.fail(op === 'in' ? 'the question whether an object has a key (in)' : 'a test of what kind a value is (instanceof)');
       }
-      if (op === '**') { this.i++; l = { k: 'bin', op, l, r: this.bin(n), line: t.line }; continue; }
+      if (op === '**') { if (l.k === 'un') this.fail(`${l.op} in front of ** without brackets, which ${this.lang === 'typescript' ? 'TypeScript' : 'JavaScript'} does not allow (write (-x) ** 2 or -(x ** 2))`); this.i++; l = { k: 'bin', op, l, r: this.bin(n), line: t.line }; continue; }
       this.i++;
       l = { k: 'bin', op: op === '===' ? '==' : op === '!==' ? '!=' : op, strict: op.length === 3, l, r: this.bin(n + 1), line: t.line };
     }

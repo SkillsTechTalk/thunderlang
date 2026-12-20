@@ -11,14 +11,15 @@ import { buildSharePath, githubFileUrl } from "@/lib/share-link.mjs";
 import { ReadingLevels } from "@/components/thunder/ReadingLevels";
 import { GalleryShare } from "../GalleryShare";
 
-type Props = { params: { slug: string } };
+type Props = { params: Promise<{ slug: string }> };
 
 export const dynamicParams = false;
 export function generateStaticParams() {
   return GALLERY.map((e) => ({ slug: e.slug }));
 }
 
-export function generateMetadata({ params }: Props): Metadata {
+export async function generateMetadata({ params: given }: Props): Promise<Metadata> {
+  const params = await given;
   const e = galleryEntry(params.slug);
   if (!e) return {};
   const base = pageMeta({ title: `${e.title}: ${e.project}, read in Thunder`, description: e.intro, path: `/gallery/${e.slug}` });
@@ -31,7 +32,8 @@ const GRADE: Record<"A" | "B", string> = {
   B: "accurate, with some wording that is thin or close to the code",
 };
 
-export default function GalleryEntryPage({ params }: Props) {
+export default async function GalleryEntryPage({ params: given }: Props) {
+  const params = await given;
   const e = galleryEntry(params.slug);
   if (!e) notFound();
   // Built from the vendored file by the current compiler; a reading that no longer finds the function fails the build.

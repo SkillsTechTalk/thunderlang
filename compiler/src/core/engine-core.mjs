@@ -297,7 +297,7 @@ class Engine {
     switch (s.k) {
       case 'say': {
         const v = this.x(s.e, env);
-        this.out.push(`${s.e.type?.k === 'text' ? pyStr(v) : show(v)}\n`);
+        this.out.push(`${show(v)}\n`);
         return;
       }
       case 'set': {
@@ -313,7 +313,7 @@ class Engine {
         return;
       }
       case 'give': { const v = s.e.k === 'nothing' ? null : this.x(s.e, env); if (s.status != null) this.answeredStatus = s.status; throw new Return(v); }
-      case 'stop': { const v = this.x(s.e, env); const err = Stop(s.e.type?.k === 'text' ? pyStr(v) : show(v)); if (s.status != null) err.status = s.status; throw err; }
+      case 'stop': { const v = this.x(s.e, env); const err = Stop(show(v)); if (s.status != null) err.status = s.status; throw err; }
       case 'if':
         for (const b of s.branches) {
           fr.line = b.line;
@@ -635,13 +635,11 @@ class Engine {
 
   readFile(path) { return V.readTextVia(this.readText, this.cwd, path); }
 
-  /** Text with {holes}: text and whole numbers as they are, anything else shown the Thunder way. */
+  /** Text with {holes}: each value shown the Thunder way (text as it is; nothing as "nothing", also where the kind said text). */
   str(e, env, ctx) {
     return e.parts.map((p) => {
       if (typeof p === 'string') return p;
-      const v = this.x(p.e, env, ctx);
-      const t = p.e.type?.k;
-      return t === 'text' || t === 'whole' ? pyStr(v) : show(v);
+      return show(this.x(p.e, env, ctx));
     }).join('');
   }
 
@@ -914,8 +912,8 @@ class ScreenApp {
       const at = `${place}/${i}`;
       fr.line = el.line;
       switch (el.k) {
-        case 'heading': out.push({ k: 'heading', text: shownText(eng.x(el.e, env), el.e.type?.k) }); return;
-        case 'text': out.push({ k: 'text', text: shownText(eng.x(el.e, env), el.e.type?.k) }); return;
+        case 'heading': out.push({ k: 'heading', text: shownText(eng.x(el.e, env)) }); return;
+        case 'text': out.push({ k: 'text', text: shownText(eng.x(el.e, env)) }); return;
         case 'when': {
           for (let b = 0; b < el.branches.length; b++) {
             fr.line = el.branches[b].line;
@@ -935,17 +933,18 @@ class ScreenApp {
         }
         case 'row': out.push({ k: 'row', children: this.elements(el.body, env, s, at, st, seen) }); return;
         case 'textbox': case 'numberbox': {
-          const label = pyStr(eng.x(el.label, env));
+          const label = show(eng.x(el.label, env));
           const v = env.locals.get(el.target.ref.py);
           out.push({ k: el.k, label, value: el.k === 'textbox' ? pyStr(v) : show(v) });
           this.handlers.push({ kind: 'box', label, type: (text) => {
             try { st.values.set(el.target.ref.py, el.k === 'textbox' ? String(text) : typedNumber(text, el.boxKind)); st.problem = null; }
             catch (e) { st.problem = problemText(e); }
+            return st.problem;
           } });
           return;
         }
         case 'button': {
-          const label = pyStr(eng.x(el.label, env));
+          const label = show(eng.x(el.label, env));
           fr.line = el.line;
           const off = el.off ? eng.yn(el.off, env) : false;
           out.push({ k: 'button', label, off });
@@ -1019,9 +1018,10 @@ export function screenApp({ entry, cwd = '.', readText = null } = {}) {
       return { off: false, tree };
     },
     type(label, text, nth = 1) {
-      app.find('box', label, nth).type(text);
+      // problem: why the box could not hold the text (it keeps its last value), or null when it holds it now.
+      const problem = app.find('box', label, nth).type(text);
       tree = app.render();
-      return { tree };
+      return { tree, problem };
     },
   };
 }

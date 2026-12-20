@@ -66,7 +66,7 @@ export function buildGuard(ast, { denyResults, mask = '[redacted]' } = {}) {
   function decide(name, inputs) {
     const d = decisions.get(name);
     if (!d) throw new Error(`thunder guard: no decision "${name}"`);
-    const r = evaluateDecision(d, inputs || {});
+    const r = evaluateDecision(d, inputs || {}, { ast });
     return { ...r, allowed: !isDenied(r.result) };
   }
 

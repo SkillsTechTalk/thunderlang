@@ -561,6 +561,15 @@ impl Items {
     }
 }
 
+/// Whether two keys Python counts as one are one key in Thunder too. Yes/no is not a number, so true is not the key 1
+/// and false is not the key 0 (in Python they are), also inside a list used as a key.
+fn alike(a: &Value, b: &Value) -> bool {
+    if matches!(a, Bool(_)) || matches!(b, Bool(_)) { return matches!(a, Bool(_)) && matches!(b, Bool(_)); }
+    let xs: Vec<Value> = match a { Tuple(x) => x.iter().cloned().collect(), List(x) => x.borrow().iter().cloned().collect(), _ => return true };
+    let ys: Vec<Value> = match b { Tuple(y) => y.iter().cloned().collect(), List(y) => y.borrow().iter().cloned().collect(), _ => return true };
+    xs.iter().zip(ys.iter()).all(|(p, q)| alike(p, q))
+}
+
 /// What two equal keys share: a whole number, text, or any other key written out.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key { Num(i64), Text(Rc<String>), Other(String) }
@@ -571,16 +580,29 @@ enum Key { Num(i64), Text(Rc<String>), Other(String) }
 pub struct PyDict { entries: Vec<Option<(Value, Value)>>, index: HashMap<Key, usize>, first: usize, set: bool }
 impl PyDict {
     pub fn new() -> PyDict { PyDict::default() }
-    fn at(&self, k: &Value) -> Option<&(Value, Value)> { self.index.get(&key_of(k)).and_then(|&i| self.entries[i].as_ref()) }
+    /// The entry for k: the one Python finds, unless one key is yes/no and the other a number (alike).
+    fn at(&self, k: &Value) -> Option<&(Value, Value)> { self.index.get(&key_of(k)).and_then(|&i| self.entries[i].as_ref()).filter(|e| alike(&e.0, k)) }
     pub fn has(&self, k: &Value) -> bool { self.at(k).is_some() }
     pub fn get(&self, k: &Value) -> Option<Value> { self.at(k).map(|(_, v)| v.clone()) }
     pub fn set(&mut self, k: Value, v: Value) {
         let id = key_of(&k);
-        if let Some(&i) = self.index.get(&id) { if let Some(e) = self.entries[i].as_mut() { e.1 = v; } return; }
+        let is_set = self.set;
+        if let Some(&i) = self.index.get(&id) {
+            if let Some(e) = self.entries[i].as_mut() {
+                // Yes and 1 (or no and 0) can't both be keys: not every language Thunder runs on can keep them apart here.
+                if !alike(&e.0, &k) {
+                    if is_set { kind_mismatch(format!("This set already holds {}, so {} can't be in it too. Keep yes/no and numbers in separate sets.", show_s(&e.0), show_s(&k))) }
+                    kind_mismatch(format!("This map already has the key {}, so {} can't be a key in it too. Keep yes/no and numbers in separate maps.", show_s(&e.0), show_s(&k)))
+                }
+                e.1 = v;
+            }
+            return;
+        }
         self.index.insert(id, self.entries.len());
         self.entries.push(Some((key_copy(k), v)));
     }
     pub fn delete(&mut self, k: &Value) {
+        if self.at(k).is_none() { return; }
         let i = match self.index.remove(&key_of(k)) { Some(i) => i, None => return };
         self.entries[i] = None;
         while let Some(None) = self.entries.last() { self.entries.pop(); }
@@ -771,7 +793,7 @@ pub fn show_s(v: &Value) -> String {
         Tuple(items) => format!("[{}]", each_s(items.iter(), show_s)),
         Map(m) if m.borrow().set => format!("{{{}}}", each_s(m.borrow().iter().map(|(k, _)| k), show_s)),
         Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
-        Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py, r.kind.fields.iter().map(|(f, _)| format!("{}: {}", f.replace('_', " "), show_s(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
+        Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py.trim_end_matches('_'), r.kind.fields.iter().map(|(f, _)| format!("{}: {}", f.replace('_', " ").trim(), show_s(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
         Date(y, m, d) => iso(*y, *m, *d),
         Func(f) => format!("the function {}", f.text),
         _ => py_str_s(v),
@@ -1115,6 +1137,7 @@ pub fn eq_v(a: &Value, b: &Value) -> bool {
         return Dec::cmp(m, &money_other(o, "compare")) == Ordering::Equal;
     }
     if matches!(a, Nothing) || matches!(b, Nothing) { return false; }
+    if matches!(a, Bool(_)) || matches!(b, Bool(_)) { return false; } // yes/no is not a number: true is not 1 (in Python it is)
     if is_num_like(a) && is_num_like(b) { return num_cmp(a, b) == Ordering::Equal; }
     if matches!(a, Text(_)) || matches!(b, Text(_)) { return false; }
     let _inside = if holds_others(a) { Some(Inside::enter()) } else { None };
@@ -2050,21 +2073,34 @@ pub enum Flow { Next, Give(Value), Leave, Skip }
 
 // ── Conversions ────────────────────────────────────────────────────────────────────────────────────────────────
 
+/// Digits (1234, 1_234), or groups of three with commas (1,234 and 12,345,678), then decimals after a point. A comma
+/// anywhere else ("1,23", "1.234,5") is not read: dropping it would give a different number than the one written.
 fn number_text(s: &str) -> bool {
     let b = s.as_bytes();
+    let digit = |k: usize| k < b.len() && b[k].is_ascii_digit();
     let mut i = 0;
     if i < b.len() && (b[i] == b'+' || b[i] == b'-') { i += 1; }
-    if i >= b.len() || !b[i].is_ascii_digit() { return false; }
-    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') { i += 1; }
-    if i < b.len() && b[i] == b'.' { i += 1; let d0 = i; while i < b.len() && b[i].is_ascii_digit() { i += 1; } if d0 == i { return false; } }
+    if !digit(i) { return false; }
+    let first = i;
+    while digit(i) { i += 1; }
+    if i < b.len() && b[i] == b',' {
+        if b[first] == b'0' || i - first > 3 { return false; }
+        while i < b.len() && b[i] == b',' { if !digit(i + 1) || !digit(i + 2) || !digit(i + 3) || digit(i + 4) { return false; } i += 4; }
+    } else {
+        while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'_') { i += 1; }
+    }
+    if i < b.len() && b[i] == b'.' { i += 1; let d0 = i; while digit(i) { i += 1; } if d0 == i { return false; } }
     i == b.len()
 }
+const COMMA_HINT: &str = " Write a comma only between groups of three digits (1,234), and a point before the decimals (12.5).";
+fn comma_hint(s: &str) -> &'static str { if s.contains(',') { COMMA_HINT } else { "" } }
 pub fn to_number(x: Value) -> Value {
     if is_number(&x) { return x; }
     if let Money(a) = &x { return Dec(a.clone()); }
     if let Text(t) = &x {
-        let s = py_strip(t).replace(',', "");
-        if number_text(&s) { return if s.contains('.') { Dec(Dec::parse(&s).unwrap()) } else { Int(BigInt::parse(&s.replace('_', "")).unwrap()) }; }
+        let s = py_strip(t);
+        if number_text(&s) { let digits = s.replace(',', "").replace('_', ""); return if s.contains('.') { Dec(Dec::parse(&digits).unwrap()) } else { Int(BigInt::parse(&digits).unwrap()) }; }
+        conversion_failed(format!("{} is not a number.{}", describe(&x), comma_hint(t)))
     }
     conversion_failed(format!("{} is not a number.", describe(&x)))
 }
@@ -2077,11 +2113,11 @@ pub fn to_whole(x: Value) -> Value {
 pub fn to_money(x: Value) -> Value {
     if matches!(x, Money(_)) { return x; }
     if let Text(t) = &x {
-        let mut s = py_strip(t).replace(',', "");
+        let mut s = py_strip(t).to_string();
         let negative = s.starts_with('-');
         s = s.trim_start_matches('-').trim_start_matches('$').to_string();
-        if number_text(&s) { return money_of(&string(format!("{}{}", if negative { "-" } else { "" }, s))); }
-        conversion_failed(format!("{} is not an amount of money.", describe(&x)))
+        if number_text(&s) { return money_of(&string(format!("{}{}", if negative { "-" } else { "" }, s.replace(',', "")))); }
+        conversion_failed(format!("{} is not an amount of money.{}", describe(&x), comma_hint(t)))
     }
     Money(to_dec(&to_number(x)))
 }

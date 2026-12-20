@@ -17,7 +17,8 @@ export function generateStaticParams() {
   return EXPLAINERS.map((e) => ({ lang: e.lang }));
 }
 
-export function generateMetadata({ params }: { params: { lang: string } }): Metadata {
+export async function generateMetadata({ params: given }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
+  const params = await given;
   const e = explainerByLang(params.lang);
   if (!e) return {};
   const name = LANGUAGES[e.lang as Lang].name;
@@ -28,7 +29,8 @@ export function generateMetadata({ params }: { params: { lang: string } }): Meta
   });
 }
 
-export default function ExplainPage({ params }: { params: { lang: string } }) {
+export default async function ExplainPage({ params: given }: { params: Promise<{ lang: string }> }) {
+  const params = await given;
   const e = explainerByLang(params.lang);
   if (!e) notFound();
   const name = LANGUAGES[e.lang as Lang].name;

@@ -13,6 +13,7 @@
 // a Python value used as a condition is read as yes/no, and Core checks that it is when the program runs.
 
 
+import { withConditions } from './assume-words.mjs';
 import { marked, unmarked, movedMarks, withComments } from './comments.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
@@ -31,7 +32,7 @@ export { NotTranslated, nt, coreName, methodName, coreText, isBoolish, isName, l
  * `exact` means every step was printed with its meaning; only then is the function safe to edit and compile back.
  */
 export function pythonToCore(source, { from = null, marks = false } = {}) {
-  const r = printed(source, from);
+  const p = printed(source, from), r = { ...p, functions: withConditions(p.functions) };
   return marks ? r : { ...r, core: withComments(r.core, source, 'python') };
 }
 /** The same, with each line of the Core telling which line of the source it is from (comments.mjs). */
