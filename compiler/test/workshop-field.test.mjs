@@ -3,12 +3,17 @@
 // the data flow from a box to the saved rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
 import { createRequire } from 'node:module';
-import { AppWorkshop } from '../src/react/workshop.mjs';
 import { workshopJob } from '../src/workshop.mjs';
 
-const { act, create } = createRequire(import.meta.url)('react-test-renderer');
+// React lives at the repository root, not beside the compiler: where it is missing (the npm publish job), skip.
+let createElement, AppWorkshop, act, create;
+try {
+  ({ createElement } = await import('react'));
+  ({ AppWorkshop } = await import('../src/react/workshop.mjs'));
+  ({ act, create } = createRequire(import.meta.url)('react-test-renderer'));
+} catch { createElement = null; }
+const skip = createElement ? false : 'react and react-test-renderer are not installed here (run npm ci at the repository root)';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 // A worker stand-in that answers after `delay` ms and can be cancelled, as the real executor can.
@@ -34,7 +39,7 @@ async function open(delay = 0) {
   return { app, box, button, rows, typeInto, blur, enter, press, alerts, settle: () => pause(260 + delay), close: () => act(async () => app.unmount()) };
 }
 
-test('7.5 in a whole-number box: the box keeps 7.5, says why at the box, and Add saves nothing', async () => {
+test('7.5 in a whole-number box: the box keeps 7.5, says why at the box, and Add saves nothing', { skip }, async () => {
   const w = await open();
   assert.equal(w.rows().length, 2);
   await w.typeInto('In stock', '7.5');
@@ -59,7 +64,7 @@ test('7.5 in a whole-number box: the box keeps 7.5, says why at the box, and Add
   await w.close();
 });
 
-test('Enter sends the entry like leaving the box does; a slow engine answer cannot let a press through', async () => {
+test('Enter sends the entry like leaving the box does; a slow engine answer cannot let a press through', { skip }, async () => {
   const w = await open(150);
   await w.typeInto('In stock', 'seven');
   await w.enter('In stock');
@@ -75,7 +80,7 @@ test('Enter sends the entry like leaving the box does; a slow engine answer cann
   await w.close();
 });
 
-test('an emptied number box is refused too, and a text box takes any text', async () => {
+test('an emptied number box is refused too, and a text box takes any text', { skip }, async () => {
   const w = await open();
   await w.typeInto('In stock', ''); await w.blur('In stock'); await w.settle();
   assert.equal(w.box('In stock').props.value, '');
