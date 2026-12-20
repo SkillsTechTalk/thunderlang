@@ -19,6 +19,7 @@ const EXT_LANG = [
   [/\.pyi?$/i, 'python'],
   [/\.go$/i, 'go'],
   [/\.rs$/i, 'rust'],
+  [/\.rt$/i, 'rattle'],
   [/\.cs$/i, 'csharp'],
   [/\.java$/i, 'java'],
   [/\.kts?$/i, 'kotlin'],

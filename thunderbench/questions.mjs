@@ -81,12 +81,13 @@ export const PROGRAMS = [
 
 // The honesty corpus: Python that Thunder Core cannot say with the same meaning (yet). Reading it as Core must mark
 // each one "not translated" and never print something close but different. Each entry says why it is different.
+// Thunder learns: an entry it can say now is run on `tries` in both languages, and has to answer the same on all of them.
 export const HONESTY = [
   { name: 'banker', why: 'Python round() rounds halves to even; Thunder rounds halves away from zero', python: 'def banker(x):\n    return round(x)\n' },
-  { name: 'floor_div', why: 'floor division', python: 'def floor_div(a, b):\n    return a // b\n' },
+  { name: 'floor_div', why: 'floor division', python: 'def floor_div(a, b):\n    return a // b\n', tries: [['7', '2'], ['-7', '2'], ['7', '-2'], ['0', '5'], ['-6', '3'], ['1000000007', '10']] },
   { name: 'safe', why: 'an error handler that names its error kinds', python: 'def safe(a, b):\n    try:\n        return a / b\n    except ZeroDivisionError:\n        return 0\n' },
   { name: 'first_word', why: 'split with a maximum number of parts', python: 'def first_word(s):\n    return s.split(" ", 1)[0]\n' },
-  { name: 'longest', why: 'max with a key function', python: 'def longest(words):\n    return max(words, key=len)\n' },
+  { name: 'longest', why: 'max with a key function', python: 'def longest(words):\n    return max(words, key=len)\n', tries: [['["a", "bb", "cc"]'], ['["abc"]'], ['["", "a", "b"]'], ['["tea", "cup", "a"]']] },
   { name: 'starts', why: 'startswith with a tuple of choices', python: 'def starts(s):\n    return s.startswith(("a", "b"))\n' },
   { name: 'replace_once', why: 'replace with a count', python: 'def replace_once(s):\n    return s.replace("a", "b", 1)\n' },
 ];

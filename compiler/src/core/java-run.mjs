@@ -79,11 +79,11 @@ export const JAVA_FAST = ['-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshar
  * Compile the Java in outDir and run one class (`main` is a Thunder module, or 'RunTests'), in the folder `cwd`.
  * Returns spawnSync's result ({ status, stdout, stderr }), or { status: 2, stderr, error } when Java cannot run here.
  */
-export function runJava(outDir, files, main, { cwd = outDir, stdio = 'pipe', pkg = 'app' } = {}) {
+export function runJava(outDir, files, main, { cwd = outDir, stdio = 'pipe', pkg = 'app', timeout } = {}) {
   const jdk = findJava();
   if (jdk.error) return { status: 2, stdout: '', stderr: `${jdk.error}\n`, error: jdk.error };
   const c = compileJavaSources(outDir, jdk, files.filter((f) => f.endsWith('.java')));
   if (!c.ok) return { status: 2, stdout: '', stderr: `javac could not compile the generated Java (a bug in Thunder):\n${c.output}\n`, error: c.output };
   const cls = main === 'RunTests' ? 'RunTests' : javaClassName(main);
-  return spawnSync(jdk.java, [...JAVA_FAST, '-cp', join(outDir, 'classes'), `${pkg}.${cls}`], { cwd, stdio, encoding: 'utf8' });
+  return spawnSync(jdk.java, [...JAVA_FAST, '-cp', join(outDir, 'classes'), `${pkg}.${cls}`], { cwd, stdio, timeout, encoding: 'utf8' });
 }

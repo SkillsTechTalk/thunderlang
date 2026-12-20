@@ -2,7 +2,7 @@
 
 You can understand what an application decides without knowing its language. ThunderLang reads the decision rules in a codebase and shows each one three ways: in plain English, in ThunderLang, and rewritten in a language you already know.
 
-It works on TypeScript, JavaScript, Python, Go, Rust, C#, Java, Kotlin, PHP, and Ruby. It runs deterministically, with no AI, in your browser at [/read](/read), in your terminal, and inside coding agents.
+It works on TypeScript, JavaScript, Python, Go, Rust, Rattle, C#, Java, Kotlin, PHP, and Ruby. It runs deterministically, with no AI, in your browser at [/read](/read), in your terminal, and inside coding agents.
 
 ## What you get
 
@@ -256,3 +256,30 @@ Contracts answer with names, so a decision that returns numbers or computed valu
 ## Read the result as inferred
 
 A reading is inferred from code by pattern, not by running it. It tells you what the code appears to decide, not what anyone meant it to decide. To make a rule the source of truth, copy its ThunderLang into a `.thunder` file, add examples, and have a person approve it. From then on, `thunder verify-diff` checks every change against it.
+
+## Rattle: code that carries its own promises
+
+[Rattle](https://github.com/anthropics/rattle) is a research language from Anthropic. It looks like Rust, and a function can also carry a **contract**: what it needs from the caller, and what it promises back. Rattle's own tools check a proof of those promises when the program is built.
+
+```rust
+#[total]
+pub fn withdraw(balance: u64, amount: u64) -> u64
+    requires { amount ≤ balance }
+    ensures { result ≡ balance ∸ amount }
+{
+    balance - amount
+}
+```
+
+`thunder read account.rt` says the contract in words, above what the code does:
+
+```text
+Promises: it never crashes, and it always finishes
+Needs: amount is at most balance
+Promises: the answer is balance minus amount (never below 0)
+```
+
+- **A contract is a claim.** Thunder does not check the proof; building the program with Rattle does. Thunder never says a promise is proved.
+- **No guessing.** A clause that Thunder cannot say completely in words is shown as its own code, marked `?`. In 298 of Rattle's own test programs and examples, 1,120 of 1,712 contract lines came out in words (December 2026).
+- **Reviews compare contracts.** `thunder review` marks a removed or changed promise, or a new need, as a risk, because code that calls the function may rely on it. This holds even when the code inside did not change.
+- **Translating to Thunder is at an early stage.** `thunder read account.rt --as-core` prints functions that work on numbers, text, and yes/no values. Most real Rattle code uses methods, borrowed values, and generics, which are refused with the reason. In the same 298 files, 73 of 1,366 functions came out whole. The contract is kept as comments, because the proof was about the Rattle code and not about the translation.

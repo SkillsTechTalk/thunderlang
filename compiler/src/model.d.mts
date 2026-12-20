@@ -3,6 +3,8 @@ import type { Does } from './visual.mjs';
 import type { Expr } from './meaning.mjs';
 export const MODEL_SCHEMA: 'thunder-model-v1';
 export const THING_LANGUAGES: string[];
+/** One line of a Rattle function's contract. `says` is in words when `inWords`; otherwise it is the clause's own code. */
+export interface ContractLine { kind: 'mark' | 'requires' | 'ensures' | 'canceled' | 'always' | 'spec' | 'prove' | 'panics_only_if' | 'total_if'; name?: string; about?: 'io'; lead: string; says: string; code: string; inWords: boolean; line: number; }
 export interface FlowNode { id: string; kind: 'start' | 'decision' | 'step' | 'loop' | 'stop' | 'end' | 'code'; text: string; line?: number; lane: number; row: number; does: Does; uses?: string; /** Set when `uses` is a member in another file (calls across files). */ usesFile?: string; answer?: boolean; otherwise?: boolean; value?: string; code?: boolean; /** A decision with several cases (see FlowBlock.cases). */ cases?: true; /** On a code branch: the side the code takes when its condition holds. */ whenTrue?: 'yes' | 'no';
   /** A yes/no question as a statement on each side, when it splits cleanly: { yes: "the x header is the KEY setting", no: "… is not …" }. */
   holds?: { yes: string; no: string };
@@ -44,7 +46,7 @@ export interface Link { from: string; to: string; kind: LinkKind; node?: string;
 export type ModelLink = Link;
 export interface Member { id: string; kind: 'action' | 'rule' | 'steps' | 'setup' | 'not-read' | 'pipeline' | 'image-build'; /** Pipelines: when it runs, in words. */ when?: string; name: string; label: string; owner?: string; file: string; language: string; lines: [number, number]; doc?: string; route?: string;
   /** JS/TS: what the function is assigned to (`exports.normalizeType`, `View.prototype.lookup`, `res.json`). */ assignedTo?: string;
-  /** JS/TS: an anonymous function passed to a call (named `<parent> › callback at line N`); `passedTo` is the call. */ callback?: true; passedTo?: string; youGive: string[]; /** Each input's kind in words, by its label, when the code says it. */ inputKinds?: Record<string, string>; youGetBack?: string; rule?: unknown; question?: string; yesNo?: boolean; flow: Flow;
+  /** JS/TS: an anonymous function passed to a call (named `<parent> › callback at line N`); `passedTo` is the call. */ callback?: true; passedTo?: string; contract?: ContractLine[]; youGive: string[]; /** Each input's kind in words, by its label, when the code says it. */ inputKinds?: Record<string, string>; youGetBack?: string; rule?: unknown; question?: string; yesNo?: boolean; flow: Flow;
   /** How sure: steps put into words, of every step Thunder read in this member (absent for rules). */ explainedSteps?: number; totalSteps?: number; /** Set by proof by running (executed.mjs markExecuted) only where a run proved the reading. */ completeness?: { level: 'executed'; reasons: string[] } }
 export interface ThunderModel { schema: 'thunder-model-v1'; name: string; files: { path: string; language: string; purpose?: string; category: 'application' | 'infrastructure' | 'delivery'; /** Why this file could not be read. */ skipped?: string }[]; things: Thing[]; members: Member[]; links: Link[]; unknowns: { id?: string; file: string; line: number; why: string }[]; permissions: Permission[]; settings: Setting[]; facts: Fact[]; notLinked?: NotLinked[];
   /** How sure, for the whole app: steps put into words, of every step read. */ explainedSteps: number; totalSteps: number }
@@ -82,6 +84,7 @@ export interface LevelView {
   actions?: LevelItem[]; rules?: LevelItem[]; loose?: LevelItem[]; unknowns?: ThunderModel['unknowns'];
   /** Big Picture, whole app: which areas call which (the app's map), and what could not be linked. */
   calls?: AreaCalls[]; notLinked?: NotLinked[];
+  /** Rattle: what the code claims about itself, and that Thunder does not check the proofs. */ contract?: ContractLine[]; contractNote?: string;
   route?: string; doc?: string; owner?: { id: string; label: string }; youGive?: string[]; youGetBack?: string;
   uses?: ({ id: string; label: string } & LinkFacts)[]; usedBy?: ({ id: string; label: string } & LinkFacts)[];
   // Flow

@@ -8,10 +8,18 @@
 // 'error' with its kind and message , not translated, compile failure, crash, timeout , and counts
 // as a failure. It is never compared as if it were a null answer.
 import { runTests } from './testing.mjs';
+import { buildGuard } from './guard.mjs';
+import { isSecretKey } from './infra-cloud.mjs';
 import { isCaseResult } from './target-result.mjs';
 
-export function buildConformance(ast, { targets = [], results = null } = {}) {
-  const sem = runTests(ast);
+export function buildConformance(ast, { targets = [], results = null, showInputs = false } = {}) {
+  // Use the very values the runtime saw, after coercion. Never copy free text or credentials into CI reports.
+  const { redact, secretFields } = buildGuard(ast);
+  const projectInputs = (inputs) => Object.fromEntries(Object.entries(redact(inputs)).map(([key, value]) => [
+    key, typeof value === 'string' || isSecretKey(key) || /(?:pin|otp|ssn|cvv)$/i.test(key)
+      || secretFields.includes(key.split('.').at(-1)) ? '[redacted]' : value,
+  ]));
+  const sem = runTests(ast, showInputs ? { projectInputs } : {});
   const cases = (sem.results || []).map((r) => ({
     key: `${r.target} / ${r.case}`, test: r.target, case: r.case,
     inputs: r.inputs || {}, expected: r.expected, semantic: r.actual, semanticPass: !!r.pass,

@@ -192,9 +192,9 @@ export function buildCSharp(outDir, { dotnet = findDotnet() } = {}) {
 }
 
 /** Run a built project: `dotnet bin/ThunderProgram.dll …args` in the folder `cwd`. spawnSync's result. */
-export function runBuiltCSharp(outDir, args = [], { cwd = outDir, stdio = 'pipe', dotnet = findDotnet() } = {}) {
+export function runBuiltCSharp(outDir, args = [], { cwd = outDir, stdio = 'pipe', dotnet = findDotnet(), timeout } = {}) {
   return spawnSync(dotnet.cmd, [join(outDir, 'bin', `${ASSEMBLY}.dll`), ...args], {
-    cwd, stdio, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' }, maxBuffer: 64 * 1024 * 1024,
+    cwd, stdio, timeout, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' }, maxBuffer: 64 * 1024 * 1024,
   });
 }
 
@@ -202,12 +202,12 @@ export function runBuiltCSharp(outDir, args = [], { cwd = outDir, stdio = 'pipe'
  * Build (if needed) and run the project in `outDir`: the program, or its tests when `tests`. Returns spawnSync's
  * result, or { status: 2, stderr, error } when C# cannot be built or run here.
  */
-export function runCSharp(outDir, { tests = false, cwd = outDir, stdio = 'pipe' } = {}) {
+export function runCSharp(outDir, { tests = false, cwd = outDir, stdio = 'pipe', timeout } = {}) {
   const dotnet = findDotnet();
   if (dotnet.error) return { status: 2, stdout: '', stderr: `${dotnet.error}\n`, error: dotnet.error };
   const b = buildCSharp(outDir, { dotnet });
   if (!b.ok) return { status: 2, stdout: '', stderr: `The C# did not build:\n${b.output}\n`, error: `The C# did not build:\n${b.output}` };
-  return runBuiltCSharp(outDir, tests ? ['test'] : [], { cwd, stdio, dotnet });
+  return runBuiltCSharp(outDir, tests ? ['test'] : [], { cwd, stdio, dotnet, timeout });
 }
 
 export const csharpBuilt = (outDir) => existsSync(join(outDir, 'bin', `${ASSEMBLY}.dll`));

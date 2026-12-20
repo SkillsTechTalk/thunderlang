@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { thunderModel, readLevel } from "../../../compiler/src/model.mjs";
 import type { ThunderModel, LevelId, LevelView } from "../../../compiler/src/model.d.mts";
 import { LEVELS, THUNDER_VISUAL } from "../../../compiler/src/visual.mjs";
+import { contractText, RATTLE_NOTE } from "../../../compiler/src/rattle.mjs";
 import { explainPlain } from "../../../compiler/src/plain-contract.mjs";
 import { runtimeOverlay, fromTrace, explainError } from "../../../compiler/src/running.mjs";
 import type { RuntimeOverlay, MemberRun, ErrorExplanation } from "../../../compiler/src/running.d.mts";
@@ -396,6 +397,14 @@ export function ReadingLevels({ source, file, name, initialFocus, initialFocusId
               {member.youGive.length > 0 && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You give it</span><span className="text-hl-amber">{member.youGive.join(", ")}</span></div>}
               {member.youGetBack && <div className="rounded-xl bg-white/[0.04] px-4 py-2.5"><span className="mr-2 text-xs font-semibold uppercase tracking-wider text-haze-400">You get back</span><span className="text-hl-cyan">{member.youGetBack}</span></div>}
             </div>
+            {member.contract && (
+              <section aria-label="What the code claims" className="mt-4 rounded-xl border border-white/12 bg-white/[0.03] px-4 py-3">
+                <ul className="space-y-1.5 text-[15px] text-haze-100">
+                  {member.contract.map((c, i) => <li key={i} className="flex items-baseline gap-2"><span><HighlightedReading text={contractText(c)} /></span><LineButton line={c.line} showLine={showLine} /></li>)}
+                </ul>
+                <p className="mt-2 text-xs text-haze-400">{RATTLE_NOTE}</p>
+              </section>
+            )}
 
             {level === "big-picture" && (
               <div className="mt-5 space-y-2 text-sm text-haze-200">

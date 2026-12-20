@@ -111,8 +111,9 @@ async function loadApp(r, file) {
 /** React's own output, quietly: a screen that fails is reported by React on the console, which the test reads instead. */
 function quietly(fn) {
   const err = console.error;
-  console.error = () => {};
-  try { return fn(); } finally { console.error = err; }
+  const same = [];
+  console.error = (...a) => { if (/same key/.test(String(a[0]))) same.push(a.join(' ')); };
+  try { const out = fn(); assert.deepEqual(same, [], 'two parts of a screen with one key: React can draw one of them twice'); return out; } finally { console.error = err; }
 }
 
 /** Every node of a test-renderer tree, in document order. */

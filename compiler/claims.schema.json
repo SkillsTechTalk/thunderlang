@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thunderlang.dev/schemas/thunder-claims-v1.json",
+  "title": "Claims about a rule (thunder-claims-v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "rule",
+    "claims"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "thunder-claims-v1"
+    },
+    "owner": {
+      "type": "string"
+    },
+    "enforce": {
+      "enum": [
+        "block",
+        "report"
+      ],
+      "default": "report"
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "name"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^[^\\n\\r]*$",
+          "description": "The rule's file, from this file's folder."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^[^\\n\\r]*$"
+        },
+        "version": {
+          "type": [
+            "string",
+            "number"
+          ]
+        }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          {
+            "$ref": "#/$defs/input"
+          }
+        ]
+      }
+    },
+    "given": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "pattern": "^[^\\n\\r]*$"
+      }
+    },
+    "assumes": {
+      "type": "array",
+      "description": "What calls to a library answer. Listed with every result as assumed, never proven.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "call",
+          "gives",
+          "source"
+        ],
+        "properties": {
+          "call": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$",
+            "description": "The call, as the rule writes it: fraud.score"
+          },
+          "gives": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "pattern": "^[^\\n\\r]*$"
+              },
+              {
+                "$ref": "#/$defs/input"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$",
+            "description": "Who says it answers this way."
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "says"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "then"
+            ]
+          },
+          {
+            "required": [
+              "never"
+            ]
+          }
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "says": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "when": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "then": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "never": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "fix": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$"
+          },
+          "enforce": {
+            "enum": [
+              "block",
+              "report"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "pattern": "^[^\\n\\r]*$"
+        },
+        "from": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "to": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "decimals": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "oneOf": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/input"
+          }
+        }
+      }
+    }
+  }
+}

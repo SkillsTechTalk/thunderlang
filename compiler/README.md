@@ -24,6 +24,11 @@ The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`
 7 on writing and running Thunder programs, each naming the programming concept it teaches. Every quiz answer is
 worked out by the compiler, and for the writing lessons by running the program.
 
+**Prove a rule, and the code made from it.** `thunder prove Refund.claims.json --solver z3` settles what must always be true of a
+rule for every input, or shows one that breaks it. With `--built generated` it finds a wrong line that every test missed
+([an example where 113 tests pass](https://thunderlang.dev/docs/claims#the-code-proved-for-every-input)). Z3 is a free solver
+you install yourself.
+
 ## Install
 
 ```bash

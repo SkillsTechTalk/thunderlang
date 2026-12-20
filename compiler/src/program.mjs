@@ -16,6 +16,9 @@ export { codeToCore, coreLanguageForFile, CORE_LANGUAGES } from './core/from-cod
 export { examplesOf, EXAMPLES_SCHEMA } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA } from './template.mjs';
 export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';
+export { CLAIMS_SCHEMA, readClaims, testClaims, claimText, claimHash } from './claims.mjs';
+export { reviewClaims } from './review-claims.mjs';
+export { sameAnswers } from './review-same.mjs';
 export { symbolAt, definitionsAt, referencesAt, renameAt, applyRename } from './symbols.mjs';
 export { coreChanges, affectedBy, CORE_CHANGES_SCHEMA, AFFECTED_SCHEMA } from './core-changes.mjs';
 export { withCoreBehaviour } from './core-changes.mjs';

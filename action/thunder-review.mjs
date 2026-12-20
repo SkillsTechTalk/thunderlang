@@ -190,6 +190,8 @@ export function runReview({ base, head, thunder, version }, run = (cmd, args) =>
   const [cmd, ...pre] = thunderCommand({ thunder, version });
   let out;
   try { out = run(cmd, [...pre, 'review', base, head, '--json']); } catch (e) {
+    // Exit code 1 with a review: a claim that must hold is broken. The review says which, so it is shown as usual.
+    if (e.status === 1 && /^\s*\{/.test(String(e.stdout ?? ''))) out = String(e.stdout); else
     throw new Error(`thunder review did not finish: ${String(e.stderr || e.message).trim().split('\n').slice(-3).join(' ')}`);
   }
   const review = JSON.parse(out);
@@ -245,7 +247,9 @@ export async function publish({ review, inputs, env = process.env, event = null,
     explained: String(counts.explained), 'shown-as-code': String(counts.code), 'cannot-check': String(counts.person), comment: comment.action, 'comment-url': comment.url ?? '' };
   const failed = inputs.failOn === 'risk' && r.summary.risk > 0;
   if (failed) log.error?.(`::error::Thunder review: ${r.says} fail-on: risk, and ${plural(r.summary.risk, 'item needs', 'items need')} a careful look.`);
-  return { exitCode: failed ? 1 : 0, review: r, summary, comment, outputs };
+  const blocked = review.blocked === true;
+  if (blocked) log.error?.(`::error::Thunder review: ${plural((review.items ?? []).filter((x) => /^claim-/.test(x.kind) && x.severity === 'risk').length, 'claim needs', 'claims need')} attention, and the claims file says to block the change until then.`);
+  return { exitCode: failed || blocked ? 1 : 0, review: r, summary, comment, outputs };
 }
 
 export async function main(env = process.env) {

@@ -7,7 +7,7 @@ least 100 get 20% off) appears in all three.
 
 ```text
    existing code                    you write                         you write
-   (17 languages)                   a program                         a specification
+   (18 languages)                   a program                         a specification
         │                               │                                  │
         ▼                               ▼                                  ▼
  ┌──────────────┐              ┌────────────────┐                 ┌────────────────┐

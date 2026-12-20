@@ -42,7 +42,7 @@ class NeedsDeeperStack extends Error {}
 export class OutOfSteps extends Error {}
 
 const MAX_FRAMES = V.MAX_FRAMES;
-const CONTAINER_KINDS = new Set(['if', 'each', 'range', 'times', 'while', 'tryFail']); // statements with steps inside
+const CONTAINER_KINDS = new Set(['if', 'each', 'range', 'times', 'while', 'tryFail', 'scoped']); // statements with steps inside
 const MAX_RECORDED = 20000; // a recording stops growing here (and says so); the program still runs to the end
 
 /** The Python modules a program uses (Use), which this engine does not run. */
@@ -72,7 +72,8 @@ class Engine {
   // http(method, url, bodyText) -> { status, text } | { error }: calls another service and waits for the answer.
   // Without it (a browser), "the answer from …" says it can't run here.
   // env(name) -> text | undefined: where "the secret NAME" is read from (the environment). Without it, no secret is set.
-  constructor({ cwd = '.', deeper = false, readText = null, record = false, store = null, http = null, env = null } = {}) {
+  constructor({ cwd = '.', deeper = false, readText = null, record = false, store = null, http = null, env = null, files = null } = {}) {
+    this.files = files; // { open(path, cwd, 'read' | 'write') -> { nextLine, writeLine, close } }: files opened in a block (nodeFiles). Without it, none can be.
     this.http = http;
     this.env = env;
     this.answeredStatus = null; // Give … with status 201, read by the server after an endpoint answers
@@ -389,6 +390,14 @@ class Engine {
       case 'leave': throw LEAVE;
       case 'skip': throw SKIP;
       case 'open': env.opens = s.name; return;
+      case 'scoped': {
+        // An open file: closed once, however the block ends. A problem inside is the one told, also when closing has one too.
+        const file = this.x(s.e, env);
+        try { this.block(s.body, env); } catch (e) { V.closeAfter(file, !signal(e)); throw e; }
+        fr.line = L;
+        V.closeAfter(file, false);
+        return;
+      }
       case 'tryFail':
         try { this.stmt(s.stmt, env); }
         catch (e) {
@@ -526,7 +535,7 @@ class Engine {
         if (r.kind === 'elem') return ctx.item;
         return this.lookup(env, r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'fn': return V[e.fn](...e.args.map(sub2));
+      case 'fn': if (e.fn === 'openFile') return V.openFileVia(this.files, this.cwd, ...e.args.map(sub2)); return V[e.fn](...e.args.map(sub2));
       case 'when': return this.yn(e.cond, env, ctx) ? sub2(e.a) : sub2(e.b);
       case 'call': {
         const fn = this.lookup(env, e.py), args = e.args.map(sub2);
@@ -697,12 +706,12 @@ function notCompiled(results) {
 }
 
 /** The same, on the calling thread (its stack allows only a few hundred nested calls). */
-export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null, steps = null, env = null } = {}) {
+export function runInProcess({ entry, cwd, deeper = false, readText = null, store = null, http = null, steps = null, env = null, files = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, deeper, readText, store, http, env });
+  const eng = new Engine({ cwd, deeper, readText, store, http, env, files });
   eng.budget = steps;
   let stderr = '', status = 0;
   try {
@@ -721,12 +730,12 @@ export function runInProcess({ entry, cwd, deeper = false, readText = null, stor
  * A program loaded and its main part run, ready to answer requests (thunder run --engine thunder with endpoints).
  * Gives back { eng, mod, stdout } or, when it can't start, { status, stdout, stderr }.
  */
-export function engineForServing({ entry, cwd, readText = null, store = null, http = null, env = null } = {}) {
+export function engineForServing({ entry, cwd, readText = null, store = null, http = null, env = null, files = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, readText, store, http, env });
+  const eng = new Engine({ cwd, readText, store, http, env, files });
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
@@ -742,12 +751,12 @@ export function engineForServing({ entry, cwd, readText = null, store = null, ht
  * Run a program and keep a step-by-step recording of it (the Thunder Time Machine, `thunder run --record`).
  * Gives back { status, stdout, stderr, steps, truncated }. Like runInProcess, on the calling thread.
  */
-export function recordedRun({ entry, cwd, deeper = false, readText = null, store = null, env = null } = {}) {
+export function recordedRun({ entry, cwd, deeper = false, readText = null, store = null, env = null, files = null } = {}) {
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses, steps: [] };
-  const eng = new Engine({ cwd, deeper, readText, record: true, store, env });
+  const eng = new Engine({ cwd, deeper, readText, record: true, store, env, files });
   let stderr = '', status = 0;
   try {
     const mod = eng.load(entry);
@@ -792,12 +801,12 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
 }
 
 /** The same, on the calling thread. */
-export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null, env = null } = {}) {
+export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null, env = null, files = null } = {}) {
   const broken = notCompiled(results);
   if (broken) return broken;
   const uses = pythonModulesUsed(results);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
-  const eng = new Engine({ cwd, deeper, readText, http, env });
+  const eng = new Engine({ cwd, deeper, readText, http, env, files });
   eng.budget = steps;
   const mods = [];
   const srcMods = [];

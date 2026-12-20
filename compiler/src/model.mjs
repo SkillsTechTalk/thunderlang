@@ -2,6 +2,7 @@
 // choices), and members (actions, rules, steps, setup) with their flow as a graph, links between them, source lines,
 // and everything Thunder could not read. Thunder pictures and Thunder Text are projections of this model; nothing in
 // them may say more than the model does. Browser-safe: takes [{ path, source }].
+import { contractText, RATTLE_NOTE } from './rattle.mjs';
 import { sameNamespace } from './infra-k8s.mjs';
 import { readScreens, screenText } from './screens.mjs';
 import { readCode, INFRA_LANGUAGES } from './read.mjs';
@@ -22,7 +23,7 @@ export const MODEL_SCHEMA = 'thunder-model-v1';
  * Languages whose classes, records, and choices are read today. Others still get every function. Shell is not here
  * because it has no classes: a shell file is its functions and its top-level script.
  */
-export const THING_LANGUAGES = ['python', 'typescript', 'javascript', 'java', 'csharp', 'kotlin', 'php', 'go', 'rust', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'powershell'];
+export const THING_LANGUAGES = ['python', 'typescript', 'javascript', 'java', 'csharp', 'kotlin', 'php', 'go', 'rust', 'rattle', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'powershell'];
 
 /** Which part of the whole application a file describes (spec section 12). */
 const CATEGORY = { __proto__: null, dockerfile: 'infrastructure', 'github-actions': 'delivery', terraform: 'infrastructure', bicep: 'infrastructure', kubernetes: 'infrastructure', 'docker-compose': 'infrastructure' };
@@ -702,7 +703,7 @@ function resolveAcrossFiles(pending, things, links, linkKeys) {
   }
 }
 
-export function thunderModel(files, { name = 'app' } = {}) {
+export function thunderModel(files, { name = 'app', keepItems = false } = {}) {
   const ownId = onceEach();
   const things = [], members = [], links = [], unknowns = [], fileInfo = [], permissions = [], settings = [], facts = [];
   const linkKeys = new Set(), pending = [];
@@ -758,6 +759,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
         id: ownId(idOf(f.path, inside?.name ?? '', item.name, item.line)), kind, name: item.name,
         label: setup ? `A new ${owner.label} starts with` : infra && item.label ? item.label : item.route?.path && item.name === `${item.route.method} ${item.route.path}` ? item.name /* a route keeps its address exactly: it is typed and searched as written */ : /^~/.test(item.name) ? 'Clean up' : cap(words(own.replace(/^__|__$/g, ''))),
         ...(owner ? { owner: owner.id } : {}), file: f.path, language, lines: [item.line, bodyEnd],
+        ...(item.contract ? { contract: item.contract } : {}),
         ...(item.doc ? { doc: item.doc } : {}), ...(item.route ? { route: `${item.route.method} ${item.route.path}`.trim() } : {}), ...(item.when ? { when: item.when } : {}),
         ...(item.assignedTo ? { assignedTo: item.assignedTo } : {}), ...(item.callback ? { callback: true, ...(item.passedTo ? { passedTo: item.passedTo } : {}) } : {}),
         youGive: youGiveOf(item),
@@ -788,6 +790,7 @@ export function thunderModel(files, { name = 'app' } = {}) {
       m.flow = m.kind === 'rule' || (m._item.kind === 'decision' && m._item.rules?.length) ? ruleFlow(m._item, start) : flowOf(m._steps, { start, memberIndex: byName, memberLabel: labels, takes: m.takes });
       if (m.when) { const s0 = m.flow.nodes.find((nd) => nd.kind === 'start'); if (s0) s0.does = 'when'; }
       for (const nd of m.flow.nodes) if (nd.uses && nd.uses !== m.id) links.push({ from: m.id, to: nd.uses, kind: 'uses', node: nd.id });
+      if (keepItems) Object.defineProperty(m, 'item', { value: m._item, enumerable: false }); // (the reading it came from, for review)
       delete m._steps; delete m._item;
       // An action's "You get back": every way it ends, from its flow (what it sends back, and the statuses it can stop
       // with), rather than only a declared return type a web handler rarely has.
@@ -940,6 +943,7 @@ export function modelText(model, id, { note = null, full = false } = {}) {
     if (t.doc) lines.push(`  Author's note: ${t.doc}`);
     if (t.choices.length) lines.push(`  One of: ${t.choices.join(', ')}`);
     if (t.knows.length) { lines.push('  It knows'); for (const k of t.knows) lines.push(`    ${k.label}: ${[k.kind, k.start].filter(Boolean).join(', ') || 'a value'}`); }
+    for (const a of t.always ?? []) lines.push(`  Always true: ${a}`);
     const can = t.can.map((c) => model.members.find((m) => m.id === c)).filter((m) => m && !m.callback);
     if (can.length) { lines.push('  It can'); for (const m of can) lines.push(`    ${m.label}`); }
     return `${lines.join('\n')}\n`;
@@ -954,6 +958,7 @@ export function modelText(model, id, { note = null, full = false } = {}) {
   if (m.doc) lines.push(`  Author's note: ${m.doc}`);
   if (m.youGive.length) lines.push(`  You give it: ${m.youGive.join(', ')}`);
   if (m.youGetBack) lines.push(`  You get back: ${m.youGetBack}`);
+  for (const c of m.contract ?? []) lines.push(`  ${contractText(c)}`);
   lines.push(...flowLines(m.flow, 1, note, full));
   return `${lines.join('\n')}\n`;
 }
@@ -1219,6 +1224,9 @@ function screenLevel(lv, sc, model) {
   return { ...base, ...about, language: model.files.find((f) => f.path === sc.file)?.language ?? null, ...(sc.template ? { template: sc.template } : {}) };
 }
 
+/** What a function's code claims (Rattle), and that Thunder does not check the proofs. */
+const contractOf = (m) => (m.contract ? { contract: m.contract, contractNote: RATTLE_NOTE } : {});
+
 /**
  * What one reading level shows: `level` is a LEVELS id (big-picture, flow, details, text, original); `focus` is a
  * Thing or member id, or nothing for the whole model. Flow and Details need an action or rule; without one they
@@ -1253,7 +1261,7 @@ export function readLevel(model, level, focus, { full = false } = {}) {
   if (lv.id === 'big-picture') {
     if (member) {
       return { ...base, ...about, ...(member.route ? { route: member.route } : {}), ...(member.doc ? { doc: member.doc } : {}),
-        ...(owner ? { owner: { id: owner.id, label: owner.label } } : {}), youGive: member.youGive, ...(member.youGetBack ? { youGetBack: member.youGetBack } : {}), uses, usedBy };
+        ...(owner ? { owner: { id: owner.id, label: owner.label } } : {}), youGive: member.youGive, ...(member.youGetBack ? { youGetBack: member.youGetBack } : {}), ...contractOf(member), uses, usedBy };
     }
     // (A screen's function or class is listed once, as the screen.)
     const inScope = (m) => m.kind !== 'setup' && (thing ? m.owner === thing.id : !m.screen);
@@ -1282,7 +1290,7 @@ export function readLevel(model, level, focus, { full = false } = {}) {
   if (lv.id === 'flow') return { ...base, ...about, flow: member.flow };
   if (lv.id === 'details') {
     const steps = detailSteps(member.flow);
-    return { ...base, ...about, youGive: member.youGive, ...(member.youGetBack ? { youGetBack: member.youGetBack } : {}), ...(member.doc ? { doc: member.doc } : {}),
+    return { ...base, ...about, youGive: member.youGive, ...(member.youGetBack ? { youGetBack: member.youGetBack } : {}), ...(member.doc ? { doc: member.doc } : {}), ...contractOf(member),
       ...detailsFacts(model, member), steps,
       // Calls and requests worth linking that could not be, with the reason (never guessed).
       notLinked: (model.notLinked ?? []).filter((x) => x.from === member.id),

@@ -1,0 +1,5 @@
+# The same rule with one mistake, kept to show what a broken claim looks like: "less than" where "at most" is meant.
+
+To refund with amount as money and days as whole number:
+  Give "approve" when amount is at least $0 and amount is less than $100 and days is between 0 and 30
+  Give "review"

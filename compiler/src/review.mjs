@@ -14,6 +14,9 @@ import { comparePlainRules, nameKey } from './same.mjs';
 import { readableLanguage } from './read-repo.mjs';
 import { byText } from './text-order.mjs';
 import { isCoreProgram } from './core/kind.mjs';
+import { nameIndex, usedValues, ruleWithValues, ownNames, lostInputs, callsOf, callsCanName, changedValues } from './review-names.mjs';
+import { accessWidened } from './review-access.mjs';
+import { rattleParts, withoutContracts, contractText } from './rattle.mjs';
 
 export { codeTokens };
 export const REVIEW_SCHEMA = 'thunder-review-v1';
@@ -21,10 +24,10 @@ export const REVIEW_MARKER = '<!-- thunder-review -->';
 
 const SEVERITY_ORDER = ['risk', 'meaning', 'form'];
 // Within a severity, what a reviewer should read first.
-const KIND_ORDER = ['unreadable', 'test-fails', 'callers', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
-  'rule-limit', 'rule-answer', 'rule-new-answer', 'rule-removed-answer', 'rule-facts', 'input-added', 'input-removed',
+const KIND_ORDER = ['claim-broken', 'claim-changed', 'claim-unchecked', 'unreadable', 'test-fails', 'access-wider', 'callers', 'input-renamed', 'promise-changed', 'needs-changed', 'not-read', 'infrastructure', 'stop-removed', 'stop-changed', 'address', 'effect-added', 'stop-added',
+  'rule-limit', 'rule-answer', 'value-changed', 'rule-new-answer', 'rule-removed-answer', 'rule-facts', 'input-added', 'input-removed',
   'gives-back-added', 'gives-back-removed', 'gives-back-changed', 'effect-removed', 'effect-changed', 'relies-on', 'hidden',
-  'steps', 'outside', 'added', 'removed', 'thing', 'renamed', 'moved', 'form'];
+  'steps', 'outside', 'added', 'removed', 'thing', 'renamed', 'moved', 'proof-step', 'form'];
 
 const words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase().trim();
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
@@ -126,13 +129,22 @@ export function lineChanges(oldLines, newLines, max = 1500) {
 
 const stripLine = (l) => l.replace(/ {2}\(line \d+\)$/, '').replace(/\s+$/, '');
 
-function side(files) {
+/**
+ * One side of the change. `around`: the other files given (unchanged ones, and the project's), only looked up by name.
+ */
+function side(files, around = [], kept = null) {
   // Infrastructure and pipeline files are read by thunderModel now, but review does not compare Resources yet: they
   // stay a risk for a person to check (below), never a change described in words.
-  const model = thunderModel(files.filter((f) => readableLanguage(f.path) && !isInfra(f.path)));
+  const reading = kept?.get(files) ?? thunderModel(files.filter((f) => readableLanguage(f.path) && !isInfra(f.path)), { keepItems: true });
+  kept?.set(files, reading);
+  const copy = (o) => Object.defineProperties({}, Object.getOwnPropertyDescriptors(o)), model = Object.assign(copy(reading), { members: reading.members.map(copy) }); // (what is added to a member here is not kept)
+  const index = nameIndex([...around.filter((f) => !files.some((g) => g.path === f.path)), ...files]);
   const sources = new Map(files.map((f) => [f.path, String(f.source ?? '')]));
   const thingName = new Map(model.things.map((t) => [t.id, t.name]));
   const members = [], byKey = new Map(), seen = new Map();
+  // Rattle: code is compared without its contracts, and the contracts on their own (compareContracts).
+  const compared = new Map();
+  for (const [p, src] of sources) if (readableLanguage(p) === 'rattle') compared.set(p, withoutContracts(src, rattleParts(src), model.members.filter((m) => m.file === p).map((m) => m.lines[0])));
   for (const m of model.members) {
     const base = `${stemKey(m.file)}#${nameKey(thingName.get(m.owner) ?? '')}#${nameKey(m.name)}`;
     const nth = (seen.get(base) || 0) + 1; seen.set(base, nth);
@@ -140,13 +152,20 @@ function side(files) {
     let text;
     try { text = modelText(model, m.id).split('\n').filter((l) => l.trim() && !/^\s*Author's note:/.test(l)).map(stripLine); } catch { text = [m.label]; }
     const all = (sources.get(m.file) ?? '').split('\n');
+    const runs = compared.get(m.file)?.split('\n') ?? all;
     const end = Math.max(m.lines[1], bodyEnd(all, m.lines[0], m.language) ?? 0);
     m.reviewLines = [m.lines[0], end];
     const lines = all.slice(m.lines[0] - 1, end);
-    const entry = { key, m, model, text, sig: text.slice(1).join('\n'), code: lines, tokens: codeTokens(lines.join('\n'), m.language) };
+    const entry = { key, m, model, text, sig: text.slice(1).join('\n'), code: lines, tokens: codeTokens(runs.slice(m.lines[0] - 1, end).join('\n'), m.language) };
     members.push(entry); byKey.set(key, entry);
   }
-  return { model, sources, members, byKey };
+  // The fixed values of the names a function uses (LIMIT), and its rule with them put in.
+  for (const e of members) {
+    const around2 = members.filter((x) => x !== e && x.m.file === e.m.file && x.m.reviewLines[0] < e.m.reviewLines[0] && x.m.reviewLines[1] >= e.m.reviewLines[1]);
+    e.values = usedValues(index, e.m.file, e.tokens, e.m.language, new Set(around2.flatMap((x) => [...ownNames(x.tokens, x.m.language)])));
+    if (e.values.size) { const rule = ruleWithValues(e.m.item, e.values, e.tokens); if (rule) e.m.rule = rule; }
+  }
+  return { model, sources, compared, members, byKey, index };
 }
 
 let detailsCache = new WeakMap();
@@ -205,6 +224,15 @@ function ruleChanges(o, n, r, items) {
     evidence.counterexample = { facts, before: answerWords(r.counterexample.old), after: answerWords(r.counterexample.new), values: r.counterexample.values };
   }
   let said = false;
+  // Someone who was kept out is now let in: said first, with every such case.
+  const wider = accessWidened(n.m.name, o.m.rule, n.m.rule);
+  if (wider) {
+    const inWords = (values) => wider.inputs.map((i) => { const v = values[i.id]; return i.kind === 'yesno' ? (v ? i.yes ?? `${i.label} is yes` : i.no ?? `${i.label} is no`) : `${i.label.replace(/^the /, '')} is ${v}`; }).join(' and ');
+    const cases = wider.cases.map((c) => ({ facts: inWords(c.values), before: answerWords(c.before), after: answerWords(c.after), values: c.values }));
+    evidence.counterexample = cases[0]; evidence.newlyAllowed = cases; evidence.reasons = wider.why;
+    items.push(item('access-wider', 'risk', subject, whereOf(n), `${label}: may now let more through. ${cases.slice(0, 3).map((c) => `When ${c.facts}, it now gives ${c.after} (was ${c.before}).`).join(' ')}${cases.length > 3 ? ` ${cases.length - 3} more such ${cases.length === 4 ? 'case is' : 'cases are'} in the details.` : ''} It reads as a permission (${wider.why.join(', ')}): check that this is meant.`, evidence));
+    return;
+  }
   // Limits: the same answers in the same order, with a boundary that moved.
   if (dO.limits && dN.limits && dO.limits.fact === dN.limits.fact) {
     // A whole-number example reads better than an edge value such as 7.01: the first whole number where they differ.
@@ -321,10 +349,94 @@ function valueChanges(o, n) {
   return ` (values ${onlyA.length ? `${onlyA.slice(0, 4).join(', ')} removed` : ''}${onlyA.length && onlyB.length ? ', ' : ''}${onlyB.length ? `${onlyB.slice(0, 4).join(', ')} added` : ''})`;
 }
 
-function compareMember(o, n, items, { extracted = false } = {}) {
+/**
+ * A contract that changed (Rattle): what callers must show, and what they are promised. Fewer promises, or more needs,
+ * can break a caller, so those are said first. Returns whether anything was said.
+ */
+function compareContracts(o, n, items) {
+  const before = items.length, subject = subjectOf(n);
+  const say = (kind, severity, says, a, b) => items.push(item(kind, severity, subject, whereOf(n, b?.line), says, { before: a ? [contractText(a)] : null, after: b ? [contractText(b)] : null }));
+  for (const kind of new Set([...(o.m.contract ?? []), ...(n.m.contract ?? [])].map((c) => c.kind))) {
+    const same = (c) => `${c.about ?? ''}|${c.code.replace(/\s+/g, ' ')}`, of = (e) => (e.m.contract ?? []).filter((c) => c.kind === kind);
+    const gone = [], added = [];
+    for (const [a, b] of pairBy(of(o), of(n), same)) { if (!a) added.push(b); if (!b) gone.push(a); }
+    while (gone.length || added.length) {
+      const a = gone.shift(), b = added.shift(), words = (c) => `${c.inWords ? '' : '`'}${c.says}${c.inWords ? '' : '`'}`;
+      if (kind === 'prove') say('proof-step', 'form', `${a && b ? 'A fact proved on the way changed' : a ? 'A fact is no longer proved on the way' : 'A fact is now proved on the way'}: ${words(b ?? a)}. It never runs.`, a, b);
+      else if (kind === 'requires') say('needs-changed', b ? 'risk' : 'meaning', a && b ? `What it needs changed: now ${words(b)} (was ${words(a)}). Every caller must meet the new need.` : b ? `Now also needs: ${words(b)}. Every caller must meet it.` : `No longer needs: ${words(a)}.`, a, b);
+      else say('promise-changed', a ? 'risk' : 'meaning', a && b ? `What it claims changed: ${b.lead.toLowerCase()} ${words(b)} (was ${words(a)}). Callers may rely on the old claim.` : a ? `No longer ${a.lead.toLowerCase()}: ${words(a)}. Callers may rely on it.` : `Now also ${b.lead.toLowerCase()}: ${words(b)}.`, a, b);
+    }
+  }
+  return items.length > before;
+}
+
+/** Names whose fixed value is not the same for the two versions: [{ name, before, after, file, line, stop }]. */
+function movedValues(o, n) {
+  const out = [];
+  for (const [name, b] of n.values) {
+    const a = o.values.get(name);
+    if (!a) continue;
+    const show = (v) => (v.stop ? null : typeof v.value === 'string' ? `"${v.value}"` : v.value === true ? 'yes' : v.value === false ? 'no' : String(v.value));
+    if (show(a) !== show(b) || (a.stop && b.stop && (a.raw ?? '') !== (b.raw ?? ''))) out.push({ name, before: show(a), after: show(b), file: b.file ?? null, line: b.line ?? null, ...(a.stop || b.stop ? { stop: b.stop ?? a.stop } : {}) });
+  }
+  return out;
+}
+
+/** A function whose own code is the same, but a name it uses now stands for another value. */
+function compareValues(o, n, moved, items) {
+  const subject = subjectOf(n), lead = moved.filter((x) => !x.stop).map((x) => `${x.name} changed from ${x.before} to ${x.after}${x.file ? ` (${x.file}:${x.line})` : ''}`).join(', and ');
+  const dependsOn = moved.map((x) => ({ ...x, usedIn: whereOf(n) }));
+  const from = items.length, unsure = moved.filter((x) => x.stop);
+  if (lead && o.m.rule && n.m.rule && !o.m.rule.partial && !n.m.rule.partial) {
+    const r = comparePlainRules(o.m.rule, n.m.rule);
+    if (r.same) items.push(item('value-changed', 'form', subject, whereOf(n), `${lead}. The answers are the same: Tested on all ${r.tried} edge cases, run on both versions (not every input).`));
+    else { ruleChanges(o, n, r, items); for (const x of items.slice(from)) x.says = `${lead}. ${x.says}`; }
+  } else if (lead) {
+    items.push(item('value-changed', 'meaning', subject, whereOf(n), `${lead}, and this code uses it: check what it does now.`, { before: moved.map((x) => `${x.name} is ${x.before}`), after: moved.map((x) => `${x.name} is ${x.after}`) }));
+  }
+  for (const x of unsure) items.push(item('value-changed', 'meaning', subject, whereOf(n), `It uses ${x.name}, which changed, but Thunder could not follow the value: ${x.stop}. Check what this code does now.`));
+  for (const x of items.slice(from)) x.evidence = { ...(x.evidence ?? {}), dependsOn };
+}
+
+/**
+ * An input that callers can name (`refund(amount=100)`) and that is now called something else, or is gone. Says which
+ * calls break, or could. Gives back whether anything was said.
+ */
+function compareInputNames(o, n, items, S, renames, { only = false } = {}) {
+  const language = n.m.language;
+  if (!S || o.m.language !== language || !callsCanName(language)) return false;
+  const method = !!n.m.owner || !!o.m.owner;
+  const { lost, moved, any } = lostInputs(o.tokens, n.tokens, language, { method, renames });
+  if (!lost.length && !moved.length) return false;
+  const subject = subjectOf(n), from = items.length, fn = n.m.name.split('.').at(-1);
+  S.needs?.words.add(fn);
+  const calls = callsOf(S.index, { name: fn, file: n.m.file }, { language, method });
+  const twins = language !== 'python' && S.members.filter((x) => x.m.name === n.m.name).length > 1;
+  const at = (c) => `${c.file}:${c.line}`, some = (cs) => cs.slice(0, 5).map(at).join(', ') + (cs.length > 5 ? `, and ${cs.length - 5} more` : '');
+  const breaks = language === 'python' ? 'stop with a TypeError' : language === 'php' || language === 'r' || language === 'ruby' ? 'stop with an error' : 'no longer build';
+  const marked = (() => { const all = S.sources.get(n.m.file)?.split('\n') ?? []; let l = n.m.lines[0] - 2; const out = []; while (l >= 0 && /^\s*@/.test(all[l])) out.unshift(all[l--].trim()); return out; })();
+  for (const x of lost) {
+    const named = calls.filter((c) => c.names.includes(x.name)), sure = named.filter((c) => c.sure && !twins && !any || (language !== 'python' && !twins)), maybe = named.filter((c) => !sure.includes(c)), spread = calls.filter((c) => c.spread && !named.includes(c));
+    const was = x.now ? `The input ${x.name} is now called ${x.now}` : `The input ${x.name} is gone`;
+    const evidence = { callers: [...sure.map((c) => ({ file: c.file, line: c.line, breaks: 'yes' })), ...[...maybe, ...spread].map((c) => ({ file: c.file, line: c.line, breaks: 'maybe' }))], input: { before: x.name, after: x.now } };
+    if (sure.length) items.push(item('input-renamed', 'risk', subject, whereOf(n), `${was}. ${some(sure)} still ${sure.length > 1 ? 'call' : 'calls'} it with the input named ${x.name}, so ${sure.length > 1 ? 'those calls' : 'that call'} will ${breaks}.`, evidence));
+    if (maybe.length || spread.length) items.push(item('input-renamed', 'risk', subject, whereOf(n), `${was}. ${[maybe.length ? `${some(maybe)} ${maybe.length > 1 ? 'name' : 'names'} ${x.name} in a call to something called ${fn}${any ? ' (which now takes any name, so it may ignore it)' : ', which Thunder could not follow to this function'}` : '', spread.length ? `${some(spread)} ${spread.length > 1 ? 'pass' : 'passes'} inputs with **, whose names Thunder cannot see` : ''].filter(Boolean).join('. ')}. ${named.length + spread.length > 1 ? 'Those calls' : 'That call'} could break: check.`, evidence));
+    if (!named.length && !spread.length && !only) {
+      items.push(item('input-renamed', 'meaning', subject, whereOf(n), `${was}. A call that names this input (${fn}(${x.name}${language === 'python' || language === 'kotlin' || language === 'scala' || language === 'r' ? '=' : ': '}…)) must change too. ${calls.length ? `None of the ${calls.length} ${calls.length === 1 ? 'call' : 'calls'} found ${calls.length === 1 ? 'does' : 'do'} that` : 'No call was found'} in the files Thunder was given.${marked.length ? ` ${marked[0]} may also use the name.` : ''}`, evidence));
+    }
+  }
+  if (moved.length && !only) items.push(item('input-renamed', 'risk', subject, whereOf(n), `The inputs ${moved.join(' and ')} changed places: a call that gives them in order now gives each one the other's value.`, { callers: calls.map((c) => ({ file: c.file, line: c.line, breaks: 'maybe' })) }));
+  return items.length > from;
+}
+
+function compareMember(o, n, items, { extracted = false, S = null } = {}) {
+  if ((o.m.contract || n.m.contract) && compareContracts(o, n, items) && sameTokens(o.tokens, n.tokens)) return 'changed';
   const subject = subjectOf(n);
   const sameCode = sameTokens(o.tokens, n.tokens);
-  const sameThunder = o.sig === n.sig;
+  const withoutContract = (e) => (e.m.contract ? e.text.slice(1).filter((l) => !e.m.contract.some((c) => l === `  ${contractText(c)}`)).join('\n') : e.sig);
+  const sameThunder = withoutContract(o) === withoutContract(n);
+  const moved = movedValues(o, n);
+  if (moved.length && sameCode) { compareValues(o, n, moved, items); return 'changed'; }
   const renamedOrMoved = [];
   if (o.m.file !== n.m.file) renamedOrMoved.push(`moved from ${o.m.file} to ${n.m.file}`);
   // A route handler is named after its address: a new address is said once, as the address.
@@ -341,7 +453,9 @@ function compareMember(o, n, items, { extracted = false } = {}) {
   const noteMove = () => { if (renamedOrMoved.length) items.push(item(moveKind, 'form', subject, whereOf(n), `${cap(renamedOrMoved.join(' and '))}.`)); };
   // Only local names changed (an input, a value it works out), consistently, and nothing else.
   const renames = localRenames(o.tokens, n.tokens, n.m.language, [o.m.name]);
-  if (renames) {
+  if (renames && !extracted && compareInputNames(o, n, items, S, renames)) { if (moved.length) compareValues(o, n, moved, items); return 'changed'; }
+  if (!extracted) compareInputNames(o, n, items, S, renames ?? [], { only: true });
+  if (renames && !moved.length) {
     const list = renames.filter(([a]) => a !== o.m.name).map(([a, b]) => `${a} is now ${b}`);
     if (!list.length && sameCode) { formOnly('spacing, line breaks, or comments; the code is otherwise identical.'); return 'form'; }
     if (!list.length) { formOnly('the code is the same apart from its name.'); return 'form'; }
@@ -424,6 +538,8 @@ function compareThings(A, B, items) {
       if (!ka.has(l)) items.push(item('thing', 'meaning', t.label, { file: b.file, line: k.line ?? b.lines[0] }, `${b.label} now also knows ${l}${k.start ? ` (${k.start})` : ''}.`));
       else if ((ka.get(l).start ?? '') !== (k.start ?? '')) items.push(item('thing', 'meaning', t.label, { file: b.file, line: k.line ?? b.lines[0] }, `${b.label}: ${l} is now ${k.start ?? 'not set'} (was ${ka.get(l).start ?? 'not set'}).`));
     }
+    for (const x of a.always ?? []) if (!b.always?.includes(x)) items.push(item('promise-changed', 'risk', t.label, where, `${b.label} no longer promises to always keep: ${x}. Code that uses it may rely on that.`));
+    for (const x of b.always ?? []) if (!a.always?.includes(x)) items.push(item('promise-changed', 'meaning', t.label, where, `${b.label} now promises to always keep: ${x}.`));
     for (const l of ka.keys()) if (!kb.has(l)) items.push(item('thing', 'meaning', t.label, where, `${b.label} no longer knows ${l}.`));
     for (const c of b.choices) if (!a.choices.includes(c)) items.push(item('thing', 'meaning', t.label, where, `${b.label} can now also be ${c}.`));
     for (const c of a.choices) if (!b.choices.includes(c)) items.push(item('thing', 'meaning', t.label, where, `${b.label} can no longer be ${c}.`));
@@ -439,7 +555,7 @@ const isInfra = (p) => INFRA.some((re) => re.test(p));
 
 /** Code outside every action and rule (settings, imports, top-level values), as tokens: changes there change meaning. */
 function outsideTokens(S, path) {
-  const src = S.sources.get(path);
+  const src = S.compared.get(path) ?? S.sources.get(path);
   if (src == null) return null;
   const lang = readableLanguage(path);
   const covered = new Set();
@@ -501,14 +617,77 @@ function mostlyIn(a, b) {
 }
 
 /**
+ * Code that did not change, in files that did not change, but that uses a name whose fixed value did: its answers are
+ * compared as if it had changed. Only files that mention such a name (or one that stands for it) are read.
+ */
+function compareUnchangedUsers(A, B, changed, context, needs, items) {
+  if (!changed.length) return;
+  const names = new Set(changed.map((x) => x.name)), given = new Map((context?.old ?? []).map((f) => [f.path, f.source]));
+  const rest = (context?.new ?? []).filter((f) => f && !B.sources.has(f.path) && !A.sources.has(f.path) && given.get(f.path) === f.source && readableLanguage(f.path) && !isInfra(f.path));
+  // Names that stand for a changed name: `from limits import LIMIT as MOST`, `MOST = LIMIT * 2`.
+  for (let size = -1; size !== names.size;) {
+    size = names.size;
+    for (const p of [...B.sources.keys(), ...rest.map((f) => f.path)]) {
+      const f = B.index.names(p); if (!f) continue;
+      for (const [as, i] of f.imports) if (names.has(i.name)) names.add(as);
+      for (const [as, v] of f.values) if (v.value.some((t) => t.k === 'id' && names.has(t.t))) names.add(as);
+      for (const [as, e] of f.exports) if (names.has(e.name ?? e.local)) names.add(as);
+    }
+  }
+  names.delete('default');
+  for (const n of names) needs.words.add(n);
+  const uses = rest.filter((f) => f.source.split(/[^\w$]+/).some((w) => names.has(w)));
+  if (uses.length) {
+    const a = side(uses, context.old.concat([...A.sources].map(([path, source]) => ({ path, source })))), b = side(uses, context.new.concat([...B.sources].map(([path, source]) => ({ path, source }))));
+    for (const n of b.members) {
+      const o = a.byKey.get(n.key), moved = o ? movedValues(o, n) : [];
+      if (moved.length) compareValues(o, n, moved, items);
+    }
+    for (const p of b.index.missing) needs.files.add(p);
+  }
+  for (const p of B.index.missing) needs.files.add(p);
+}
+
+// What can differ in a function besides its answers: how it is called, where it is, who is let in before it runs.
+const NOT_ANSWERS = new Set(['input-renamed', 'input-added', 'input-removed', 'address', 'promise-changed', 'not-read', 'moved', 'renamed', 'effect-added', 'effect-removed', 'effect-changed']);
+/** The lines above a function that change how it runs (@admin_only), and its own first line up to its steps. */
+function headOf(S, e) {
+  const all = S.sources.get(e.m.file)?.split('\n') ?? [], out = []; let l = e.m.lines[0] - 2;
+  while (l >= 0 && /^\s*[@[]/.test(all[l])) out.unshift(all[l--].trim());
+  let depth = 0; const end = e.m.language === 'python' ? ':' : '{';
+  for (const t of e.tokens) { if (depth === 0 && t.t === end) break; if ('([{'.includes(t.t)) depth++; if (')]}'.includes(t.t)) depth--; out.push(t.t); }
+  return out.join(' ');
+}
+/** One line in place of a list of changed steps, when the function is settled to answer the same for every input. */
+function writtenDifferently(A, B, o, n, found, sameAnswers) {
+  if (!found.length || found.some((x) => NOT_ANSWERS.has(x.kind)) || o.m.file !== n.m.file || o.m.name !== n.m.name || o.m.owner || n.m.owner || o.m.route || n.m.route || headOf(A, o) !== headOf(B, n)) return null;
+  const r = sameAnswers(n.m.file, A.sources.get(o.m.file), B.sources.get(n.m.file), n.m.name); if (!r?.same) return null;
+  if (found.every((x) => x.severity === 'form')) return true; // (said already)
+  return item('form', 'form', subjectOf(n), whereOf(n), `Written differently, with the same answers. Every limit in both versions was looked at on each side (${r.cases} case${r.cases === 1 ? '' : 's'}), and that covers every input of the kinds it declares${r.decimals ? ' (NaN aside)' : ''}.`, lineChanges(o.code, n.code));
+}
+
+/** What a changed fixed value outside every function means for the code that uses it, in one sentence each. */
+function valueSentences(changed, items) {
+  return changed.map((x) => {
+    const users = [...new Set(items.filter((i) => i.evidence?.dependsOn?.some((d) => d.file === x.file && d.line === x.line || d.name === x.name)).map((i) => i.subject))];
+    const what = x.before == null ? `${x.name} is new: ${x.after}` : x.after == null ? `${x.name} (${x.before}) is gone` : `${x.name} changed from ${x.before} to ${x.after}`;
+    return `${what}. ${users.length ? `Used by ${users.slice(0, 6).join(', ')}${users.length > 6 ? `, and ${users.length - 6} more` : ''}: see there.` : 'No action or rule Thunder was given is shown to use it.'}`;
+  });
+}
+
+/**
  * Review two versions. Thunder Core programs are compared when `core` is given: coreChanges from
  * @skillstech/thunderlang/program (it brings the Core compiler and engine, so this entry stays small without it).
  * `context`: Thunder Core files that did not change but belong to a changed program's project ({ old, new }), so its
  * tests can be run and what uses a change can be found (reviewGit reads them).
+ * `kept`: a Map, when the same two lists are reviewed again with more context: their files are then read once.
  */
-export function thunderReview(oldFiles, newFiles, { core = null, context = null } = {}) {
+export function thunderReview(oldFiles, newFiles, { core = null, context = null, claims: checkClaims = null, same: sameAnswers = null, kept = null } = {}) {
   detailsCache = new WeakMap();
-  const A = side(oldFiles || []), B = side(newFiles || []);
+  const before = oldFiles || [], after = newFiles || [];
+  const A = side(before, context?.old, kept), B = side(after, context?.new, kept);
+  // What more files would settle: who uses a name that changed, and files that were looked for and not given.
+  const needs = { words: new Set(), files: new Set() }; B.needs = needs;
   const items = [];
   const used = new Set(), pairs = [];
   // 1. Same file and name.
@@ -547,19 +726,29 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
     if (target) { used.add(target); movedInto.set(o, target); }
   }
   let unchanged = 0;
+  const stillSame = new Set();
   for (const [o, n] of pairs) {
+    const from = items.length;
+    const settled = () => { const r = sameAnswers && writtenDifferently(A, B, o, n, items.slice(from), sameAnswers); if (r === true) { stillSame.add(n); return; } if (!r) return; items.splice(from, items.length - from, r); stillSame.add(n); };
     const into = movedInto.get(o);
-    if (!into) { if (compareMember(o, n, items) === 'unchanged') unchanged++; continue; }
+    if (!into) { if (compareMember(o, n, items, { S: B }) === 'unchanged') unchanged++; else settled(); continue; }
     const now = n.text.slice(1).map((l) => l.trim()).filter(Boolean);
     items.push(item('moved-into', 'meaning', subjectOf(n), whereOf(n), `Its steps moved to ${subjectOf(into)}, a new function it now runs; what changed in them is listed under ${subjectOf(into)}.`, { before: null, after: now }));
     // The function itself keeps its own name and callers: what it takes is compared with what it took.
     compareInputs(o, n, items);
     compareMember(o, into, items, { extracted: true });
+    settled();
   }
   for (const o of leftA()) items.push(item('removed', 'meaning', subjectOf(o), whereOf(o), `Removed ${KIND_WORD[o.m.kind] ?? 'function'}: ${subjectOf(o)}.`, { before: o.text, after: null }));
-  for (const n of leftB()) items.push(item('added', n.m.kind === 'not-read' ? 'risk' : 'meaning', subjectOf(n), whereOf(n),
+  // A function made only to be used by ones that still answer the same changes nothing by being there.
+  const namedIn = (name, e) => e.tokens.some((t) => t.t === name), helps = (n) => { const users = B.members.filter((e) => e !== n && namedIn(n.m.name, e)); return n.m.kind !== 'not-read' && !n.m.route && users.length > 0 && users.every((e) => stillSame.has(e) && e.m.file === n.m.file); };
+  for (const t of movedInto.values()) if (helps(t)) items.push(item('added', 'form', subjectOf(t), whereOf(t), `New function: ${subjectOf(t)}. It holds steps that were in ${B.members.filter((e) => stillSame.has(e) && namedIn(t.m.name, e)).map(subjectOf).join(', ')}.`, { before: null, after: t.text }));
+  for (const n of leftB()) if (helps(n)) items.push(item('added', 'form', subjectOf(n), whereOf(n), `New function: ${subjectOf(n)}. Only ${B.members.filter((e) => e !== n && namedIn(n.m.name, e)).map(subjectOf).join(', ')} uses it, with the same answers as before.`, { before: null, after: n.text }));
+  else items.push(item('added', n.m.kind === 'not-read' ? 'risk' : 'meaning', subjectOf(n), whereOf(n),
     n.m.kind === 'not-read' ? "New function that Thunder cannot read yet: check the code itself." : `New ${KIND_WORD[n.m.kind] ?? 'function'}: ${subjectOf(n)}${summaryOf(n)}.`, { before: null, after: n.text }));
   compareThings(A, B, items);
+  const changed = changedValues(A.index, B.index, [...new Set([...A.sources.keys(), ...B.sources.keys()])].filter((p) => A.sources.get(p) !== B.sources.get(p)));
+  compareUnchangedUsers(A, B, changed, context, needs, items);
 
   // Thunder Core programs: rule by rule, with both versions run (core-changes.mjs).
   const coreRead = core ? coreReview(core, oldFiles || [], newFiles || [], context, items) : { paths: new Set(), result: null };
@@ -590,6 +779,10 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
         before == null ? { before: null, after: code.lines } : { before: code.lines, after: null }));
       continue;
     }
+    if (readableLanguage(p) === 'rattle') {
+      const d = (src) => rattleParts(src).crate.dialect === 'Rust', was = d(before), now = d(after);
+      if (was !== now) items.push(item('promise-changed', 'risk', p, { file: p, line: 1 }, now ? 'The whole file now uses the Rust dialect: arithmetic that does not fit stops the program when it runs, instead of having to be proved impossible first.' : 'The whole file no longer uses the Rust dialect: arithmetic must now be proved to fit before it builds, instead of stopping the program when it runs.'));
+    }
     const oa = outsideTokens(A, p), ob = outsideTokens(B, p);
     if (oa && ob && !sameTokens(oa.tokens, ob.tokens)) {
       const diff = lineChanges(oa.lines, ob.lines);
@@ -599,7 +792,13 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
       const line = ob.at[Math.min(k, ob.at.length - 1)] ?? 1;
       const near = enclosingName(ob.all, line);
       const changedLines = [...diff.before, ...diff.after].filter((l) => l.startsWith('> ') && l.slice(2).trim());
-      if (changedLines.length && changedLines.every((l) => IMPORT_LINE.test(l.slice(2)) || /^[\s{}()[\],;]*$/.test(l.slice(2)) || /^\s*[\w$]+,?\s*$/.test(l.slice(2)))) {
+      const here = changed.filter((x) => x.file === p), named = (l) => here.some((x) => new RegExp(`(^|[^\\w$])${x.name.replace(/\$/g, '\\$')}([^\\w$]|$)`).test(l));
+      if (here.length && changedLines.every((l) => named(l.slice(2)))) {
+        // A new fixed value that only names what was written out before, in functions that still answer the same.
+        const users = (x) => B.members.filter((e) => e.m.file === p && e.tokens.some((t) => t.t === x.name)), kept = here.every((x) => x.before == null && users(x).length && users(x).every((e) => stillSame.has(e)));
+        if (kept) items.push(item('outside', 'form', p, { file: p, line: here[0].line ?? line }, here.map((x) => `${x.name} is new: ${x.after}. Used by ${users(x).map(subjectOf).join(', ')}, with the same answers as before.`).join(' '), diff));
+        else items.push(item('outside', 'meaning', p, { file: p, line: here[0].line ?? line }, valueSentences(here, items).join(' '), diff));
+      } else if (changedLines.length && changedLines.every((l) => IMPORT_LINE.test(l.slice(2)) || /^[\s{}()[\],;]*$/.test(l.slice(2)) || /^\s*[\w$]+,?\s*$/.test(l.slice(2)))) {
         items.push(item('outside', 'meaning', p, { file: p, line }, 'What this file uses from other files changed (its imports): check the before and after.', diff));
       } else {
         items.push(item('outside', 'meaning', p, { file: p, line }, `Changed in code Thunder did not read as an action or rule${near ? ` (in or near ${near})` : ' (outside any function)'}, which can change what the code does: check the before and after.`, diff));
@@ -637,13 +836,26 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null 
   }
   for (const x of items) if (x.also) x.subject = `${x.subject} and ${x.also.length} more`;
 
+  // What the team says must always be true of a rule (claims files), checked on both sides of the change.
+  const all = (files, around) => [...(around ?? []), ...files], oldAll = all(before, context?.old), newAll = all(after, context?.new);
+  // (`checkClaims` is reviewClaims of review-claims.mjs, given by the caller: it brings the Thunder engine with it.)
+  const there = [...oldAll, ...newAll].some((f) => /\.claims\.json$/i.test(f.path));
+  const claimed = there && checkClaims ? checkClaims(oldAll, newAll, new Set([...paths.filter((p) => A.sources.get(p) !== B.sources.get(p)), ...items.map((x) => x.where.file)]), item) : null;
+  if (claimed) {
+    // A broken claim says it exactly, with its examples: the guess that a permission let more through is not repeated.
+    const broken = new Set(claimed.claims.filter((c) => c.evidenceLevel === 'violated').map((c) => `${c.rule.file}#${nameKey(c.rule.name)}`));
+    for (const x of items.filter((y) => y.kind === 'access-wider' && broken.has(`${y.where.file}#${nameKey(y.subject)}`))) items.splice(items.indexOf(x), 1);
+    items.push(...claimed.items);
+  }
+
   items.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
     || byText(String(a.where.file), String(b.where.file)) || (a.where.line ?? 0) - (b.where.line ?? 0));
   const count = (s) => items.filter((x) => x.severity === s).length;
   const summary = { meaning: count('meaning'), risk: count('risk'), form: count('form'), unchanged, files: paths.filter((p) => A.sources.get(p) !== B.sources.get(p)).length };
   const onlyNotRead = !items.length && summary.files && notRead.length === summary.files;
-  const out = { schema: REVIEW_SCHEMA, summary, says: onlyNotRead ? 'Only files Thunder does not read changed.' : summaryLine(summary), items, notRead };
+  const out = { schema: REVIEW_SCHEMA, summary, says: `${onlyNotRead ? 'Only files Thunder does not read changed.' : summaryLine(summary)}${claimed?.blocked ? ' Blocked by a claim.' : ''}`, items, notRead, ...(there && !checkClaims ? { limits: ['a claims file is here, and nothing was given to check it with (the `claims` option of thunderReview).'] } : {}), ...(claimed ? { claims: claimed.claims, blocked: claimed.blocked } : {}) };
   // The Thunder Core comparison itself (thunder-core-changes-v1), for callers that go on with it (review --services).
+  Object.defineProperty(out, 'needs', { value: { words: [...needs.words].sort(), files: [...needs.files].sort() }, enumerable: false }); // (for a caller that can give more files)
   if (coreRead.result) Object.defineProperty(out, 'core', { value: coreRead.result, enumerable: false });
   return out;
 }
@@ -736,6 +948,7 @@ export function renderReview(r, { title = 'Thunder review', maxChars = 60000, fo
   section('meaning', 'Changes in meaning');
   section('form', 'Only the form changed, or the same answers where tested');
   if (r.notRead.length) out.push(`Also changed, not read by Thunder: ${r.notRead.slice(0, 20).map((f) => `\`${f.path}\``).join(', ')}${r.notRead.length > 20 ? `, and ${r.notRead.length - 20} more` : ''}.`, '');
+  for (const l of r.limits ?? []) out.push(`Not everything was looked at: ${l}`, '');
   if (footer) out.push(footer, '');
   let text = out.join('\n');
   if (text.length > maxChars) text = `${text.slice(0, maxChars - 200)}\n\n…cut short to fit. Run \`thunder review\` locally to see every change.\n`;

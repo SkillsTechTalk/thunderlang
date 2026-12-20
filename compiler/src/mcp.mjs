@@ -7,9 +7,14 @@
 // Start it with `thunder mcp`. Point an MCP client at that command.
 
 import { behaviourCheck } from './behaviour.mjs';
-import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { execSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { basename, dirname, join } from 'node:path';
+import { CLAIMS_FILE, readClaims, testClaims } from './claims.mjs';
+import { reviewClaims, ruleAt } from './review-claims.mjs';
+import { evidenceWord } from './evidence-words.mjs';
 import { parseIntent } from './parse.mjs';
 import { semanticDiagnostics, buildProof, COMPILER_VERSION } from './emit.mjs';
 import { sha256 } from './hash.mjs';
@@ -62,6 +67,41 @@ function proofFreshness(proof, environment) {
     environment: environment || null,
     generatedAt: proof.generatedAt,
   };
+}
+
+/** intent_claims: check claims given as text, and a proposed change against the claims a person approved. */
+function checkClaimsFor(files, reviewed, withZ3) {
+  const list = (x, what) => { if (!Array.isArray(x) || x.length > 100 || x.some((f) => typeof f?.path !== 'string' || typeof f?.source !== 'string') || x.reduce((n, f) => n + f.source.length, 0) > 1000000) throw new Error(`"${what}" is a list of up to 100 files ({ path, source }), 1 MB in all.`); return x; };
+  list(files, 'files'); if (reviewed) list(reviewed, 'reviewed');
+  const about = reviewed ?? files, sets = about.filter((f) => CLAIMS_FILE.test(f.path));
+  if (!sets.length) throw new Error(`There is no claims file (name.claims.json) in "${reviewed ? 'reviewed' : 'files'}".`);
+  const claims = [], findings = [];
+  const change = reviewed ? reviewClaims(reviewed, files, new Set(files.map((f) => f.path)), (kind, severity, title, where, says, evidence) => ({ id: sha256([kind, title, where.file].join('|')).slice(7, 19), kind, severity, title, where, says, ...(evidence?.counterexample ? { counterexample: evidence.counterexample } : {}) })) : null;
+  for (const s of sets) {
+    const read = readClaims(s.source); if (!read.ok) { claims.push({ file: s.path, id: null, evidenceWord: 'Unverified', reason: read.problems[0] }); continue; }
+    const path = ruleAt(s.path, read.claims), source = files.find((f) => f.path === path)?.source, set = { ...read.claims, rule: { ...read.claims.rule, file: path } };
+    const r = source == null ? { claims: set.claims.map((c) => ({ ...c, evidenceLevel: 'unverified', reason: `${path} is not in "files".` })) } : withZ3 ? provedHere(path, source, set) : testClaims([{ path, source }], set);
+    for (const c of r.claims) { const e = c.example ?? c.examples?.[0] ?? null; claims.push({ file: s.path, id: c.id, says: c.says, words: c.words, hash: c.hash ?? null, enforce: c.enforce, evidenceWord: evidenceWord(c.evidenceLevel), reason: c.reason ?? null, ...(e ? { counterexample: { when: e.says, gives: e.gave ? `line ${e.line} gives it ${e.gave}` : e.stops != null ? 'Stops' : e.answer, values: e.values } } : {}) }); }
+    if (r.notes?.length) findings.push({ kind: 'rests-on', severity: 'note', file: path, says: r.notes });
+  }
+  findings.push(...(change?.items ?? []));
+  const broken = claims.filter((c) => c.evidenceWord === 'Violated'), open = claims.filter((c) => c.evidenceWord === 'Unverified'), edited = findings.filter((f) => f.kind === 'claim-changed');
+  const verdict = broken.length || edited.length ? 'BLOCK' : open.length ? 'INCOMPLETE' : 'PASS';
+  return {
+    schema: 'thunder-claims-check-v1', verdict, checkedAgainst: reviewed ? 'the reviewed claims' : 'the claims given', claims, findings,
+    next: edited.length ? 'Put the reviewed claims back. Only a person can change what a rule must do.' : broken.length ? `Change the rule so that ${broken[0].words} (it breaks when ${broken[0].counterexample?.when ?? 'shown above'}). Keep the claims as they are, and call this again.` : open.length ? `Not settled: ${open[0].reason}` : withZ3 ? 'Proven for every input listed, as Thunder reads the rule. Run the project\'s own tests too.' : 'Tested on the edges of the rule, not proven. Run the project\'s own tests too.',
+    limits: 'This is about the rule as Thunder reads it. It does not run your application.',
+  };
+}
+/** The same claims with Z3: thunder prove, in a process of its own (this server answers one message at a time). */
+function provedHere(path, source, set) {
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-claims-'));
+  try {
+    const name = basename(path); writeFileSync(join(dir, name), source);
+    const { claims, rule, ...rest } = set; writeFileSync(join(dir, 'rule.claims.json'), JSON.stringify({ ...rest, rule: { ...rule, file: name, version: rule.version ?? undefined }, claims }));
+    const r = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), 'cli.mjs'), 'prove', join(dir, 'rule.claims.json'), '--solver', 'z3', '--json'], { encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024 });
+    try { return JSON.parse(r.stdout); } catch { return { claims: claims.map((c) => ({ ...c, evidenceLevel: 'unverified', reason: `Z3 could not be asked: ${(r.stderr || 'no answer').trim().split('\n')[0]}` })) }; }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 // Each tool is a pure function of its arguments. `run` returns a JSON-able value or a string.
@@ -136,6 +176,19 @@ const TOOLS = [
       const ok = proof.verification.semanticPassed && resolved.tests.ok !== false && resolved.failed === 0;
       return { ok, proofId: `proof-${proof.sourceHash.replace('sha256:', '').slice(0, 6)}`, ...proof, tests: resolved.tests };
     },
+  },
+  {
+    name: 'intent_claims',
+    description: 'DOES A RULE KEEP WHAT THE TEAM SAYS MUST ALWAYS BE TRUE OF IT? Give the rule\'s file and its claims file (thunder-claims-v1 JSON: "when … then …" or "never …") as text. Checks every claim on the edges of the rule (Tested), or a real input that breaks it (Violated, the rule was run on it), or Unverified with the reason; also every function in the file that calls the rule, against what it is given. Give `reviewed` (the files a person approved, before your change) when you propose a change: the reviewed claims decide, and a change that edits, drops, or works around one is BLOCKED even if your new claims pass. If a claim is Violated, change the rule, never the claim, then call this again with the same `reviewed`. After 3 tries without progress, ask a person. Returns { verdict: PASS | BLOCK | INCOMPLETE, claims, findings, next }.',
+    inputSchema: {
+      type: 'object', required: ['files'],
+      properties: {
+        files: { type: 'array', maxItems: 100, items: { type: 'object', required: ['path', 'source'], properties: { path: str, source: str } }, description: 'the rule\'s file and its .claims.json, as you propose them' },
+        reviewed: { type: 'array', maxItems: 100, items: { type: 'object', required: ['path', 'source'], properties: { path: str, source: str } }, description: 'the same files as a person last approved them' },
+        solver: { type: 'string', enum: ['z3'], description: 'check every input, with the Z3 installed on this computer (Proven)' },
+      },
+    },
+    run: ({ files, reviewed = null, solver }, { allowRun = false } = {}) => checkClaimsFor(files, reviewed, allowRun && solver === 'z3'),
   },
   {
     name: 'intent_conform',
@@ -386,12 +439,13 @@ const TOOLS = [
 
 // Tools that are pure functions of their arguments (no filesystem, git, or process state), so they
 // are safe to serve to remote clients such as ChatGPT. intent_prove reads the local repository.
-export const REMOTE_SAFE_TOOLS = ['intent_check', 'intent_verify_diff', 'intent_conform', 'intent_drift', 'intent_draft', 'intent_lift', 'intent_run', 'intent_test', 'intent_graph', 'intent_explain', 'intent_read', 'intent_promote', 'intent_translate', 'intent_human', 'intent_write'];
+export const REMOTE_SAFE_TOOLS = ['intent_check', 'intent_verify_diff', 'intent_claims', 'intent_conform', 'intent_drift', 'intent_draft', 'intent_lift', 'intent_run', 'intent_test', 'intent_graph', 'intent_explain', 'intent_read', 'intent_promote', 'intent_translate', 'intent_human', 'intent_write'];
 
 export const MCP_TOOLS = TOOLS.map((t) => t.name);
 
 // A tool as a handler that must not run code offers it: without the options that run the caller's code.
 function withoutRunning(tool) {
+  if (tool.name === 'intent_claims') { const { solver, ...properties } = tool.inputSchema.properties; return { ...tool, inputSchema: { ...tool.inputSchema, properties } }; }
   if (!tool.inputSchema?.properties?.behaviour) return tool;
   const { behaviour, ...properties } = tool.inputSchema.properties;
   return { ...tool, description: tool.description.replace(/ behaviour: true [^]*$/, ''), inputSchema: { ...tool.inputSchema, properties } };

@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { compileCore } from '../src/core/index.mjs';
 import { startLspServer } from '../src/lsp.mjs';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
@@ -107,4 +110,28 @@ test('the `thunder lsp` CLI command starts a working server over real stdio', as
   } finally {
     proc.kill(); // never leave the server running: a live child keeps the whole test run from finishing
   }
+});
+
+test('a problem shows the same in the editor, the CLI, and JSON: code, line, words, the line that explains it, and the fix', async () => {
+  const text = 'A Payment is one of:\n  Successful with amount as money\n  Pending\n\nTo describe with payment as Payment:\n  Depending on payment:\n    Successful:\n      Give "paid"\n\nsay "hi"\n';
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-lsp-')), file = join(dir, 'pay.thunder'), uri = pathToFileURL(file).href;
+  try {
+    writeFileSync(file, text);
+    const s = session();
+    s.frame({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri, text } } });
+    s.frame({ jsonrpc: '2.0', id: 9, method: 'textDocument/codeAction', params: { textDocument: { uri }, range: { start: { line: 5, character: 0 }, end: { line: 5, character: 3 } } } });
+    await tick();
+    const [d] = s.messages().find((m) => m.method === 'textDocument/publishDiagnostics').params.diagnostics;
+    const cli = (...a) => spawnSync(process.execPath, [CLI, 'check', file, ...a], { encoding: 'utf8' });
+    const [j] = JSON.parse(cli('--json').stdout).files[0].diagnostics, said = cli().stderr;
+    assert.deepEqual([j.code, j.line], ['TC215', 6]); assert.equal(d.code, j.code); assert.equal(d.range.start.line, j.line - 1);
+    assert.ok(d.message.startsWith(j.message) && d.message.includes(j.hint) && said.includes(j.message) && said.includes(j.hint));
+    assert.deepEqual(j.related, [{ line: 3, message: '"Pending" is one of the alternatives of Payment' }]); assert.match(said, /Line 3: "Pending" is one of the alternatives of Payment\./);
+    assert.deepEqual(d.relatedInformation.map((r) => [r.location.range.start, r.message]), [[{ line: 2, character: 2 }, j.related[0].message]]);
+    // The fix adds the missing case with a hole: the program becomes a draft, which doesn't run until a person decides.
+    const [fix] = s.messages().find((m) => m.id === 9).result, [edit] = fix.edit.changes[uri];
+    assert.equal(fix.title, 'Add pending, each with a hole to fill in'); assert.deepEqual(edit.range.start, { line: 7, character: 17 });
+    const lines = text.split('\n'); lines[7] += edit.newText;
+    const fixed = compileCore(lines.join('\n')); assert.deepEqual(fixed.diagnostics.map((x) => [x.code, x.line]), [['TC120', 10]]); assert.ok(fixed.draft);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -1,0 +1,52 @@
+{
+  "about": "The first time the held-out changes were run, before anything was changed because of them.",
+  "compiler": "2.5.0 + unreleased",
+  "version": 1,
+  "held": {
+    "found": {
+      "n": 5,
+      "of": 5,
+      "percent": 100
+    },
+    "withExample": {
+      "n": 4,
+      "of": 5,
+      "percent": 80
+    },
+    "falseAlarms": {
+      "n": 2,
+      "of": 5,
+      "percent": 40
+    },
+    "missed": [],
+    "alarms": [
+      "not-moved-in",
+      "helper-added"
+    ]
+  },
+  "all": {
+    "found": {
+      "n": 13,
+      "of": 13,
+      "percent": 100
+    },
+    "withExample": {
+      "n": 10,
+      "of": 13,
+      "percent": 76.9
+    },
+    "falseAlarms": {
+      "n": 5,
+      "of": 11,
+      "percent": 45.5
+    },
+    "missed": [],
+    "alarms": [
+      "comparison-flipped",
+      "constant-named",
+      "whole-number-limit",
+      "not-moved-in",
+      "helper-added"
+    ]
+  }
+}

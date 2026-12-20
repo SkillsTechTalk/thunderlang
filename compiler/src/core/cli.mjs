@@ -9,8 +9,11 @@
 //   - otherwise, a .thunder file whose first line cannot start a mission (fileKind in kind.mjs)
 // Everything else falls through to the mission commands, unchanged.
 
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, existsSync, statSync, readdirSync } from 'node:fs';
-import { resolve, relative, join, basename } from 'node:path';
+import { resolve, relative, join, basename, dirname } from 'node:path';
 import { checkLanguage } from './project-root.mjs';
 import { findProjectRoot, buildProject, findPython, runPython, missingPythonModules, missingPythonModuleText, newProject, loadProject, TARGETS, TARGET_NAMES } from './project.mjs';
 import { runTypeScript, missingPackages } from './typescript-run.mjs';
@@ -27,8 +30,9 @@ import { runWithEngine, testWithEngine, serveWithEngine, recordWithEngine, ENGIN
 import { screenApp, screenOutline, runInProcess } from './engine-core.mjs';
 import { hasScreens } from './target-react.mjs';
 import { reactStart } from './react-run.mjs';
+import { testEverywhere, renderEverywhere } from './everywhere.mjs';
 import { COMPILER_VERSION } from '../emit.mjs';
-import { fileKind, firstCodeLine } from './kind.mjs';
+import { fileKind, firstCodeLine, LANGUAGE_VERSION } from './kind.mjs';
 
 /** The format of a Time Machine recording (thunder run --record, thunder replay). */
 export const TIME_MACHINE_SCHEMA = 'thunder-time-machine-v1';
@@ -51,6 +55,9 @@ function parse(argv) {
     else if (x === '--json') a.json = true;
     else if (x === '--write' || x === '-w') a.write = true;
     else if (x === '--check') a.check = true;
+    else if (x === '--strict') a.strict = true;
+    else if (x === '--all-targets') a.everywhere = true;
+    else if (x === '--simplify') a.simplify = true;
     else if (x === '--force') a.force = true;
     else if (x === '--mission') a.mission = true;
     else if (x === '--run') a.run = true;
@@ -114,6 +121,37 @@ function problemWords(n, holes) {
   return holes ? `${p} and ${holes} hole${holes === 1 ? '' : 's'}` : p;
 }
 
+/** Which functions have a simpler form that Z3 proved the same (simplify-check.mjs, in a process of its own). */
+function provedSimpler(t) {
+  const files = buildProject({ root: t.root, single: t.file, write: false }).results.filter((r) => r.kind === 'src' && r.ok).map((r) => r.path);
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('../simplify-check.mjs', import.meta.url)), t.root ?? dirname(t.file), ...files], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  let said = {}; try { said = JSON.parse(r.stdout); } catch { throw new Error(`--simplify could not check the functions: ${(r.stderr || 'it ended without an answer').trim().split('\n').at(-1)}`); }
+  const checks = Object.entries(said).flatMap(([file, list]) => list.map((c) => ({ file, ...c })));
+  return { checks, accepted: new Map(files.map((f) => [f, new Set(checks.filter((c) => c.file === f && c.result === 'same').map((c) => c.function))])) };
+}
+function simplerWords(checks) {
+  if (!checks.length) return ['--simplify: nothing to simplify.'];
+  return checks.map((c) => (c.result === 'same' ? `--simplify: ${c.function} is simpler (${c.rewrites} change${c.rewrites === 1 ? '' : 's'}). Proven: it answers the same for every input.`
+    : `--simplify: ${c.function} was built as written. ${c.result === 'different' ? `The simpler form answers differently when ${c.example.says}. This is a problem in Thunder: please report it.` : c.reason}`));
+}
+
+/**
+ * thunder-build.json, next to the generated code: what it was made from and with. The same source, compiler, and target
+ * give the same file, byte for byte (no times, no folders), so it can be compared or kept.
+ */
+function writeRecord(build, checks = null) {
+  const hash = (path) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const uses = build.results.flatMap((r) => (r.info.modules ?? []).map((m) => ({ from: m.ecosystem ?? 'python', name: m.package ?? m.module, ...(m.version ? { version: m.version } : {}) })));
+  const record = {
+    schema: 'thunder-build-v1', thunder: COMPILER_VERSION, language: build.config?.language ?? LANGUAGE_VERSION, target: build.target,
+    entry: build.entry ? relative(build.base, build.entry.path).split('\\').join('/') : null,
+    sources: build.results.map((r) => ({ file: relative(build.base, r.path).split('\\').join('/'), sha256: hash(r.path) })).sort((a, b) => (a.file < b.file ? -1 : 1)),
+    libraries: [...new Map(uses.map((u) => [JSON.stringify(u), u])).values()],
+    ...(checks ? { simplified: checks.map(({ file, ...c }) => ({ file: relative(build.base, file).split('\\').join('/'), ...c })) } : {}),
+  };
+  writeFileSync(join(build.outDir, 'thunder-build.json'), `${JSON.stringify(record, null, 2)}\n`);
+}
+
 function report(build, cwd) {
   let n = 0;
   for (const r of build.results) for (const d of r.diagnostics) { warn(formatDiagnostic(d, relative(cwd, r.path) || r.rel)); n++; }
@@ -128,7 +166,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
   // An option Thunder doesn't know is refused, never ignored: "--core --target go" written as one word would otherwise
   // run the default target and look like it worked.
   if (a.unknown && cmd !== 'new') {
-    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force'];
+    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force', '--strict', '--all-targets', '--simplify'];
     const said = a.unknown.split(/\s+/)[0].split('=')[0];
     const near = known.find((k) => k === said) ? null : closestOption(said, known);
     warn(`thunder ${cmd}: I don't know the option "${a.unknown}".${a.unknown.includes(' ') ? ' Options are separate words: --core --target go.' : near ? ` Did you mean ${near}?` : ''} Options for Thunder programs: ${known.join(', ')}.`);
@@ -159,6 +197,13 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     if (a.engine !== null && !ENGINES.includes(a.engine)) { warn(`thunder ${cmd}: there is no engine "${a.engine}". Use --engine python (the default) or --engine thunder.`); return 2; }
     if (a.engine !== null && cmd !== 'run' && cmd !== 'test') { warn(`thunder ${cmd}: --engine is for thunder run and thunder test.`); return 2; }
     if (a.target !== null && !TARGETS.includes(a.target)) { warn(`thunder ${cmd}: there is no target "${a.target}". Use --target python (the default)${TARGETS.filter((x) => x !== 'python').map((x) => `, --target ${x}`).join('')}.`); return 2; }
+    if (a.everywhere) {
+      if (cmd !== 'test' || a.target !== null || a.engine !== null) { warn(`thunder ${cmd}: --all-targets is for thunder test, on its own: it runs the tests on the Thunder engine and in every language.`); return 2; }
+      const r = testEverywhere({ root: t.root, single: t.file, cwd });
+      if (a.json) { process.stdout.write(`${JSON.stringify(r, null, 2)}\n`); } else if (r.problems) { for (const d of r.problems) warn(formatDiagnostic(d, d.file)); } else if (!r.tests.total) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; } else say(renderEverywhere(r));
+      // 0: every language agrees and every test passes. 1: a test fails, or a language answers differently. 2: some language was not checked.
+      return r.problems || r.tests.failed.length || !r.agree ? 1 : r.complete ? 0 : 2;
+    }
     if (a.record != null) {
       if (cmd !== 'run') { warn(`thunder ${cmd}: --record is for thunder run.`); return 2; }
       if (!a.record) { warn('thunder run: --record needs a file to save the recording in, like --record run.trace.json'); return 2; }
@@ -166,13 +211,23 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
     }
     if (a.target !== null && a.target !== 'python' && a.engine === 'thunder') { warn(`thunder ${cmd}: choose one: --target ${a.target} runs compiled ${TARGET_NAMES[a.target] ?? a.target}, --engine thunder runs Thunder directly.`); return 2; }
     if (a.target === 'react' && cmd === 'test') { warn('thunder test: tests run on Python (the default) or on the Thunder engine (--engine thunder). --target react builds the app: thunder build --target react.'); return 2; }
-    const build = buildProject({ root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, engine: a.engine, refuseScreens: cmd === 'build' });
+    if (a.simplify && cmd !== 'build') { warn(`thunder ${cmd}: --simplify is for thunder build.`); return 2; }
+    const simpler = a.simplify ? provedSimpler(t) : null;
+    const build = buildProject({ ...(simpler ? { simplify: simpler.accepted } : {}), root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, engine: a.engine, refuseScreens: cmd === 'build', strict: cmd === 'check' && !!a.strict });
     if (cmd === 'check') {
-      if (a.json) { process.stdout.write(`${JSON.stringify({ ok: build.ok, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: r.diagnostics })) }, null, 2)}\n`); return build.ok ? 0 : 1; }
+      // --strict: also what can stop the program with nothing said about it (TC601 to TC603). Off by default, so a
+      // program that was fine stays fine.
+      const loose = a.strict ? build.results.flatMap((r) => (r.looseEnds ?? []).map((d) => ({ ...d, file: relative(cwd, r.path) }))) : [], good = build.ok && !loose.length;
+      if (a.json) { process.stdout.write(`${JSON.stringify({ ok: good, files: build.results.map((r) => ({ file: relative(cwd, r.path), diagnostics: [...r.diagnostics, ...(a.strict ? r.looseEnds ?? [] : [])] })) }, null, 2)}\n`); return good ? 0 : 1; }
       const n = report(build, cwd);
       const holes = holeCount(build);
       if (n && holes === n) { warn(`thunder check: a draft with ${holes} hole${holes === 1 ? '' : 's'} to fill in, and nothing else to fix.`); return 1; }
       if (n) { warn(`thunder check: ${problemWords(n, holes)} in ${build.results.filter((r) => !r.ok).length} of ${build.results.length} file${build.results.length === 1 ? '' : 's'}.`); return 1; }
+      if (loose.length) {
+        for (const d of loose) warn(formatDiagnostic(d, d.file));
+        warn(`thunder check --strict: ${loose.length} place${loose.length === 1 ? '' : 's'} where the program can stop and nothing says what to do then.`);
+        return 1;
+      }
       say(`thunder check: no problems in ${build.results.length} Thunder Core file${build.results.length === 1 ? '' : 's'}.`);
       return 0;
     }
@@ -184,6 +239,8 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       return 1;
     }
     const out = relative(cwd, build.outDir) || '.';
+    if (cmd === 'build') writeRecord(build, simpler?.checks);
+    if (simpler) for (const l of simplerWords(simpler.checks)) say(l);
     if (cmd === 'run' && a.record == null && build.entry && hasScreens(build.entry.info)) return showScreens(build, warn);
     if (cmd === 'build' && build.target === 'react') {
       const shown = build.results.filter((r) => r.kind !== 'test' && hasScreens(r.info));

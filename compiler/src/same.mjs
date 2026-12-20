@@ -137,7 +137,7 @@ export function compareRules(oldItem, newItem) {
 }
 
 /** compareRules for two rules already drawn as cards (plainFromReading), such as a model member's `rule`. */
-export function comparePlainRules(a, b) {
+export function comparePlainRules(a, b, { all = 0 } = {}) {
   // Inputs are matched by name in any convention, not by spelling: distance_km and distanceKm are one fact. A fact
   // from the code's own state keeps its whole path: the order's status is not the invoice's.
   const key = (i) => `${nameKey(String(i.id ?? i.label).replace(/^(?:self|this)_(?=.)/, ''))}:${i.kind}`;
@@ -179,13 +179,19 @@ export function comparePlainRules(a, b) {
   // Too many to try all of: those tried are spread over the whole range, and "same" is not said.
   const capped = total > MAX_CASES;
   const tries = capped ? MAX_CASES : total;
+  let first = null; const differences = []; // (`all`: every case that differs, up to that many)
   for (let k = 0; k < tries; k++) {
     let at = capped ? Math.floor((k * total) / tries) + (k % 7) : k;
     const values = {};
     for (let i = axes.length - 1; i >= 0; i--) { const [id, vs] = axes[i]; values[id] = vs[at % vs.length]; at = Math.floor(at / vs.length); }
     const x = answerOf(a, values), y = answerOf(bAsA, values);
-    if (x !== y) return { same: false, tried: k + 1, inputs: inputs.filter((i) => usedNow.has(i.id)), uses, counterexample: { values: { ...values }, facts: inputs.filter((i) => usedNow.has(i.id)).map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : i.kind === 'text' ? JSON.stringify(values[i.id]) : values[i.id]}`).join(', '), old: x, new: y } };
+    const found = () => ({ same: false, tried: k + 1, inputs: inputs.filter((i) => usedNow.has(i.id)), uses, counterexample: { values: { ...values }, facts: inputs.filter((i) => usedNow.has(i.id)).map((i) => `${i.label} ${i.kind === 'yesno' ? (values[i.id] ? i.yes ?? 'yes' : i.no ?? 'no') : i.kind === 'text' ? JSON.stringify(values[i.id]) : values[i.id]}`).join(', '), old: x, new: y }  });
+    // An example in whole numbers is shown when there is one: 100, not 99.5.
+    if (x !== y && !all) { if (Object.values(values).every((v) => typeof v !== 'number' || Number.isInteger(v))) return found(); first ??= found(); continue; }
+    if (x !== y) { first ??= found(); differences.push({ values: { ...values }, old: x, new: y }); if (differences.length >= all) break; }
   }
+  if (first && !all) return first;
+  if (first) return { ...first, tried: tries, differences, ...(capped ? { capped: true } : {}) };
   if (capped) return { same: false, tried: tries, total, capped: true, unsure: true, uses, reason: `The same answer on the ${tries} cases tried, of ${total}; the rest were not tried, so they may differ.` };
   return { same: true, tried: tries, total, uses };
 }

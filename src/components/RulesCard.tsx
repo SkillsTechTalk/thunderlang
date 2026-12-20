@@ -3,7 +3,7 @@
 import { HighlightedSentence } from "@/lib/reading";
 export type Card = { v: 1; language: string; decisions: { name: string; rules: { when: string; result: string }[]; otherwise: string | null }[] };
 
-export const LANGUAGE_NAMES: Record<string, string> = { typescript: "TypeScript", javascript: "JavaScript", python: "Python", csharp: "C#", java: "Java", go: "Go", rust: "Rust", kotlin: "Kotlin", php: "PHP", ruby: "Ruby", swift: "Swift", c: "C", cpp: "C++", sql: "SQL", r: "R", scala: "Scala", elixir: "Elixir" };
+export const LANGUAGE_NAMES: Record<string, string> = { typescript: "TypeScript", javascript: "JavaScript", python: "Python", csharp: "C#", java: "Java", rattle: "Rattle", go: "Go", rust: "Rust", kotlin: "Kotlin", php: "PHP", ruby: "Ruby", swift: "Swift", c: "C", cpp: "C++", sql: "SQL", r: "R", scala: "Scala", elixir: "Elixir" };
 
 export function RulesCard({ card }: { card: Card }) {
   const lang = LANGUAGE_NAMES[card.language] ?? "this";

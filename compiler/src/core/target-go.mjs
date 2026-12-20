@@ -377,6 +377,30 @@ class Gen {
       case 'do': this.line(L, `_ = ${this.x(s.e)}`); return;
       case 'leave': this.line(L, this.jumpCode('break')); return;
       case 'skip': this.line(L, this.jumpCode('continue')); return;
+      case 'scoped': {
+        const ret = this.fresh('ret'), flag = this.fresh('gave'), failure = this.fresh('failure');
+        const closure = { ret, flag, jump: this.fresh('jump'), jumps: new Set() }, top = this.out.length;
+        this.emit(`{ var ${ret} T.V; ${flag} := false; _ = ${ret}`, L);
+        this.ind++;
+        this.emit(`${failure} := T.Try(func() {`, L);
+        this.ind++;
+        this.closures.push(closure);
+        this.around.push(closure);
+        this.block(s.body, isVoid);
+        this.around.pop();
+        this.closures.pop();
+        this.ind--;
+        this.emit('})');
+        const file = this.x(s.e);
+        this.emit(`if ${failure} != nil { T.CloseAfter(${file}, true); panic(${failure}) }`);
+        this.line(L, `T.CloseAfter(${file}, false)`);
+        this.emit(`if ${flag} { ${this.giveCode(ret, isVoid)} }`);
+        if (closure.jumps.size) this.out[top] = this.out[top].replace('{ var ', `{ ${closure.jump} := ""; var `);
+        for (const word of closure.jumps) this.emit(`if ${closure.jump} == ${goStr(word)} { ${this.jumpCode(word)} }`);
+        this.ind--;
+        this.emit('}');
+        return;
+      }
       case 'tryFail': {
         const ret = this.fresh('ret'), flag = this.fresh('gave'), failure = this.fresh('failure');
         const closure = { ret, flag, jump: this.fresh('jump'), jumps: new Set() }, top = this.out.length;

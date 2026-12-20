@@ -146,6 +146,7 @@ export function wordCounts(said) {
  * which `!` is a negation (not a TypeScript non-null claim) and which words are inside strings.
  */
 export function accountsFor(code, said, tree = null) {
+  said = unchained(said);
   // Operators left as symbols mean the code was not put into words.
   const bare = stripQuoted(String(said).replace(/`[^`]*`/g, 'Q').replace(/(\w)'s\b/g, '$1s'));
   if (/&&|\|\||[!=]==?|<=|>=|\s[<>]\s|^\s*[<>]|\bis is\b/.test(bare)) return false;
@@ -155,6 +156,28 @@ export function accountsFor(code, said, tree = null) {
   const named = (String(code).match(/\bIsNullOr(?:Empty|WhiteSpace)\s*\(/g) || []).length;
   return c.neg === w.neg && c.logic + named === w.logic && w.compare >= c.compare;
 }
+
+// Python's `0 <= a <= 100` compares a once with each end. In words a person says where a is, not where 0 is:
+//   0 is at most a is at most 100      ->  a is between 0 and 100
+//   lo is at most a is less than hi    ->  a is at least lo and less than hi
+// Only for a comparison the reader knows to be a chain: in JavaScript the same text compares yes or no with 100.
+const SIDE = { __proto__: null, 'at most': 'at least', 'less than': 'more than', 'at least': 'at most', 'more than': 'less than' };
+/** One chain in words ("0 is at most a is at most 100"), said about the value in the middle; any other text unchanged. */
+export function chainSaid(said) {
+  const m = /^(not )?(.+?) is (at most|less than) (.+?) is (at most|less than) (.+)$/.exec(said);
+  if (!m || /["`]| is (?:at most|less than|at least|more than) /.test(`${m[2]}${m[4]} ${m[6]}`)) return said;
+  const [, not, a, one, x, two, b] = m;
+  if (one === 'at most' && two === 'at most') return `${x} is ${not ? 'not ' : ''}between ${a} and ${b}`;
+  const said2 = `${x} is ${SIDE[one]} ${a} and ${two} ${b}`;
+  return not ? `not (${said2})` : said2;
+}
+const SUBJECT = '(?<![\\w$])((?:(?!\\b(?:and|or|if|If|not|when|whether)\\b)[^(),])+?)';
+const BETWEEN = new RegExp(`${SUBJECT} is (not )?between (.+?) and (.+?)(?= and | or |\\)|$)`, 'g');
+const BOTH_ENDS = new RegExp(`${SUBJECT} is (at least|more than) ([^()]+?) and (at most|less than) `, 'g');
+/** The same words with each chain as the code has it, for the checks that count what the code compares. */
+export const unchained = (said) => (/\bbetween\b|\band (?:at most|less than)\b/.test(said) ? String(said)
+  .replace(BETWEEN, (m, x, not, a, b) => `${not ? ' not ' : ' '}${a} is at most${x.startsWith(' ') ? x : ` ${x}`} is at most ${b}`)
+  .replace(BOTH_ENDS, (m, x, one, a, two) => ` ${a} is ${SIDE[one]}${x.startsWith(' ') ? x : ` ${x}`} is ${two} `) : said);
 
 /** A piece of code shown as code: in backticks, shortened visibly when it is long. */
 export const asCodeWords = (code, n = 120) => { const t = String(code).replace(/\s+/g, ' ').trim(); return `\`${t.length > n ? `${t.slice(0, n - 1)}…` : t}\``; };

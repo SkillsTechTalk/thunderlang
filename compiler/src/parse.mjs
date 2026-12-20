@@ -167,18 +167,31 @@ function parseExperience(name, node) {
 // Decision / rules (intent-graph-v1 Gap 4).
 function parseDecision(name, node) {
   const dec = { name, inputs: [], rules: [], default: null, explanationRequired: false, owner: null, line: node.line };
-  for (const c of node.children.filter((x) => !isNote(x))) {
+  // The ordinary reader stays permissive. A proof must not depend on an ignored or overwritten line.
+  const issues = [];
+  Object.defineProperty(dec, 'decisionIssues', { value: issues });
+  const issue = (c) => issues.push(`Check the decision syntax at line ${c.line}: ${c.text}`);
+  for (const c of kids(node)) {
     const k = firstWord(c.text); const a = rest(c.text);
-    if (k === 'inputs') dec.inputs.push(...leafItems(c));
+    if (k === 'inputs') {
+      if (a || dec.inputs.length || kids(c).some((x) => kids(x).length)) issue(c);
+      dec.inputs.push(...leafItems(c));
+    }
     else if (k === 'rule') {
       const kv = { __proto__: null };
-      for (const ch of c.children.filter((x) => !isNote(x))) kv[firstWord(ch.text)] = rest(ch.text);
+      for (const ch of kids(c)) {
+        const key = firstWord(ch.text);
+        if (!['when', 'return'].includes(key) || key in kv || kids(ch).length) issue(ch);
+        kv[key] = rest(ch.text);
+      }
       dec.rules.push({ name: a || null, when: kv.when || null, result: kv.return || null, priority: kv.priority || null, line: c.line });
     } else if (k === 'default') {
       const ret = c.children.find((x) => firstWord(x.text) === 'return');
+      if (dec.default != null || (a ? kids(c).length : !ret || kids(c).length !== 1 || kids(ret).length)) issue(c);
       dec.default = ret ? rest(ret.text) : (a || null);
     } else if (k === 'explanation') dec.explanationRequired = /required/.test(a);
     else if (k === 'owner') dec.owner = a || null;
+    else issue(c);
   }
   return dec;
 }
@@ -187,18 +200,39 @@ function parseDecision(name, node) {
 // `decide <Decision>` + expect clauses. The runner generates many cases and shrinks failures.
 function parseProperty(name, node) {
   const prop = { name, vars: [], decide: null, expects: [], line: node.line };
-  for (const c of node.children.filter((x) => !isNote(x))) {
+  // Keep these off the serialized AST, while letting both test runners reject lost assertions.
+  const issues = [], seen = new Set();
+  Object.defineProperty(prop, 'propertyIssues', { value: issues });
+  const issue = (c) => issues.push(`Check the property syntax at line ${c.line}: ${c.text}`);
+  for (const c of kids(node)) {
     const k = firstWord(c.text); const a = rest(c.text);
+    const key = k === 'when' ? 'decide' : k.toLowerCase();
+    if (seen.has(key) && key !== 'expect') issue(c);
+    seen.add(key);
     if (k === 'forAll' || k === 'forall') {
+      if (a || !kids(c).length) issue(c);
       for (const v of c.children.filter((x) => !isNote(x))) {
         const m = v.text.trim().match(/^([A-Za-z_]\w*)\s*:\s*(\w+)(?:\s+where\s+(.+))?$/);
-        if (!m) continue;
-        const whereChild = (v.children || []).find((x) => firstWord(x.text) === 'where');
+        if (!m) { issue(v); continue; }
+        const whereChild = kids(v).find((x) => firstWord(x.text) === 'where');
+        if (kids(v).length && (m[3] || kids(v).length !== 1 || !whereChild || !rest(whereChild.text) || kids(whereChild).length)) issue(v);
         prop.vars.push({ name: m[1], type: m[2], where: m[3] || (whereChild ? rest(whereChild.text) : null) });
       }
-    } else if (k === 'decide') prop.decide = a || (c.children[0] && c.children[0].text.trim()) || null;
-    else if (k === 'when') { const dm = a.match(/(?:decide|execute)\s+(\w+)/); if (dm) prop.decide = dm[1]; }
-    else if (k === 'expect') for (const e of c.children.filter((x) => !isNote(x))) prop.expects.push(e.text.trim());
+    } else if (k === 'decide') {
+      const nested = kids(c);
+      if (a ? nested.length : nested.length !== 1 || kids(nested[0]).length) issue(c);
+      prop.decide = a || nested[0]?.text.trim() || null;
+    } else if (k === 'when') {
+      const dm = a.match(/(?:decide|execute)\s+(\w+)/);
+      if (!/^(?:decide|execute)\s+\w+$/.test(a) || kids(c).length) issue(c);
+      if (dm) prop.decide = dm[1];
+    } else if (k === 'expect') {
+      if (a || !kids(c).length) issue(c);
+      for (const e of kids(c)) {
+        if (kids(e).length) issue(e);
+        prop.expects.push(e.text.trim());
+      }
+    } else issue(c);
   }
   return prop;
 }

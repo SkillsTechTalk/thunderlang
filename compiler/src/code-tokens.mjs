@@ -17,8 +17,10 @@ const OPS = '>>>= ... === !== **= <<= >>= >>> &&= ||= ??= //= <=> ..= ..< ?-> =>
 const BEFORE_REGEX = new Set('return typeof instanceof in of new delete void throw case do else yield await'.split(' '));
 const ENDS_LINE = new Set('return throw break continue yield async'.split(' '));
 
-/** The code as tokens ({ t, k }: k is id, str, num, op, nl, indent, dedent). `exact` on the list: the code's own text. */
-export function codeTokens(src, language) {
+/** The code as tokens ({ t, k }: k is id, str, num, op, nl, indent, dedent). `exact` on the list: the code's own text.
+ *  `places`: each token also says where it starts (`at`). */
+export function codeTokens(src, language, { places = false } = {}) {
+  if (language === 'rattle') language = 'rust'; // (the same words and signs)
   const out = [];
   const s = String(src ?? '');
   const py = language === 'python', js = JS.has(language);
@@ -29,10 +31,11 @@ export function codeTokens(src, language) {
   if (language === 'sql' && /\\'|"""/.test(s)) exact = true;
   if (language === 'cpp' && /R"/.test(s)) exact = true;
   if (js && /<\/|\/>/.test(s)) exact = true; // JSX: its text is not code, and its spaces show
-  const push = (t, k) => { out.push(gap && SPACES_MATTER.has(language) && k !== 'nl' ? { t, k, gap: true } : { t, k }); gap = false; };
+  let here = 0; // (where the token being read starts)
+  const push = (t, k) => { out.push({ t, k, ...(gap && SPACES_MATTER.has(language) && k !== 'nl' ? { gap: true } : {}), ...(places ? { at: here } : {}) }); gap = false; };
   const nl = () => { if (out.length && !['nl', 'indent', 'dedent'].includes(out.at(-1).k)) push('\n', 'nl'); };
   for (let i = 0; i < s.length;) {
-    const c = s[i];
+    const c = s[i]; here = i;
     if (lineStart && py && !open.length) {
       // Python: indentation is meaning, so it is kept as indent / dedent tokens (blank and comment lines skipped).
       let j = i, w = 0;

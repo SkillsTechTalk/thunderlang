@@ -1,0 +1,309 @@
+# Claims: what must always be true of a rule
+
+A test says what a rule gives for one input. A **claim** says what must be true for every input: "only eligible
+requests are approved". You write claims in a small file beside the code. Thunder checks them, shows you an input that
+breaks one, and can stop a change that would.
+
+```
+   your claims  ──┐
+                  ├─▶  Is there any input where the claim is not true?
+   the rule  ─────┘
+                        no   ─▶  Proven     it holds for every input listed
+                        yes  ─▶  Violated   here is one, and we ran it
+```
+
+## A first claim
+
+The rule, in `Refund.thunder`:
+
+```thunder
+To refund with amount as money and days as whole number:
+  Give "approve" when amount is between $0 and $100 and days is between 0 and 30
+  Give "review"
+```
+
+What the team says about it, in `Refund.claims.json`:
+
+```json
+{
+  "schema": "thunder-claims-v1",
+  "rule": { "file": "Refund.thunder", "name": "refund", "version": "1" },
+  "claims": [
+    {
+      "id": "REFUND-1",
+      "says": "Only eligible requests are approved",
+      "when": "answer is \"approve\"",
+      "then": "amount is between $0 and $100 and days is between 0 and 30"
+    },
+    {
+      "id": "REFUND-2",
+      "says": "Every eligible request is approved",
+      "when": "amount is between $0 and $100 and days is between 0 and 30",
+      "then": "answer is \"approve\""
+    }
+  ]
+}
+```
+
+`answer` is what the rule gives. Check it:
+
+```sh
+thunder prove Refund.claims.json --solver z3
+```
+
+Now change "between $0 and $100" in the rule to "at least $0 and amount is less than $100", and check again:
+
+```
+  ✔ Proven      REFUND-1  Only eligible requests are approved
+  ✘ Violated    REFUND-2  Every eligible request is approved
+      Broken when amount is $100.00 and days is 0: it gives review. Run again in Thunder: the same.
+      Keep it as a test:
+        Test "REFUND-2: Every eligible request is approved":
+          Expect refund with $100.00 and 0 to be "approve"
+```
+
+The first claim still holds: nothing wrong is approved. Only the second one sees that a right request is refused. Most
+rules need both: **nothing wrong gets through**, and **everything right does**.
+
+These files are in `examples/verification`, with the same rule in Python.
+
+## With Z3, and without
+
+| Command | What it does | The word |
+|---|---|---|
+| `thunder prove <file>` with claims | tries edge cases: each number in the rule, and one step either side | Tested |
+| `… --solver z3` | looks at every input, all at once | Proven |
+| `… --solver z3 --same-as <file>` | do two versions of the rule answer the same for every input? | Proven, or an input where they differ |
+
+[Z3](https://github.com/Z3Prover/z3) is a free program from Microsoft Research that answers questions about formulas. You
+install it yourself (`brew install z3`, `apt install z3`, or `winget install Microsoft.Z3`). Thunder never downloads it, and
+everything else in Thunder works without it. `--z3 <full path>` or `THUNDER_Z3` picks one. One inside your project is
+refused: a project must not bring the program that judges it. `--timeout <seconds>` is for each question (10 by default).
+
+Exit codes: **0** every claim holds, **1** one is broken, **2** the command or the claims file is wrong, **3** something
+was not settled. What was not settled is never counted as holding.
+
+## Trying it on the code you ship
+
+A proof is about the rule. These check the code around it, and say so separately:
+
+| Add | What it does | The word |
+|---|---|---|
+| `--replay` | runs a broken example in your own Python, TypeScript, or JavaScript function, and says whether it gives the same | one real run |
+| `--all-targets` | runs the rule in all six languages Thunder writes, on the broken examples, the edges of the rule, and 40 more inputs in between (the same ones every time) | Tested |
+| `--built <folder>` | runs code `thunder build` wrote there before, instead of writing it again, and finds the line that is wrong | Tested |
+| `--try "amount is $10 and sender is $25"` | adds one input of your own to the two above (name every input) | |
+| `--save-test <test file>` | adds the broken example to your test file. It fails until the rule, or the code, is fixed | |
+
+`--replay` runs your code, so it only happens when you ask. It has a time limit and is not a sandbox: use it on code you
+would run anyway. If your function and Thunder's translation give different answers, the translation is wrong there, and
+Thunder says not to rely on it.
+
+`--save-test` takes the expected answer from the claim, never from what the code gives now, and never adds the same test
+twice.
+
+A language that is not installed is not counted as agreeing. With `--all-targets`, exit code 1 also means a language
+answered differently, and 3 that one could not be checked.
+
+### From a wrong answer to its line
+
+A rule can be right while the code made from it is not: someone edited the code after Thunder wrote it. Say the C#
+transfer now adds $9 where the rule says `recipient + amount`:
+
+```sh
+thunder build Transfer.thunder --target csharp          # writes generated/csharp, and then it is changed
+thunder prove Transfer.claims.json --built generated
+```
+
+```text
+When amount is $10.00 and sender is $25.00 and recipient is $5.00:
+  Thunder: takes $10 from sender and adds $10 to recipient
+  C#:      takes $10 from sender and adds $9 to recipient
+  Breaks TRANSFER-1: No money appears or disappears
+Where it comes from: the C# was changed after Thunder wrote it. The rule is not the problem.
+  transfer.cs, line 25
+  made from Transfer.thunder, line 9
+```
+
+There are three places a wrong answer can come from, and the report names one:
+
+- **The rule.** The claims break in Thunder too, and the languages agree with it. You get the line in the Thunder file.
+- **The code was changed.** Fresh code answers right, and yours does not. You get your line, and what Thunder writes there.
+- **Thunder wrote wrong code.** Nobody changed it. That is a fault in Thunder: please report it.
+
+Line marks are trusted only when `thunder-build.json` says the code was made from this very file (a test added at its end
+is fine). Otherwise the state is **out of date**, and it is not counted as agreeing.
+
+To watch it happen, in any of the six languages: `node examples/verification/follow-a-defect.mjs csharp`. It changes a
+copy, finds the fault, keeps the input as a test, sees it fail, builds again, and sees it pass.
+
+### The code, proved for every input
+
+Running 111 inputs can still miss one. Add `--solver z3` to `--all-targets` or `--built`, and Thunder also compares the
+code with the rule for **every** input:
+
+```text
+  Transfer.thunder ── Thunder reads the rule ──▶ what the rule does ─┐
+                                                                     ├─▶ Z3: any input where they differ?
+  transfer.py ─────── read back on its own ────▶ what the code does ─┘
+```
+
+```text
+Python 3.14                agrees (113 tests ran)
+  Proven: transfer.py answers as the rule does, for every input.
+```
+
+Say someone adds a line that goes wrong only when the amount is exactly $7.31. All 113 tests still pass. The proof finds
+$7.31, runs the code on it to be sure, and shows the line. See it happen: `node examples/verification/one-amount.mjs python` (or
+`typescript`, `csharp`, `java`, `go`, `rust`).
+
+The part that reads the code back is separate from the part that writes it, so a mistake in writing is not repeated in
+reading. It knows the shapes Thunder writes for rules, in all six languages, and the language does not have to be
+installed. It never guesses. You see **Not proved for every input**, with the reason, when:
+
+- the code has a step it does not know, or one the model does not cover (the list under "What Proven covers");
+- anything outside the functions was changed, or a file Thunder did not write was added next to them.
+
+The result is then what it was without the solver: Tested, on the inputs that ran.
+
+This proof relies on the small runtime Thunder puts next to the code (`thunder_runtime.py` and its sisters, which do the
+money arithmetic) and on the language itself. Those are tested, not proved.
+
+## Who keeps the promise
+
+`given` is a promise: the proof holds as long as it is kept. Someone has to keep it, and that is whoever calls the rule. So
+Thunder checks them too. This is `examples/verification/Transfer.thunder`:
+
+```thunder
+An Outcome has:
+  accepted is yes or no
+  sender is money
+  recipient is money
+
+To transfer with amount as money, sender as money, recipient as money:
+  If amount is at most $0 or amount is more than sender:
+    Give an Outcome with accepted no and sender sender and recipient recipient
+  Give an Outcome with accepted yes and sender sender - amount and recipient recipient + amount
+
+To pay rent with rent as money and balance as money:
+  If balance is less than $0:
+    Stop "the account is overdrawn"
+  Give transfer with rent, balance, and $0
+```
+
+The claims say: no money appears or disappears, no balance goes below $0, a transfer the sender can afford goes through, any
+other is refused, and a refused one changes nothing. They are given `sender is at least $0` and `recipient is at least $0`.
+
+`pay rent` calls `transfer`, so it has a line of its own in the result:
+
+```
+  ✔ Proven      given, in pay rent  pay rent keeps what transfer is given
+```
+
+Take out its check for an overdrawn account, and that line breaks, with the input that gets through and the line that
+hands it over. Limits you put on an input (`"from"`, `"to"`, `"oneOf"`) are promises in the same way. Only functions in the
+same file are looked at, and a caller Thunder can't model is Unverified, never skipped.
+
+## When the rule asks something outside
+
+A rule may ask a library, and nobody here can prove what a library does. Say what you take as true, and who says so:
+
+```json
+"assumes": [
+  { "call": "fraud.score", "gives": { "kind": "whole number", "from": 0, "to": 100 }, "source": "The fraud-kit guide, page 4" }
+]
+```
+
+```
+   your rule          what the library answers
+   checked     ◀───   assumed, for every answer it may give
+```
+
+The rule is then checked for **every** answer in that range, not for the one the library happened to give. The result lists
+it each time as "Assumed, not checked", with the source. An assumption without a source is refused. Without `assumes`, a rule
+that calls a library is Unverified. Thunder assumes the library always answers: what happens when it fails is not checked.
+
+## What a claim can say
+
+- **`when` and `then`**: in these cases, this must be true. Without `when`: always.
+- **`when` and `never`**: in these cases, this must not happen.
+- **`given`** (for the whole file): facts about the inputs you promise, such as `"source is at least $0"`. They are listed
+  with every result, because the proof rests on them.
+- **`inputs`**: what each input is. A Thunder rule already says so. For code in other languages, say it here:
+  `"amount": "money"`, `"days": { "kind": "whole number", "from": 0, "to": 365 }`, `"plan": { "oneOf": ["free", "pro"] }`.
+- **`enforce`**: `"block"` makes `thunder review` fail when the claim is broken. `"report"` (the usual) only shows it.
+- **`fix`**: what to do when it breaks, in your words.
+
+The conditions are Thunder: the same words as in a rule, read by the same checker. They can read parts of an answer
+(`answer's balance is at least $0`). They cannot name the program's own values: a claim that says "at most the limit"
+would agree with any limit.
+
+A rule that stops gives no answer, so a claim about `answer` is not true there.
+
+## In a review
+
+`thunder review` (and the [GitHub action](./github-action.md)) finds every `*.claims.json` and checks it before and after
+the change, on edge cases. A claim that no longer holds is a risk, with the inputs that break it, what the rule gave
+before, and where the claim is.
+
+**The claims from before the change decide.** If a change also edits, removes, or breaks a claims file, the earlier claims
+are still checked, and the edit is shown for someone to approve. A claim that was already broken is shown, but not blamed
+on this change.
+
+## What "Proven" covers
+
+It is about the rule as Thunder reads it, for the inputs listed above the result. It is not about your database, your
+network, or how the code is called.
+
+- **Exact numbers.** Money is whole cents, from -$1,000,000,000,000 to $1,000,000,000,000 unless you say otherwise
+  (`"decimals": 3` for tenths of a cent). Nothing is rounded along the way: a sum that could need more than the 28 digits
+  Thunder keeps is refused.
+- **Code in other languages** is checked through Thunder's exact translation of it, and the result says so. Sums of
+  decimals are refused there, because those languages round them.
+- **Not covered, and refused with the line**: loops, lists, dates, saved data, calls to other services, multiplying two
+  inputs, dividing by an input.
+- **Claims that check nothing are not Proven.** Thunder says so when no input fits what is given, when the rule never gets
+  to the `when`, or when the claim would be true whatever the rule gave.
+- **What you rely on**: for the rule, Thunder's reader, its model of a rule, and Z3. For the code, also its small runtime and the language.
+  Every example from Z3 is run again in Thunder's own
+  engine. If the two do not agree, the result is Unverified, and it is a mistake in Thunder for us to fix. The model is
+  checked against the engine on random rules in our tests.
+
+## Keeping the result
+
+`--out refund.proof.json` writes a record: each claim, its fingerprint, the program's fingerprint, Z3's version, and what it
+covers. It has no date or time in it, so the same files give the same record.
+`thunder prove Refund.claims.json --solver z3 --record refund.proof.json` says whether it is still about these files, and
+proves it again from the start. Changing the rule changes the program's fingerprint, not the claim's: what was reviewed
+stays the same, and you can see that.
+
+This asks Z3 the same questions again, from your files. It is not a separate check of a proof by another program: you still
+rely on the reader, the model, and Z3 named above.
+
+## Fixing a broken claim
+
+Fix the rule, not the claim. If a change (yours or an AI's) also edits the claim, adds a `given` that leaves the failing input
+out, drops it, or stops it from blocking, `thunder review` still checks the claim from before, still shows the input that
+breaks it, and asks for a person to approve the edit.
+
+## Simpler code, proven the same
+
+`thunder build --target python --simplify` writes simpler conditions where it can: `not (a is less than b)` becomes `a is at
+least b`, and `10 * 3` becomes `30`. Each changed function is compared with the one you wrote, for every input, with Z3. Only
+a function that is Proven the same is used. Any other is built as you wrote it, and Thunder says why.
+
+This is about that one step. It does not prove the rest of the compiler, or the code in the other language: for those, run
+`thunder test --all-targets`. `thunder-build.json` lists what was checked.
+
+## For tools
+
+```js
+import { readClaims, testClaims } from "@skillstech/thunderlang/program"; // anywhere, also in a browser
+import { proveClaims, proveSame } from "@skillstech/thunderlang/prove";   // Node, with Z3 installed
+
+const { ok, problems, claims } = readClaims(text);
+const r = await proveClaims([{ path: "Refund.thunder", source }], claims);
+r.status; // "proven", "violated", or "incomplete"
+```
+
+`--json` gives the same (`thunder-claims-proof-v1`). The shape of a claims file is in `claims.schema.json` in the package.

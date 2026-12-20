@@ -45,7 +45,9 @@ function workspaceFor(uri, docs) {
 
 const range = (o) => ({ start: { line: o.line - 1, character: o.col - 1 }, end: { line: o.line - 1, character: o.col - 1 + o.length } });
 
-function toCoreDiagnostic(d, lines) {
+/** A whole line, without its indentation. */
+const lineRange = (lines, n) => { const text = lines[n - 1] ?? ''; return { start: { line: n - 1, character: text.length - text.trimStart().length }, end: { line: n - 1, character: text.length } }; };
+function toCoreDiagnostic(d, lines, uri = null) {
   const line = Math.max(0, (d.line ?? 1) - 1);
   const text = lines[line] ?? '';
   const start = d.hole?.col ? d.hole.col - 1 : Math.max(0, text.length - text.trimStart().length);
@@ -55,6 +57,7 @@ function toCoreDiagnostic(d, lines) {
     code: d.code,
     source: 'thunder',
     message: d.message + (d.hint ? `\n\n${d.hint}` : ''),
+    ...(uri && d.related?.length ? { relatedInformation: d.related.map((r) => ({ location: { uri, range: lineRange(lines, r.line) }, message: r.message })) } : {}),
   };
 }
 
@@ -129,7 +132,7 @@ export function startLspServer({ readable = process.stdin, writable = process.st
       try {
         const w = workspaceFor(uri, docs);
         const r = symbolIndex(w.files).results.find((x) => x.path === w.path);
-        diags = (r?.diagnostics ?? []).map((d) => toCoreDiagnostic(d, lines));
+        diags = (r?.diagnostics ?? []).map((d) => toCoreDiagnostic(d, lines, uri));
       } catch { diags = []; }
       notify('textDocument/publishDiagnostics', { uri, diagnostics: diags });
       return;
@@ -150,12 +153,24 @@ export function startLspServer({ readable = process.stdin, writable = process.st
             definitionProvider: true,
             referencesProvider: true,
             renameProvider: { prepareProvider: true },
+            codeActionProvider: { codeActionKinds: ['quickfix'] },
           },
           serverInfo: { name: 'thunderlang-lsp', version: COMPILER_VERSION },
         });
         break;
       case 'initialized':
         break;
+      // Fixes Thunder can offer: lines a person reviews (a missing case, with a hole for what happens then).
+      case 'textDocument/codeAction': {
+        const uri = msg.params?.textDocument?.uri, text = docs.get(uri) || '', lines = text.split('\n'), at = msg.params?.range;
+        let found = [];
+        try { if (isCoreText(uri, text)) { const w = workspaceFor(uri, docs); found = symbolIndex(w.files).results.find((x) => x.path === w.path)?.diagnostics ?? []; } } catch { found = []; }
+        respond(msg.id, found.filter((d) => d.fix && (!at || (d.line - 1 >= at.start.line && d.line - 1 <= at.end.line))).map((d) => {
+          const indent = /^\s*/.exec(lines[d.fix.like - 1] ?? '')[0], eol = { line: d.fix.after - 1, character: (lines[d.fix.after - 1] ?? '').length };
+          return { title: d.fix.title, kind: 'quickfix', diagnostics: [toCoreDiagnostic(d, lines, uri)], edit: { changes: { [uri]: [{ range: { start: eol, end: eol }, newText: d.fix.lines.map((l) => `\n${indent}${l}`).join('') }] } } };
+        }));
+        break;
+      }
       case 'shutdown':
         respond(msg.id, null);
         break;

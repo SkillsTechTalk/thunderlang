@@ -12,15 +12,31 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { Worker, MessageChannel, receiveMessageOnPort } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
+import * as fs from 'node:fs';
 import { resolve as resolvePath, dirname } from 'node:path';
 import { ENGINES, pythonModulesUsed, refusalText, runInProcess as runCore, testInProcess as testCore, recordedRun as recordCore, engineForServing, ThunderErr, PyErr } from './engine-core.mjs';
-import { asPyErr, explain, NOT_GIVEN } from './engine-values.mjs';
+import { asPyErr, explain, NOT_GIVEN, nodeFiles } from './engine-values.mjs';
 import { dataJson, storesNow, FETCH_SCRIPT, pathParts, requestTarget, routeFor, requestInputs, listenProblem } from './store-format.mjs';
 
 export { ENGINES, pythonModulesUsed, refusalText, ThunderErr, PyErr };
 
 /** Files a program reads come from disk, relative to the folder it runs in. */
 const readText = (path, cwd) => readFileSync(resolvePath(cwd, path), 'utf8');
+
+/** Files a program opens in a block. `undo` puts back each file as it was before the program first wrote it. */
+function filesHere() {
+  const files = nodeFiles(fs, resolvePath), was = new Map();
+  return {
+    files: { open(path, cwd, mode) {
+      const full = resolvePath(cwd, path);
+      let before; if (mode === 'write' && !was.has(full)) { try { before = readFileSync(full); } catch (e) { if (e.code === 'ENOENT') before = null; } }
+      const io = files.open(path, cwd, mode);
+      if (before !== undefined) was.set(full, before);
+      return io;
+    } },
+    undo() { for (const [full, bytes] of was) if (bytes === null) fs.rmSync(full, { force: true }); else writeFileSync(full, bytes); },
+  };
+}
 
 /**
  * Stored lists (Store … as a list of …) live in files under the folder the program runs in (data/<name>.json).
@@ -75,48 +91,56 @@ function answering(answered) {
  * Run a program with the Thunder engine. `entry` is a compileCore result. Returns { status, stdout, stderr }, the way
  * `python main.py` would end: status 0, or 1 after an error reported in Thunder words. On this thread first (fast, no
  * worker); only a program that nests calls deeper than this thread's stack allows is run again on a worker with a
- * deep stack. Running again is safe: the engine only collects output and reads, and a call to another service that was
+ * deep stack. Running again is safe: the engine only collects output and reads, a file it wrote is put back first, and a call to another service that was
  * already answered is not made again (its answer is kept for the second run).
  */
 export function runWithEngine({ entry, cwd = process.cwd() } = {}) {
   const uses = pythonModulesUsed([entry]);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const answered = [];
-  const r = runCore({ entry, cwd, deeper: true, readText, env: processEnv, store: nodeStore(cwd), http: keeping(answered) });
-  return r.needsDeeperStack ? runSync({ entry, cwd, answered }) : r;
+  const { files, undo } = filesHere();
+  const r = runCore({ entry, cwd, deeper: true, readText, env: processEnv, store: nodeStore(cwd), http: keeping(answered), files });
+  return r.needsDeeperStack ? (undo(), runSync)({ entry, cwd, answered }) : r;
 }
 
 /** The same, on the calling thread only. */
-export function runInProcess({ entry, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return runCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd), http: answering(answered) }); }
+export function runInProcess({ entry, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return runCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd), http: answering(answered), files: nodeFiles(fs, resolvePath) }); }
 
 /** Run every Test block, the way run_tests.py does: one line per test, then the totals. */
 export function testWithEngine({ results, cwd = process.cwd() } = {}) {
   const uses = pythonModulesUsed(results);
   if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
   const answered = [];
-  const r = testCore({ results, cwd, deeper: true, readText, env: processEnv, http: keeping(answered) });
-  return r.needsDeeperStack ? runSync({ results, cwd, tests: true, answered }) : r;
+  const { files, undo } = filesHere();
+  const r = testCore({ results, cwd, deeper: true, readText, env: processEnv, http: keeping(answered), files });
+  return r.needsDeeperStack ? (undo(), runSync)({ results, cwd, tests: true, answered }) : r;
 }
 
 /** The same, on the calling thread only. */
-export function testInProcess({ results, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return testCore({ results, cwd, deeper, readText, env: processEnv, http: answering(answered) }); }
+export function testInProcess({ results, cwd = process.cwd(), deeper = false, answered = [] } = {}) { return testCore({ results, cwd, deeper, readText, env: processEnv, http: answering(answered), files: nodeFiles(fs, resolvePath) }); }
 
 /**
  * Run a program and record every step (thunder run --record). As with runWithEngine, a program that nests calls
  * deeper than this thread's stack allows is run again on a worker with a deep stack.
  */
 export function recordWithEngine({ entry, cwd = process.cwd() } = {}) {
-  const r = recordInProcess({ entry, cwd, deeper: true });
-  return r.needsDeeperStack ? runSync({ entry, cwd, record: true }) : r;
+  const { files, undo } = filesHere();
+  const r = recordInProcess({ entry, cwd, deeper: true, files });
+  return r.needsDeeperStack ? (undo(), runSync)({ entry, cwd, record: true }) : r;
 }
 
 /** The same, on the calling thread only. */
-export function recordInProcess({ entry, cwd = process.cwd(), deeper = false } = {}) { return recordCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd) }); }
+export function recordInProcess({ entry, cwd = process.cwd(), deeper = false, files = nodeFiles(fs, resolvePath) } = {}) { return recordCore({ entry, cwd, deeper, readText, env: processEnv, store: nodeStore(cwd), files }); }
+
+// Waiting for the worker stops this thread, so a worker that is not there would never be heard of. Say it first.
+const WORKER = new URL('./engine-worker.mjs', import.meta.url);
+const noWorker = () => (fs.existsSync(WORKER) ? null : { status: 70, stdout: '', stderr: 'Thunder cannot find its file engine-worker.mjs. Install Thunder again.\n' });
 
 function runSync(job) {
+  const missing = noWorker(); if (missing) return missing;
   const shared = new Int32Array(new SharedArrayBuffer(4));
   const { port1, port2 } = new MessageChannel();
-  const worker = new Worker(new URL('./engine-worker.mjs', import.meta.url), {
+  const worker = new Worker(WORKER, {
     workerData: { shared, port: port2, job }, transferList: [port2], resourceLimits: { stackSizeMb: 256 }, stdout: false, stderr: false,
   });
   try {
@@ -137,9 +161,10 @@ function runSync(job) {
  * Gives back a status only when it could not start.
  */
 export function serveWithEngine({ entry, cwd = process.cwd() } = {}) {
+  const missing = noWorker(); if (missing) return missing;
   const shared = new Int32Array(new SharedArrayBuffer(4));
   const { port1, port2 } = new MessageChannel();
-  const worker = new Worker(new URL('./engine-worker.mjs', import.meta.url), {
+  const worker = new Worker(WORKER, {
     workerData: { shared, port: port2, job: { entry, cwd, serve: true } }, transferList: [port2], resourceLimits: { stackSizeMb: 256 },
   });
   while (Atomics.wait(shared, 0, 0, 1000) === 'timed-out') { if (!worker.threadId) break; }
@@ -159,7 +184,7 @@ export function serveWithEngine({ entry, cwd = process.cwd() } = {}) {
  * `stopped` is told when it has to stop.
  */
 export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped) {
-  const ready = engineForServing({ entry, cwd, readText, env: processEnv, store: nodeStore(cwd), http: nodeHttp });
+  const ready = engineForServing({ entry, cwd, readText, env: processEnv, store: nodeStore(cwd), http: nodeHttp, files: nodeFiles(fs, resolvePath) });
   if (!ready.eng) return started(ready);
   started({ serving: true, stdout: ready.stdout });
   const { eng, mod } = ready;

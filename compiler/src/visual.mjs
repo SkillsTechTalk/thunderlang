@@ -130,6 +130,7 @@ export const LANGUAGES = {
   typescript: { name: 'TypeScript', status: 'available', action: 'NestJS @Get/@Post, Express router.post(...)', decision: 'a function that returns fixed answers', doc: '/** JSDoc */', 'data-shape': 'interface, type, enum (planned)' },
   javascript: { name: 'JavaScript', status: 'available', action: 'Express app.get / router.post(...)', decision: 'a function that returns fixed answers', doc: '/** JSDoc */', 'data-shape': 'classes (planned)' },
   go: { name: 'Go', status: 'available', action: 'not yet (net/http, Gin planned)', decision: 'a func that returns fixed answers', doc: '// comment above the func', 'data-shape': 'struct, const iota (planned)' },
+  rattle: { name: 'Rattle', status: 'available', action: 'not yet', decision: 'a fn with match or if returning fixed answers', doc: '/// doc comment', 'data-shape': 'struct, enum, ghost invariants' },
   rust: { name: 'Rust', status: 'available', action: 'not yet (Actix, Axum planned)', decision: 'a fn with match or if returning fixed answers', doc: '/// doc comment', 'data-shape': 'struct, enum (planned)' },
   csharp: { name: 'C#', status: 'available', action: '[HttpGet] / [HttpPost]', decision: 'a method that returns fixed answers', doc: '/// <summary>', 'data-shape': 'class, record, enum (planned)' },
   java: { name: 'Java', status: 'available', action: '@GetMapping / @PostMapping (Spring)', decision: 'a method that returns fixed answers', doc: '/** Javadoc */', 'data-shape': 'class, record, enum (planned)' },
@@ -290,7 +291,7 @@ export const THUNDER_VISUAL = { schema: VISUAL_SCHEMA, principle: PRINCIPLE, for
 
 // ── Thunder Text colors: each word's role, decided by the compiler so every view colors it the same way ──────
 
-const STRUCTURE_WORDS = /^(?:Resource|Permissions|Settings|Ask:|Yes:|No:|Otherwise:|Otherwise,|Always, at the end:|For each:|When done:|You give it:|You get back:|Takes|Author's note:|It knows|It can|One of:|We need|Examples|Why:|When someone calls|What|Thing|Record|Choices|Area|File|App|Not read)(?=\s|$)/;
+const STRUCTURE_WORDS = /^(?:Resource|Permissions|Settings|Ask:|Yes:|No:|Otherwise:|Otherwise,|Always, at the end:|For each:|When done:|You give it:|You get back:|Takes|Author's note:|It knows|It can|One of:|We need|Examples|Why:|When someone calls|What|Thing|Record|Choices|Area|File|App|Not read|(?:Needs|Promises|Limits)(?:, of [\w ]+)?:|If it is canceled:|At every moment:|After everything it reads or writes:|Claims on the way:|Crashes only if:|Finishes if:|Always true:)(?=\s|$)/;
 const COMPARES = /\b(?:is at least|is at most|is less than|is more than|is exactly|is not in|is in|is not set|is set|is not empty|is empty|is not|at least|at most|less than|more than|exactly|(?:is )?(?:under|over|below|above)(?= \$?-?\d)|has no|is)\b/;
 const VALUE = /^(?:true|false|None|null|nothing|yes|no|True|False)$/;
 

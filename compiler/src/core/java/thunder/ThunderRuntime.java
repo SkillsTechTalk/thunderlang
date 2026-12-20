@@ -1581,6 +1581,56 @@ public class ThunderRuntime {
     }
   }
 
+  /** Open file "log.txt" to write as log: … Closed once: by Close, by who it was handed to, or when its block ends. */
+  static final class OpenFile {
+    final String path; java.io.InputStream in; java.io.OutputStream out; boolean open = true;
+    OpenFile(String path) { this.path = path; }
+    OpenFile use() { if (!open) throw KindMismatch("The file \"" + path + "\" is already closed."); return this; }
+  }
+  public static Object openFile(Object path, Object mode) {
+    if (!(path instanceof String)) throw TypeErr("expected str, bytes or os.PathLike object, not " + (path == null ? "NoneType" : "object"));
+    String p = (String) path;
+    boolean read = mode.equals("read");
+    OpenFile f = new OpenFile(p);
+    try {
+      Path full = cwd().resolve(p);
+      if (Files.isDirectory(full)) throw MissingValue(read ? "\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + p.replaceAll("[/\\\\]+$", "") + "/name.txt\"." : "\"" + p + "\" is a folder, so it can't be written as a file.");
+      if (read) f.in = new java.io.BufferedInputStream(Files.newInputStream(full)); else f.out = Files.newOutputStream(full);
+    } catch (NoSuchFileException e) {
+      throw MissingValue(read ? "There is no file \"" + p + "\" (looked in the folder the program runs in)." : "\"" + p + "\" can't be written: there is no such folder.");
+    } catch (IOException e) {
+      throw PyErr("OSError", String.valueOf(e.getMessage()));
+    }
+    return f;
+  }
+  public static Object nextLine(Object file) {
+    OpenFile f = ((OpenFile) file).use();
+    try {
+      ByteArrayOutputStream line = new ByteArrayOutputStream();
+      int b = f.in.read();
+      if (b < 0) return null;
+      for (; b >= 0 && b != '\n'; b = f.in.read()) line.write(b);
+      String text = new String(line.toByteArray(), StandardCharsets.UTF_8);
+      return text.endsWith("\r") ? text.substring(0, text.length() - 1) : text;
+    } catch (IOException e) { throw PyErr("OSError", String.valueOf(e.getMessage())); }
+  }
+  public static Object writeLine(Object file, Object v) {
+    OpenFile f = ((OpenFile) file).use();
+    try { f.out.write((show(v) + "\n").getBytes(StandardCharsets.UTF_8)); } catch (IOException e) { throw PyErr("OSError", String.valueOf(e.getMessage())); }
+    return null;
+  }
+  public static Object closeFile(Object file) {
+    OpenFile f = ((OpenFile) file).use();
+    f.open = false;
+    try { if (f.in != null) f.in.close(); if (f.out != null) f.out.close(); } catch (IOException e) { throw PyErr("OSError", String.valueOf(e.getMessage())); }
+    return null;
+  }
+  /** The end of the block. After a problem (failed), that problem is told, not one from closing. */
+  public static void closeAfter(Object file, boolean failed) {
+    if (!((OpenFile) file).open) return;
+    try { closeFile(file); } catch (RuntimeException e) { if (!failed) throw e; }
+  }
+
   /** Records: their kind (name, fields, and Never rules), making one, and setting a field. */
   public static RecordKind recordKind(String py, Field[] fields, Map<String, List<Rule>> rules) { return new RecordKind(py, Arrays.asList(fields), rules); }
   public static RecordKind recordKind(String py, Field[] fields) { return new RecordKind(py, Arrays.asList(fields), new HashMap<>()); }

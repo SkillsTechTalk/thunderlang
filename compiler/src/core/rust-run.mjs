@@ -137,10 +137,10 @@ export function buildRust(outDir) {
  * Run the built program (or, with tests, its Test blocks) in the folder `cwd`. Returns spawnSync's result, or
  * { status: 2, stderr } when Rust is missing or the generated code does not build.
  */
-export function runRust(outDir, { tests = false, cwd = outDir, stdio = 'pipe' } = {}) {
+export function runRust(outDir, { tests = false, cwd = outDir, stdio = 'pipe', timeout } = {}) {
   const b = buildRust(outDir);
   if (!b.ok) return { status: 2, stdout: '', stderr: b.missing ? `${b.output}\n` : `The generated Rust did not build:\n${b.output}\n`, error: b.output };
-  return spawnSync(b.binary, tests ? ['--tests'] : [], { cwd, stdio, encoding: 'utf8' });
+  return spawnSync(b.binary, tests ? ['--tests'] : [], { cwd, stdio, timeout, encoding: 'utf8' });
 }
 
 // ── Building with rustc directly, with the runtime compiled once and every program cached by its content ───────

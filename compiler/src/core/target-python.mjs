@@ -359,6 +359,10 @@ class Gen {
       case 'do': this.emit(this.x(s.e).c, L); return;
       case 'leave': this.emit('break', L); return;
       case 'skip': this.emit('continue', L); return;
+      case 'scoped':
+        this.emit(`with ${this.R('closed_after')}(${this.x(s.e).c}):`, L);
+        this.ind++; this.block(s.body); this.ind--;
+        return;
       case 'tryFail':
         this.emit('try:', L);
         this.ind++; this.stmt(s.stmt); this.ind--;

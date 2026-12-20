@@ -3,6 +3,7 @@
 // from thunderModel and readLevel, the same model OpenThunder draws, so the terminal never says something the
 // picture doesn't. No AI: the same code always reads the same way. A step Thunder could not put into words is shown
 // as the code it is, marked "?", never guessed at.
+import { contractText, RATTLE_NOTE } from './rattle.mjs';
 import { readLevel } from './model.mjs';
 import { flowLines, outcomeLines } from './read-level.mjs';
 
@@ -88,6 +89,7 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
     let r;
     try { r = readLevel(model, 'flow', m.id); } catch { r = null; }
     L.push('', `── ${title(m)}${m.doc ? ` · ${m.doc}` : ''}  (line ${m.lines?.[0] ?? '?'})`);
+    for (const c of m.contract ?? []) L.push(`  ${contractText(c)}`);
     if (!r?.flow) { L.push('  Thunder cannot draw this one yet. See it as code:', `  thunder read ${arg(file)} --level original --focus ${arg(m.id)}`); continue; }
     if (stepByStep) {
       const drawn = flowLines(r.flow);
@@ -109,6 +111,7 @@ export function renderFileReading(model, { file, name, readAs = null, source = '
     if (says) L[legendAt + 1] = says; else L.splice(legendAt, 2);
   }
   L.push('', !steps ? '' : inWords === steps ? `All ${plural(steps, 'step')} put into words.` : `${inWords} of ${plural(steps, 'step')} put into words; the rest ${stepByStep ? '(marked ?) are shown as code' : 'are shown as code'}.`);
+  if (members.some((m) => m.contract)) L.push(RATTLE_NOTE);
   L.push(stepByStep ? `One action: --level flow --focus "<name>" · data: --json` : `Every step as a diagram: --steps · data: --json`);
   return { text: L.join('\n').replace(/\n{3,}/g, '\n\n'), counts: { members: members.length, steps, inWords } };
 }

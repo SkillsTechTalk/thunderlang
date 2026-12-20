@@ -69,7 +69,7 @@ function localsOf(fn) {
     if (!n || typeof n !== 'object') return;
     if (n.k === 'set' && n.target?.k === 'name') out.add(n.target.name);
     if (n.k === 'each') for (const v of n.vars ?? []) out.add(v.name);
-    if (n.k === 'range' && n.v) out.add(n.v.name);
+    if ((n.k === 'range' || n.k === 'openFile') && n.v) out.add(n.v.name);
     for (const v of Object.values(n)) if (v && typeof v === 'object') walk(v);
   };
   walk(fn.body);
@@ -167,7 +167,7 @@ function coreOccurrences(coreFiles) {
           for (const v of n.vars ?? []) nameRef({ ...v, line: n.line }, true);
           skip.add('vars');
           break;
-        case 'range':
+        case 'range': case 'openFile':
           if (n.v) nameRef({ ...n.v, line: n.line }, true);
           skip.add('v');
           break;

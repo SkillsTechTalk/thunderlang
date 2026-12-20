@@ -1,0 +1,27 @@
+# Parts that come and go next to each other: each one is its own, so none is left behind or drawn twice.
+# do: press "Add"
+# do: type "Search" "zzz"
+# do: type "Search" ""
+# do: type "Search" "on"
+# do: press "Clear"
+
+Screen Names:
+  Remember names as a list of text, starting at []
+  Remember search as text, starting at ""
+  When names is empty:
+    Show "No names yet."
+  When names is not empty:
+    Show a text box "Search" for search
+  When names is not empty and (it for each it in names where it contains search) is empty:
+    Show "Nothing matches."
+  Show a list with each name in names:
+    When name contains search:
+      Show name
+    When search is not empty:
+      Show "searching"
+  Show a button "Add":
+    When pressed:
+      Set names to ["one", "two"]
+  Show a button "Clear":
+    When pressed:
+      Set names to []

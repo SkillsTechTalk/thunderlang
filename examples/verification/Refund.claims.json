@@ -1,0 +1,21 @@
+{
+  "schema": "thunder-claims-v1",
+  "rule": { "file": "Refund.thunder", "name": "refund", "version": "1" },
+  "inputs": { "amount": "money", "days": "whole number" },
+  "enforce": "block",
+  "claims": [
+    {
+      "id": "REFUND-1",
+      "says": "Only eligible requests are approved",
+      "when": "answer is \"approve\"",
+      "then": "amount is between $0 and $100 and days is between 0 and 30"
+    },
+    {
+      "id": "REFUND-2",
+      "says": "Every eligible request is approved",
+      "when": "amount is between $0 and $100 and days is between 0 and 30",
+      "then": "answer is \"approve\"",
+      "fix": "The limit is $100, and $100 itself is allowed."
+    }
+  ]
+}

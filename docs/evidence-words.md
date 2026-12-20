@@ -14,10 +14,11 @@ still **Tested**, never **Proven**.
 
 ## What Thunder can prove today, and what it can't
 
-There is no solver in Thunder yet, so **Proven** is used only for structural facts that are true for every input:
-the code's tree is exactly what was asked, or unchanged. Every check that runs code (tests, edge cases, running two
-versions of a function, cross-language conformance) is **Tested**, and says how many cases ran. Solver proofs come
-after 2.0.
+**Proven** is used in two places. Structural facts that are true for every input: the code's tree is exactly what was
+asked, or unchanged. And [claims about a rule](./claims.md) that the Z3 solver settled for every input
+(`thunder prove --solver z3`), always with the inputs and assumptions it covers. Z3 is a program you install yourself;
+without it nothing here is called Proven because tests passed. Every check that runs code (tests, edge cases, running two
+versions of a function, cross-language conformance) is **Tested**, and says how many cases ran.
 
 ## Where you see them
 

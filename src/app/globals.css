@@ -693,7 +693,8 @@ pre.terminal-code code {
 [data-theme="light"] :is(.tws-badge, .tws-panel, .tws-supplies li, .tws th, .tws td, .tws-footer, .tws-recipe-step, .tws-examples li, .tws-test-results li, .tws-picture li) { border-color: #DDE1EA; }
 [data-theme="light"] :is(.tws-source, .tws textarea, .tws-editor) { background: #FBFBFD; border-color: #C9CFDA; color: #1F2937; }
 [data-theme="light"] .tws-editor pre { color: #1F2937; }
-[data-theme="light"] .tws-editor textarea { caret-color: #111827; }
+/* The text you type is drawn by the colored layer behind it, so the box itself stays clear. */
+[data-theme="light"] .tws .tws-editor textarea { color: transparent; background: transparent; caret-color: #111827; }
 [data-theme="light"] .tws-editor textarea::selection { background: #C7D7F5; }
 [data-theme="light"] .tws input { color: #111827; background: #FFFFFF; border-color: #AEB6C4; }
 [data-theme="light"] :is(.tws button, .tws a) { color: #1F2937; background: #F3F5F9; border-color: #C9CFDA; }

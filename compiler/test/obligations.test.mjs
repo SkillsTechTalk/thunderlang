@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseIntent } from '../src/parse.mjs';
 import { runTests } from '../src/testing.mjs';
-import { resolveObligations } from '../src/obligations.mjs';
+import { foldObligations, resolveObligations } from '../src/obligations.mjs';
+import { buildProof } from '../src/emit.mjs';
+import { toEvidenceEvents } from '../src/evidence.mjs';
 const source = `mission Boundary
 decision Authorization
   inputs
@@ -46,4 +48,61 @@ test('invalid lifecycle path fails even if final state matches; explicit invalid
 test('one failing referenced test dominates missing references', () => {
   const ast = parseIntent(source.replace('expect Allow', 'expect Deny') + '\nguarantee policy holds\n  verify Authorization\n  verify Missing\n');
   assert.equal(resolveObligations(ast).obligations[0].status, 'failed');
+});
+
+function record(claims) {
+  const ast = parseIntent(source + '\n' + claims);
+  return { proof: buildProof(ast, { diagnostics: [], targetsGenerated: [] }), resolved: resolveObligations(ast) };
+}
+
+test('a passing check cannot overwrite a failed claim sharing its id', () => {
+  const { proof, resolved } = record(`guarantee deny children
+  id shared
+  verify test Refusal
+guarantee allow adults
+  id shared
+  verify test Authorization
+decision Refusal
+  inputs
+    age
+  rule child
+    when age < 18
+    return Allow
+  default
+    return Deny
+test Refusal
+  case child
+    given age 12
+    expect Deny
+`);
+  assert.deepEqual(resolved.obligations.map((o) => o.status), ['failed', 'verified']);
+  proof.guarantees.reverse();
+  foldObligations(proof, resolved);
+  assert.deepEqual(proof.guarantees.map((g) => [g.status, g.provenBy]), [['verified', 'Authorization'], ['failed', 'Refusal']]);
+  assert.equal(toEvidenceEvents(proof)[0].payload.evidence, 'violated');
+});
+
+test('a missing or changed claim clears earlier evidence even when the position still matches', () => {
+  const { proof, resolved } = record('guarantee adult\n  id A\n  verify test Authorization\n');
+  foldObligations(proof, resolved);
+  assert.equal(proof.guarantees[0].status, 'verified');
+  const [original] = resolved.obligations;
+  for (const obligations of [[], [{ ...original, id: 'B' }], [{ ...original, text: 'minor' }],
+    [{ ...original, verify: ['another test'] }], [original, original]]) {
+    const fresh = foldObligations(structuredClone(proof), { obligations });
+    const [claim] = fresh.guarantees;
+    assert.deepEqual([claim.status, claim.provenBy, claim.evidenceLevel, claim.evidenceWord],
+      ['needs_verification', null, 'unverified', 'Unverified']);
+  }
+});
+
+test('legacy idless claims still match by position within their kind when the details agree', () => {
+  const { proof, resolved } = record('guarantee adult\n  id A\n  verify Authorization\nnever child\n  id A\n  verify Pending\n');
+  delete proof.guarantees[0].id;
+  foldObligations(proof, resolved);
+  assert.equal(proof.guarantees[0].status, 'verified');
+  assert.equal(proof.neverRules[0].status, 'planned');
+  proof.guarantees[0].text = 'changed';
+  foldObligations(proof, resolved);
+  assert.equal(proof.guarantees[0].status, 'needs_verification');
 });

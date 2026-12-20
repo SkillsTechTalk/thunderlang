@@ -3,6 +3,7 @@
 // as model.mjs's pythonThings/tsThings: { kind: 'thing' | 'record' | 'choices', name, file, lines, doc?, knows,
 // choices, memberRanges? }. `memberRanges` are extra line ranges whose functions belong to the Thing (Go methods
 // with a receiver, Rust impl blocks), because those languages write methods outside the type itself.
+import { rattleParts, invariantsOf } from './rattle.mjs';
 
 /**
  * Where a string or character that starts at i ends (its last character), or -1 when none starts there. `php`: a single
@@ -650,12 +651,23 @@ export function makeThingReaders({ words, kindWords, startValue }) {
     return t;
   }
 
+  /** Rattle types: Rust's, with what is always true of each one (its ghost fields). */
+  function rattleThings(src, file) {
+    const parts = rattleParts(src), things = rustThings(parts.code, file);
+    for (const g of invariantsOf(parts)) {
+      const t = things.find((x) => g.line >= x.lines[0] && g.line <= x.lines[1]);
+      if (t) (t.always ??= []).push(g.says);
+    }
+    return things;
+  }
+
   return function thingsFor(language, src, file) {
     if (language === 'c') return cThings(src, file);
     if (language === 'cpp') return cppThings(src, file);
     if (language === 'swift') return swiftThings(src, file);
     if (language === 'go') return goThings(src, file);
     if (language === 'rust') return rustThings(src, file);
+    if (language === 'rattle') return rattleThings(src, file);
     if (language === 'ruby') return rubyThings(src, file);
     if (['java', 'csharp', 'kotlin', 'php'].includes(language)) return curlyThings(src, file, language);
     return [];

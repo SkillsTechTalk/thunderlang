@@ -42,7 +42,7 @@ export const WRITE_STEPS_SCHEMA = 'thunder-write-steps-v1';
 export const WRITE_STEPS_LANGUAGES = ['typescript', 'javascript', 'python', 'go'];
 export const EDIT_OPS = ['setValue', 'setCondition', 'addStep', 'removeStep', 'moveStep', 'addStop', 'removeStop', 'addInput', 'removeInput', 'setGivesBack', 'rename', 'addFunction'];
 
-const LANG_NAME = { __proto__: null, typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', go: 'Go', java: 'Java', csharp: 'C#', kotlin: 'Kotlin', php: 'PHP', ruby: 'Ruby', rust: 'Rust', swift: 'Swift', scala: 'Scala', elixir: 'Elixir', c: 'C', cpp: 'C++' };
+const LANG_NAME = { __proto__: null, typescript: 'TypeScript', javascript: 'JavaScript', python: 'Python', go: 'Go', java: 'Java', csharp: 'C#', kotlin: 'Kotlin', php: 'PHP', ruby: 'Ruby', rust: 'Rust', rattle: 'Rattle', swift: 'Swift', scala: 'Scala', elixir: 'Elixir', c: 'C', cpp: 'C++' };
 const langName = (l) => LANG_NAME[l] || l;
 
 // Two ways an edit cannot be written deterministically.

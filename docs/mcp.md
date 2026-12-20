@@ -80,6 +80,7 @@ The gate is the one to reach for first; the rest support and record the loop.
 | Tool | What it does |
 | --- | --- |
 | `intent_verify_diff` | THE gate. Given the intent and a proposed code change, returns PASS or BLOCK. Blocks on regressions (a guarantee that held before and breaks after) and guardrail hits (a new line that leaks a protected secret). Call it on your own change before shipping. |
+| `intent_claims` | Does a rule keep what the team says must always be true of it? Checks a [claims file](./claims.md) and gives an input that breaks a claim. With `reviewed` (the files a person approved), a change that edits or works around a claim is blocked. Local only: `solver: "z3"` checks every input. |
 | `intent_drift` | Standing guard: does the code, as it is today, still satisfy the intent? No diff needed. |
 | `intent_prove` | (Local only.) Emit the durable `intent-proof-v1` artifact: per-claim verdicts plus a freshness tuple. Each claim carries its evidence word (Tested, Partially checked, Unverified, Violated). Call it after the gate passes to record what was checked. |
 | `intent_conform` | Grade cross-target conformance: the same test cases against every target implementation. |
@@ -95,6 +96,29 @@ The gate is the one to reach for first; the rest support and record the loop.
 | `intent_promote` | Turn a decision recovered from code into a readable contract with starter examples at every rule and threshold. The examples record what the code does today, so a person confirms each answer before relying on it. |
 | `intent_translate` | Generate the decisions in ThunderLang source as readable, typed TypeScript, Python, Go, Rust, C#, or Java. |
 | `intent_human` | Check a contract written in the readable notation: run every example and return pass or fail per case. |
+
+## Let an agent change a rule, and keep the promise
+
+```
+ read the claims ─▶ change the rule ─▶ intent_claims ─▶ PASS ─▶ the project's tests ─▶ a person reviews
+                          ▲                 │
+                          └── BLOCK: here is an input that breaks it
+```
+
+Tell your agent, in its instructions file (`CLAUDE.md`, `AGENTS.md`, or your editor's rules):
+
+```
+Before you change a rule that has a .claims.json file, keep a copy of both files.
+After the change, call intent_claims with your files in "files" and the copies in "reviewed".
+If a claim is Violated, change the rule, not the claim. Stop after 3 tries and ask me.
+```
+
+The claims a person approved decide. If the agent edits one, removes one, or adds a condition that leaves the failing input
+out, the answer is BLOCK, even when its own version would pass. An agent without MCP can run the same check:
+`thunder prove refund.claims.json --json`, and `thunder review` in the pull request.
+
+What we tested: the messages above, with a scripted client (`compiler/test/claims-agent.test.mjs`). How well a particular
+assistant follows the instructions is up to that assistant, so keep `thunder review` in your pull requests as well.
 
 ## How an agent drives the loop
 

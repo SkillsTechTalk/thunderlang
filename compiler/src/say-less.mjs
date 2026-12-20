@@ -50,7 +50,7 @@ function nodesOf(tree) {
   return out;
 }
 import { FORM_WORDS } from './form-words.mjs';
-import { oneLineBlock, closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, pythonImportSays, sliceWords } from './faithful.mjs';
+import { oneLineBlock, closeOf, asCodeWords, isCodeWords, stripQuoted, codeCounts, wordCounts, accountsFor, unchained, pythonImportSays, sliceWords } from './faithful.mjs';
 
 export const WHY = {
   form: 'the reader did not recognize this form',
@@ -94,7 +94,7 @@ const splitWords = (s) => {
   return w;
 };
 /** The parts of Thunder's words that are claims in words (quoted text, code in backticks, and placeholders removed). */
-const claimTextRaw = (says) => String(says).replace(/\((?:the loop )?only in builds where[^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ').replace(/`[^`]*`/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ').replace(/«[^»]*»/g, ' ').replace(/(?<=\w)'s\b/g, '');
+const claimTextRaw = (says) => unchained(String(says)).replace(/\((?:the loop )?only in builds where[^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ').replace(/`[^`]*`/g, ' ').replace(/"(?:\\.|[^"\\])*"/g, ' ').replace(/«[^»]*»/g, ' ').replace(/(?<=\w)'s\b/g, '');
 const CLAIM_CACHE = new Map();
 const CLAIM_WORDS = new Map();
 /** The words of the claims (remembered). */

@@ -1350,6 +1350,59 @@ namespace Thunder
             catch (Exception e) { throw new PyErr("OSError", e.Message); }
         }
 
+        // Open file "log.txt" to write as log: ... Closed once: by Close, by who it was handed to, or when its block ends.
+        sealed class OpenFile
+        {
+            public string path; public Stream io; public bool open = true;
+            public Stream use() { if (!open) throw KindMismatch("The file \"" + path + "\" is already closed."); return io; }
+        }
+        public static object openFile(object path, object mode)
+        {
+            if (!(path is string p)) throw TypeErr("expected str, bytes or os.PathLike object, not " + (path == null ? "NoneType" : "object"));
+            bool read = (string)mode == "read";
+            var full = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), p));
+            if (Directory.Exists(full)) throw MissingValue(read ? "\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + p.TrimEnd('/', '\\') + "/name.txt\"." : "\"" + p + "\" is a folder, so it can't be written as a file.");
+            if (read && !File.Exists(full)) throw MissingValue("There is no file \"" + p + "\" (looked in the folder the program runs in).");
+            if (!read && !Directory.Exists(Path.GetDirectoryName(full))) throw MissingValue("\"" + p + "\" can't be written: there is no such folder.");
+            try { return new OpenFile { path = p, io = read ? new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite) : new FileStream(full, FileMode.Create, FileAccess.Write, FileShare.ReadWrite) }; }
+            catch (Exception e) { throw new PyErr("OSError", e.Message); }
+        }
+        public static object nextLine(object file)
+        {
+            var io = ((OpenFile)file).use();
+            try
+            {
+                var line = new MemoryStream();
+                int b = io.ReadByte();
+                if (b < 0) return null;
+                for (; b >= 0 && b != '\n'; b = io.ReadByte()) line.WriteByte((byte)b);
+                var text = new UTF8Encoding(false).GetString(line.ToArray());
+                return text.EndsWith("\r", StringComparison.Ordinal) ? text.Substring(0, text.Length - 1) : text;
+            }
+            catch (IOException e) { throw new PyErr("OSError", e.Message); }
+        }
+        public static object writeLine(object file, object v)
+        {
+            var io = ((OpenFile)file).use();
+            var bytes = new UTF8Encoding(false).GetBytes(show(v) + "\n");
+            try { io.Write(bytes, 0, bytes.Length); io.Flush(); } catch (IOException e) { throw new PyErr("OSError", e.Message); }
+            return null;
+        }
+        public static object closeFile(object file)
+        {
+            var f = (OpenFile)file;
+            var io = f.use();
+            f.open = false;
+            try { io.Dispose(); } catch (IOException e) { throw new PyErr("OSError", e.Message); }
+            return null;
+        }
+        // The end of the block. After a problem (failed), that problem is told, not one from closing.
+        public static void closeAfter(object file, bool failed)
+        {
+            if (!((OpenFile)file).open) return;
+            try { closeFile(file); } catch (Exception) { if (!failed) throw; }
+        }
+
         public static void expectTrue(object v, string text) { if (!(v is bool b && b)) throw ExpectationFailed(text + ", but it was not true."); }
         public static void expectFailure(Action run, string text, object msg)
         {

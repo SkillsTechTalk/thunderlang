@@ -16,7 +16,7 @@ const DOCS_URL = 'https://thunderlang.dev/docs/github-action';
 const SITE_URL = 'https://thunderlang.dev';
 
 // What a person has to check because Thunder could not read or does not read it.
-const CANNOT_CHECK = new Set(['unreadable', 'infrastructure', 'not-read']);
+const CANNOT_CHECK = new Set(['unreadable', 'infrastructure', 'not-read', 'claim-unchecked']);
 // Changes Thunder shows as the code before and after, rather than explaining in sentences.
 const SHOWN_AS_CODE = new Set(['hidden', 'outside']);
 
@@ -116,6 +116,7 @@ export function renderReviewComment(r, { maxChars = 60000, fileUrl = null, notes
     blocks.push({ open, close, members: memberBlocks });
   }
   const tail = [];
+  for (const l of r.limits ?? []) tail.push(`Not everything was looked at: ${esc(l)}`, '');
   if (r.notRead?.length) tail.push(`Also changed, not read by Thunder (check ${r.notRead.length === 1 ? 'it' : 'them'} yourself if ${r.notRead.length === 1 ? 'it matters' : 'they matter'}): ${r.notRead.slice(0, 20).map((f) => `\`${esc(f.path)}\``).join(', ')}${r.notRead.length > 20 ? `, and ${r.notRead.length - 20} more` : ''}.`, '');
   const foot = ['---', `<sub>Read from the code by the Thunder compiler, with no AI and without running the code. "Only the form changed" is said only when it is shown. Thunder describes the change; a person still decides whether it is right. [How this works](${DOCS_URL}) · [thunderlang.dev](${SITE_URL})${footer ? ` · ${footer}` : ''}</sub>`, ''];
 

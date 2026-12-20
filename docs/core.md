@@ -34,6 +34,7 @@ cd my-program
 thunder run                 # check, build, and run src/main.thunder
 thunder test                # run every Test block
 thunder check               # only check; nothing is written
+thunder check --strict      # also: where can it stop with nothing said about it? (exit 1 if anywhere; for CI)
 thunder build               # write the Python to generated/python/
 thunder format --write      # tidy indentation and spacing
 ```
@@ -695,6 +696,51 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
 - **What can be stored.** Records whose fields are whole numbers, numbers, money, text, yes/no, dates, or `optional`
   ones of those.
 
+## Open a file: a block that always closes it
+
+Think of a library book: you take it out, you use it, and it always goes back. `Open file` takes the file out; the end
+of the block puts it back, even when something goes wrong in between.
+
+```thunder
+Open file "log.txt" to write as log:
+  Write "started" to log
+  Write $2.50 to log
+
+Open file "log.txt" to read as lines:
+  Set line to next line of lines
+  Repeat while line is not nothing:
+    say line
+    Set line to next line of lines
+If this fails:
+  say "The log could not be read: {error}"
+```
+
+- **`to write` starts the file again** (what was in it is replaced). `Write … to log` adds one line, shown the way
+  `say` shows it. `to read` gives its lines in order: `next line of lines` is text, or `nothing` after the last one.
+- **It closes once, always**: at the end of the block, after `Give`, after `Leave the loop`, and when a line inside
+  stops the program. `Close log` closes it earlier. If closing fails too, you are told the first problem.
+- **The file can't get away.** Outside the block the name means nothing, so a file can be read, written to, closed, or
+  given to a function that receives one, and nothing else (TC221). Use after closing is found before anything runs:
+
+```text
+main.thunder, line 4: "log" was closed on line 3, so it can't be written to here.
+  Move this line before line 3.  [TC220]
+```
+
+**Giving a file to a function.** The function says what it will do with it:
+
+| `Receive log as …` | The function may | Afterwards |
+| --- | --- | --- |
+| `file to read` | read it | you still have it |
+| `file to write` | write to it | you still have it |
+| `file to write and close` | write to it; it is closed when the function ends | it is gone: using it again is refused |
+
+Opening one file twice while it is written, or giving it twice to a function that writes to it, is refused (TC223).
+
+**What this promises, and what it doesn't.** The promise is about this file, in this program, on the Thunder engine,
+Python, TypeScript, C#, Java, Go, and Rust. Another program can still change or delete the file, two *different* paths
+can name one file, and library code (`Use`) is outside it. A screen runs in a browser, where no file can be opened.
+
 ## Answer and call over HTTP
 
 A program can answer requests, and call other services, in the same words Thunder uses when it reads an endpoint:
@@ -882,6 +928,46 @@ the shape as data (`thunder-template-v1`): the form (`atomic`, `compound`, `alte
 each case with its fields (name, kind, the value it is taken out into, whether it recurses), the other data types it
 uses, and the check (`draft`, `holes`, `problems`).
 
+## Values that may be nothing: ask, then use
+
+`optional money` means "an amount, or nothing". Nothing can't be added, so ask first. After that, Thunder knows:
+
+```thunder
+A Order has:
+  Total is money
+  Discount is optional money
+
+To charge with order as Order:
+  Give order's total when order's discount is nothing
+  Give order's total - order's discount     # here the discount is there
+```
+
+Without the first `Give`, the last line is refused (TC305) and says what to do. What counts as asking: `is nothing` and
+`is not nothing` in `When`, `Give … when`, `Stop … when`, `Repeat while`, and on the left of `and` / `or`; comparing with
+`is` a value that is there (`d is $5`); and setting it (`Set d to $0`).
+
+Thunder forgets what it knew when that could have changed: the name is set again, a loop may have set it, or, for a
+field (`order's discount`), the field is set or a function is called, because the function may hold the same order.
+
+### `thunder check --strict`: what if it fails?
+
+`thunder check` finds mistakes. `--strict` also finds silence: places where the program can stop and nothing says what
+happens then. It is off unless you ask, so a program that was fine stays fine.
+
+| Code | Example | What to write |
+| --- | --- | --- |
+| TC601 | `order's discount is more than $1`, when the discount may be nothing | ask first |
+| TC602 | `t as whole number`, `prices at "tea"`, opening a file, calling a service | `If this fails:` under the step, or `… otherwise $0` |
+| TC603 | the main program calls a function that can `Stop with` | `If this fails:` under the call |
+| TC604 | `larger with $5 and "tea"`, when `larger` compares its two inputs | kinds that work together |
+
+A function that names no kinds (`To larger with one, two:`) works with numbers, money, dates, and text. Strict mode
+checks it again with the kinds each call gives, so one `larger` serves them all and a mix is still caught.
+
+Three different things can go wrong, and Thunder keeps them apart: a value that is **missing** (`nothing`), a request
+your own rules **refuse** (an alternative such as `Declined with reason as text`, or `Stop with`), and a step that
+**fails** while running (TC5xx). Strict mode sees what is written in the program. It does not know what library code does.
+
 ## Problems and failures
 
 The checker reports problems before anything runs, each with a line and a stable code:
@@ -914,6 +1000,8 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC120 | a hole (`?`, `?number`) in a draft: the program does not run until it is filled in (see *Drafts with holes*) |
 | TC118, TC119 | a line in a `Screen` that a screen can't show, or `Receive` / `Remember` below what it shows |
 | TC215 | `Depending on` leaves out an alternative of the data type, and has no `Otherwise` |
+| TC220–TC223 | an open file: used after it was closed, kept somewhere, used in a way it was not lent for, or open twice |
+| TC601–TC604 | only with `--strict`: where the program can stop and nothing says what to do then |
 | TC216 | a field only some alternatives have, read where the alternative is not known |
 | TC217 | an alternative the data type does not have, or a value built without saying which alternative it is |
 | TC212–TC214 | screens: an unknown screen, an input changed by the screen that receives it, an input missing or unknown |

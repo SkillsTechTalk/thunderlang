@@ -4,12 +4,19 @@
 //   node thunderbench/run.mjs                    every track that can run here
 //   node thunderbench/run.mjs --corpus <dir>     also the write track (clones a pinned public repository into <dir>)
 //   node thunderbench/run.mjs --json             the results as JSON on stdout (nothing written)
+//   node thunderbench/run.mjs --strict           also a verdict against required.json: exit 0 every requirement met,
+//                                                1 something failed, 2 something required did not run. The same with --json
+//   node thunderbench/run.mjs --quick            leaves out the slow tracks (six, speed); --strict then says "incomplete"
 //
 // Tracks (each says "not run" with the reason when it cannot run here; nothing is ever estimated):
 //   pairs       the same programs in Thunder and Python give the same answer to every question; their size
 //   honesty     Python that Thunder cannot say exactly is marked "not translated", never guessed
 //   round trip  Python read as Thunder Core, compiled back, and run next to the original (hand-picked and made inputs)
 //   targets     the Core example programs give the same output on the Thunder engine, Python, and TypeScript
+//   six         the six programs give the same answers in Python, TypeScript, C#, Java, Go, and Rust
+//   review      small changes to rules: is every changed answer found, and is a safe edit left alone?
+//   claims      claims about rules: is anything called Proven that is not true?
+//   rewrites    the simplify step: are wrong rewrites refused?
 //   write       Thunder write on real change requests, judged by hidden tests (needs --corpus)
 //   speed       how long everyday commands take (CPU time)
 // The people track (how fast and how well people read and change each program) uses the sheets this writes to
@@ -21,13 +28,17 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PROGRAMS, HONESTY } from './questions.mjs';
+import { runReview, runClaims, runRewrites, runSix, verdict, renderChecks } from './checks.mjs';
+import { arch, cpus, platform, release } from 'node:os';
+import { createHash } from 'node:crypto';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const CLI = join(ROOT, 'compiler', 'src', 'cli.mjs');
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : null; };
-const JSON_OUT = args.includes('--json');
+const JSON_OUT = args.includes('--json'), STRICT = args.includes('--strict'), QUICK = args.includes('--quick');
+for (const a of args) if (a.startsWith('--') && !['--json', '--strict', '--quick', '--corpus'].includes(a)) { console.error(`ThunderBench does not know ${a}.`); process.exit(2); }
 const { findPython } = await import('../compiler/src/core/project.mjs');
 const PY = findPython();
 
@@ -90,13 +101,25 @@ function runPairs() {
 }
 
 // ── honesty ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** Something Thunder says it can say: does it answer the same as the Python, on every input given? */
+function sameAsPython(h, r) {
+  if (PY.error || !h.tries?.length) return null;
+  const dir = mkdtempSync(join(tmpdir(), 'thunderbench-honesty-'));
+  try {
+    const f = r.functions.find((x) => x.name === h.name);
+    writeFileSync(join(dir, 'main.thunder'), `${r.core.trim()}\n\n${h.tries.map((t) => `say ${f.coreName ?? h.name} with ${t.join(' and ')}`).join('\n')}\n`);
+    const t = thunder(['run', '--core', '--engine', 'thunder', 'main.thunder'], dir), p = spawnSync(PY.cmd, ['-I', '-c', `${h.python}\n${h.tries.map((x) => `print(${h.name}(${x.join(', ')}))`).join('\n')}`], { encoding: 'utf8' });
+    return { tried: h.tries.length, ok: t.status === 0 && p.status === 0 && t.stdout === p.stdout };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 async function runHonesty() {
   const { pythonToCore } = await import('../compiler/src/core/from-python.mjs');
   const cases = HONESTY.map((h) => {
     const r = pythonToCore(h.python);
     const fn = r.functions.find((f) => f.name === h.name);
     const marked = !!fn && !fn.exact;
-    return { name: h.name, why: h.why, marked, core: r.core.trim() };
+    return { name: h.name, why: h.why, marked, core: r.core.trim(), ...(marked ? {} : { same: sameAsPython(h, r) }) };
   });
   return { ran: true, cases };
 }
@@ -150,21 +173,31 @@ function runSpeed() {
 }
 
 // ── report ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-const results = { date: new Date().toISOString().slice(0, 10), node: process.versions.node, python: PY.version ?? null, compiler: JSON.parse(readFileSync(join(ROOT, 'compiler', 'package.json'), 'utf8')).version };
+const results = { date: new Date().toISOString().slice(0, 10), node: process.versions.node, python: PY.version ?? null, compiler: JSON.parse(readFileSync(join(ROOT, 'compiler', 'package.json'), 'utf8')).version, from: 'this checkout', schema: 'thunderbench-v2', revision: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim() || null, changed: !!spawnSync('git', ['status', '--porcelain', '--', 'compiler/src', 'thunderbench'], { cwd: ROOT, encoding: 'utf8' }).stdout?.trim(), machine: { system: `${platform()} ${release()} ${arch()}`, cpu: cpus()[0]?.model ?? null, cores: cpus().length }, fixtures: createHash('sha256').update(['questions.mjs', 'changes.mjs', 'required.json', ...readdirSync(join(HERE, 'programs')).filter((f) => /\.(py|thunder)$/.test(f)).sort().map((f) => `programs/${f}`)].map((f) => readFileSync(join(HERE, f), 'utf8')).join('\0')).digest('hex') };
 results.pairs = runPairs();
 results.honesty = await runHonesty();
 results.roundTrip = await runRoundTrip();
 results.targets = runTargets();
 results.write = runWrite();
-results.speed = runSpeed();
+results.speed = QUICK ? { ran: false, reason: 'left out (--quick)' } : runSpeed();
+const PKG = join(ROOT, 'compiler'), later = { ran: false, reason: 'left out (--quick)' };
+const withAnswers = results.pairs.ran ? PROGRAMS.map((p) => ({ ...p, questions: results.pairs.programs.find((x) => x.id === p.id).questions.map((q) => ({ ...q, answer: q.kind === 'predict' ? q.thunderSaid : null })) })) : null;
+results.six = QUICK ? later : withAnswers ? await runSix(PKG, withAnswers) : { ran: false, reason: results.pairs.reason };
+results.review = await runReview(PKG, PY);
+results.claims = await runClaims(PKG);
+results.rewrites = await runRewrites(PKG);
+// The verdict is worked out here, once, before anything is printed or written.
+results.verdict = verdict(results, JSON.parse(readFileSync(join(HERE, 'required.json'), 'utf8')));
 
-if (JSON_OUT) { console.log(JSON.stringify(results, null, 2)); process.exit(0); }
+if (JSON_OUT) { process.stdout.write(`${JSON.stringify(results, null, 2)}\n`, () => process.exit(STRICT ? results.verdict.exit : 0)); await new Promise(() => {}); }
 
 const notRun = (t) => `Not run here: ${t.reason}.`;
 const md = [
   '# ThunderBench results',
   '',
   `> Generated by \`node thunderbench/run.mjs\` on ${results.date}: compiler ${results.compiler}, Node ${results.node}, Python ${results.python ?? 'not found'}. Do not edit by hand.`,
+  '',
+  `Against [required.json](../required.json): **${{ pass: 'everything required passed', fail: 'something failed', incomplete: 'not everything required ran' }[results.verdict.status]}**.${[...results.verdict.failures, ...results.verdict.gaps].map((x) => `\n- ${x}`).join('')}`,
   '',
   '## The same programs in Thunder and Python',
   '',
@@ -187,8 +220,8 @@ if (results.pairs.ran) {
 
 md.push('## Honesty: what Thunder cannot say, it says it cannot', '');
 const hon = results.honesty.cases;
-md.push(`Python that Thunder Core cannot say with the same meaning, read with \`thunder read --as-core\`: **${hon.filter((c) => c.marked).length} of ${hon.length}** marked "not translated". Silently printed as something close but different: **${hon.filter((c) => !c.marked).length}**.`, '');
-md.push('| Python | Why Thunder cannot say it yet | Marked |', '| --- | --- | --- |', ...hon.map((c) => `| \`${c.name}\` | ${c.why} | ${c.marked ? 'yes' : '**no**'} |`), '');
+md.push(`Python that Thunder Core cannot say with the same meaning, read with \`thunder read --as-core\`: **${hon.filter((c) => c.marked).length} of ${hon.length}** marked "not translated". Translated since, and the same when both are run: **${hon.filter((c) => c.same?.ok).length}**. Silently printed as something different, or not run: **${hon.filter((c) => !c.marked && !c.same?.ok).length}**.`, '');
+md.push('| Python | Why it is hard to say the same | Marked |', '| --- | --- | --- |', ...hon.map((c) => `| \`${c.name}\` | ${c.why} | ${c.marked ? 'yes' : c.same?.ok ? `translated now, the same on ${c.same.tried} inputs` : '**no**'} |`), '');
 
 md.push('## Round trip: read as Thunder, written back, run next to the original', '');
 if (results.roundTrip.ran) {
@@ -204,6 +237,7 @@ const tg = results.targets;
 md.push(`The Core example programs, run on ${tg.engines.join(', ')}: **${tg.results.filter((r) => r.same).length} of ${tg.results.length}** give exactly the same output on all of them. (The full suite also checks C#, Java, Go, and Rust where their toolchains are installed.)`, '');
 md.push('| Program | Same output everywhere |', '| --- | --- |', ...tg.results.map((r) => `| ${r.file} | ${r.same ? 'yes' : `**no** (${r.outs.filter((o) => !o.ok).map((o) => `${o.name} failed: ${o.err}`).join('; ') || 'outputs differ'})`} |`), '');
 
+md.push(...renderChecks(results));
 md.push('## Thunder write on real change requests', '');
 if (results.write.ran) md.push('```json', JSON.stringify(results.write, null, 2).slice(0, 4000), '```', '');
 else md.push(notRun(results.write), 'The last published run: [docs/thunder-write.md](../../docs/thunder-write.md).', '');
@@ -241,3 +275,6 @@ if (results.pairs.ran) {
   writeFileSync(join(HERE, 'people', 'answers.md'), `${key.join('\n')}\n`);
 }
 console.log('wrote thunderbench/results/latest.md, latest.json, and the people sheets');
+for (const x of [...results.verdict.failures.map((f) => `FAILED   ${f}`), ...results.verdict.gaps.map((g) => `NOT RUN  ${g}`)]) console.log(x);
+console.log(`Required: ${results.verdict.status}`);
+if (STRICT) process.exitCode = results.verdict.exit;

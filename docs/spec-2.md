@@ -114,6 +114,8 @@ statement    = "say" expr | "print" expr
              | "Stop with" expr [ "and status" expr ]
              | choice | depending | for-each | repeat
              | one-line "when" condition | one-line "otherwise"                            (experimental)
+             | "Open file" expr "to" ( "read" | "write" ) "as" name ":" INDENT block-lines DEDENT
+             | "Write" expr "to" name | "Close" name            (an open file)
 one-line     = a "say", "print", "Set", "Increase", "Decrease", "Add", "Remove", "Give", or "Stop with" statement
              | statement NEWLINE "If this fails:" INDENT block-lines DEDENT
 target       = name | expr "'s" name | expr "at" expr
@@ -135,7 +137,10 @@ A line is read as a one-line form only when it does not read as written, so ever
 same. `×` and `÷` are `*` and `/`.
 
 `Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
-program is answering a request. `Depending on` must name every
+program is answering a request. An open file is closed once, however its block ends. It can be read, written to, closed, and given to a function that
+receives a file, and nothing else (TC220 to TC223).
+
+`Depending on` must name every
 alternative of the data type, or have `Otherwise:` (TC215). The kind of its value must be known, and of the value
 before `is alternative-name` (TC305).
 
@@ -185,6 +190,7 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | name "from" unary                        (a field of each item)
              | "round" unary [ "to" unary "places" ]
              | "read file" unary
+             | "next line of" name                     (an open file: text, or nothing after the last line)
              | "the answer from" method text [ "with" expr ] [ "using" primary [ "in header" text ] ] [ "as" kind ]
              | "the secret" text                        (an environment variable: letters, digits, and _)
              | "?" [ kind ]                             (a hole: the program is a draft and does not run)
@@ -193,6 +199,7 @@ op           = "sum" | "total" | "average" | "count" | "smallest" | "largest" | 
              | "lines" | "parts" | "lowercase" | "uppercase" | "trimmed" | "keys" | "values" | "absolute value"
              | "JSON data in" | "JSON text"
 plain-kind   = "number" | "whole number" | "money" | "text" | "yes/no" | "yes or no" | "date" | "list" [ "of" kind ]
+(an input may also be "file to read" or "file to write", with "and close" when the function is the one that closes it)
 method       = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 ```
 
@@ -416,6 +423,10 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC217 | An alternative a data type does not have, or a value built without saying which alternative it is |
 | TC218 | An HTTP status (Give … with status, Stop … and status) outside an endpoint |
 | TC219 | Inside where or sorted by, a name that is both a field of each item and a value of yours (the field wins, so your value is hidden) |
+| TC220 | An open file is used after it was closed or handed over, or closed twice |
+| TC221 | An open file is kept, given back, or used somewhere that could outlive its block |
+| TC222 | An open file is used in a way that was not lent: written when opened to read, or closed by a function it was only lent to |
+| TC223 | One file is open twice, or given twice to one function, while it is written |
 | TC301 | Money and a plain number are mixed |
 | TC302 | Values of different kinds are compared |
 | TC303 | A name changes kind |
@@ -446,6 +457,10 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC510 | A call to another service failed: it could not be reached, or it answered with a problem (runtime) |
 | TC511 | A secret the program reads is not set where it runs (runtime) |
 | TC512 | A function called itself too deeply (more than 997 calls inside each other) (runtime) |
+| TC601 | A value that may be nothing is used as if it is there (thunder check --strict) |
+| TC602 | A step that can fail, with nothing said about what to do then (thunder check --strict) |
+| TC603 | A function that can stop is called, with nothing said about what to do then (thunder check --strict) |
+| TC604 | A function whose inputs name no kind is given kinds its steps can not work with (thunder check --strict) |
 
 TC1xx are problems reading a line, TC2xx problems with names, TC3xx problems with kinds, TC4xx things a target or
 this version does not do, TC5xx problems while running. A draft (holes, TC120, and nothing else) never runs or builds.

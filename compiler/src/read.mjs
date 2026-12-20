@@ -27,10 +27,11 @@ import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
 import { powershellReading } from './powershell.mjs';
 import { rReading } from './rlang.mjs';
+import { rattleParts, contractsByLine, looksLikeRattle, RATTLE_NOTE } from './rattle.mjs';
 import { maskLiterals, unmask, isStandIn } from './literals.mjs';
 
 export const READ_SCHEMA = 'thunder-reading-v1';
-export const READ_LANGUAGES = ['typescript', 'javascript', 'python', 'go', 'rust', 'csharp', 'java', 'kotlin', 'php', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'shell', 'powershell', 'dockerfile', 'github-actions', 'terraform', 'bicep', 'kubernetes', 'docker-compose'];
+export const READ_LANGUAGES = ['typescript', 'javascript', 'python', 'go', 'rust', 'rattle', 'csharp', 'java', 'kotlin', 'php', 'ruby', 'sql', 'c', 'cpp', 'swift', 'r', 'shell', 'powershell', 'dockerfile', 'github-actions', 'terraform', 'bicep', 'kubernetes', 'docker-compose'];
 /** Formats read as infrastructure and delivery (spec section 12), not as programming languages. */
 export const INFRA_LANGUAGES = ['dockerfile', 'github-actions', 'terraform', 'bicep', 'kubernetes', 'docker-compose'];
 // Languages whose `if` condition needs no parentheses: `if a && b {` (a leading parenthesis may wrap only part of it).
@@ -76,6 +77,7 @@ export function detectLanguage(source, file = '') {
   if (/^[ \t]*import[ \t]+(?:Foundation|UIKit|SwiftUI|Vapor|Combine|XCTest|AppKit|Fluent)\b/m.test(s) || /\bfunc\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\w\s*:\s*[^)]*\)|\bfunc\s+\w+\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?:async\s+)?(?:throws\s+)?->/.test(s)) return 'swift';
   if (/^[^\S\n]*def\s+[\w.?!]+(\s*\(.*\))?\s*$/m.test(s) && /^[^\S\n]*end\s*$/m.test(s)) return 'ruby';
   if (/^[^\S\n]*package\s+\w+\s*$/m.test(s) || /\bfunc\s+(\([^)]*\)\s*)?\w+\s*\(/.test(s)) return 'go';
+  if (looksLikeRattle(s)) return 'rattle'; // before Rust: only what Rust never writes
   if (/\bfn\s+\w+\s*(<[^>]*>)?\s*\(/.test(s) || /\blet\s+mut\b|->\s*&'static/.test(s)) return 'rust';
   if (/^[^\S\n]*def\s+\w+\s*\(.*\)\s*(->\s*[^:]+)?:\s*$/m.test(s)) return 'python';
   // C and C++: an #include, or C++ syntax (std::, templates, Type::method definitions), or a C function that uses
@@ -3604,6 +3606,7 @@ function bodySteps(fn, lang, code, names, srcLines = []) {
 export function readCode(source, opts = {}) {
   let src = String(source ?? '');
   const lang = src.length > 400000 ? null : readingLang(src, opts);
+  if (lang === 'rattle') return readRattle(src, opts);
   // Windows line ends are read as plain ones (a shell `\\` at the end of a line carries on to the next one; Kotlin and
   // Ruby end statements at the line's end), and each step's place is given back in the text as it was sent.
   const windows = lang && src.includes('\r\n') ? src : null;
@@ -3633,6 +3636,20 @@ export function readCode(source, opts = {}) {
   return read;
 }
 
+/**
+ * Rattle: Rust with contracts. The clauses are lifted out (every line and column stays), the rest is read as Rust, and
+ * each function carries its contract: `contract: [{ kind, lead, says, code, inWords, line }]`, what the code claims.
+ */
+function readRattle(src, opts) {
+  const parts = rattleParts(src);
+  const { versions, languageVersion, ...rest } = opts; // (Rust's editions are not Rattle's versions)
+  const reading = readCode(parts.code, { ...rest, file: String(opts.file ?? '').replace(/\.rt$/i, '.rs'), language: 'rust' });
+  const fns = reading.items.filter((i) => i.kind === 'function' || i.kind === 'decision');
+  const contracts = contractsByLine(parts, fns.map((i) => i.line));
+  for (const it of fns) if (contracts.get(it.line)?.length) it.contract = contracts.get(it.line);
+  return { ...reading, language: 'rattle', detected: !opts.language, ...(fns.some((i) => i.contract) ? { contractNote: RATTLE_NOTE } : {}) };
+}
+
 /** Move each step's place (its span) from the text with plain line ends to the same place in the text as it was sent. */
 function placeInWindowsText(reading, text) {
   const ends = []; // (where each \r\n is, in the text with plain line ends)
@@ -3660,7 +3677,7 @@ function placeInWindowsText(reading, text) {
 
 /** The language a source is read as: the one named (by any of its names), else the one it looks like. */
 function readingLang(src, { language, file = '' } = {}) {
-  return String(language || detectLanguage(src, file)).toLowerCase().replace(/^ts$/, 'typescript').replace(/^js$/, 'javascript').replace(/^py$/, 'python').replace(/^(cs|c#)$/, 'csharp').replace(/^rs$/, 'rust').replace(/^golang$/, 'go').replace(/^kts?$/, 'kotlin').replace(/^rb$/, 'ruby').replace(/^(postgres(ql)?|pgsql|plpgsql|mysql|sqlite|tsql|t-sql|mssql)$/, 'sql').replace(/^(docker|containerfile)$/, 'dockerfile').replace(/^(gha|github[ -]?actions?|workflow)$/, 'github-actions').replace(/^(tf|hcl|opentofu|tofu)$/, 'terraform').replace(/^(k8s|kube|kubectl)$/, 'kubernetes').replace(/^(compose|docker[ -]?compose)$/, 'docker-compose').replace(/^(c\+\+|cxx|cc|hpp|hxx|hh)$/, 'cpp').replace(/^h$/, 'c')
+  return String(language || detectLanguage(src, file)).toLowerCase().replace(/^ts$/, 'typescript').replace(/^js$/, 'javascript').replace(/^py$/, 'python').replace(/^(cs|c#)$/, 'csharp').replace(/^rs$/, 'rust').replace(/^rt$/, 'rattle').replace(/^golang$/, 'go').replace(/^kts?$/, 'kotlin').replace(/^rb$/, 'ruby').replace(/^(postgres(ql)?|pgsql|plpgsql|mysql|sqlite|tsql|t-sql|mssql)$/, 'sql').replace(/^(docker|containerfile)$/, 'dockerfile').replace(/^(gha|github[ -]?actions?|workflow)$/, 'github-actions').replace(/^(tf|hcl|opentofu|tofu)$/, 'terraform').replace(/^(k8s|kube|kubectl)$/, 'kubernetes').replace(/^(compose|docker[ -]?compose)$/, 'docker-compose').replace(/^(c\+\+|cxx|cc|hpp|hxx|hh)$/, 'cpp').replace(/^h$/, 'c')
     .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
 }
 

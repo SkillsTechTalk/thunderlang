@@ -1,5 +1,5 @@
 import { sayLibraryCall } from './libraries.mjs';
-import { splitLogic, wrapped, accountsFor, asCodeWords, isCodeWords, closeOf, balancedText, templateEnd, pythonImportSays, sliceWords, oneLineBlock } from './faithful.mjs';
+import { splitLogic, wrapped, accountsFor, chainSaid, asCodeWords, isCodeWords, closeOf, balancedText, templateEnd, pythonImportSays, sliceWords, oneLineBlock } from './faithful.mjs';
 import { parseStatement, parseExpr } from './meaning.mjs';
 // Steps: read any function as a short list of plain steps (check, branch, loop, set, call, return, fail).
 // Decisions become rules; everything else becomes steps. Deterministic and pattern-based, like the rest of
@@ -300,7 +300,10 @@ function sayAtom(atom) {
   const gated = C_FAMILY.has(LANG) ? a.replace(/\b(?:nullptr|NULL)\b/g, 'null').replace(/(!\s*)?(?:std::)?\b(?:strcmp|strcasecmp)\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)(\s*(==|!=)\s*0\b)?/g, (all, neg, x, y, cmp, op) => (neg || op === '==' ? `${x} == ${y}` : `${x} != ${y}`)) : a;
   // The words are checked against the condition's tree when it parses (exact operators, no strings or comments in
   // the way); otherwise against the text.
-  if (said == null || isCodeWords(said) || !accountsFor(gated, said, parseExpr(gated, readingLanguage()))) return null;
+  const tree = said == null || isCodeWords(said) ? null : parseExpr(gated, readingLanguage());
+  if (said == null || isCodeWords(said) || !accountsFor(gated, said, tree)) return null;
+  // (Python's `0 <= a <= 100`, checked as written, then said the way a person says it.)
+  if ((tree?.kind === 'not' ? tree.value : tree)?.kind === 'chain') return chainSaid(said);
   return said;
 }
 

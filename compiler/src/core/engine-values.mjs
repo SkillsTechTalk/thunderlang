@@ -1076,6 +1076,55 @@ export function readTextVia(readText, cwd, path) {
   }
 }
 
+/**
+ * A file opened in a block (Open file "log.txt" to write as log:). `files.open(path, cwd, mode)` gives the file itself,
+ * { nextLine() -> text | null, writeLine(text), close() }, or throws as reading a file does. Closed once: by "Close", by
+ * the function it was handed to, or when its block ends.
+ */
+export function openFileVia(files, cwd, path, mode) {
+  if (typeof path !== 'string') throw TypeErr(`expected str, bytes or os.PathLike object, not ${path === null ? 'NoneType' : 'object'}`);
+  if (!files) throw MissingValue(`"${path}" can't be opened here: there are no files where this program runs.`);
+  try { return { isFile: true, path, io: files.open(path, cwd, mode), open: true }; } catch (err) {
+    if (err.code === 'ENOENT') throw MissingValue(mode === 'read' ? `There is no file "${path}" (looked in the folder the program runs in).` : `"${path}" can't be written: there is no such folder.`);
+    if (err.code === 'EISDIR') throw MissingValue(mode === 'read' ? folderNotFile(path) : `"${path}" is a folder, so it can't be written as a file.`);
+    throw new PyErr('OSError', err.message);
+  }
+}
+const using = (f, run) => {
+  if (!f.open) throw KindMismatch(`The file "${f.path}" is already closed.`);
+  try { return run(f.io); } catch (err) { if (err instanceof ThunderErr) throw err; throw new PyErr('OSError', err.message); }
+};
+export function nextLine(f) { return using(f, (io) => io.nextLine()); }
+export function writeLine(f, v) { const text = show(v); using(f, (io) => io.writeLine(text)); return null; }
+export function closeFile(f) { return using(f, (io) => { f.open = false; io.close(); return null; }); }
+/** The end of the block: closed if it still is open. After a problem (failed), that problem is told, not one from closing. */
+export function closeAfter(f, failed) { if (!f.open) return; try { closeFile(f); } catch (err) { if (!failed) throw err; } }
+/** Open files on a computer, through Node's fs. */
+export function nodeFiles(fs, resolve) {
+  return {
+    open(path, cwd, mode) {
+      const full = resolve(cwd, path);
+      let folder = false; try { folder = fs.statSync(full).isDirectory(); } catch { /* not there: opening it says so */ }
+      if (folder) throw Object.assign(new Error(path), { code: 'EISDIR' });
+      const fd = fs.openSync(full, mode === 'read' ? 'r' : 'w');
+      const decoder = new TextDecoder('utf-8', { ignoreBOM: true }), chunk = new Uint8Array(65536);
+      let text = '', ended = false;
+      return {
+        nextLine() {
+          let at;
+          while ((at = text.indexOf('\n')) < 0 && !ended) { const n = fs.readSync(fd, chunk, 0, chunk.length, null); ended = n === 0; text += decoder.decode(chunk.subarray(0, n), { stream: !ended }); }
+          if (at < 0 && !text) return null;
+          const line = at < 0 ? text : text.slice(0, at);
+          text = at < 0 ? '' : text.slice(at + 1);
+          return line.endsWith('\r') ? line.slice(0, -1) : line;
+        },
+        writeLine(t) { const bytes = new TextEncoder().encode(`${t}\n`); for (let at = 0; at < bytes.length;) at += fs.writeSync(fd, bytes, at); },
+        close() { fs.closeSync(fd); },
+      };
+    },
+  };
+}
+
 /** Expect: the checks, the way thunder_runtime.py's expect_* do them. */
 export function expectTrue(v, text) { if (v !== true) throw ExpectationFailed(`${text}, but it was not true.`); }
 export function expectFailure(run, text, msg) {

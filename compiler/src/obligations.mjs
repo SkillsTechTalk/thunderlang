@@ -7,16 +7,27 @@ export const claimStatus = (status) => CLAIM_STATUS[status] ?? 'needs_verificati
 
 /**
  * Fold resolved obligations into an intent-proof-v1 artifact (in place): each claim gets its real status, the names
- * of the tests that ran for it, and its evidence word. Claims are matched by id, then by order.
+ * of the tests that ran for it, and its evidence word. Only legacy claims without an id use position.
  */
 export function foldObligations(proof, resolved) {
   const fold = (claims, kind) => {
     const ofKind = resolved.obligations.filter((o) => o.kind === kind);
-    // By id within its kind: a guarantee and a never rule in the same words have the same id.
-    const byId = new Map(ofKind.filter((o) => o.id).map((o) => [o.id, o]));
+    // Stable ids can be reused. Bind the statement and its declared checks within each kind.
+    // A duplicate of the entire key is ambiguous, so never let the last verdict win.
+    const key = (id, text, checks) => JSON.stringify([id, text, checks]);
+    const byClaim = new Map();
+    for (const o of ofKind) {
+      const k = key(o.id, o.text, o.verify);
+      byClaim.set(k, byClaim.has(k) ? null : o);
+    }
     return claims.map((claim, i) => {
-      const o = (claim.id && byId.get(claim.id)) || ofKind[i];
-      return o ? { ...claim, status: claimStatus(o.status), provenBy: o.provenBy || null, evidenceLevel: o.evidenceLevel, evidenceWord: o.evidenceWord } : claim;
+      const legacy = claim.id ? null : ofKind[i];
+      const k = key(claim.id || legacy?.id, claim.text ?? legacy?.text, claim.evidence ?? legacy?.verify);
+      const o = byClaim.get(k);
+      if (!o || (!claim.id && o !== legacy)) {
+        return { ...claim, status: 'needs_verification', provenBy: null, evidenceLevel: 'unverified', evidenceWord: evidenceWord('unverified') };
+      }
+      return { ...claim, status: claimStatus(o.status), provenBy: o.provenBy || null, evidenceLevel: o.evidenceLevel, evidenceWord: o.evidenceWord };
     });
   };
   proof.guarantees = fold(proof.guarantees, 'guarantee');

@@ -15,6 +15,7 @@ package thunder
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"math"
 	"math/big"
 	"os"
@@ -3087,6 +3088,101 @@ func ReadText(path V) V {
 		panic(PyErr("OSError", err.Error()))
 	}
 	return string(data)
+}
+
+// openFile is a file opened in a block: Open file "log.txt" to write as log. Closed once: by Close, by who it was
+// handed to, or when its block ends.
+type openFile struct {
+	path string
+	f    *os.File
+	r    *bufio.Reader
+	open bool
+}
+
+func inUse(v V) *openFile {
+	o := v.(*openFile)
+	if !o.open {
+		panic(KindMismatch("The file \"" + o.path + "\" is already closed."))
+	}
+	return o
+}
+
+// OpenFile opens a file to read or to write.
+func OpenFile(path V, mode V) V {
+	p, ok := path.(string)
+	if !ok {
+		name := "object"
+		if path == nil {
+			name = "NoneType"
+		}
+		panic(TypeErr("expected str, bytes or os.PathLike object, not " + name))
+	}
+	read := mode == "read"
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		if read {
+			panic(MissingValue("\"" + p + "\" is a folder, not a file. Read a file inside it, like \"" + strings.TrimRight(p, "/\\") + "/name.txt\"."))
+		}
+		panic(MissingValue("\"" + p + "\" is a folder, so it can't be written as a file."))
+	}
+	var f *os.File
+	var err error
+	if read {
+		f, err = os.Open(p)
+	} else {
+		f, err = os.Create(p)
+	}
+	if err != nil {
+		if os.IsNotExist(err) {
+			if read {
+				panic(MissingValue("There is no file \"" + p + "\" (looked in the folder the program runs in)."))
+			}
+			panic(MissingValue("\"" + p + "\" can't be written: there is no such folder."))
+		}
+		panic(PyErr("OSError", err.Error()))
+	}
+	return &openFile{path: p, f: f, r: bufio.NewReader(f), open: true}
+}
+
+// NextLine is the next line of an open file, or nothing after the last one.
+func NextLine(file V) V {
+	o := inUse(file)
+	line, err := o.r.ReadString('\n')
+	if err != nil && err != io.EOF {
+		panic(PyErr("OSError", err.Error()))
+	}
+	if line == "" {
+		return nil
+	}
+	return strings.ToValidUTF8(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), "\uFFFD")
+}
+
+// WriteLine writes one line to an open file.
+func WriteLine(file V, v V) V {
+	o := inUse(file)
+	if _, err := o.f.WriteString(Show(v) + "\n"); err != nil {
+		panic(PyErr("OSError", err.Error()))
+	}
+	return nil
+}
+
+// CloseFile closes an open file.
+func CloseFile(file V) V {
+	o := inUse(file)
+	o.open = false
+	if err := o.f.Close(); err != nil {
+		panic(PyErr("OSError", err.Error()))
+	}
+	return nil
+}
+
+// CloseAfter is the end of the block. After a problem (failed), that problem is told, not one from closing.
+func CloseAfter(file V, failed bool) {
+	if !file.(*openFile).open {
+		return
+	}
+	if err := Try(func() { CloseFile(file) }); err != nil && !failed {
+		panic(err)
+	}
 }
 
 // Try runs `run`; a Thunder or Python error it raises is given back (anything else goes on).

@@ -19,6 +19,7 @@ import { encodeProgram } from "./playground/core-playground.mjs";
 import { compileCore } from "../../compiler/src/core/index.mjs";
 import { runInProcess } from "../../compiler/src/core/engine-core.mjs";
 import { prefetchOf } from "@/lib/prefetch";
+import { OneAmount } from "@/components/one-amount/OneAmount";
 
 // The preview and its editable link use one source. A broken example fails the site build.
 const compiled = compileCore(SITE_STARTER, { file: "boxes.thunder" });
@@ -112,7 +113,45 @@ export default function HomePage() {
             </ul>
           </div>
 
-          <div className="animate-fade-up min-w-0 [animation-delay:120ms]">
+          <div className="animate-fade-up min-w-0 [animation-delay:120ms]"><OneAmount /></div>
+        </div>
+      </section>
+
+      <Section id="today">
+        <SectionHeading
+          eyebrow="Choose your starting point"
+          title="One useful step at a time."
+        />
+        <div className="mt-8 grid gap-5 md:grid-cols-3">
+          {paths.map((p) => (
+            <Link
+              key={p.n}
+              href={p.href}
+              prefetch={prefetchOf(p.href)}
+              className="group flex min-w-0 flex-col rounded-2xl border border-white/12 bg-ink-900/60 p-6 transition hover:border-gold-300/50 active:bg-white/5"
+            >
+              <span className="font-mono text-sm text-gold-200">{p.n}</span>
+              <h3 className="mt-4 text-xl font-semibold text-white">
+                {p.title}
+              </h3>
+              <p className="mt-3 flex-1 text-sm leading-relaxed text-haze-200">
+                {p.text}
+              </p>
+              <p className="mt-5 text-xs text-haze-300">{p.detail}</p>
+              <span className="mt-3 font-medium text-gold-200">{p.cta} →</span>
+            </Link>
+          ))}
+        </div>
+      </Section>
+
+      <Section id="write" className="border-t border-white/8">
+        <div className="grid items-start gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+          <SectionHeading
+            eyebrow="Write it once"
+            title="A program you can read aloud."
+            intro="You write this. Thunder writes the code in the language you choose, and it means the same in each one."
+          />
+          <div className="min-w-0">
             <div className="rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
               <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -154,33 +193,6 @@ export default function HomePage() {
               </div>
             </div>
           </div>
-        </div>
-      </section>
-
-      <Section id="today">
-        <SectionHeading
-          eyebrow="Choose your starting point"
-          title="One useful step at a time."
-        />
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {paths.map((p) => (
-            <Link
-              key={p.n}
-              href={p.href}
-              prefetch={prefetchOf(p.href)}
-              className="group flex min-w-0 flex-col rounded-2xl border border-white/12 bg-ink-900/60 p-6 transition hover:border-gold-300/50 active:bg-white/5"
-            >
-              <span className="font-mono text-sm text-gold-200">{p.n}</span>
-              <h3 className="mt-4 text-xl font-semibold text-white">
-                {p.title}
-              </h3>
-              <p className="mt-3 flex-1 text-sm leading-relaxed text-haze-200">
-                {p.text}
-              </p>
-              <p className="mt-5 text-xs text-haze-300">{p.detail}</p>
-              <span className="mt-3 font-medium text-gold-200">{p.cta} →</span>
-            </Link>
-          ))}
         </div>
       </Section>
 

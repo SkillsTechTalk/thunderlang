@@ -7,12 +7,19 @@ export type ReviewKind =
   | 'stop-added' | 'stop-removed' | 'stop-changed' | 'effect-added' | 'effect-removed' | 'effect-changed'
   | 'input-added' | 'input-removed' | 'gives-back-added' | 'gives-back-removed' | 'gives-back-changed' | 'relies-on'
   | 'rule-limit' | 'rule-answer' | 'rule-new-answer' | 'rule-removed-answer' | 'rule-facts'
+  | 'access-wider' | 'input-renamed' | 'value-changed' | 'promise-changed' | 'needs-changed' | 'proof-step' | 'callers' | 'moved-into' | 'claim-broken' | 'claim-unchecked' | 'claim-changed'
   | 'added' | 'removed' | 'renamed' | 'moved' | 'thing' | 'form';
 export interface ReviewEvidence {
   /** Before and after Thunder lines (or code lines, for code Thunder does not explain); "> " marks a changed line. */
   before?: string[] | null; after?: string[] | null;
   /** For a rule: one case that was run on both versions and gave different answers. */
   counterexample?: { facts: string; before: string; after: string; values: Record<string, unknown> };
+  /** For a permission that lets more through: every newly allowed case tried, and why it reads as a permission. */
+  newlyAllowed?: { facts: string; before: string; after: string; values: Record<string, unknown> }[]; reasons?: string[];
+  /** Names whose fixed value changed, where each is set and used. `stop`: why the value could not be followed. */
+  dependsOn?: { name: string; before: string | null; after: string | null; file: string | null; line: number | null; stop?: string; usedIn: { file: string; line: number } }[];
+  /** For a renamed or removed input: the calls that break ('yes') or could ('maybe'). */
+  callers?: { file: string; line: number; breaks: 'yes' | 'maybe' }[]; input?: { before: string; after: string | null };
 }
 export interface ReviewItem { kind: ReviewKind; severity: ReviewSeverity; subject: string; where: { file: string; line: number }; says: string; evidence?: ReviewEvidence;
   /** The same sentence about other actions or functions, said once. */
@@ -26,8 +33,21 @@ export interface Review {
   items: ReviewItem[];
   /** Changed files Thunder does not read (infrastructure and pipelines are items instead). */
   notRead: { path: string; status: 'added' | 'removed' | 'changed' }[];
+  /** Each claim checked, and whether one that must hold does not (exit code 1 in the command). */
+  claims?: { file: string; rule: { file: string; name: string; version: string | null }; id: string; says: string; hash: string | null; enforce: 'block' | 'report'; evidenceLevel: 'tested' | 'violated' | 'unverified'; before: string | null; reason: string | null }[];
+  blocked?: boolean;
+  /** What was left out of the look at unchanged files, in words. */
+  limits?: string[];
+  /** Names and files that would settle more, for a caller that can give them in `context`. Not in the JSON. */
+  readonly needs: { words: string[]; files: string[] };
 }
-export function thunderReview(oldFiles: { path: string; source: string }[], newFiles: { path: string; source: string }[]): Review;
+export function thunderReview(oldFiles: { path: string; source: string }[], newFiles: { path: string; source: string }[], options?: { core?: unknown;
+  /** Files that did not change, on each side: looked up by name, never listed as changes. */
+  /** reviewClaims, to check claims files (*.claims.json) found among the files: from @skillstech/thunderlang/program. */
+  claims?: unknown;
+  /** sameAnswers, to keep quiet about a rule that was only written differently: from @skillstech/thunderlang/program. */
+  same?: unknown;
+  context?: { old: { path: string; source: string }[]; new: { path: string; source: string }[] } | null }): Review;
 export function renderReview(review: Review, options?: { title?: string; maxChars?: number; footer?: string }): string;
 export type CodeToken = { t: string; k: 'id' | 'str' | 'num' | 'op' | 'nl' | 'indent' | 'dedent' };
 export function codeTokens(source: string, language: string | null): CodeToken[];

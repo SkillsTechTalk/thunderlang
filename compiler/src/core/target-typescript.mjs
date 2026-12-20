@@ -389,6 +389,15 @@ export class Gen {
       case 'do': this.line(L, `${this.x(s.e)};`); return;
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
+      case 'scoped': {
+        const file = this.x(s.e), e = this.fresh('failure');
+        this.emit('try {', L);
+        this.ind++; this.block(s.body, isVoid); this.ind--;
+        this.emit(`} catch (${e}) {`, L);
+        this.emit(`  T.closeAfter(${file}, true); throw ${e};`);
+        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        return;
+      }
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;

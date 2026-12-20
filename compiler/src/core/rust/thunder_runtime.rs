@@ -1775,6 +1775,67 @@ pub fn read_text(path: Value) -> Value {
     }
 }
 
+// ── Files opened in a block ─────────────────────────────────────────────────────────────────────────────────────────
+// Open file "log.txt" to write as log: … The value the program holds names an entry here; an entry is taken out once, by
+// Close, by who the file was handed to, or when its block ends.
+
+enum Io { In(std::io::BufReader<std::fs::File>), Out(std::fs::File) }
+thread_local! {
+    static OPEN: RefCell<HashMap<String, (String, Io)>> = RefCell::new(HashMap::new());
+    static OPENED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+pub fn open_file(path: Value, mode: Value) -> Value {
+    let p = match &path { Text(s) => s.to_string(), _ => type_err(format!("expected str, bytes or os.PathLike object, not {}", if matches!(path, Nothing) { "NoneType" } else { "object" })) };
+    let read = matches!(&mode, Text(m) if m.to_string() == "read");
+    if std::path::Path::new(&p).is_dir() {
+        missing_value(if read { format!("\"{}\" is a folder, not a file. Read a file inside it, like \"{}/name.txt\".", p, p.trim_end_matches(|c| c == '/' || c == '\\')) } else { format!("\"{}\" is a folder, so it can't be written as a file.", p) })
+    }
+    let opened = if read { std::fs::File::open(&p) } else { std::fs::File::create(&p) };
+    match opened {
+        Ok(f) => {
+            let n = OPENED.with(|c| { c.set(c.get() + 1); c.get() });
+            let id = format!("{}#{}", p, n);
+            OPEN.with(|o| o.borrow_mut().insert(id.clone(), (p, if read { Io::In(std::io::BufReader::new(f)) } else { Io::Out(f) })));
+            string(id)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_value(if read { format!("There is no file \"{}\" (looked in the folder the program runs in).", p) } else { format!("\"{}\" can't be written: there is no such folder.", p) }),
+        Err(e) => raise(py_err("OSError", e.to_string())),
+    }
+}
+fn file_id(file: &Value) -> String { if let Text(s) = file { s.to_string() } else { kind_mismatch("This is not an open file.".into()) } }
+fn closed(id: &str) -> ! { kind_mismatch(format!("The file \"{}\" is already closed.", id.rsplit_once('#').map_or(id, |x| x.0))) }
+pub fn next_line(file: Value) -> Value {
+    use std::io::BufRead;
+    let id = file_id(&file);
+    let mut line = Vec::new();
+    let done = OPEN.with(|o| match o.borrow_mut().get_mut(&id) { Some((_, Io::In(r))) => Some(r.read_until(b'\n', &mut line)), _ => None });
+    match done {
+        None => closed(&id),
+        Some(Err(e)) => raise(py_err("OSError", e.to_string())),
+        Some(Ok(0)) => Nothing,
+        Some(Ok(_)) => {
+            if line.last() == Some(&b'\n') { line.pop(); }
+            if line.last() == Some(&b'\r') { line.pop(); }
+            string(String::from_utf8_lossy(&line).to_string())
+        }
+    }
+}
+pub fn write_line(file: Value, v: Value) -> Value {
+    let (id, text) = (file_id(&file), format!("{}\n", show_s(&v)));
+    match OPEN.with(|o| match o.borrow_mut().get_mut(&id) { Some((_, Io::Out(f))) => Some(f.write_all(text.as_bytes())), _ => None }) {
+        None => closed(&id),
+        Some(Err(e)) => raise(py_err("OSError", e.to_string())),
+        Some(Ok(())) => Nothing,
+    }
+}
+pub fn close_file(file: Value) -> Value {
+    let id = file_id(&file);
+    if OPEN.with(|o| o.borrow_mut().remove(&id)).is_none() { closed(&id) }
+    Nothing
+}
+/// The end of the block: closed if it still is open.
+pub fn close_after(file: Value, _failed: bool) { let id = file_id(&file); OPEN.with(|o| { o.borrow_mut().remove(&id); }); }
+
 // ── Parts of lists, taking and putting items, sets, and whole-number work ───────────────────────────────────────────
 // Positions start at 1. Every runtime has these functions, with the same words when something is wrong.
 

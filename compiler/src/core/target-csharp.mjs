@@ -328,6 +328,15 @@ class Gen {
       case 'do': this.line(L, `T.discard(${this.x(s.e)});`); return;
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
+      case 'scoped': {
+        const file = this.x(s.e);
+        this.emit('try {', L);
+        this.ind++; this.block(s.body, isVoid); this.ind--;
+        this.emit(`} catch (System.Exception) {`, L);
+        this.emit(`  T.closeAfter(${file}, true); throw;`);
+        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        return;
+      }
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;

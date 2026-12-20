@@ -37,6 +37,16 @@ The summary comes first, then the items, most important first:
 | **Changes in meaning** | Anything else that changes what the code does: new Stops, a rule's limits and answers, inputs, what it gives back, what it relies on, new and removed functions, records, imports. |
 | **Only the form changed, or the same answers where tested** | Shown, not guessed: the same code apart from spacing, comments, or names the function declares itself; a renamed or moved function with the same code. A rule whose code changed but which gives the same answer on every edge case tried is here too, marked **Tested** (see [evidence words](./evidence-words.md)): other inputs were not tried. |
 
+## Changes whose effect is somewhere else
+
+Some changes do nothing where they are made. The review follows them (Python and TypeScript or JavaScript):
+
+- **A limit with a name.** `LIMIT = 100` becomes `99` in `limits.py`. The review compares every rule that uses it, also in files that did not change, and shows an example: "LIMIT changed from 100 to 99 (limits.py:1). Refund: when amount is 100 and on time, it now gives Review (was Approve)." It follows imports, other names for the same value, index files, and whole numbers worked out from each other (`BASE * 2`).
+- **An input that callers name.** Renaming `amount` to `total` breaks `refund(amount=100)`. The review names each call that will stop, and says "could break" for a call it cannot see fully (`refund(**options)`). A name used only inside the function is still free to change.
+- **A permission that lets more through.** When a rule reads as a permission and now answers Allow or Yes where it said Deny or No, every such case is shown as a risk. Thunder cannot know whether the change was meant: it asks you to check.
+
+Nothing is run and nothing is guessed. When a value cannot be followed, the review says why: it is set more than once, it is read when the program runs, or the file it comes from was not found. At most 400 unchanged files are read; if there are more, the review says so.
+
 ## Thunder Core programs
 
 A changed `.thunder` program is compared rule by rule, with the rest of its project (the folder above `src/` and

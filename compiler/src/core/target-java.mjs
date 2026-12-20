@@ -120,6 +120,7 @@ function capturedNames(body) {
 function completes(s) {
   if (s.k === 'give' || s.k === 'stop' || s.k === 'leave' || s.k === 'skip') return false;
   if (s.k === 'if') return !s.otherwise || s.branches.some((b) => blockCompletes(b.body)) || blockCompletes(s.otherwise);
+  if (s.k === 'scoped') return blockCompletes(s.body);
   if (s.k === 'tryFail') return completes(s.stmt) || blockCompletes(s.handler);
   return true;
 }
@@ -486,6 +487,15 @@ class Gen {
       case 'do': this.line(L, s.e.k === 'call' ? `${this.x(s.e)};` : `T.discard(${this.x(s.e)});`); return;
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
+      case 'scoped': {
+        const file = this.x(s.e), e = this.fresh('failure');
+        this.emit('try {', L);
+        this.ind++; this.block(s.body, isVoid); this.ind--;
+        this.emit(`} catch (Throwable ${e}) {`, L);
+        this.emit(`  T.closeAfter(${file}, true); throw ${e};`);
+        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        return;
+      }
       case 'tryFail': {
         this.emit('try {', L);
         this.ind++; this.stmt(s.stmt, isVoid); this.ind--;

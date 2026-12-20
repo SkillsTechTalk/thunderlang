@@ -72,6 +72,7 @@ const entryPoints = [
   "/learn",
   "/learn/start",
   "/learn/read",
+  "/learn/prove",
   "/playground",
   "/playground/programs",
   "/playground/missions",

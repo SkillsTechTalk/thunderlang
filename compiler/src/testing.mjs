@@ -26,7 +26,7 @@ function coerce(given) {
  * Run every `test` block in an AST against its target decision or lifecycle.
  * @returns {{schema, total, passed, failed, results, ok}}
  */
-export function runTests(ast) {
+export function runTests(ast, { projectInputs } = {}) {
   const decisions = ast.decisions || [];
   const lifecycles = ast.lifecycles || [];
   const results = [];
@@ -42,6 +42,8 @@ export function runTests(ast) {
       if (dec) {
         const inputs = coerce(c.given);
         const run = evaluateDecision(dec, inputs);
+        // Only a consumer requesting an explicit projection sees inputs. Keep test and proof JSON unchanged.
+        if (projectInputs) label.inputs = projectInputs(inputs);
         const error = !run.ok ? 'a condition failed to evaluate' : c.expect == null ? 'decision case needs an expect assertion' : null;
         const pass = !error && String(run.result) === String(c.expect);
         results.push({ ...label, kind: 'decision', expected: c.expect, actual: run.result, matched: run.matched, pass, ...(error ? { error, note: error } : {}) });

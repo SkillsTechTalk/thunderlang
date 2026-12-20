@@ -1,0 +1,387 @@
+// A rule as exact formulas: the one typed model behind claims (claims.mjs), Z3 proofs (solver-z3.mjs, prove.mjs),
+// and comparing two rules. Pure and browser-safe: no solver, files, or clock here.
+//
+//   Thunder Core function ──ruleModel──▶ outcomes, in order of the paths through it
+//     "Give approve when amount is between $0 and $100"     { when: 0 <= a and a <= 10000, gives: "approve", line: 3 }
+//     "Give review"                                         { when: not (…),               gives: "review",  line: 4 }
+//
+// Every number is a whole number at a known scale ($1.50 is 150 at scale 2), so nothing is rounded by the model.
+// Thunder keeps 28 digits in decimals; a sum that could need more is refused, and so is anything else not modeled:
+// loops, lists, dates, saved data, calls to other services. A refusal names the line. It is never an approximation.
+
+export const ENCODING_VERSION = 'thunder-encoding-1';
+
+/** Something the model does not cover: `message` says what, `line` where. */
+export class NotModeled extends Error { constructor(message, line = null) { super(message); this.line = line; } }
+const no = (message, line) => { throw new NotModeled(message, line); };
+
+// ── 1. Terms: yes/no and whole numbers only ─────────────────────────────────────────────────────────────────────
+
+export const int = (v) => ({ op: 'int', v: BigInt(v) });
+export const bool = (v) => ({ op: 'bool', v: !!v });
+export const variable = (id, sort) => ({ op: 'var', id, sort });
+const T = bool(true), F = bool(false);
+const app = (op, ...a) => ({ op, a });
+export const not = (x) => (x.op === 'bool' ? bool(!x.v) : x.op === 'not' ? x.a[0] : app('not', x));
+export const and = (...xs) => { const a = xs.filter((x) => !(x.op === 'bool' && x.v)); return a.some((x) => x.op === 'bool') ? F : !a.length ? T : a.length === 1 ? a[0] : ({ op: 'and', a }); };
+export const or = (...xs) => { const a = xs.filter((x) => !(x.op === 'bool' && !x.v)); return a.some((x) => x.op === 'bool') ? T : !a.length ? F : a.length === 1 ? a[0] : ({ op: 'or', a }); };
+const both = (f, op) => (x, y) => (x.op === 'int' && y.op === 'int' ? f(x.v, y.v) : app(op, x, y));
+export const plus = both((x, y) => int(x + y), '+'), minus = both((x, y) => int(x - y), '-');
+export const lt = both((x, y) => bool(x < y), '<'), le = both((x, y) => bool(x <= y), '<='), same = (x, y) => (x.op === 'int' && y.op === 'int' ? bool(x.v === y.v) : x.op === 'bool' ? (x.v ? y : not(y)) : y.op === 'bool' ? (y.v ? x : not(x)) : app('=', x, y));
+export const times = (n, x) => (n === 1n ? x : x.op === 'int' ? int(n * x.v) : app('*', int(n), x)); // by a fixed number only
+const floorBy = (x, n) => app('div', x, int(n)); // n > 0: rounds down, in SMT-LIB and below
+export const choose = (c, x, y) => (c.op === 'bool' ? (c.v ? x : y) : app('ite', c, x, y));
+
+/** The value of a term for given variables (Map id -> BigInt or boolean). The same meaning the solver is given, written separately. */
+export function valueOf(t, vars) {
+  const seen = new Map();
+  const go = (x) => {
+    if (x.op === 'int' || x.op === 'bool') return x.v;
+    if (x.op === 'var') { if (!vars.has(x.id)) throw new Error(`no value for ${x.id}`); return vars.get(x.id); }
+    if (seen.has(x)) return seen.get(x);
+    const a = x.a;
+    let v;
+    switch (x.op) {
+      case 'not': v = !go(a[0]); break;
+      case 'and': v = a.every(go); break;
+      case 'or': v = a.some(go); break;
+      case '=': v = go(a[0]) === go(a[1]); break;
+      case '<': v = go(a[0]) < go(a[1]); break;
+      case '<=': v = go(a[0]) <= go(a[1]); break;
+      case '+': v = go(a[0]) + go(a[1]); break;
+      case '-': v = go(a[0]) - go(a[1]); break;
+      case '*': v = go(a[0]) * go(a[1]); break;
+      case 'div': { const n = go(a[0]), d = go(a[1]), q = n / d; v = n % d !== 0n && n < 0n ? q - 1n : q; break; }
+      case 'ite': v = go(a[0]) ? go(a[1]) : go(a[2]); break;
+      default: throw new Error(`unknown operation ${x.op}`);
+    }
+    seen.set(x, v);
+    return v;
+  };
+  return go(t);
+}
+
+/** Every fixed number and variable in some terms. */
+export function partsOf(terms) {
+  const numbers = new Set(), vars = new Map(), seen = new Set(), todo = [...terms];
+  while (todo.length) {
+    const x = todo.pop(); if (!x || seen.has(x)) continue; seen.add(x);
+    if (x.op === 'int') numbers.add(x.v); else if (x.op === 'var') vars.set(x.id, x); else if (x.a) todo.push(...x.a);
+  }
+  return { numbers, vars };
+}
+
+// ── 2. Values: what a Thunder value is in the model ─────────────────────────────────────────────────────────────
+// { k: 'whole', t, max }  { k: 'number' | 'money', t, scale, max }  { k: 'yesno', t }  { k: 'text', t: the text's number }
+// { k: 'nothing' }  { k: 'maybe', none, v }  { k: 'record', name, fields: Map(py -> value), alts }
+// `max` is the largest size the scaled whole number can have, or null when it has no limit.
+
+const MOST_DIGITS = 10n ** 28n; // Thunder rounds a decimal to 28 digits: past this the model would be wrong, so it stops
+const ten = (n) => 10n ** BigInt(n);
+const abs = (n) => (n < 0n ? -n : n);
+const numeric = (v) => v.k === 'whole' || v.k === 'number' || v.k === 'money';
+const scaleOf = (v) => v.scale ?? 0;
+const KIND = { whole: 'a whole number', number: 'a number', money: 'money', yesno: 'a yes or no', text: 'text', nothing: 'nothing', maybe: 'a value that may be nothing', record: 'a record' };
+
+/** A decimal written in a program, as a whole number and how many digits are after its point. */
+export function decimalOf(text) {
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(String(text).replace(/[_,$\s]/g, ''));
+  if (!m || (!m[2] && !m[3])) return null;
+  const after = (m[3] ?? '').replace(/0+$/, '');
+  return { v: BigInt((m[2] || '0') + after) * (m[1] === '-' ? -1n : 1n), scale: after.length };
+}
+export function decimalText(v, scale, atLeast = 0) {
+  const s = abs(v).toString().padStart(scale + 1, '0');
+  let after = scale ? s.slice(-scale) : '';
+  while (after.length > atLeast && after.endsWith('0')) after = after.slice(0, -1);
+  return `${v < 0n ? '-' : ''}${scale ? s.slice(0, -scale) : s}${after ? `.${after.padEnd(atLeast, '0')}` : ''}`;
+}
+const align = (v, scale) => times(ten(scale - scaleOf(v)), v.t);
+
+/** Text is compared only for being the same, so each text is a number of its own. */
+export class Texts {
+  constructor() { this.ids = new Map(); }
+  id(text) { if (!this.ids.has(text)) this.ids.set(text, BigInt(this.ids.size)); return this.ids.get(text); }
+  textOf(id) { for (const [t, n] of this.ids) if (n === id) return t; let i = 1, t; do t = `other text${i++ > 1 ? ` ${i - 1}` : ''}`; while (this.ids.has(t)); return id >= BigInt(this.ids.size) && id > BigInt(this.ids.size) ? `${t} (${id})` : t; }
+}
+
+// ── 3. Inputs: each with its kind and its limits ────────────────────────────────────────────────────────────────
+
+const MONEY_MOST = 10n ** 14n; // $1,000,000,000,000.00, in cents
+
+/**
+ * One input of a rule. `kind`: { k: 'whole' | 'number' | 'money' | 'bool' | 'text' | 'record', name }. `spec` (from a claims
+ * file): { from, to, decimals, oneOf }. Gives { value, limits: [term], inputs: [{ id, … }], says }.
+ */
+export function inputOf(name, id, kind, spec, { texts, records, wholeMost = null }, depth = 0) {
+  const k = kind?.k;
+  if (k === 'bool') { const t = variable(id, 'Bool'); return { value: { k: 'yesno', t }, limits: [], leaves: [{ id, k: 'yesno' }], says: `${name}: yes or no` }; }
+  if (k === 'text') {
+    const t = variable(id, 'Int'), ids = spec?.oneOf?.map((x) => texts.id(x));
+    return { value: { k: 'text', t }, limits: [ids ? or(...ids.map((n) => same(t, int(n)))) : le(int(0), t)], leaves: [{ id, k: 'text', oneOf: ids }], says: `${name}: ${ids ? spec.oneOf.map((x) => `"${x}"`).join(' or ') : 'any text'}` };
+  }
+  if (k === 'whole' || k === 'number' || k === 'money') {
+    if (k === 'number' && spec?.decimals == null) no(`Say how many digits after the point "${name}" can have: "decimals": 2.`);
+    const scale = k === 'whole' ? 0 : spec?.decimals ?? 2, cash = k === 'money' ? '$' : '';
+    if (!Number.isInteger(scale) || scale < 0 || scale > 12) no(`"decimals" for "${name}" is a whole number from 0 to 12.`);
+    const edge = (x) => { if (x == null) return null; const d = decimalOf(x); if (!d || d.scale > scale) no(`The limit ${x} of "${name}" is not ${k === 'whole' ? 'a whole number' : `a number with at most ${scale} digits after the point`}.`); return d.v * ten(scale - d.scale); };
+    const usual = k === 'whole' ? wholeMost : scale >= 2 ? MONEY_MOST * ten(scale - 2) : MONEY_MOST / ten(2 - scale);
+    const lo = edge(spec?.from) ?? (usual == null ? null : -usual), hi = edge(spec?.to) ?? usual;
+    const t = variable(id, 'Int');
+    const word = (v) => { const s = decimalText(v, scale, k === 'money' && decimalOf(decimalText(v, scale)).scale ? 2 : 0), [a, b] = s.replace('-', '').split('.'); return `${v < 0n ? '-' : ''}${cash}${a.replace(/\B(?=(\d{3})+$)/g, ',')}${b ? `.${b}` : ''}`; };
+    const steps = k === 'whole' ? 'a whole number' : k === 'money' ? (scale === 2 ? 'money in whole cents' : `money with at most ${scale} digits after the point`) : `a number with at most ${scale} digits after the point`;
+    return {
+      value: { k, t, ...(k === 'whole' ? {} : { scale }), max: lo == null || hi == null ? null : abs(lo) > abs(hi) ? abs(lo) : abs(hi) },
+      limits: [...(lo == null ? [] : [le(int(lo), t)]), ...(hi == null ? [] : [le(t, int(hi))])],
+      leaves: [{ id, k, scale, lo, hi }],
+      says: `${name}: ${steps}${lo == null && hi == null ? ', of any size' : lo == null ? `, at most ${word(hi)}` : hi == null ? `, at least ${word(lo)}` : `, from ${word(lo)} to ${word(hi)}`}`,
+    };
+  }
+  if (k === 'optional') {
+    const inner = inputOf(name, `${id}.value`, kind.of, spec, { texts, records, wholeMost }, depth), none = variable(`${id}.nothing`, 'Bool');
+    return { ...inner, value: { k: 'maybe', none, v: inner.value }, leaves: [{ id: `${id}.nothing`, k: 'yesno' }, ...inner.leaves], says: `${inner.says}, or nothing` };
+  }
+  if (k === 'record') {
+    const r = records.get(kind.name); if (!r) no(`"${name}" is a ${kind.name}, which this file does not describe.`);
+    if (depth > 2) no(`"${name}" holds data inside data, deeper than is modeled.`);
+    const fields = new Map(), limits = [], leaves = [], says = [];
+    for (const f of r.fields) {
+      if (f.name === 'which' && r.alts) {
+        const w = inputOf('which', `${id}.which`, { k: 'text' }, { oneOf: r.alts.map((a) => a.name) }, { texts }, depth);
+        fields.set('which', w.value); limits.push(...w.limits); leaves.push(...w.leaves); says.push(r.alts.map((a) => a.name).join(' or '));
+        continue;
+      }
+      const kindOf = r.alts && f.type.k === 'optional' && r.alts.every((a) => a.fields.every((x) => x.name !== f.name || x.type.k !== 'optional')) ? f.type.of : f.type;
+      const one = inputOf(f.text ?? f.name, `${id}.${f.py ?? f.name}`, kindOf, spec?.fields?.[f.name], { texts, records, wholeMost }, depth + 1);
+      fields.set(f.py ?? f.name, one.value); limits.push(...one.limits); leaves.push(...one.leaves); says.push(one.says);
+    }
+    return { value: { k: 'record', name: kind.name, fields, alts: r.alts }, limits, leaves, says: `${name}: a ${r.text ?? kind.name} (${says.join('; ')})`, record: r };
+  }
+  return no(k && k !== 'unknown' ? `"${name}" is a ${k}, which is not modeled.` : `"${name}" has no kind Thunder can model. Say what it is in the claims file: "${name}": "whole number".`);
+}
+
+// ── 4. A function's paths ───────────────────────────────────────────────────────────────────────────────────────
+
+const MOST_PATHS = 400, MOST_CALLS = 8;
+
+/**
+ * Every way through a Thunder Core function. `results`: compileCore results (the function's own first), `f`: its tree,
+ * `args`: one value for each input. Gives [{ when, gives: value | null, stops: text | null, line }]: exactly one `when` is
+ * true for any inputs. Throws NotModeled.
+ */
+export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = null, start = T, onCall = null, zeroMoney = false } = {}) {
+  const out = [];
+  let calls = 0;
+  const records = new Map(results.flatMap((r) => r.program.body.filter((b) => b.k === 'record').map((b) => [b.name, b])));
+  const find = (kind, name, line) => {
+    for (const r of results) { const hit = r.program.body.filter((b) => b.k === kind && b.name === name); if (hit.length) return hit[0]; }
+    return no(`"${name}" is not in the files Thunder was given.`, line);
+  };
+  const inUse = [];
+
+  const cap = (v, line) => {
+    if (v.k === 'whole') { if (wholeMost != null && (v.max == null || v.max > wholeMost)) no('This sum can be larger than the language keeps exactly. Give its inputs limits ("from" and "to") in the claims file.', line); return v; }
+    if (v.max == null || v.max >= MOST_DIGITS) no('This sum could need more than the 28 digits Thunder keeps. Give its inputs limits ("from" and "to") in the claims file.', line);
+    return v;
+  };
+  const sum = (op, x, y, line) => {
+    if (!numeric(x) || !numeric(y)) no(`${KIND[x.k]} and ${KIND[y.k]} are not added or taken away in the model.`, line);
+    if ((x.k === 'money') !== (y.k === 'money')) no('Money and a plain number are not added.', line);
+    const k = x.k === 'money' ? 'money' : x.k === 'whole' && y.k === 'whole' ? 'whole' : 'number';
+    if (k === 'number' && !decimals) no('This language rounds decimals as it adds them, so an exact answer would not be its answer.', line);
+    const scale = Math.max(scaleOf(x), scaleOf(y)), a = align(x, scale), b = align(y, scale);
+    const max = x.max == null || y.max == null ? null : x.max * ten(scale - scaleOf(x)) + y.max * ten(scale - scaleOf(y));
+    return cap({ k, t: op === '+' ? plus(a, b) : minus(a, b), ...(k === 'whole' ? {} : { scale }), max }, line);
+  };
+  const product = (x, y, line) => {
+    if (!numeric(x) || !numeric(y) || (x.k === 'money' && y.k === 'money')) no(`${KIND[x.k]} and ${KIND[y.k]} are not multiplied in the model.`, line);
+    const [n, v] = x.t.op === 'int' ? [x, y] : y.t.op === 'int' ? [y, x] : no('Two values that can both change are multiplied. Only multiplying by a fixed number is modeled.', line);
+    const k = x.k === 'money' || y.k === 'money' ? 'money' : x.k === 'whole' && y.k === 'whole' ? 'whole' : 'number';
+    if (k === 'number' && !decimals) no('This language rounds decimals as it multiplies them, so an exact answer would not be its answer.', line);
+    const scale = scaleOf(x) + scaleOf(y);
+    return cap({ k, t: times(n.t.v, v.t), ...(k === 'whole' ? {} : { scale }), max: v.max == null ? null : v.max * abs(n.t.v) }, line);
+  };
+  const divided = (x, y, line) => {
+    if (!numeric(x) || !numeric(y) || y.t.op !== 'int' || y.k === 'money') no('Dividing is modeled only by a fixed number.', line);
+    if (y.t.v === 0n) no('This divides by zero.', line);
+    if (!decimals) no('This language rounds as it divides, so an exact answer would not be its answer.', line);
+    // x / (d / 10^s) = x * 10^s * (10^j / d) / 10^j, exact when d is made of 2s and 5s.
+    let d = abs(y.t.v), j = 0; const up = () => { j++; };
+    while (ten(j) % d !== 0n) { if (j > 12) no(`Dividing by ${decimalText(y.t.v, scaleOf(y))} does not come out even, so it is not modeled.`, line); up(); }
+    const by = (ten(j) / d) * ten(scaleOf(y)) * (y.t.v < 0n ? -1n : 1n);
+    return cap({ k: x.k === 'money' ? 'money' : 'number', t: times(by, x.t), scale: scaleOf(x) + j, max: x.max == null ? null : x.max * abs(by) }, line);
+  };
+  const rounded = (x, places, mode, line) => {
+    if (!numeric(x)) no(`Rounding ${KIND[x.k]} is not modeled.`, line);
+    const from = scaleOf(x), to = places;
+    const kind = (t, scale, max) => ({ k: x.k === 'money' ? 'money' : scale === 0 && (mode || places === 0) ? 'whole' : 'number', t, ...(x.k !== 'money' && scale === 0 ? {} : { scale }), max });
+    if (from <= to) return x.k === 'number' && to === 0 ? { k: 'whole', t: x.t, max: x.max } : x;
+    const d = ten(from - to), max = x.max == null ? null : x.max / d + 1n;
+    if (mode === 'down') return kind(floorBy(x.t, d), to, max);
+    if (mode === 'up') return kind(minus(int(0), floorBy(minus(int(0), x.t), d)), to, max);
+    const up = (t) => floorBy(plus(times(2n, t), int(d)), 2n * d); // half away from zero, as everywhere in Thunder
+    return kind(choose(le(int(0), x.t), up(x.t), minus(int(0), up(minus(int(0), x.t)))), to, max);
+  };
+  const compared = (op, x, y, line) => {
+    // (The code Thunder writes says "is positive" as a comparison with 0, also for money.)
+    if (zeroMoney && x.k === 'money' && y.k === 'whole' && y.t.op === 'int' && y.t.v === 0n) return compared(op, x, { k: 'money', t: y.t, scale: 0, max: 0n }, line);
+    if (op === '==' || op === '!=') {
+      const is = () => {
+        if (x.k === 'nothing' || y.k === 'nothing') return bool(x.k === y.k);
+        if (x.k === 'yesno' && y.k === 'yesno') return same(x.t, y.t);
+        if (x.k === 'text' && y.k === 'text') return same(x.t, y.t);
+        if (numeric(x) && numeric(y) && (x.k === 'money') === (y.k === 'money')) { const s = Math.max(scaleOf(x), scaleOf(y)); return same(align(x, s), align(y, s)); }
+        return no(`Comparing ${KIND[x.k]} with ${KIND[y.k]} is not modeled.`, line);
+      };
+      const t = is(); return op === '==' ? t : not(t);
+    }
+    if (!numeric(x) || !numeric(y) || (x.k === 'money') !== (y.k === 'money')) no(`Comparing ${KIND[x.k]} with ${KIND[y.k]} is not modeled.`, line);
+    const s = Math.max(scaleOf(x), scaleOf(y)), a = align(x, s), b = align(y, s);
+    return op === '<' ? lt(a, b) : op === '<=' ? le(a, b) : op === '>' ? lt(b, a) : le(b, a);
+  };
+  const yes = (v, line) => (v.k === 'yesno' ? v.t : no(`${KIND[v.k]} is used as a yes or no here.`, line));
+  const literal = (text, k, line) => { const d = decimalOf(text) ?? no(`The number ${text} is not modeled.`, line); return { k, t: int(d.v), ...(k === 'whole' ? {} : { scale: d.scale }), max: abs(d.v) }; };
+  const leave = (o) => { if (o.when.op === 'bool' && !o.when.v) return; if (out.length >= MOST_PATHS) no(`There are more than ${MOST_PATHS} ways through this.`, o.line); out.push(o); };
+  const fork = (cond, pc, yesWay, noWay) => {
+    if (cond.op === 'bool') return cond.v ? yesWay(pc) : noWay(pc);
+    yesWay(and(pc, cond)); noWay(and(pc, not(cond)));
+    return undefined;
+  };
+  const canFork = (e, env) => { let hit = [...env.locals.values(), env.subject].some((v) => v?.k === 'maybe'); const seen = new Set(), go = (x) => { if (hit || !x || typeof x !== 'object' || seen.has(x)) return; seen.add(x); if (Array.isArray(x)) { x.forEach(go); return; } if (['call', 'new', 'when', 'field'].includes(x.k)) { hit = true; return; } for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record'].includes(k)) go(v); }; go(e); return hit; };
+
+  // Expressions hand their value on to `k`, because a call inside one can go several ways.
+  const ev = (e, env, pc, k) => {
+    const L = e.line ?? env.line;
+    const one = (x, go) => ev(x, env, pc, go);
+    // A value that may be nothing: using it as a number or text stops the program when it is.
+    const real = (v, p, go) => (v.k === 'maybe' ? fork(v.none, p, (q) => leave({ when: q, stops: 'a value was nothing', line: L }), (q) => go(v.v, q)) : go(v, p));
+    const two = (go) => ev(e.l, env, pc, (x0, p0) => ev(e.r, env, p0, (y0, p1) => real(x0, p1, (x, p2) => real(y0, p2, (y, p3) => go(x, y, p3)))));
+    switch (e.k) {
+      case 'num': return k(literal(e.text, e.whole ? 'whole' : 'number', L), pc);
+      case 'money': return k(literal(e.text, 'money', L), pc);
+      case 'percent': { const v = literal(e.text, 'number', L); return k({ ...v, scale: v.scale + 2 }, pc); }
+      case 'bool': return k({ k: 'yesno', t: bool(e.v) }, pc);
+      case 'nothing': return k({ k: 'nothing' }, pc);
+      case 'paren': return one(e.e, k);
+      case 'str': if (e.parts.some((p) => typeof p !== 'string')) no('Text with a value inside it is not modeled.', L); return k({ k: 'text', t: int(texts.id(e.parts.join(''))) }, pc);
+      case 'name': {
+        if (e.ref?.kind === 'subject') return k(env.subject ?? no('This name is not modeled.', L), pc);
+        if (env.locals.has(e.name)) return k(env.locals.get(e.name), pc);
+        if (e.ref?.kind === 'const') return ev(find('keep', e.name, L).e, { locals: new Map(), line: L }, pc, k);
+        return no(`"${e.text ?? e.name}" is not an input or a value set in this function.`, L);
+      }
+      case 'not': return one(e.e, (v, p) => k({ k: 'yesno', t: not(yes(v, L)) }, p));
+      case 'neg': return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Minus ${KIND[v.k]} is not modeled.`, L); k({ ...v, t: minus(int(0), v.t) }, p); }));
+      case 'adj': {
+        if (e.adj === 'empty') no('"is empty" is not modeled.', L);
+        return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Comparing ${KIND[v.k]} with 0 is not modeled.`, L); k({ k: 'yesno', t: e.adj === 'positive' ? lt(int(0), v.t) : e.adj === 'negative' ? lt(v.t, int(0)) : same(v.t, int(0)) }, p); }));
+      }
+      case 'isNothing': return one(e.e, (v, p) => { const t = v.k === 'maybe' ? v.none : bool(v.k === 'nothing'); k({ k: 'yesno', t: e.neg ? not(t) : t }, p); });
+      case 'cmp': {
+        if (e.op === '==' || e.op === '!=') return ev(e.l, env, pc, (x, p0) => ev(e.r, env, p0, (y, p) => {
+          const flip = (t) => k({ k: 'yesno', t: e.op === '==' ? t : not(t) }, p);
+          if (x.k === 'maybe' || y.k === 'maybe') {
+            const [m, o] = x.k === 'maybe' ? [x, y] : [y, x];
+            if (o.k === 'maybe') no('Comparing two values that may both be nothing is not modeled.', L);
+            return flip(o.k === 'nothing' ? m.none : and(not(m.none), compared('==', m.v, o, L)));
+          }
+          return flip(compared('==', x, y, L));
+        }));
+        return two((x, y, p) => k({ k: 'yesno', t: compared(e.op, x, y, L) }, p));
+      }
+      case 'between': return ev(e.lo, env, pc, (lo0, p0) => ev(e.e, env, p0, (v0, p1) => ev(e.hi, env, p1, (hi0, p2) => real(lo0, p2, (lo, p3) => real(v0, p3, (v, p4) => real(hi0, p4, (hi, p) => k({ k: 'yesno', t: and(compared('<=', lo, v, L), compared('<=', v, hi, L)) }, p)))))));
+      case 'bin': {
+        if (e.op === 'and' || e.op === 'or') {
+          // The second half is looked at only when the first does not settle it, as Thunder does: it matters when it can stop.
+          return one(e.l, (x, p) => {
+            const a = yes(x, L);
+            if (!canFork(e.r, env)) return ev(e.r, env, p, (y, q) => k({ k: 'yesno', t: e.op === 'and' ? and(a, yes(y, L)) : or(a, yes(y, L)) }, q));
+            return fork(a, p, (q) => (e.op === 'or' ? k({ k: 'yesno', t: T }, q) : ev(e.r, env, q, k)), (q) => (e.op === 'and' ? k({ k: 'yesno', t: F }, q) : ev(e.r, env, q, k)));
+          });
+        }
+        return two((x, y, p) => {
+          if (e.op === '+' || e.op === '-') return k(sum(e.op, x, y, L), p);
+          if (e.op === '*') return k(product(x, y, L), p);
+          if (e.op === '/') return k(divided(x, y, L), p);
+          if (e.op === 'floordiv' && x.k === 'whole' && y.k === 'whole' && y.t.op === 'int' && y.t.v > 0n) return k({ k: 'whole', t: floorBy(x.t, y.t.v), max: x.max == null ? null : x.max + 1n }, p);
+          if (e.op === 'mod' && x.k === 'whole' && y.k === 'whole' && y.t.op === 'int' && y.t.v > 0n) return k({ k: 'whole', t: minus(x.t, times(y.t.v, floorBy(x.t, y.t.v))), max: y.t.v }, p);
+          return no('This way of dividing is not modeled.', L);
+        });
+      }
+      case 'round': {
+        const places = e.places ? (e.places.k === 'num' && e.places.whole ? Number(e.places.text) : no('Rounding to a number of places that can change is not modeled.', L)) : null;
+        return one(e.e, (v0, p0) => real(v0, p0, (v, p) => k(rounded(v, places ?? 0, e.mode ?? null, L), p)));
+      }
+      case 'when': return one(e.cond, (c, p) => fork(yes(c, L), p, (q) => ev(e.a, env, q, k), (q) => ev(e.b, env, q, k)));
+      case 'field': return one(e.obj, (o0, p0) => real(o0, p0, (o, p) => { if (o.k !== 'record') no('Reading part of this is not modeled.', L); k(o.fields.get(e.py ?? e.name) ?? no(`It has no "${e.name}".`, L), p); }));
+      case 'new': {
+        const r = records.get(e.record) ?? [...records.values()].find((x) => x.py === e.py) ?? no('This data type is not in the files Thunder was given.', L);
+        const given = new Map(), fieldsLeft = [...e.fields];
+        const build = (p) => {
+          const f = fieldsLeft.shift();
+          if (f) { const rest = [...fieldsLeft]; return ev(f.e, env, p, (v, q) => { fieldsLeft.splice(0, fieldsLeft.length, ...rest); given.set(f.py ?? f.name, v); return build(q); }); }
+          const fields = new Map(r.fields.map((x) => [x.py ?? x.name, given.get(x.py ?? x.name) ?? { k: 'nothing' }]));
+          // A Never rule is checked as each field is set: a broken one stops the program.
+          const rules = (r.rules ?? []).map((n) => ({ n, f: r.fields.find((x) => { let hit = false; const go = (y) => { if (!y || typeof y !== 'object' || hit) return; if (Array.isArray(y)) { y.forEach(go); return; } if (y.k === 'name' && y.ref?.kind === 'subject' && y.name === x.name) { hit = true; return; } for (const [kk, vv] of Object.entries(y)) if (!['type', 'ref', 'record'].includes(kk)) go(vv); }; go(n.cond); return hit; }) }));
+          const check = (i, q) => {
+            if (i === rules.length) return k({ k: 'record', name: r.name, fields, alts: r.alts }, q);
+            const { n, f: at } = rules[i]; if (!at) no(`The rule "${n.text}" is not modeled.`, n.line);
+            return ev(n.cond, { locals: new Map(), subject: fields.get(at.py ?? at.name), line: n.line }, q, (c, q1) => fork(yes(c, n.line), q1, (q2) => leave({ when: q2, stops: `${n.text} (line ${n.line})`, line: L }), (q2) => check(i + 1, q2)));
+          };
+          return check(0, p);
+        };
+        return build(pc);
+      }
+      case 'call': {
+        if (e.method || e.ref?.kind === 'param') no('This call is not modeled.', L);
+        const g = find('func', e.name, L);
+        if (inUse.includes(g)) no(`"${g.text}" calls itself, which is not modeled.`, L);
+        if (inUse.length >= MOST_CALLS || ++calls > 200) no('Calls inside calls go deeper than is modeled.', L);
+        if (e.args.length !== g.params.length) no(`"${g.text}" is called without all its inputs, which is not modeled.`, L);
+        const go = (i, vals, p) => (i < e.args.length ? ev(e.args[i], env, p, (v, q) => go(i + 1, [...vals, v], q)) : (onCall?.(g, vals, p, L), run(g, vals, p, (o) => (o.stops != null ? leave(o) : k(o.gives, o.when)), env)));
+        return go(0, [], pc);
+      }
+      default: return no(`${WORDS[e.k] ?? 'This'} is not modeled.`, L);
+    }
+  };
+
+  const steps = (body, i, env, pc, done, finish) => {
+    if (pc.op === 'bool' && !pc.v) return undefined;
+    if (i >= body.length) return finish(env, pc);
+    const s = body[i], L = s.line, next = (en, p) => steps(body, i + 1, en, p, done, finish);
+    const here = { ...env, line: L };
+    const keep = (name, v, p) => { const m = new Map(env.locals); m.set(name, v); return next({ ...env, locals: m }, p); };
+    if (s.rules?.length) no('A name watched by a Never rule is not modeled.', L);
+    switch (s.k) {
+      case 'give': return ev(s.e, here, pc, (v, p) => done({ when: p, gives: v, line: L }));
+      case 'stop': return done({ when: pc, stops: s.e.k === 'str' && s.e.parts.every((x) => typeof x === 'string') ? s.e.parts.join('') : 'a message', line: L });
+      case 'set': if (s.target.k !== 'name') no('Changing part of a value is not modeled.', L); return ev(s.e, here, pc, (v, p) => keep(s.target.name, v, p));
+      case 'increase': case 'decrease':
+        if (s.target.k !== 'name') no('Changing part of a value is not modeled.', L);
+        return ev({ k: 'bin', op: s.k === 'increase' ? '+' : '-', l: s.target, r: s.e, line: L }, here, pc, (v, p) => keep(s.target.name, v, p));
+      case 'if': {
+        const way = (j, p) => {
+          if (j >= s.branches.length) return s.otherwise ? steps(s.otherwise, 0, env, p, done, next) : next(env, p);
+          const b = s.branches[j];
+          return ev(b.cond, { ...env, line: b.line ?? L }, p, (c, q) => fork(yes(c, b.line ?? L), q, (r) => steps(b.body, 0, env, r, done, next), (r) => way(j + 1, r)));
+        };
+        return way(0, pc);
+      }
+      default: return no(`${WORDS[s.k] ?? `"${s.k}"`} is not modeled.`, L);
+    }
+  };
+  const run = (g, vals, pc, done) => {
+    for (const p of g.params) if (p.rules?.length) no('An input watched by a Never rule is not modeled.', g.line);
+    if (g.endpoint) no('An endpoint is not modeled: put its rule in a function and prove that.', g.line);
+    inUse.push(g);
+    const locals = new Map(g.params.map((p, i) => [p.name, vals[i]]));
+    // (While `done` goes on with the caller, this function is no longer running.)
+    const outside = (o) => { inUse.pop(); try { return done(o); } finally { inUse.push(g); } };
+    steps(g.body, 0, { locals }, pc, outside, (env, p) => outside({ when: p, gives: { k: 'nothing' }, line: g.line, ends: true }));
+    inUse.pop();
+  };
+  run(f, args, start, leave);
+  return out;
+}
+const WORDS = { __proto__: null, each: 'A loop', range: 'A loop', while: 'A loop', times: 'A loop', say: 'Printing', today: 'Today\'s date', date: 'A date', list: 'A list', map: 'A map', httpCall: 'A call to another service', dot: 'A call to a library (say what it answers with "assumes" in the claims file)', readFile: 'Reading a file', secret: 'A secret', tryFail: '"If that fails"', fn: 'This built-in', op: 'This built-in', contains: '"contains"', callValue: 'Calling a value', do: 'A step that runs code', add: 'Changing a list', remove: 'Changing a list', sort: 'Sorting', hole: 'A hole (?)', at: 'Reading one item', comp: 'A list made from another', conv: 'Changing a value\'s kind', funcValue: 'A function used as a value', affix: '"starts with"', splitAt: 'Splitting text', joined: 'Joining text' };
+export { T as TRUE, F as FALSE };

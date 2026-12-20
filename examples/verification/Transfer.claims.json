@@ -1,0 +1,36 @@
+{
+  "schema": "thunder-claims-v1",
+  "rule": { "file": "Transfer.thunder", "name": "transfer", "version": "1" },
+  "given": ["sender is at least $0", "recipient is at least $0"],
+  "enforce": "block",
+  "claims": [
+    {
+      "id": "TRANSFER-1",
+      "says": "No money appears or disappears",
+      "then": "answer's sender + answer's recipient is sender + recipient"
+    },
+    {
+      "id": "TRANSFER-2",
+      "says": "No balance goes below $0",
+      "then": "answer's sender is at least $0 and answer's recipient is at least $0"
+    },
+    {
+      "id": "TRANSFER-3",
+      "says": "Every transfer the sender can afford is accepted, and the recipient gets all of it",
+      "when": "amount is more than $0 and amount is at most sender",
+      "then": "answer's accepted is yes and answer's recipient is recipient + amount"
+    },
+    {
+      "id": "TRANSFER-4",
+      "says": "Nothing at or below $0, or more than the sender has, is accepted",
+      "when": "amount is at most $0 or amount is more than sender",
+      "then": "answer's accepted is no"
+    },
+    {
+      "id": "TRANSFER-5",
+      "says": "A refused transfer changes nothing",
+      "when": "answer's accepted is no",
+      "then": "answer's sender is sender and answer's recipient is recipient"
+    }
+  ]
+}

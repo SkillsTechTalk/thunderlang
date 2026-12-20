@@ -1,3 +1,112 @@
+# 2.6.0
+
+**All 113 tests pass, and one amount is still wrong.** `node examples/verification/one-amount.mjs` hides one line in the code
+Thunder wrote: exactly $7.31 says it went through, and no money moves. Every test passes. The proof finds the amount and the
+line, in all six languages. The home page lets you look for it yourself.
+
+**A wrong answer, fixed.** When an input had no kind, the function could set it to a map, and it was given a list, `items at 1`
+gave the second item, in every language. It gives the first one.
+
+**Parts of a React screen drawn twice, fixed.** With two `When` blocks next to each other, a press could leave an old part on the
+page, or show one twice. Build the app again to get the fix.
+
+**Thunder reads Rattle**, Anthropic's research language: Rust-like code whose functions carry contracts. `thunder read`
+says each function's contract in words (what it needs, what it promises), types show what is always true of them, and
+`thunder review` marks a broken promise or a new need as a risk. A contract is shown as what the code claims: Thunder
+does not check Rattle's proofs. `--as-core` prints simple Rattle functions as Thunder and refuses the rest with the
+reason. The language is found from the file name (`.rt`) or from the code itself.
+
+**Claims, proved for every input.** Say what must always be true of a rule in a small file beside it, in Thunder words:
+"when answer is "approve", amount is between $0 and $100". `thunder prove Refund.claims.json` tries it on edge cases;
+with `--solver z3` (Z3 is a program you install yourself) it is settled for every input. A claim that breaks shows an
+input that breaks it, run again in Thunder, and the test to keep. Rules in Thunder, Python, TypeScript, and the other
+languages Thunder translates. `--same-as` proves two versions of a rule answer the same. Anything not settled is
+Unverified, with the reason, and exits 3. See docs/claims.md.
+
+**Reviews check your claims.** `thunder review` checks every claims file on both sides of a change. The claims from before
+the change decide, so a change cannot lower its own requirement. `"enforce": "block"` makes the review fail.
+
+**A broken claim says what happened to the amounts.** "This change takes $10 from sender and adds $9 to recipient"
+instead of a whole record, with an amount people use when one breaks the same claim.
+
+**A wrong answer is followed back to its line.** `thunder prove X.claims.json --built generated` runs the code you built
+before and, where it answers differently, shows the input, both answers, the claim it breaks, the line in that code, and
+the Thunder line it was made from. It says which is at fault: the rule, a change made to the code, or Thunder itself.
+Rules that give a thing with fields can now be run in every language (`--all-targets`). `--try` adds an input of yours.
+
+**The generated code itself is proved, in all six languages.** With `--solver z3`, `--all-targets` and `--built` now also
+read the code back with a reader of their own and ask whether any input at all gives another answer than the rule. A
+change that goes wrong for one amount only, and passes every test, is found, run, and shown with its line. Code the
+reader does not know is never guessed at: it stays Tested, with the reason. The small runtime next to the code is
+trusted, and the result says so. See docs/claims.md.
+
+**Checks that could pass by mistake no longer do.** A passing property test cannot stand in for another claim. A property
+whose inputs were all skipped now fails and says why, so a test of yours that checked nothing may start to fail. A
+missing engine file is reported at once. `thunder conform --show-inputs` prints the inputs that were used.
+
+**The same change always has the same evidence id.** The id of a `behaviour.compared` event came partly from how many
+inputs were tried, so a busy computer gave the same change another one. It now comes from the change. Ids made by
+earlier versions are different.
+
+**An optional input in an example is run as it was given.** Before, an example with an optional money input was left out of
+the languages' tests. A rule that stops with a message must now stop with that message in every language.
+
+**Large reviews are about three times faster.** Files are read from git many at a time and read by Thunder once.
+
+**Other tools can run the whole review.** `reviewGit(base, head, paths, { cwd })` from `@skillstech/thunderlang/review`
+(ESM and CommonJS) gives what `thunder review --format json` gives.
+
+**Reviews see changes whose effect is somewhere else.** `thunder review` now follows a named limit (`LIMIT = 100`) into
+every rule that uses it, also in files that did not change, and shows the answer that moved. Renaming a Python input
+that callers name (`refund(amount=100)`) is no longer called "only the form": each call that breaks is listed. A rule
+that reads as a permission and now lets more through is a risk, with every newly allowed case. Examples use whole
+numbers when there is one.
+
+**Values that may be nothing can be used once you ask.** After `Give $0 when d is nothing`, or inside `If d is not
+nothing:`, Thunder knows the value is there, so `d + $1` works. Before, it was always refused.
+
+**Files that always close.** `Open file "log.txt" to write as log:` closes the file once, however its block ends, on the
+Thunder engine and all six languages. Using it after it is closed, closing it twice, or keeping it somewhere else is found
+before the program runs. A function says whether it reads, writes, or also closes the file it receives.
+
+**`thunder check --strict`** points at each place where a program can stop and nothing says what to do then.
+
+**`thunder test --all-targets` for programs** runs your tests on the Thunder engine and in Python, TypeScript, C#, Java, Go,
+and Rust, and shows any test where a language answers differently. A language that is not installed is said to be
+unchecked, never counted as agreeing.
+
+**`thunder prove` on the code you ship.** `--replay` runs a broken example in your own Python, TypeScript, or JavaScript
+function, `--all-targets` runs the rule in all six languages on the same inputs, and `--save-test <file>` keeps the example
+as a test. Nothing of yours runs, and nothing is written, unless you ask.
+
+**Callers keep the promise.** When a claims file says what a rule is given, every function in the file that calls the rule is
+checked: can it call with something else? **Libraries are assumed, never proven**: `"assumes"` says what a call answers and
+who says so, the rule is checked for every such answer, and the result lists it.
+
+**`thunder review` is quiet about safe edits.** A condition turned around, a number given a name, a step moved to a small
+function: when Thunder can show the function answers the same for every input, it says so in one line, instead of asking you
+to check. A changed answer is still always shown.
+
+**Python's `0 <= amount <= 100` reads "amount is between 0 and 100".** Before, it read "0 is at most amount is at most 100",
+and a `not` in front of it could look as if it covered only the first half.
+
+**A new lesson, Break a rule** ([thunderlang.dev/learn/prove](https://thunderlang.dev/learn/prove)), and a guide to
+[piloting one rule](https://thunderlang.dev/docs/pilot-a-rule) in a service you already have.
+
+**AI agents can check claims** with the new `intent_claims` tool (`thunder mcp`). They get an input that breaks the rule, and
+are blocked if they change the claim instead of the rule.
+
+**`thunder build --simplify`** writes simpler conditions, only where Z3 proves the function is still the same.
+
+**`with $1, $2, and $3`** works when you hand values to a function.
+
+**What Thunder checks, and what it doesn't**: a page with how far each check goes and the test that shows it
+(docs/what-thunder-checks.md).
+
+**Problems explain themselves better.** A missing case in `Depending on` shows where that alternative is written, and
+editors offer to add it with a hole to fill in: Thunder never decides what happens. The line of a file's `Close` is shown
+the same way, in the CLI, editors, and `--json` (`related`, `fix`).
+
 # 2.5.0
 
 **Translating existing code is now marked beta.** The Thunder language stays stable. Run a translation beside your

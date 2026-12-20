@@ -44,6 +44,10 @@ export const CODES = {
   TC217: 'An alternative a data type does not have, or a value built without saying which alternative it is',
   TC218: 'An HTTP status (Give … with status, Stop … and status) outside an endpoint',
   TC219: 'Inside where or sorted by, a name that is both a field of each item and a value of yours (the field wins, so your value is hidden)',
+  TC220: 'An open file is used after it was closed or handed over, or closed twice',
+  TC221: 'An open file is kept, given back, or used somewhere that could outlive its block',
+  TC222: 'An open file is used in a way that was not lent: written when opened to read, or closed by a function it was only lent to',
+  TC223: 'One file is open twice, or given twice to one function, while it is written',
   TC301: 'Money and a plain number are mixed',
   TC302: 'Values of different kinds are compared',
   TC303: 'A name changes kind',
@@ -74,6 +78,10 @@ export const CODES = {
   TC510: 'A call to another service failed: it could not be reached, or it answered with a problem (runtime)',
   TC511: 'A secret the program reads is not set where it runs (runtime)',
   TC512: 'A function called itself too deeply (more than 997 calls inside each other) (runtime)',
+  TC601: 'A value that may be nothing is used as if it is there (thunder check --strict)',
+  TC602: 'A step that can fail, with nothing said about what to do then (thunder check --strict)',
+  TC603: 'A function that can stop is called, with nothing said about what to do then (thunder check --strict)',
+  TC604: 'A function whose inputs name no kind is given kinds its steps can not work with (thunder check --strict)',
 };
 
 export class CoreError extends Error {
@@ -87,7 +95,9 @@ export function diag(code, line, message, hint) {
 
 export function formatDiagnostic(d, file) {
   const where = file ? `${file}, line ${d.line}` : `Line ${d.line}`;
-  return `${where}: ${d.message}${d.hint ? `\n  ${d.hint}` : ''}  [${d.code}]`;
+  // Other lines that explain it, when the message doesn't already name them.
+  const see = (d.related ?? []).filter((r) => r.line !== d.line && !new RegExp(`line ${r.line}\\b`).test(`${d.message} ${d.hint ?? ''}`)).map((r) => `\n  Line ${r.line}: ${r.message}.`).join('');
+  return `${where}: ${d.message}${d.hint ? `\n  ${d.hint}` : ''}${see}  [${d.code}]`;
 }
 
 // Small edit distance, for "did you mean".

@@ -210,10 +210,11 @@ class ReactGen extends Gen {
           break;
         }
         case 'when': {
+          // The key says which "When" it is: with one key, React can draw a neighbor twice, or leave it behind.
           el.branches.forEach((b, k) => {
             this.tag(`${k === 0 ? '{' : ') : '}(F.line = ${b.line}, ${this.yn(b.cond)}) ? (`);
             this.ind++;
-            this.tag(`<React.Fragment key="${k}">`, b.line);
+            this.tag(`<React.Fragment key="${el.line}-${k}">`, b.line);
             this.ind++; this.elements(b.body); this.ind--;
             this.tag('</React.Fragment>');
             this.ind--;
@@ -221,7 +222,7 @@ class ReactGen extends Gen {
           if (el.otherwise) {
             this.tag(') : (');
             this.ind++;
-            this.tag('<React.Fragment key="else">');
+            this.tag(`<React.Fragment key="${el.line}-else">`);
             this.ind++; this.elements(el.otherwise); this.ind--;
             this.tag('</React.Fragment>');
             this.ind--;

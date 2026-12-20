@@ -26,7 +26,7 @@ export const OPS = { __proto__: null,
 };
 
 export const STATEMENT_WORDS = ['say', 'print', 'set', 'keep', 'give', 'stop', 'when', 'if', 'otherwise', 'for each', 'repeat',
-  'to', 'receive', 'a … has', 'expect', 'never allow', 'use', 'test', 'add', 'insert', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'leave the loop', 'skip to the next one'];
+  'to', 'receive', 'a … has', 'expect', 'never allow', 'use', 'test', 'add', 'insert', 'remove', 'increase', 'decrease', 'sort', 'reverse', 'leave the loop', 'skip to the next one', 'open file', 'write', 'close'];
 export const LIST_ACTIONS = ['sort', 'reverse', 'add', 'remove'];
 
 const keyOf = (words) => words.map((w) => w.lower).join(' ');
@@ -167,6 +167,7 @@ function collectNames(nodes, names) {
       const withAt = ts.findIndex((t) => isWord(t, 'with'));
       const head = withAt > 1 ? ts.slice(1, withAt) : ts.slice(1, -1);
       add('func', head);
+      if (head[0]) names.verbs.add(head[0].lower);
       const inputs = [];
       if (withAt > 1) {
         for (const p of paramGroups(ts.slice(withAt + 1, -1))) { add('var', p.words); inputs.push({ key: keyOf(p.words), text: p.words.map((x) => x.text).join(' '), defaultTokens: p.defaultTokens }); }
@@ -206,6 +207,8 @@ function collectNames(nodes, names) {
       }
       names.recordFields.set(keyOf(words), own);
       names.recordText.set(keyOf(words), words.map((x) => x.text).join(' '));
+    } else if (w0 === 'open' && isWord(ts[1], 'file') && isSym(ts[ts.length - 1], ':')) {
+      const k = splitTop(ts, (t) => isWord(t, 'as')); if (k > 0) add('var', ts.slice(k + 1, -1));
     } else if (w0 === 'use') {
       const k = ts.findIndex((t) => isWord(t, 'as'));
       if (k > 0) add('module', ts.slice(k + 1)); else if (ts[1]?.t === 'word') add('module', [ts[1]]);
@@ -247,10 +250,12 @@ function paramGroups(ts) {
   const groups = [];
   let cur = [];
   let depth = 0;
-  for (const t of ts) {
+  for (const [i, t] of ts.entries()) {
     if (isSym(t, '(')) depth++;
     if (isSym(t, ')')) depth--;
-    if (depth === 0 && (isSym(t, ',') || isWord(t, 'and'))) { if (cur.length) groups.push(cur); cur = []; } else cur.push(t);
+    // log as file to write and close: one input.
+    const andClose = isWord(t, 'and') && isWord(ts[i + 1], 'close') && (i + 2 === ts.length || isSym(ts[i + 2], ',') || isWord(ts[i + 2], 'and')) && keyOf(cur.slice(-3)).match(/^file to (read|write)$/);
+    if (depth === 0 && !andClose && (isSym(t, ',') || isWord(t, 'and'))) { if (cur.length) groups.push(cur); cur = []; } else cur.push(t);
   }
   if (cur.length) groups.push(cur);
   return groups.map((g) => {
@@ -590,7 +595,7 @@ export class ExprParser {
   }
   withArgs(s) {
     const args = [this.expr(s, { noAnd: true })];
-    while (s.sym(',') || s.word('and')) args.push(this.expr(s, { noAnd: true }));
+    while (s.sym(',') ? (s.word('and'), true) : s.word('and')) args.push(this.expr(s, { noAnd: true }));
     return args;
   }
 
@@ -600,11 +605,23 @@ export class ExprParser {
     if (isWord(s.peek(), 'or') && isWord(s.peek(1), 'nothing')) { s.i += 2; return t.k === 'optional' ? t : { k: 'optional', of: t }; }
     return t;
   }
+  /** The name of an open file. */
+  fileName(s, line) {
+    const run = this.wordRun(s); if (!run.length) s.fail('The name of an open file is missing here.', null, 'TC108');
+    const k = this.longest(run, (key) => this.names.known.has(key)) || run.length; s.i -= run.length - k;
+    return { k: 'name', name: keyOf(run.slice(0, k)), text: run.slice(0, k).map((x) => x.text).join(' '), col: run[0].col, line };
+  }
   oneKind(s) {
     s.word('a'); s.word('an');
     const t = s.next();
     if (!t || t.t !== 'word') s.fail('A kind of value is missing (number, whole number, text, yes/no, money, date, list, map, or a record name).', null, 'TC306');
     const w = t.lower;
+    // log as file to write; log as file to write and close (then this function is the one that closes it).
+    if (w === 'file' && isWord(s.peek(), 'to') && (isWord(s.peek(1), 'read') || isWord(s.peek(1), 'write'))) {
+      const mode = s.peek(1).lower; s.i += 2;
+      const own = isWord(s.peek(), 'and') && isWord(s.peek(1), 'close'); if (own) s.i += 2;
+      return { k: 'file', mode, own };
+    }
     if (w === 'optional') return { k: 'optional', of: this.typeRef(s) };
     if (w === 'whole' && s.word('number')) return { k: 'whole' };
     if (w === 'yes' && s.word('or') && s.word('no')) return { k: 'bool' };
@@ -863,6 +880,8 @@ export class ExprParser {
       }
       return { k: 'round', e, places, line };
     }
+    // next line of orders: the next line of an open file, or nothing after the last one.
+    if (w === 'next' && isWord(s.peek(1), 'line') && isWord(s.peek(2), 'of') && s.peek(3)?.t === 'word' && !this.names.fields.has('next line')) { s.i += 3; return { k: 'nextLine', f: this.fileName(s, line), line }; }
     if (w === 'read' && isWord(s.peek(1), 'file')) { s.i += 2; return { k: 'readFile', path: this.unary(s, o), line }; }
     if (w === 'today' && !this.names.known.has('today')) { s.next(); return { k: 'today', line }; }
     if (w === 'date' && s.peek(1)?.t === 'str') { s.next(); const str = s.next(); const hole = str.parts.some((p) => typeof p !== 'string'); return { k: 'date', text: str.parts.map((p) => (typeof p === 'string' ? p : '{…}')).join(''), ...(hole ? { hole } : {}), line }; }
@@ -942,7 +961,7 @@ export class ExprParser {
 export function parseCore(source, { seed = null } = {}) {
   const { lines, diagnostics } = lex(source);
   const tree = buildBlocks(lines, diagnostics);
-  const names = { known: new Map(seed?.known ?? []), fields: new Set(seed?.fields ?? []), records: new Set(seed?.records ?? []), recordFields: new Map(seed?.recordFields ?? []), funcInputs: new Map(seed?.funcInputs ?? []), recordText: new Map(), screens: new Map(), alts: new Map(seed?.alts ?? []), altsOf: new Map(seed?.altsOf ?? []) };
+  const names = { known: new Map(seed?.known ?? []), fields: new Set(seed?.fields ?? []), records: new Set(seed?.records ?? []), recordFields: new Map(seed?.recordFields ?? []), funcInputs: new Map(seed?.funcInputs ?? []), recordText: new Map(), screens: new Map(), alts: new Map(seed?.alts ?? []), altsOf: new Map(seed?.altsOf ?? []), verbs: new Set([...(seed?.known ?? [])].filter(([, kind]) => kind === 'func').map(([key]) => key.split(' ')[0])) };
   collectNames(tree, names);
   const ep = new ExprParser(names);
   const body = parseBlock(tree, ep, names, diagnostics, { top: true });
@@ -1031,7 +1050,7 @@ function fieldBlock(n, diagnostics = []) {
   const ts = n.tokens;
   if (!n.children.length || !isSym(ts[ts.length - 1], ':')) return null;
   const w0 = ts[0]?.t === 'word' ? ts[0].lower : '';
-  if (BLOCK_STATEMENTS.has(w0) || ((w0 === 'a' || w0 === 'an') && (isWord(ts[ts.length - 2], 'has') || isOneOf(ts)))) return null;
+  if (BLOCK_STATEMENTS.has(w0) || (w0 === 'open' && isWord(ts[1], 'file')) || ((w0 === 'a' || w0 === 'an') && (isWord(ts[ts.length - 2], 'has') || isOneOf(ts)))) return null;
   return n.children.map((c) => {
     const colon = c.tokens.findIndex((t) => isSym(t, ':'));
     const nameTs = colon > 0 ? c.tokens.slice(0, colon) : [];
@@ -1470,6 +1489,19 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     }
     return { k: 'sort', target, by, text, desc, line };
   }
+  // Open file "log.txt" to write as log:   the file is open inside the block, and always closed when the block ends.
+  if (w0 === 'open' && isWord(ts[1], 'file') && isSym(ts[ts.length - 1], ':')) {
+    const h = header(), as = splitTop(h, (t) => isWord(t, 'as')), to = splitTop(h, (t, k) => isWord(t, 'to') && (isWord(h[k + 1], 'read') || isWord(h[k + 1], 'write')) && k + 2 === as);
+    if (as < 0 || to < 3) fail('TC108', 'Write: Open file "orders.csv" to read as orders: (or "to write").');
+    return { k: 'openFile', path: E(h.slice(2, to)), mode: h[to + 1].lower, v: nameWords(h.slice(as + 1), line, '"Open file"'), body: children(), line };
+  }
+  // Write "paid" to log   (one line, in an open file)
+  if (w0 === 'write' && !names.verbs.has('write')) {
+    const at = splitTop(rest, (t) => isWord(t, 'to')), name = rest.slice(at + 1);
+    if (at > 0 && name.length && allWords(name)) return { k: 'writeTo', e: E(rest.slice(0, at)), f: { k: 'name', ...nameWords(name, line, '"Write"') }, line };
+  }
+  // Close log   (before its block ends)
+  if (w0 === 'close' && !names.verbs.has('close') && rest.length && allWords(rest)) return { k: 'closeFile', f: { k: 'name', ...nameWords(rest, line, '"Close"') }, line };
   if (w0 === 'reverse') return { k: 'reverse', target: E(rest), line };
 
   // A call used as a statement: "greet with "Ann"", "csv.writer(out)".

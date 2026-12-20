@@ -68,7 +68,7 @@ export function exportedRustNames(info) {
 /** Does this step leave (or skip in) a loop that is around it? */
 function leaves(s, k) {
   if (s.k === k) return true;
-  const inside = [...(s.branches ?? []).flatMap((b) => b.body), ...(s.otherwise ?? []), ...(s.handler ?? []), ...(s.stmt ? [s.stmt] : [])];
+  const inside = [...(s.branches ?? []).flatMap((b) => b.body), ...(s.otherwise ?? []), ...(s.handler ?? []), ...(s.k === 'scoped' ? s.body : []), ...(s.stmt ? [s.stmt] : [])];
   return inside.some((x) => leaves(x, k)); // (a loop's own body is left out: its Leave is its own)
 }
 
@@ -366,6 +366,28 @@ class Gen {
       case 'do': this.line(L, `${this.x(s.e)};`); return;
       case 'leave': this.line(L, this.loopCode('break')); return;
       case 'skip': this.line(L, this.loopCode('continue')); return;
+      case 'scoped': {
+        const r = this.fresh('tried'), e = this.fresh('failure'), file = this.x(s.e);
+        this.emit(`let ${r} = T::catch(|| -> T::Flow {`, L);
+        this.ind++;
+        this.tryDepth++;
+        this.block(s.body);
+        this.tryDepth--;
+        this.emit('#[allow(unreachable_code)]');
+        this.emit('T::Flow::Next');
+        this.ind--;
+        this.emit('});', L);
+        this.emit(`T::close_after(${file}, ${r}.is_err());`, L);
+        this.emit(`match ${r} {`, L);
+        this.ind++;
+        this.emit(`Ok(T::Flow::Give(given)) => { ${this.giveCode('given')} }`);
+        for (const [k, word] of [['leave', 'break'], ['skip', 'continue']]) if (s.body.some((x) => leaves(x, k))) this.emit(`Ok(T::Flow::${k === 'leave' ? 'Leave' : 'Skip'}) => { ${this.loopCode(word)} }`);
+        this.emit('Ok(_) => {}');
+        this.emit(`Err(${e}) => T::raise(${e}),`);
+        this.ind--;
+        this.emit('}');
+        return;
+      }
       case 'tryFail': {
         const r = this.fresh('tried'), e = this.fresh('failure');
         this.emit(`let ${r} = T::catch(|| -> T::Flow {`, L);

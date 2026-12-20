@@ -1,7 +1,7 @@
 {
   "name": "@skillstech/thunderlang",
-  "version": "2.5.0",
-  "description": "Thunder\u2122, the human programming language: write programs in plain words and run them as Python, TypeScript, C#, Java, Go, or Rust. The deterministic ThunderLang\u2122 compiler, CLI, and Language Server also read code in seventeen languages as Thunder, explain it in plain English, change TypeScript, JavaScript, Python, and Go code from Thunder with a proof, and review what a change does. No AI required.",
+  "version": "2.6.0",
+  "description": "Thunder\u2122, the human programming language: write programs in plain words and run them as Python, TypeScript, C#, Java, Go, or Rust. The deterministic ThunderLang\u2122 compiler, CLI, and Language Server also read code in eighteen languages as Thunder, explain it in plain English, change TypeScript, JavaScript, Python, and Go code from Thunder with a proof, and review what a change does. No AI required.",
   "type": "module",
   "main": "./src/index.mjs",
   "types": "./src/index.d.ts",
@@ -36,6 +36,15 @@
     "./program": {
       "types": "./src/program.d.mts",
       "import": "./src/program.mjs"
+    },
+    "./prove": {
+      "types": "./src/prove.d.mts",
+      "import": "./src/prove.mjs"
+    },
+    "./review": {
+      "types": "./src/review-git.d.mts",
+      "import": "./src/review-git.mjs",
+      "require": "./dist/review.cjs"
     },
     "./react": {
       "types": "./src/react/reading.d.mts",
@@ -84,6 +93,7 @@
     "src",
     "dist",
     "intent-graph.schema.json",
+    "claims.schema.json",
     "syntaxes",
     "CHANGELOG.md",
     "README.md",

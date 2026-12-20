@@ -58,7 +58,7 @@ export default function LearnPage() {
         <h2 className="text-2xl font-semibold text-white">
           Choose another path
         </h2>
-        <div className="mt-6 grid gap-5 md:grid-cols-3">
+        <div className="mt-6 grid gap-5 md:grid-cols-2">
           {[
             {
               href: "/learn/read",
@@ -69,6 +69,11 @@ export default function LearnPage() {
               href: "/learn/write-rules",
               title: "Write and test a decision",
               text: "A focused refund-rule tutorial. Define the behavior and check examples against generated code.",
+            },
+            {
+              href: "/learn/prove",
+              title: "Break a rule",
+              text: "Five minutes: change one word in a small rule, see the exact input that goes wrong, and keep it as a test.",
             },
             {
               href: "/docs/core",

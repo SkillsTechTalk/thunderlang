@@ -11,7 +11,7 @@ const span = (cls: string, s: string) => `<span class="${cls}">${esc(s)}</span>`
 
 const NAMES: Record<string, string> = {
   python: "Python", py: "Python", typescript: "TypeScript", ts: "TypeScript", tsx: "TypeScript", javascript: "JavaScript",
-  js: "JavaScript", jsx: "JavaScript", java: "Java", csharp: "C#", cs: "C#", go: "Go", rust: "Rust", kotlin: "Kotlin",
+  js: "JavaScript", jsx: "JavaScript", java: "Java", csharp: "C#", cs: "C#", go: "Go", rust: "Rust", rattle: "Rattle", kotlin: "Kotlin",
   sql: "SQL", ruby: "Ruby", php: "PHP", swift: "Swift", lua: "Lua", css: "CSS", json: "JSON", yaml: "YAML", yml: "YAML",
   toml: "TOML", markdown: "Markdown", md: "Markdown",
 };

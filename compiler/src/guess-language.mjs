@@ -68,6 +68,9 @@ const SIGNALS = [
   ['go', 4, /[\w)\]][ \t]*:=[ \t]*\S/],
   ['go', 3, /\bnil\b|\bmake\(\[\]|\bchan[ \t]+\w|\bgo[ \t]+func\b|\bdefer[ \t]+\w/],
   // Rust
+  // Rattle: Rust with contracts (requires { … }, ensures { … }, ghost, prove!)
+  ['rattle', 16, /^[ \t]*(?:requires|ensures)\*?[ \t]*(?:\w+[ \t]*)?\{/m],
+  ['rattle', 16, /\bprove![ \t]*\{|^[ \t]*ghost[ \t]+(?:\w+[ \t]*[:=][ \t]*)?\{|^#!?\[(?:dialect\(Rust\)|total|never_panics|unconfined)\]/m],
   ['rust', 6, /\b(?:println|print|format|vec|panic|assert|assert_eq|eprintln|write|writeln)!\(|\blet[ \t]+mut\b/],
   ['rust', 6, /\b(?:pub[ \t]+)?fn[ \t]+\w+|\bimpl\b[^\n{]*\{|\buse[ \t]+(?:std|crate)::/],
   ['rust', 4, /&str\b|\bString::from\(|\bOption<|\bResult<|\bSome\(|\bOk\(|\bErr\(|\bSelf\b|&mut[ \t]/],
@@ -141,7 +144,7 @@ export function codeFromMarkdown(text) {
   return { code: blocks.map((b) => b[3]).join('\n').replace(/\n+$/, ''), hint: blocks.find((b) => b[2])?.[2]?.toLowerCase() || null, blocks: blocks.length };
 }
 
-const FENCE_WORDS = { py: 'python', python: 'python', js: 'javascript', javascript: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', typescript: 'typescript', java: 'java', cs: 'csharp', csharp: 'csharp', 'c#': 'csharp', go: 'go', golang: 'go', rs: 'rust', rust: 'rust', rb: 'ruby', ruby: 'ruby', php: 'php', kt: 'kotlin', kotlin: 'kotlin', swift: 'swift', c: 'c', cpp: 'cpp', 'c++': 'cpp', sql: 'sql', sh: 'shell', bash: 'shell', shell: 'shell', zsh: 'shell' };
+const FENCE_WORDS = { py: 'python', python: 'python', js: 'javascript', javascript: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', typescript: 'typescript', java: 'java', cs: 'csharp', csharp: 'csharp', 'c#': 'csharp', go: 'go', golang: 'go', rs: 'rust', rt: 'rattle', rattle: 'rattle', rust: 'rust', rb: 'ruby', ruby: 'ruby', php: 'php', kt: 'kotlin', kotlin: 'kotlin', swift: 'swift', c: 'c', cpp: 'cpp', 'c++': 'cpp', sql: 'sql', sh: 'shell', bash: 'shell', shell: 'shell', zsh: 'shell' };
 /** A ```fence word as a language name, or null. */
 export const fenceLanguage = (word) => (word && FENCE_WORDS[word.toLowerCase()]) || null;
 

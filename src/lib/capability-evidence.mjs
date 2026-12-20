@@ -23,6 +23,7 @@ export const CAPABILITY_EVIDENCE = {
   codegen: T('codegen', 'codegen-python', 'codegen-types'),
   targetExec: T('cli-target', 'cli-target-py', 'cli-target-native', 'cli-all-targets'),
   prove: T('cli-prove', 'cli-verify', 'proof-schema'),
+  claims: T('claims', 'claims-transfer', 'prove-built', 'follow-defect'),
   atlasCli: T('atlas', 'intent-atlas'),
   editor: T('lsp'),
   mcp: T('mcp', 'mcp-read'),

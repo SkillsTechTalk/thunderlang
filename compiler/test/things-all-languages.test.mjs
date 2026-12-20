@@ -10,7 +10,7 @@ const model = (f) => thunderModel([{ path: f, source: readFileSync(new URL(f, DI
 const thing = (m, name) => m.things.find((t) => t.name === name);
 
 test('Things are drawn in every language Thunder reads that has them', () => {
-  assert.deepEqual([...THING_LANGUAGES].sort(), ['c', 'cpp', 'csharp', 'go', 'java', 'javascript', 'kotlin', 'php', 'powershell', 'python', 'r', 'ruby', 'rust', 'sql', 'swift', 'typescript']);
+  assert.deepEqual([...THING_LANGUAGES].sort(), ['c', 'cpp', 'csharp', 'go', 'java', 'javascript', 'kotlin', 'php', 'powershell', 'python', 'r', 'rattle', 'ruby', 'rust', 'sql', 'swift', 'typescript']);
   assert.ok(!THING_LANGUAGES.includes('shell'), 'shell has no classes, so it has no Things');
 });
 
@@ -31,7 +31,7 @@ for (const f of readdirSync(DIR)) {
 }
 
 test('choices: enums in every language that has them list their values in words', () => {
-  for (const f of ['Library.java', 'Library.cs', 'Library.kt', 'Library.php', 'library.go', 'library.rs', 'library.c', 'library.cpp', 'Library.swift', 'Library.ps1']) {
+  for (const f of ['Library.java', 'Library.cs', 'Library.kt', 'Library.php', 'library.go', 'library.rs', 'library.rt', 'library.c', 'library.cpp', 'Library.swift', 'Library.ps1']) {
     const s = thing(model(f), 'Status');
     assert.equal(s.kind, 'choices', f);
     assert.deepEqual(s.choices.slice(0, 2), ['on shelf', 'borrowed'], f);
@@ -48,7 +48,7 @@ test('starting values and docs read the way each language writes them', () => {
 });
 
 test('Big Picture of a Go, Rust, C, C++, or Swift file shows the Library with its methods, though they are written outside the type', () => {
-  for (const f of ['library.go', 'library.rs', 'library.c', 'library.cpp', 'Library.swift']) {
+  for (const f of ['library.go', 'library.rs', 'library.rt', 'library.c', 'library.cpp', 'Library.swift']) {
     const big = readLevel(model(f), 'big-picture');
     assert.deepEqual(big.things.map((t) => [t.label, t.can.map((c) => c.label)]), [['Library', ['Late fee']]], f);
   }

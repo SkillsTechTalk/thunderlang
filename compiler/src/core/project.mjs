@@ -65,7 +65,7 @@ export function moduleNameFor(file) {
  * Compile a project (or a single file when `single` is given). Writes generated/python/<module>.py for every
  * file plus thunder_runtime.py. Returns { ok, results: [{ file, module, ok, diagnostics }], outDir, entryModule }.
  */
-export function buildProject({ root, single = null, includeTests = false, write = true, config = null, target = null, refuseScreens = false, engine = null }) {
+export function buildProject({ root, single = null, includeTests = false, write = true, config = null, target = null, refuseScreens = false, engine = null, strict = false, out = null, simplify = null }) {
   const cfg = config ?? (single && !findProjectRoot(single) ? null : loadProject(root));
   const base = cfg ? cfg.root : dirname(resolve(single));
   // --target overrides thunder.toml; a different target than the project's builds into generated/<target>.
@@ -76,13 +76,13 @@ export function buildProject({ root, single = null, includeTests = false, write 
   const singleTest = single && cfg && thunderFiles(join(cfg.root, cfg.tests)).includes(resolve(single)) ? resolve(single) : null;
   if (single && !singleTest && !srcFiles.includes(resolve(single))) srcFiles.unshift(resolve(single));
   const testFiles = singleTest ? [singleTest] : includeTests && cfg ? thunderFiles(join(cfg.root, cfg.tests)) : [];
-  const outDir = join(base, cfg && (target == null || target === cfg.target) ? cfg.out : `generated/${tgt}`);
+  const outDir = out ?? join(base, cfg && (target == null || target === cfg.target) ? cfg.out : `generated/${tgt}`);
   const results = [];
   const used = new Set();
   const uniqueModule = (f, prefix = '') => { let n = prefix + moduleNameFor(f); let k = 2; while (used.has(n)) n = `${prefix}${moduleNameFor(f)}_${k++}`; used.add(n); return n; };
   for (const f of srcFiles) {
     const rel = relative(base, f).split('\\').join('/');
-    const r = compileCore(readFileSync(f, 'utf8'), { file: rel });
+    const r = compileCore(readFileSync(f, 'utf8'), { file: rel, strict, ...(simplify?.get(f) ? { simplify: (name) => simplify.get(f).has(name) } : {}) });
     results.push({ ...r, path: f, rel, module: uniqueModule(f), kind: 'src' });
   }
   const srcOk = results.filter((r) => r.ok);
@@ -90,7 +90,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
   // so the problems in src/ are reported alone; the tests are checked once src/ is fixed.
   for (const f of srcOk.length === results.length ? testFiles : []) {
     const rel = relative(base, f).split('\\').join('/');
-    const r = compileCore(readFileSync(f, 'utf8'), { file: rel, imported: srcOk, srcModules: srcOk.map((x) => x.module) });
+    const r = compileCore(readFileSync(f, 'utf8'), { file: rel, strict, imported: srcOk, srcModules: srcOk.map((x) => x.module) });
     results.push({ ...r, path: f, rel, module: uniqueModule(f, 'tests_'), kind: 'test' });
   }
   // A Python module (Use) cannot be compiled to TypeScript: refuse it before anything is written (TC405).

@@ -49,6 +49,7 @@ export function keyAt(F, get) { const frame = { file: F.file, line: F.line }; re
 
 /** Say, from a function a screen calls: a screen shows things instead, so it goes to the browser's console. */
 export function say(text) { console.log(text); }
+export function openFile(path, mode) { return openFileVia(null, '.', path, mode); }
 export function readText(path) { return readTextVia(null, '.', path); }
 
 export function recordKind(py, fields, rules = {}) { return { isRecord: true, py, fields, rules }; }
@@ -108,7 +109,7 @@ export class ShowsProblems extends Component {
 }
 `;
 
-const BROWSER_EXPORTS = ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'press', 'typeText', 'typeNumber'];
+const BROWSER_EXPORTS = ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'openFile', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'press', 'typeText', 'typeNumber'];
 
 const HEADER = `// thunder_runtime.mjs: written by the Thunder compiler next to compiled React. It needs only React.
 // The values, rules, and screen behavior here are the Thunder engine's own (engine-values.mjs and screen-values.mjs),

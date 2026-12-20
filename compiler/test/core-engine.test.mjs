@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
 import { buildProject } from '../src/core/project.mjs';
 import { runWithEngine } from '../src/core/engine.mjs';
+import { testInProcess } from '../src/core/engine-core.mjs';
 import { CASES, INPUTS } from '../scripts/core-read-write.mjs';
 import { runBoth, bothEngines, tally, PY, csharpAgrees } from './core-engines.mjs';
 
@@ -213,3 +214,8 @@ test('a program that uses a Python module is refused by the Thunder engine, neve
 
 // Last: every program above, compiled to C# and built together, gives the same result (see core-engines.mjs).
 csharpAgrees(test);
+
+test('an input that may become a map, given a list: position 1 is its first item, not its second', () => {
+  const r = compileCore('To look with m and n as whole number:\n  If m is nothing:\n    Set m to an empty map\n  Give m at n\n\nTest "first":\n  Expect look with ([10, 20]) and 1 to be 10\n'); assert.equal(r.ok, true);
+  assert.match(testInProcess({ results: [{ ...r, path: 'main.thunder', module: 'main', kind: 'src' }], cwd: '.' }).stdout, /PASS {2}first/); assert.doesNotMatch(r.python, /return m\[n\]/);
+});

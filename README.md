@@ -17,7 +17,29 @@
 
 **Thunder™ (also called ThunderLang™) is the human programming language: code you can read, and changes you can
 explain.** Write programs in plain, precise words and run them as Python, TypeScript, C#, Java, Go, or Rust. Read the
-code you already have, in 17 languages, as Thunder. Open source, deterministic, no AI required.
+code you already have, in 18 languages, as Thunder. Open source, deterministic, no AI required.
+
+## All 113 tests pass. One amount is still wrong.
+
+`Transfer.thunder` moves money from one person to another. Thunder writes it in Python, and someone hides a line in that
+Python: when the amount is exactly $7.31, it says the transfer went through, and no money moves.
+
+```text
+thunder prove Transfer.claims.json --built generated                 113 of 113 tests pass
+thunder prove Transfer.claims.json --built generated --solver z3     differs when amount is $7.31: transfer.py, line 21
+```
+
+The tests try 111 inputs. The proof compares the code with the rule for **every** input, runs the one it finds to be sure, and
+names the line. It works on the code Thunder writes in Python, TypeScript, C#, Java, Go, and Rust.
+
+[Look for the amount yourself](https://thunderlang.dev) in your browser, or run it from a copy of this repository
+(it needs [Z3](https://github.com/Z3Prover/z3), a free solver you install):
+
+```sh
+node examples/verification/one-amount.mjs             # or: typescript, csharp, java, go, rust
+```
+
+Code the proof does not know is never called proven. [What it covers, and what it does not](./docs/claims.md).
 
 ## Start here
 
@@ -46,7 +68,7 @@ Each compilation capability is advertised only once it works.
 
 | Capability | Status |
 |---|---|
-| **Read** existing code in Thunder: 17 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files, [old and new versions alike](./docs/language-versions.md) | Available <!-- capability:thunderedRead --> |
+| **Read** existing code in Thunder: 18 languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Rattle, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files, [old and new versions alike](./docs/language-versions.md) | Available <!-- capability:thunderedRead --> |
 | **Change** existing code from Thunder: the compiler writes and checks the patch in TypeScript, JavaScript, Python, and Go; other languages are handed to an AI agent and labeled AI-written | Available <!-- capability:thunderedEdit --> |
 | **Compile rules**: decisions written in Thunder compile to TypeScript, Python, Go, Rust, C#, and Java, and their examples run against the generated code | Available <!-- capability:decisionTargets --> |
 | **Write whole programs** in Thunder (Thunder Core) and run them as Python: `thunder new`, `run`, `build`, `test` | Available <!-- capability:thunderCore --> |
@@ -58,6 +80,7 @@ Each compilation capability is advertised only once it works.
 | **Compile Thunder Core to Java**: `thunder build --target java`; the same output as Python, the Thunder engine, and TypeScript on every Core test program | Available <!-- capability:coreJava --> |
 | **Save data between runs** in Thunder Core: `Store habits as a list of Habit` keeps records in `data/habits.json`, saved only when the program finishes well; Python, TypeScript, Go, and the Thunder engine share the file | Available <!-- capability:coreStore --> |
 | **Answer and call over HTTP** in Thunder Core: `When someone calls GET /habits:` endpoints and `the answer from GET "…" as Rate`, with the same statuses and JSON on Python, TypeScript, and the Thunder engine | Available <!-- capability:coreHttp --> |
+| **Prove a rule for every input**: [claims](./docs/claims.md) say what must always be true, and Z3, a free solver you install, settles them. The code Thunder writes in six languages is compared with the rule the same way | Available <!-- capability:claims --> |
 
 Thunder Core programs compile to Python, TypeScript, C#, Java, Go, and Rust (the table above), with the same meaning on
 each, and from 2.0 the language is stable: a program written for 2.0 keeps working in every 2.x release. Three of
@@ -67,7 +90,7 @@ paths`), each written that language's way; Thunder's rules, like exact money, ap
 library. A program that uses a library is built only for that library's language (TC405, TC408, TC409); Thunder never
 swaps in a different one. Maven, Go modules, and crates are not available from Thunder yet. For everything else, read and change your existing code in Thunder.
 
-**Translating existing code (beta).** Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 382 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 75 in Python, 73 in Java, 77 in TypeScript, and 71 in C# do. Translation is new and we still find mistakes: run the result beside your original. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
+**Translating existing code (beta).** Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Rattle, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 382 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 75 in Python, 73 in Java, 77 in TypeScript, and 71 in C# do. Translation is new and we still find mistakes: run the result beside your original. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
 
 **Thunder is the language** (open source, Apache 2.0). **[OpenThunder™](https://openthunder.dev) is the IDE for
 AI-written code.** Like Python and PyCharm: Thunder stands on its own, and OpenThunder is the IDE built for it.
@@ -100,7 +123,7 @@ is an outcome, a **ticket** is an example you can run.
 
 ## Thunder Code: read the code you already have
 
-Thunder reads existing Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, and PowerShell (all 17 languages the code reader supports today), plus Dockerfiles, GitHub Actions, Terraform, Bicep, Kubernetes YAML, and Docker Compose, and draws the rules it finds.
+Thunder reads existing Python, TypeScript, JavaScript, Java, C#, Go, Rust, Rattle, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, and PowerShell (all 18 languages the code reader supports today), plus Dockerfiles, GitHub Actions, Terraform, Bicep, Kubernetes YAML, and Docker Compose, and draws the rules it finds.
 That is **Thundered code**: "Thundered Python", "Thundered TypeScript". Your code stays the source of truth;
 Thunder shows what it does today, so a person can say whether that is what the team wants.
 

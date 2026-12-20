@@ -68,6 +68,7 @@ export const NAV_GROUPS: NavGroup[] = [
           { href: "/learn/read", label: "Read software visually", says: "Twelve lessons using a small pizza-delivery app." },
           { href: "/try", label: "Guided: change a refund rule", says: "Ask a rule questions, change one condition, and see which cases move." },
           { href: "/zoom", label: "Read code at five levels", says: "From the big picture down to the original code, on samples or your own." },
+          { href: "/learn/prove", label: "Break a rule", says: "Change one word in a rule and see the exact input that goes wrong." },
           { href: "/learn/write-rules", label: "Tutorial: write rules", says: "Write a rule once, prove it with examples, get it in six languages." },
           { href: LEARN_COURSE_URL, label: "Practice on SkillsTech", says: "Practice and progress on SkillsTech." },
         ],

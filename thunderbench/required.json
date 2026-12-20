@@ -1,0 +1,6 @@
+{
+  "about": "What --strict needs. A track that fails is exit 1; one that did not run, or a language that is not installed, is exit 2. Nothing else passes.",
+  "tracks": ["pairs", "honesty", "roundTrip", "targets", "six", "review", "claims", "rewrites"],
+  "targets": ["python", "typescript", "csharp", "java", "go", "rust"],
+  "goals": { "review": { "foundAtLeast": 95, "falseAlarmsBelow": 5 } }
+}

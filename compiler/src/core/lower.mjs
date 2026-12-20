@@ -23,7 +23,7 @@ function copy(n) {
 function needsWork(n) {
   if (!n || typeof n !== 'object') return false;
   if (Array.isArray(n)) return n.some(needsWork);
-  if (n.k === 'comp' || n.k === 'callValue' || n.k === 'sortedKey' || n.k === 'setMany' || (n.k === 'func' && n.nested) || (n.k === 'sort' && n.key) || (n.k === 'each' && n.vars.length > 2) || n.inner) return true;
+  if (n.k === 'openFile' || n.k === 'writeTo' || n.k === 'closeFile' || n.k === 'nextLine' || n.k === 'comp' || n.k === 'callValue' || n.k === 'sortedKey' || n.k === 'setMany' || (n.k === 'func' && n.nested) || (n.k === 'sort' && n.key) || (n.k === 'each' && n.vars.length > 2) || n.inner) return true;
   for (const [k, v] of Object.entries(n)) if (!KEEP.has(k) && v && typeof v === 'object' && needsWork(v)) return true;
   return false;
 }
@@ -55,10 +55,10 @@ class Lower {
     const own = (f) => !this.info.imported?.has(f);
     const funcs = [];
     for (const f of this.info.funcs) {
-      if (!own(f) || !needsWork(f.body)) { funcs.push(f); continue; }
+      if (!own(f) || !(needsWork(f.body) || f.params.some((p) => p.type?.own))) { funcs.push(f); continue; }
       const c = { ...f, body: copy(f.body) };
       this.inner(c);
-      c.body = this.block(c.body);
+      c.body = this.ownFiles(c, this.block(c.body));
       funcs.push(c);
       if (f.endpoint) this.info.endpoints = this.info.endpoints.map((x) => (x === f ? c : x));
     }
@@ -199,7 +199,7 @@ class Lower {
       f.nested = false;
       f.made = true;
       f.name = f.py;
-      f.body = this.block(f.body);
+      f.body = this.ownFiles(f, this.block(f.body));
       this.added.push(f);
     }
   }
@@ -208,8 +208,21 @@ class Lower {
 
   block(body) { return body.flatMap((s) => this.stmt(s)); }
 
+  /** The files a function is the one to close (file to write and close): closed when it ends, however it ends. */
+  ownFiles(f, body) {
+    for (const p of [...f.params].reverse()) if (p.type?.own) body = [{ k: 'scoped', e: this.name(p.py, p.type, p.line), body, line: p.line ?? f.line }];
+    return body;
+  }
+
   stmt(s) {
     if (s.k === 'setMany') return this.setMany(s);
+    // An open file: opened, then kept open for the block only (scoped: every target closes it once, however the block ends).
+    if (s.k === 'openFile') {
+      const L = s.line, name = this.name(s.v.ref.py, s.v.ref.type, L), fn = (fn, args) => ({ k: 'fn', fn, args, line: L, type: U });
+      return [this.set(name, fn('openFile', [this.x(s.path), { k: 'str', parts: [s.mode], line: L, type: { k: 'text' } }]), L), { k: 'scoped', e: name, body: this.block(s.body), line: L }];
+    }
+    if (s.k === 'writeTo') return [{ k: 'do', e: { k: 'fn', fn: 'writeLine', args: [this.x(s.f), this.x(s.e)], line: s.line, type: U }, line: s.line }];
+    if (s.k === 'closeFile') return [{ k: 'do', e: { k: 'fn', fn: 'closeFile', args: [this.x(s.f)], line: s.line, type: U }, line: s.line }];
     for (const k of ['body', 'handler', 'otherwise']) if (Array.isArray(s[k])) s[k] = this.block(s[k]);
     if (s.k === 'if') for (const b of s.branches) { b.cond = this.x(b.cond); b.body = this.block(b.body); }
     else if (s.k === 'tryFail') {
@@ -275,6 +288,7 @@ class Lower {
       return this.callTo(f, [list, ...args], e);
     }
     for (const [k, v] of Object.entries(e)) if (!KEEP.has(k) && v && typeof v === 'object') e[k] = this.x(v);
+    if (e.k === 'nextLine') return { k: 'fn', fn: 'nextLine', args: [e.f], line: e.line, type: e.type };
     if (e.k === 'callValue') return { k: 'fn', fn: 'callFunction', args: [e.f, { k: 'list', items: e.args, line: e.line, type: { k: 'list', of: U } }], line: e.line, type: e.type };
     return e;
   }

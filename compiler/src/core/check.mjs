@@ -41,6 +41,7 @@ export const typeWords = (t) => {
     case 'set': return 'a set';
     case 'secret': return 'a secret';
     case 'function': return 'a function';
+    case 'file': return `a file open to ${t.mode}`;
     default: return 'a value';
   }
 };
@@ -77,7 +78,7 @@ export function checkCore(program, { imported = [] } = {}) {
   // Inner functions, values made with "for each", and Set with several names become plain functions and steps, so
   // every target runs the same program. (Only a program without problems is ever run.)
   if (!program.diagnostics.length && !c.d.length) lowerProgram(program, c.info);
-  return { program, diagnostics: [...program.diagnostics, ...c.d].sort((a, b) => a.line - b.line), info: c.info };
+  return { program, diagnostics: [...program.diagnostics, ...c.d].sort((a, b) => a.line - b.line), info: c.info, looseEnds: c.looseEnds.sort((a, b) => a.line - b.line) };
 }
 
 class Checker {
@@ -90,13 +91,21 @@ class Checker {
     this.rules = []; // top-level and record Never rules
     this.mainNames = new Map(); // key -> first line it is set in the main program
     this.elem = []; // stack of { type } for where / from / sorted
-    this.info = { records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
+    this.info = { uses: [], records: [], funcs: [], consts: [], stores: [], endpoints: [], usesHttp: false, modules: [], tests: [], rules: [], screens: [], usesDecimal: false };
     this.screens = new Map(); // key -> screen stmt
     this.path = []; // the branches (of When, If, and Depending on) being checked: a value set in one is only there
+    this.files = new Map(); // open files: what they are called here -> { mode, own, line, gone: null or { line, how } }
+    this.depth = 0; // loops around this line
+    this.looseEnds = []; this.handled = 0; // (handled: inside a step followed by "If this fails:")
+    this.stops = new Map(); this.calls = []; // which functions can stop with a message, and who calls whom
+    this.sure = NONE_SURE; // what is known not to be nothing here: after "If d is not nothing:", or "Give $0 when d is nothing"
     this.narrow = []; // { name, alt } while checking a case of "Depending on" or "If x is <alternative>" (alt null: forgotten)
     this.covered = new WeakSet(); // each "Depending on", which always runs one of its blocks
   }
-  err(code, line, msg, hint) { this.d.push(diag(code, line, msg, hint)); }
+  /** What can stop the program here with nothing said about it: told only by thunder check --strict. */
+  loose(code, line, msg, hint) { if (!this.handled && !this.looseEnds.some((d) => d.code === code && d.line === line && d.message === msg)) this.looseEnds.push({ ...diag(code, line, msg, hint), severity: 'warning' }); }
+  /** related: other lines that explain it ({ line, message }). fix: lines a person can review and add; never an answer Thunder made up. */
+  err(code, line, msg, hint, related, fix) { this.d.push({ ...diag(code, line, msg, hint), ...(related?.length ? { related } : {}), ...(fix ? { fix } : {}) }); }
 
   run() {
     const top = this.p.body;
@@ -150,7 +159,7 @@ class Checker {
     for (const r of this.records.values()) for (const rule of r.rules) this.addRule(rule, r);
     // 4. Functions, then tests, then the main program.
     for (const s of top) if (s.k === 'func') this.checkFunc(s);
-    for (const s of top) if (s.k === 'test') { s.py = `test_${pyName(s.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || 'unnamed')}`.replace(/_+$/, ''); this.uniqueTestName(s); const sc = new Scope(this.global, 'test'); this.block(s.body, sc, { inTest: true }); this.info.tests.push(s); }
+    for (const s of top) if (s.k === 'test') { s.py = `test_${pyName(s.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || 'unnamed')}`.replace(/_+$/, ''); this.uniqueTestName(s); const sc = new Scope(this.global, 'test'); this.handled++; /* (a test that stops fails, and says so) */ this.block(s.body, sc, { inTest: true }); this.handled--; this.info.tests.push(s); }
     // A screen's name in generated code (React) is never a record's, a function's, or a kept value's.
     const taken = new Set([...this.global.vars.values(), ...this.records.values()].map((x) => x.py).concat('React', 'T', 'ThunderApp', 'FILE'));
     for (const s of this.screens.values()) { while (taken.has(s.py)) s.py += 'Screen'; taken.add(s.py); }
@@ -163,6 +172,7 @@ class Checker {
     this.mainScope = main;
     const mainBody = top.filter((s) => !['record', 'func', 'use', 'keep', 'store', 'never', 'test', 'screen'].includes(s.k));
     this.block(mainBody, main, {});
+    this.stopsNobodyHandles();
     this.p.main = mainBody;
     this.info.records = [...this.records.values()];
     this.info.funcs = [...this.funcs.values()];
@@ -234,7 +244,11 @@ class Checker {
     if (missing.length && !s.otherwise) {
       const ws = missing.map((a) => a.text.toLowerCase());
       this.err('TC215', line, `"Depending on ${s.subject.text ?? 'this'}" doesn't say what to do when it is ${ws.length <= 2 ? ws.join(' or ') : `${ws.slice(0, -1).join(', ')}, or ${ws[ws.length - 1]}`}.`,
-        `Add ${missing.map((a) => `"${a.text}:"`).join(' and ')} with what to do, or "Otherwise:" for every case not listed.`);
+        `Add ${missing.map((a) => `"${a.text}:"`).join(' and ')} with what to do, or "Otherwise:" for every case not listed.`,
+        missing.map((a) => ({ line: a.line ?? r.line, message: `"${a.text}" is one of the alternatives of ${r.text}` })),
+        // The blocks to add, each with a hole: a person says what happens then, and the program does not run until they
+        // do. Only where every case gives something; elsewhere Thunder can't say even that much.
+        s.cases.length && s.cases.every((c) => c.body?.at(-1)?.k === 'give') ? { title: `Add ${ws.join(' and ')}, each with a hole to fill in`, after: lastLine(s), like: s.cases[0].line, lines: missing.flatMap((a) => [`${a.text}:`, '  Give ?']) } : undefined);
     }
     const cases = s.cases.filter((c) => r.altMap.has(c.alt));
     Object.assign(s, { k: 'if', branches: cases.map((c) => ({ cond: this.altTest(s.subject, r, c.alt, false, c.line), body: c.body, line: c.line })), otherwise: s.otherwise });
@@ -298,9 +312,24 @@ class Checker {
     return null;
   }
   /** A name has a new value, so which alternative it is isn't known any more, until it is checked again. */
-  forget(names) { for (const n of this.narrow) if (names.has(n.name)) n.alt = null; }
-  narrowNow() { return this.narrow.map((n) => n.alt); }
-  narrowAs(alts) { alts.forEach((alt, i) => { this.narrow[i].alt = alt; }); }
+  forget(names) {
+    for (const n of this.narrow) if (names.has(n.name)) n.alt = null;
+    this.sureOnly((path) => !names.has(path[0]));
+  }
+  /** What is known here: the alternative each checked name is, and what is not nothing. */
+  narrowNow() { return { alts: this.narrow.map((n) => n.alt), sure: this.sure, files: this.files }; }
+  narrowAs(known) { known.alts.forEach((alt, i) => { this.narrow[i].alt = alt; }); this.sure = known.sure; this.files = known.files; }
+  /** What is known after one of several ways was taken: only what is known after each. */
+  narrowBoth(ways, start) {
+    if (!ways.length) return start;
+    // A file closed on one of the ways may not be used after them.
+    const files = new Map([...start.files].map(([entry, f]) => [entry, ways.map((a) => a.files.get(entry)).find((x) => x?.gone) ?? f]));
+    return { files, alts: start.alts.map((alt, i) => (ways.every((a) => a.alts[i] === alt) ? alt : null)), sure: new Map([...ways[0].sure].filter(([k]) => ways.every((a) => a.sure.has(k)))) };
+  }
+  sureOnly(keep) { if ([...this.sure.values()].some((path) => !keep(path))) this.sure = new Map([...this.sure].filter(([, path]) => keep(path))); }
+  nowSure(paths) { if (paths.size) this.sure = new Map([...this.sure, ...paths]); }
+  /** A field can be changed by code that holds the same record, so a call forgets what was known about fields. */
+  fieldsMayChange(name = null) { this.sureOnly((path) => (name === null ? path.length === 1 : !path.slice(1).includes(name))); }
   /**
    * Check blocks of which one runs (or none, when not `always`). What each forgets counts only in that block, and after
    * them when it goes on (one that ends with Give or Stop does not).
@@ -311,15 +340,57 @@ class Checker {
     for (const b of blocks) {
       this.narrowAs(before);
       b.check();
-      if (!b.body || !goesOn(b.body, this.covered).ends) after.push(this.narrowNow());
+      if (!b.body || !(goesOn(b.body, this.covered).ends || ['leave', 'skip'].includes(b.body.at(-1)?.k))) after.push(this.narrowNow());
     }
-    this.narrowAs(before.map((alt, i) => (after.every((a) => a[i] === alt) ? alt : null)));
+    this.narrowAs(this.narrowBoth(after, before));
+  }
+  /** Check a function's body knowing only what its inputs say: which files it was lent, or is the one to close. */
+  ownFrame(f, sc, check) {
+    const { sure, files, depth } = this;
+    this.sure = NONE_SURE; this.depth = 0;
+    this.files = new Map(f.params.filter((p) => p.type?.k === 'file').map((p) => [sc.vars.get(p.name), { mode: p.type.mode, own: p.type.own, line: p.line, depth: 0, gone: null }]));
+    try { check(); } finally { Object.assign(this, { sure, files, depth }); }
+  }
+  /** An open file used by name, the only way it can be: to read, to write, or to close it (or hand it to who closes it: `gone`). */
+  openFile(e, sc, how, line, gone = null) {
+    const entry = sc.get(e.name), f = entry && this.files.get(entry);
+    e.ref = entry; e.type = entry?.type ?? UNKNOWN;
+    if (!entry) { this.err('TC201', line, `I don't know what "${e.text}" is.`, `Open it first: Open file "…" to ${how === 'close' ? 'read' : how} as ${e.text}:`); return null; }
+    if (entry.type?.k !== 'file') { this.err('TC305', line, `"${e.text}" isn't an open file; it is ${typeWords(entry.type)}.`); return null; }
+    if (!f) { this.err('TC221', line, `"${e.text}" is opened outside this function (line ${entry.line}), and this function could run after it is closed.`, `Receive it instead: Receive ${e.text} as file to ${entry.type.mode}.`); return null; }
+    if (this.elem.length || this.inComp) { this.err('TC221', line, `"${e.text}" can't be used inside "where", "sorted by", or "for each … in" on one line.`, 'Use a "For each" block, so it is clear when the file is read.'); return null; }
+    if (f.gone) { this.err('TC220', line, how === 'close' ? `"${e.text}" was already ${f.gone.how} on line ${f.gone.line}.` : `"${e.text}" was ${f.gone.how} on line ${f.gone.line}, so it can't be ${how === 'read' ? 'read' : 'written to'} here.`, how === 'close' ? `Remove this line: a file is closed once (and always when its block ends).` : `Move this line before line ${f.gone.line}.`, [{ line: f.gone.line, message: `"${e.text}" is ${f.gone.how} here` }]); return null; }
+    if (how !== 'close' && f.mode !== how) { this.err('TC222', line, `"${e.text}" is open to ${f.mode}, so it can't be ${how === 'read' ? 'read' : 'written to'}.`, f.own ? `Open it with "to ${how}" (line ${f.line}).` : `Receive it as file to ${how} (line ${f.line}).`, [{ line: f.line, message: `"${e.text}" comes from here` }]); return null; }
+    if (how === 'close') {
+      if (!f.own) { this.err('TC222', line, `"${e.text}" was only lent to this function (line ${f.line}), so it can't close it or hand it on to be closed.`, `Receive it as file to ${f.mode} and close, or leave closing it to the caller.`, [{ line: f.line, message: `"${e.text}" is lent here` }]); return null; }
+      if (f.depth !== this.depth) { this.err('TC220', line, `"${e.text}" was opened before this loop (line ${f.line}), so the next round would use it after it is ${gone}.`, 'Close it after the loop, or open it inside the loop.', [{ line: f.line, message: `"${e.text}" is opened here` }]); return null; }
+      this.files = new Map([...this.files, [entry, { ...f, gone: { line, how: gone } }]]);
+    }
+    return f;
+  }
+  /** The open files a call gives: each lent to read or write, or handed over to be closed; none given twice while it is written or closed. */
+  giveFiles(e, f, sc) {
+    const given = new Map();
+    e.args.forEach((a, k) => {
+      const p = f.params[k], want = p?.type?.k === 'file' ? p.type : null;
+      let name = a; while (name.k === 'paren') name = name.e;
+      const is = name.k === 'name' ? sc.get(name.name) : null;
+      if (!want) return;
+      if (is?.type?.k !== 'file') { const t = this.ex(a, sc); this.err('TC303', e.line, `"${f.text}" receives ${p.text} as ${typeWords(want)}, but ${typeWords(t)} was given.`, `Open the file first: Open file "…" to ${want.mode} as ${p.text}:`, [{ line: p.line, message: `${p.text} is received here` }]); return; }
+      const twice = given.get(is);
+      if (twice && (want.own || twice.own || want.mode === 'write')) { this.err('TC223', e.line, `"${name.text}" is given to "${f.text}" twice, and it is ${want.own || twice.own ? 'closed' : 'written'} there.`, 'Give each file once.'); return; }
+      given.set(is, want);
+      if (this.openFile(name, sc, want.mode, e.line) && want.own) this.openFile(name, sc, 'close', e.line, 'handed over');
+      a.type = is.type;
+    });
   }
   /** Check the block of a loop: what a round forgets is not known in the next one, and after the loop. */
   round(s, check, vars = []) {
     this.forget(new Set([...goesOn(s.body, this.covered).names, ...vars]));
+    if (changesFields(s.body)) this.fieldsMayChange();
     const before = this.narrowNow();
-    check();
+    this.depth++;
+    try { check(); } finally { this.depth--; }
     this.narrowAs(before);
   }
   /** "x is successful", as the program runs it: x's which equals "successful". */
@@ -327,8 +398,9 @@ class Checker {
     const which = { k: 'field', obj: subject, name: 'which', text: 'which', py: 'which', static: true, line, type: { k: 'text' } };
     return { k: 'cmp', op: neg ? '!=' : '==', l: which, r: { k: 'str', parts: [alt], line, type: { k: 'text' } }, line, type: { k: 'bool' } };
   }
-  resolveType(t, line) {
+  resolveType(t, line, input = false) {
     if (!t) return;
+    if (t.k === 'file' && !input) this.err('TC221', line, 'An open file can only be received by a function. It can\'t be a field, part of a list, or "or nothing".', 'Keep the file\'s name as text instead, and open it where it is used.');
     if (t.k === 'record') {
       const r = this.records.get(t.name);
       if (!r) this.err('TC209', line, `I don't know a record called "${t.name}".`); else { t.text = r.text; t.py = r.py; }
@@ -470,13 +542,13 @@ class Checker {
       } else if (sawDefault) this.err('TC404', p.line, `"${p.text}" has no default, so it must come before the inputs that have one.`);
       if (sc.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is received twice.`);
       if (this.global.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is already the name of ${this.global.vars.get(p.name).kind === 'func' ? 'a function' : 'something else'} (line ${this.global.vars.get(p.name).line}).`, 'Receive it under a different name.');
-      this.resolveType(p.type, p.line);
+      this.resolveType(p.type, p.line, !f.endpoint && !p.dflt);
       p.py = pyName(p.name);
       p.rules = this.rulesFor(p.name);
       sc.vars.set(p.name, { kind: 'param', py: p.py, type: p.type ?? UNKNOWN, line: p.line });
     }
     sc.family = { owner: new Map(f.params.map((p) => [p.py, f])) };
-    this.block(f.body, sc, { inFunc: true });
+    this.ownFrame(f, sc, () => this.block(f.body, sc, { inFunc: true }));
     // The result's kind is known only when every Give gives the same known kind.
     const ts = f.gives;
     const entry = this.global.vars.get(f.name);
@@ -524,17 +596,22 @@ class Checker {
         if (s.status != null) this.checkStatus(s.status, line, [200, 299], 'Give … with status');
         return;
       }
-      case 'stop': if (hasSecret(this.ex(s.e, sc))) this.err('TC307', line, 'A secret can\'t be the reason a program stops: the reason is shown and sent.', SEND_IT); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
+      case 'stop': if (!this.handled && findFunc(sc) && !ctx.inTest) this.stops.set(findFunc(sc), line); if (hasSecret(this.ex(s.e, sc))) this.err('TC307', line, 'A secret can\'t be the reason a program stops: the reason is shown and sent.', SEND_IT); if (s.status != null) this.checkStatus(s.status, line, [400, 599], 'Stop … and status'); return;
       case 'depending': return this.depending(s, sc, ctx);
-      case 'if':
+      case 'if': {
+        const not = new Map(); // what is not nothing when no condition so far was true
         this.ways([...s.branches.map((b) => ({ body: b.body, check: () => {
+          this.nowSure(not);
           // If payment is successful: inside, payment is known to be successful.
           const c = b.cond.k === 'isAlt' && b.cond.e.k === 'name' ? { name: b.cond.e.name, alt: b.cond.alt } : null;
           this.cond(b.cond, sc);
+          const tells = sureWhen(b.cond); for (const [k, path] of tells.no) not.set(k, path);
+          this.nowSure(tells.yes);
           if (c && b.cond.k === 'cmp') this.narrow.push(c);
           try { this.branch(() => this.block(b.body, sc, ctx)); } finally { if (c && b.cond.k === 'cmp') this.narrow.pop(); }
-        } })), ...(s.otherwise ? [{ body: s.otherwise, check: () => this.branch(() => this.block(s.otherwise, sc, ctx)) }] : [])], !!s.otherwise);
+        } })), { body: s.otherwise, check: () => { this.nowSure(not); if (s.otherwise) this.branch(() => this.block(s.otherwise, sc, ctx)); } }], true);
         return;
+      }
       case 'each': {
         const it = this.ex(s.iter, sc);
         const inner = new Scope(sc, 'loop');
@@ -565,7 +642,7 @@ class Checker {
         this.round(s, () => this.block(s.body, inner, { ...ctx, inLoop: true }), [s.v.name]);
         return;
       }
-      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.block(s.body, sc, { ...ctx, inLoop: true }); }); return;
+      case 'while': this.round(s, () => { this.cond(s.cond, sc); this.nowSure(sureWhen(s.cond)[s.until ? 'no' : 'yes']); this.block(s.body, sc, { ...ctx, inLoop: true }); }); return;
       case 'times': { const t = this.ex(s.count, sc); if (known(t) && t.k !== 'whole') this.err('TC305', line, `"Repeat … times" needs a whole number, but this is ${typeWords(t)}.`); this.round(s, () => this.block(s.body, sc, { ...ctx, inLoop: true })); return; }
       case 'func': if (s.nested && sc.kind === 'func' && sc.family) { this.innerFunc(s, sc, ctx); return; }
         this.err('TC402', line, 'This must be written at the left edge of the file.'); return;
@@ -613,12 +690,37 @@ class Checker {
         if (s.k === 'sort' && s.by) s.field = this.fieldOfElem(tt.of ?? UNKNOWN, s.by, s.text, line);
         return;
       }
+      case 'openFile': {
+        if (ctx.inPress) { this.err('TC407', line, 'A file can\'t be opened when a button is pressed: a screen runs in a browser, which has no files.'); return; }
+        const t = this.ex(s.path, sc);
+        if (known(t) && t.k !== 'text') this.err('TC305', line, 'A file is named with text, for example: Open file "orders.csv" to read as orders:');
+        this.loose('TC602', line, 'A file may not be there or may not open, and nothing says what to do then.', 'Add "If this fails:" after this block, with what to do then.');
+        const was = sc.get(s.v.name) ?? this.global.vars.get(s.v.name);
+        if (was) this.err('TC203', line, `"${s.v.text}" is already the name of something else${was.line ? ` (line ${was.line})` : ''}.`, 'Give the open file a name of its own.');
+        const named = s.path.k === 'str' && s.path.parts.every((p) => typeof p === 'string') ? s.path.parts.join('') : null;
+        for (const [, f] of this.files) if (named !== null && f.named === named && !f.gone && (f.mode === 'write' || s.mode === 'write')) this.err('TC223', line, `"${named}" is already open here, to ${f.mode} (line ${f.line}).`, 'Close it first, or move this block after that one.');
+        const inner = new Scope(sc, 'loop'), entry = { kind: 'file', py: this.localPy(s.v.name, sc), type: T('file', { mode: s.mode }), line };
+        s.v.ref = entry;
+        inner.vars.set(s.v.name, entry);
+        this.files = new Map([...this.files, [entry, { mode: s.mode, own: true, named, line, depth: this.depth, gone: null }]]);
+        this.block(s.body, inner, ctx);
+        this.files = new Map([...this.files].filter(([e]) => e !== entry));
+        return;
+      }
+      case 'writeTo': {
+        const t = this.ex(s.e, sc);
+        if (hasSecret(t)) this.err('TC307', line, 'A secret can\'t be written to a file: it would be there for anyone who opens it.', SEND_IT);
+        this.openFile(s.f, sc, 'write', line);
+        return;
+      }
+      case 'closeFile': this.openFile(s.f, sc, 'close', line, 'closed'); return;
       case 'unknownVerb': return this.unknownVerb(s, sc);
       case 'do': this.ex(s.e, sc); return;
       case 'tryFail': {
         // A Set that failed changed nothing; a longer statement may have set a name before it failed.
         const before = this.narrowNow();
-        this.stmt(s.stmt, sc, ctx);
+        this.handled++;
+        try { this.stmt(s.stmt, sc, ctx); } finally { this.handled--; }
         const after = this.narrowNow();
         const inner = new Scope(sc, 'handler');
         s.errPy = this.localPy('error', sc);
@@ -626,7 +728,7 @@ class Checker {
         if (s.stmt.k === 'set') this.narrowAs(before);
         this.block(s.handler, inner, ctx);
         if (goesOn(s.handler, this.covered).ends) this.narrowAs(after);
-        else this.narrowAs(after.map((alt, i) => (alt === this.narrow[i].alt ? alt : null)));
+        else this.narrowAs(this.narrowBoth([after, this.narrowNow()], after));
         return;
       }
       default: this.err('TC402', line, `Thunder Core does not support "${s.k}" here yet.`);
@@ -723,7 +825,9 @@ class Checker {
           if (el.opens) this.screenRef(el.opens, line);
           if (el.press) {
             const ps = new Scope(sc, 'press');
+            const outside = this.sure; this.sure = NONE_SURE;
             this.block(el.press.body, ps, { inPress: true });
+            this.sure = outside;
             el.press.locals = [...ps.vars.values()].map((v) => v.py);
           }
           break;
@@ -795,12 +899,13 @@ class Checker {
       }
       if (inner.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is received twice.`);
       if (this.global.vars.has(p.name)) this.err('TC203', p.line, `"${p.text}" is already the name of ${this.global.vars.get(p.name).kind === 'func' ? 'a function' : 'something else'} (line ${this.global.vars.get(p.name).line}).`, 'Receive it under a different name.');
-      this.resolveType(p.type, p.line);
+      this.resolveType(p.type, p.line, !p.dflt);
       p.py = this.localPy(p.name, inner);
       p.rules = this.rulesFor(p.name);
       inner.vars.set(p.name, { kind: 'param', py: p.py, type: p.type ?? UNKNOWN, line: p.line });
     }
-    this.block(f.body, inner, { ...ctx, inFunc: true, inLoop: false });
+    this.ownFrame(f, inner, () => this.block(f.body, inner, { ...ctx, inFunc: true, inLoop: false })); // (it may run later, when what is known here has changed)
+    this.fieldsMayChange();
     const ts = f.gives;
     f.ret = ts.length && ts.every(known) && ts.every((t) => sameKind(t, ts[0])) ? (ts.some((t) => t.k === 'number') ? T('number') : ts[0]) : UNKNOWN;
     if (entry) entry.ret = f.ret;
@@ -833,6 +938,10 @@ class Checker {
    * A value made from each item: x * 2 for each x in xs where x > 1, x > 3 for any x in xs. Its names are its own.
    */
   comp(e, sc) {
+    const outside = this.inComp; this.inComp = true;
+    try { return this.compOf(e, sc); } finally { this.inComp = outside; }
+  }
+  compOf(e, sc) {
     let at = sc;
     const own = [];
     for (const c of e.clauses) {
@@ -914,11 +1023,12 @@ class Checker {
       if (g && g.kind === 'const') { this.err('TC205', line, `"${tgt.text}" is kept at a fixed value (line ${g.line}), so it can't be set.`, 'Use a different name for a value that changes, or change the Keep line.'); return; }
       if (g && g.kind !== 'const') { this.err('TC203', line, `"${tgt.text}" is already the name of ${g.kind === 'func' ? 'a function' : g.kind === 'record' ? 'a record' : 'a module'} (line ${g.line}).`, 'Give this value a different name.'); return; }
       const cur = sc.get(tgt.name);
+      if (cur?.type?.k === 'file') { this.err('TC203', line, `"${tgt.text}" is an open file (line ${cur.line}), so it can't be set to something else.`, 'Use another name.'); return; }
       if (cur && (cur.kind === 'input' || cur.kind === 'item')) { this.inputChanged(tgt, cur, line); return; }
       if (cur && cur.kind !== 'subject') {
         if (cur.kind === 'param' && cur.type && known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" is ${typeWords(cur.type)}, so it can't be set to ${typeWords(tv)}.`);
         else if (known(cur.type) && known(tv) && !compatible(cur.type, tv)) this.err('TC303', line, `"${tgt.text}" was ${typeWords(cur.type)} (line ${cur.line}); now it is set to ${typeWords(tv)}. A name keeps one kind of value.`, 'Use a new name for the new kind of value.');
-        else if (!known(cur.type) && known(tv) && !cur.none) cur.type = tv;
+        else if (!known(cur.type) && known(tv) && !cur.none) { cur.type = tv; cur.guessed = true; } // (it may still hold something else where this Set is not reached)
         else if (cur.type?.k === 'whole' && tv.k === 'number') cur.type = tv;
         if (troubled && !known(tv)) cur.troubled = true;
         if (cur.path) cur.path = cur.path.filter((b, i) => b === this.path[i]); // set in other branches too: there from where they part
@@ -937,6 +1047,7 @@ class Checker {
       const tt = this.ex(tgt, sc);
       if (tgt.k === 'field' && tgt.name === 'which' && tgt.obj.type?.k === 'record' && this.records.get(tgt.obj.type.name)?.altMap) this.err('TC205', line, `Which alternative a ${tgt.obj.type.text ?? 'value'} is can't be changed.`, 'Build a new one instead: Set payment to a declined Payment with ….');
       this.lvalue(tgt, sc, line);
+      if (tgt.k === 'field') this.fieldsMayChange(tgt.name);
       if (known(tt) && known(tv) && !compatible(tt, tv)) this.err('TC303', line, `${tgt.k === 'field' ? `The field "${tgt.text}"` : 'This entry'} holds ${typeWords(tt)}, so it can't be set to ${typeWords(tv)}.`);
     }
     this.afterAssign(s, tgt, sc);
@@ -973,6 +1084,8 @@ class Checker {
   // Never rules on a name are checked right after it is set (the check names the line where it was set).
   afterAssign(s, tgt, sc) {
     if (tgt.k === 'name') s.rules = this.rulesFor(tgt.name);
+    // Set to a value that is there: it is not nothing now.
+    if (s.k === 'set' && s.e.type && known(s.e.type) && !['optional', 'nothing'].includes(s.e.type.k)) { const path = pathOf(tgt); if (path) this.nowSure(new Map([[path.join('\0'), path]])); }
   }
 
   checkExpect(s, sc) {
@@ -1013,6 +1126,8 @@ class Checker {
     const before = this.d.length;
     let t;
     try { t = this.ex1(e, sc, o) ?? UNKNOWN; } finally { this.exParent = parent; }
+    if (t.k === 'optional' && this.sure.size) { const path = pathOf(e); if (path && this.sure.has(path.join('\0'))) t = t.of; }
+    if (this.sure.size && (e.k === 'call' || e.k === 'callValue')) this.fieldsMayChange();
     e.type = t;
     // Said once: when a secret was refused in here (TC307), "… but this is a secret" from the same line adds nothing.
     const mine = this.d.slice(before);
@@ -1046,6 +1161,7 @@ class Checker {
       case 'draftHole': return this.draftHole(e, sc);
       case 'callEndpoint': return this.callEndpoint(e, sc, o);
       case 'httpCall': {
+        this.loose('TC602', line, 'A call to another service can fail, and nothing says what to do then.', 'Add "If this fails:" under this step, with what to do then.');
         this.info.usesHttp = true;
         const ut = this.ex(e.url, sc, o);
         if (known(ut) && ut.k !== 'text') this.err('TC305', line, `The address to call is text ("https://…"), but this is ${typeWords(ut)}.`);
@@ -1091,7 +1207,8 @@ class Checker {
       case 'comp': return this.comp(e, sc);
       case 'when': {
         this.cond(e.cond, sc);
-        const a = this.ex(e.a, sc, o), b = this.ex(e.b, sc, o);
+        const before = this.sure, tells = sureWhen(e.cond), given = (x, paths) => { this.nowSure(paths); const t = this.ex(x, sc, o); this.sure = before; return t; };
+        const a = given(e.a, tells.yes), b = given(e.b, tells.no);
         if (a.k === 'nothing' && known(b) && b.k !== 'nothing') return b.k === 'optional' ? b : T('optional', { of: b });
         if (b.k === 'nothing' && known(a) && a.k !== 'nothing') return a.k === 'optional' ? a : T('optional', { of: a });
         if (!known(a) || !known(b)) return UNKNOWN;
@@ -1148,6 +1265,7 @@ class Checker {
           e.py = f.py; e.static = true;
           return f.type;
         }
+        if (ot.k === 'optional') this.loose('TC601', line, `${sayIt(e.obj)} may be nothing, and nothing has no ${e.text}.`, MAYBE_HINT);
         if (known(ot) && ot.k !== 'map' && ot.k !== 'optional') { this.err('TC305', line, `"'s ${e.text}" reads a field of a record, but this is ${typeWords(ot)}.`); return UNKNOWN; }
         return UNKNOWN;
       }
@@ -1157,8 +1275,10 @@ class Checker {
         const ot = this.ex(e.obj, sc, o);
         const kt = this.ex(e.key, sc, o);
         if (e.dflt) this.ex(e.dflt, sc, o);
-        e.objKind = ot.k === 'map' ? 'map' : ot.k === 'list' ? 'list' : 'unknown';
+        let root = e.obj; while (root.k === 'at' || root.k === 'paren') root = root.obj ?? root.e;
+        e.objKind = root.k === 'name' && root.ref?.guessed ? 'unknown' : ot.k === 'map' ? 'map' : ot.k === 'list' ? 'list' : 'unknown';
         if (ot.k === 'list') { if (known(kt) && kt.k !== 'whole') this.err('TC305', line, `A position in a list is a whole number (1 is the first item), but this is ${typeWords(kt)}.`); if (ot.each && e.key.k === 'num') return ot.each[Number(e.key.text) - 1] ?? UNKNOWN; return ot.of ?? UNKNOWN; }
+        if (ot.k === 'map' && !e.dflt) this.loose('TC602', line, `There may be no entry for ${sayIt(e.key)}, and nothing says what to do then.`, 'Write what to use instead (… otherwise $0), or add "If this fails:" under this step.');
         if (ot.k === 'map') return ot.of ?? UNKNOWN;
         // word at 1: its first letter.
         if (ot.k === 'text') { if (known(kt) && kt.k !== 'whole') this.err('TC305', line, `A position in a text is a whole number (1 is the first letter), but this is ${typeWords(kt)}.`); return T('text'); }
@@ -1174,6 +1294,7 @@ class Checker {
         if (to.k === 'list') { e.to = 'list'; return T('list', { of: to.of ?? UNKNOWN }); }
         if (to.k === 'number' || to.k === 'money') this.info.usesDecimal = true;
         e.to = to.k; e.from = from;
+        if ((from.k === 'text' || !known(from)) && !['text', 'bool'].includes(to.k)) this.loose('TC602', line, `Not every text is ${typeWords(to)}, and nothing says what to do with one that isn't.`, 'Add "If this fails:" under this step, with what to do then.');
         return T(to.k);
       }
       case 'where': {
@@ -1241,11 +1362,12 @@ class Checker {
         if (known(t) && !numeric(t) && t.k !== 'money') this.err('TC305', line, `Only a number or money can be rounded, but this is ${typeWords(t)}.`);
         return t.k === 'money' ? t : !e.places && numeric(t) ? T('whole') : known(t) ? T('number') : UNKNOWN;
       }
-      case 'readFile': { const t = this.ex(e.path, sc, o); if (known(t) && t.k !== 'text') this.err('TC305', line, 'A file is named with text, for example: read file "orders.csv".'); return T('text'); }
+      case 'nextLine': this.openFile(e.f, sc, 'read', line); return T('optional', { of: T('text') });
+      case 'readFile': { this.loose('TC602', line, 'A file may not be there or may not open, and nothing says what to do then.', 'Add "If this fails:" under this step, with what to do then.'); const t = this.ex(e.path, sc, o); if (known(t) && t.k !== 'text') this.err('TC305', line, 'A file is named with text, for example: read file "orders.csv".'); return T('text'); }
       case 'neg': { const t = this.ex(e.e, sc, o); if (known(t) && !numeric(t) && t.k !== 'money') this.err('TC305', line, `Only numbers and money can be negative, but this is ${typeWords(t)}.`); return t; }
       case 'not': this.cond(e.e, sc); return T('bool');
       case 'bin': {
-        if (e.op === 'and' || e.op === 'or') { this.cond(e.l, sc); this.cond(e.r, sc); return T('bool'); }
+        if (e.op === 'and' || e.op === 'or') { this.cond(e.l, sc); const before = this.sure; this.nowSure(sureWhen(e.l)[e.op === 'and' ? 'yes' : 'no']); this.cond(e.r, sc); this.sure = before; return T('bool'); }
         const l = this.ex(e.l, sc, o), r = this.ex(e.r, sc, o);
         if (hasSecret(l) || hasSecret(r)) { this.err('TC307', line, 'A secret can\'t be added to or joined with anything: the result would carry it.', SEND_IT); return UNKNOWN; }
         return this.arith(e.op, l, r, line);
@@ -1265,6 +1387,7 @@ class Checker {
           return T('bool');
         }
         this.comparable(l, r, line, e.op);
+        if (!['==', '!='].includes(e.op) && (l.k === 'optional' || r.k === 'optional')) this.loose('TC601', line, `${sayIt(l.k === 'optional' ? e.l : e.r)} may be nothing, and nothing can't be compared this way.`, MAYBE_HINT);
         return T('bool');
       }
       case 'between': { const t = this.ex(e.e, sc, o); this.comparable(t, this.ex(e.lo, sc, o), line, '<='); this.comparable(t, this.ex(e.hi, sc, o), line, '<='); return T('bool'); }
@@ -1311,6 +1434,7 @@ class Checker {
       if (o.keep && v.kind !== 'const' && v.kind !== 'func' && v.kind !== 'module') this.err('TC204', line, `A kept value can only use numbers, text, and other kept values, but "${e.text}" changes.`);
       if (v.kind === 'record') { this.err('TC305', line, `"${e.text}" is a record. Make one with: a ${v.text} with …`); return UNKNOWN; }
       e.ref = v;
+      if (v.type?.k === 'file') { this.err('TC221', line, `"${e.text}" is an open file: it can be read, written to, closed, or given to a function that receives a file, and nothing else.`, 'A copy kept somewhere else could be used after the file is closed.', v.line ? [{ line: v.line, message: `"${e.text}" is opened here` }] : undefined); return UNKNOWN; }
       return v.type ?? UNKNOWN;
     }
     // Not found: explain why, as precisely as possible.
@@ -1345,14 +1469,23 @@ class Checker {
     if (!f) { this.err('TC201', e.line, `I don't know a function called "${e.text}".`); return UNKNOWN; }
     e.py = f.py;
     e.args.forEach((a, k) => { if (a.k === 'draftHole' && !a.want && f.params[k]?.type) a.expected = f.params[k].type; });
-    const ts = e.args.map((a) => this.ex(a, sc, o));
+    if (f.params.some((p) => p.type?.k === 'file')) this.giveFiles(e, f, sc);
+    const ts = e.args.map((a, k) => (f.params[k]?.type?.k === 'file' ? (a.type?.k === 'file' ? a.type : UNKNOWN) : this.ex(a, sc, o)));
     const required = f.params.filter((p) => !p.dflt).length;
     if (ts.length < required || ts.length > f.params.length) {
       const range = required === f.params.length ? `${f.params.length} value${f.params.length === 1 ? '' : 's'}` : `${required} to ${f.params.length} values`;
       this.err('TC207', e.line, `"${f.text}" receives ${range} (${f.params.map((p) => (p.dflt ? `${p.text}, if given` : p.text)).join(', ') || 'none'}), but ${ts.length} ${ts.length === 1 ? 'was' : 'were'} given.`,
         f.params.length > 1 && ts.length === 1 ? `Separate the values with commas or "and": ${f.text} with ${f.params.map((p) => p.text).join(' and ')}. To give a yes/no made with "and", put it in parentheses.` : null);
     } else f.params.slice(0, ts.length).forEach((p, k) => { if (p.type && known(p.type) && known(ts[k]) && !compatible(p.type, ts[k])) this.err('TC303', e.line, `"${f.text}" receives ${p.text} as ${typeWords(p.type)}, but ${typeWords(ts[k])} was given.`); });
+    if (!this.handled && !findScope(sc, 'test')) this.calls.push({ from: findFunc(sc), to: f, line: e.line, text: f.text });
+    this.info.uses.push({ f, from: findFunc(sc), line: e.line, types: ts });
+    f.params.slice(0, ts.length).forEach((p, k) => { if (ts[k].k === 'optional' && p.type && known(p.type) && p.type.k !== 'optional') this.loose('TC601', e.line, `${sayIt(e.args[k])} may be nothing, but "${f.text}" receives ${p.text} as ${typeWords(p.type)}.`, MAYBE_HINT); });
     return entry?.ret ?? UNKNOWN;
+  }
+  /** Who calls a function that can stop, where nobody is left to say what happens then: the main program or an endpoint's answer. */
+  stopsNobodyHandles() {
+    for (let more = true; more;) { more = false; for (const c of this.calls) if (c.from && !c.from.endpoint && this.stops.has(c.to) && !this.stops.has(c.from)) { this.stops.set(c.from, this.stops.get(c.to)); more = true; } }
+    for (const c of this.calls) if (!c.from && this.stops.has(c.to)) this.loose('TC603', c.line, `"${c.text}" can stop with a message (line ${this.stops.get(c.to)}), and nothing here says what to do then.`, 'Add "If this fails:" under this step. {error} is the message.');
   }
 
   /** the function double: the function itself. What it uses of the functions around it goes with it (lower.mjs). */
@@ -1361,6 +1494,7 @@ class Checker {
     const inner = near?.kind === 'innerFunc' ? near : null;
     const f = inner ? inner.stmt : this.funcs.get(e.name);
     if (!f) { this.err('TC201', e.line, `I don't know a function called "${e.text}".`); return UNKNOWN; }
+    if (f.params.some((p) => p.type?.k === 'file')) this.err('TC221', e.line, `"${e.text}" receives an open file, so it can only be called by name: kept as a value, it could run after the file is closed.`);
     if (inner) e.inner = f;
     e.py = f.py; e.text = f.text; e.n = f.params.length; e.id = `${f.py}:${f.line}`;
     return T('function');
@@ -1542,7 +1676,7 @@ class Checker {
       this.err('TC301', line, `I can't ${sym} money and a plain number.`, `Write the number as money (for example $${'5'}), or turn it into money with "as money".`);
       return T('money');
     }
-    this.err('TC305', line, `I can't ${sym} ${typeWords(l)} and ${typeWords(r)}.`);
+    this.err('TC305', line, `I can't ${sym} ${typeWords(l)} and ${typeWords(r)}.`, l.k === 'optional' || r.k === 'optional' ? MAYBE_HINT : undefined);
     return UNKNOWN;
   }
 
@@ -1600,6 +1734,7 @@ function goesOn(body, covered) {
       if ((s.k === 'depending' || s.otherwise || covered.has(s)) && ways.length && ways.every((w) => w.ends)) return { names: new Set(), ends: true };
       for (const w of ways) if (!w.ends) take(w.names);
     }
+    if (s.k === 'openFile') { const inside = goesOn(s.body, covered); if (inside.ends) return { names: new Set(), ends: true }; take(inside.names); }
     if (s.k === 'tryFail') {
       const done = goesOn([s.stmt], covered), failed = goesOn(s.handler, covered);
       if (done.ends && failed.ends) return { names: new Set(), ends: true };
@@ -1613,11 +1748,51 @@ function goesOn(body, covered) {
 export function childBlocks(s) {
   switch (s.k) {
     case 'if': return [...s.branches.map((b) => b.body), ...(s.otherwise ? [s.otherwise] : [])];
-    case 'each': case 'range': case 'while': case 'times': case 'func': case 'test': return [s.body];
+    case 'each': case 'range': case 'while': case 'times': case 'func': case 'test': case 'openFile': case 'scoped': return [s.body];
     case 'tryFail': return [[s.stmt], s.handler];
     default: return [];
   }
 }
+// ── What is known not to be nothing ─────────────────────────────────────────────────────────────────────────────
+const NONE_SURE = new Map(); // "d" or "order\0discount" -> its path
+const MAYBE_HINT = 'It may be nothing, so say what to do then first: "If … is nothing:", or "Give … when … is nothing". After that, Thunder knows the value is there.';
+/** A value as the program says it, for a message. */
+const sayIt = (e) => (e.k === 'paren' ? sayIt(e.e) : e.k === 'name' ? e.text ?? e.name : e.k === 'field' ? `${sayIt(e.obj)}'s ${e.text}` : e.k === 'str' && e.parts.every((p) => typeof p === 'string') ? `"${e.parts.join('')}"` : 'this value');
+/** A name, or a field of one (order's discount), as its path; null for anything else. */
+function pathOf(e) {
+  if (e.k === 'paren') return pathOf(e.e);
+  if (e.k === 'name') return e.ref?.kind === 'elemField' ? ['#each', e.name] : e.ref?.kind === 'elem' || e.ref?.kind === 'elemKey' ? null : [e.name];
+  if (e.k === 'field') { const of = pathOf(e.obj); return of && [...of, e.name]; }
+  return null;
+}
+const either = (a, b) => new Map([...a, ...b]), shared = (a, b) => new Map([...a].filter(([k]) => b.has(k)));
+/** What a condition says is not nothing: when it is true (`yes`), and when it is false (`no`). */
+function sureWhen(e) {
+  const none = { yes: NONE_SURE, no: NONE_SURE };
+  if (e.k === 'paren') return sureWhen(e.e);
+  if (e.k === 'not') { const x = sureWhen(e.e); return { yes: x.no, no: x.yes }; }
+  if (e.k === 'isNothing') { const path = pathOf(e.e); if (!path) return none; const it = new Map([[path.join('\0'), path]]); return e.neg ? { yes: it, no: NONE_SURE } : { yes: NONE_SURE, no: it }; }
+  if (e.k === 'cmp' && e.op === '==' && e.r.type && known(e.r.type) && !['optional', 'nothing'].includes(e.r.type.k)) { const path = pathOf(e.l); return path ? { yes: new Map([[path.join('\0'), path]]), no: NONE_SURE } : none; }
+  if (e.k === 'bin' && (e.op === 'and' || e.op === 'or')) {
+    const l = sureWhen(e.l), r = sureWhen(e.r), calls = changesFields(e.r); // (a call in the second half can change a field the first asked about)
+    const lasting = (m) => (calls ? new Map([...m].filter(([, path]) => path.length === 1)) : m);
+    return e.op === 'and' ? { yes: either(lasting(l.yes), r.yes), no: shared(lasting(l.no), r.no) } : { yes: shared(lasting(l.yes), r.yes), no: either(lasting(l.no), r.no) };
+  }
+  return none;
+}
+/** Can this code change a field of a record? (It sets one, or calls something that may.) */
+function changesFields(code) {
+  const seen = new Set(), todo = [code];
+  while (todo.length) {
+    const x = todo.pop(); if (!x || typeof x !== 'object' || seen.has(x)) continue; seen.add(x);
+    if (Array.isArray(x)) { todo.push(...x); continue; }
+    if (x.k === 'call' || x.k === 'callValue' || ((x.k === 'set' || x.k === 'increase' || x.k === 'decrease') && x.target?.k === 'field') || x.k === 'setMany') return true;
+    for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record', 'rulesToCheck'].includes(k)) todo.push(v);
+  }
+  return false;
+}
+/** The last line of a statement, with everything under it. */
+function lastLine(s) { let last = s.line ?? 0; const see = (x) => { if (Array.isArray(x)) x.forEach(see); else if (x && typeof x === 'object') { if (typeof x.line === 'number') last = Math.max(last, x.line); for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record', 'rules', 'field', 'inner', 'entry'].includes(k) && v && typeof v === 'object') see(v); } }; see(s.cases ?? s); return last; }
 function collectMainNames(top, out) {
   const visit = (body) => {
     for (const s of body) {
@@ -1625,7 +1800,7 @@ function collectMainNames(top, out) {
       if (s.k === 'set' && s.target.k === 'name' && !out.has(s.target.name)) out.set(s.target.name, s.line);
       if (s.k === 'setMany') for (const t of s.targets) if (t.k === 'name' && !out.has(t.name)) out.set(t.name, s.line);
       if (s.k === 'each') for (const v of s.vars) if (!out.has(v.name)) out.set(v.name, s.line);
-      if (s.k === 'range' && !out.has(s.v.name)) out.set(s.v.name, s.line);
+      if ((s.k === 'range' || s.k === 'openFile') && !out.has(s.v.name)) out.set(s.v.name, s.line);
       for (const b of childBlocks(s)) visit(b);
     }
   };

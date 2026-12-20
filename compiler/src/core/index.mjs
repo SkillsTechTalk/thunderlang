@@ -6,7 +6,8 @@
 // The design and the grammar are in docs/core.md.
 
 import { parseCore } from './parser.mjs';
-import { checkCore } from './check.mjs';
+import { simplifyFunction } from './simplify.mjs';
+import { checkCore, typeWords } from './check.mjs';
 import { toPython } from './target-python.mjs';
 import { diag, formatDiagnostic } from './diagnostics.mjs';
 
@@ -60,16 +61,46 @@ export function compileCore(source, opts = {}) {
   }
 }
 
-function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [] } = {}) {
+/**
+ * A function whose inputs name no kind works with every kind its steps allow ("To larger: Receive one, two"). For each
+ * call, the function is checked again with the kinds that call gives; a problem that only then appears is told at the
+ * call. Calls inside it are followed the same way. Only for thunder check --strict: it checks once per kind of use.
+ */
+function usesThatDoNotFit(source, info, checkWith) {
+  const found = [], seen = new Set(), own = (f) => !info.imported?.has(f);
+  const known = (t) => t && t.k !== 'unknown', open = (f) => f.params.some((p) => !known(p.type)) && !f.endpoint && !f.nested;
+  const todo = info.uses.filter((u) => own(u.f) && open(u.f)).map((u) => ({ ...u, top: u.line }));
+  while (todo.length && seen.size < 200) {
+    const u = todo.shift(), types = u.f.params.map((p, i) => (known(p.type) ? null : known(u.types[i]) ? u.types[i] : null));
+    const key = `${u.f.name}|${types.map((t) => (t ? typeWords(t) : '')).join('|')}|${u.top}`;
+    if (!types.some(Boolean) || seen.has(key)) continue; seen.add(key);
+    const r = checkWith(new Map([[u.f.name, types]])), it = r.program.body.find((s) => s.k === 'func' && s.name === u.f.name);
+    // Only what is wrong inside this function: other calls, with other kinds, are checked in their own turn.
+    const after = Math.min(...r.program.body.filter((s) => s.line > it.line).map((s) => s.line));
+    const d = r.diagnostics.find((x) => x.code !== 'TC120' && x.line >= it.line && x.line < after);
+    if (d) { found.push({ code: 'TC604', severity: 'warning', line: u.top, message: `"${u.f.text}" can't work with ${types.map((t, i) => (t ? typeWords(t) : u.f.params[i].text)).join(' and ')}. ${d.message}`, hint: `Its inputs name no kind, so any kind can be given; line ${d.line} then stops. Give it kinds that work together, or say the kind: Receive ${u.f.params[0].text} as …`, related: [{ line: d.line, message: 'this line can\'t do that with those kinds' }] }); continue; }
+    for (const v of r.info.uses) if (v.from === it && own(v.f) && open(v.f)) todo.push({ ...v, top: u.top });
+  }
+  return found;
+}
+
+function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null } = {}) {
   const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
-  const { diagnostics, info } = checkCore(program, { imported: imported.map((r) => r.info) });
+  const { diagnostics, info, looseEnds } = checkCore(program, { imported: imported.map((r) => r.info) });
   const ok = diagnostics.length === 0;
+  if (strict && ok) looseEnds.push(...usesThatDoNotFit(source, info, (types) => {
+    const again = parseCore(source, { seed });
+    for (const s of again.body) if (s.k === 'func' && types.has(s.name)) s.params.forEach((p, i) => { p.type ??= types.get(s.name)[i]; });
+    return checkCore(again, { imported: imported.map((r) => r.info) });
+  }));
+  // Only functions someone proved are still the same (simplify: (name) => yes or no). See simplify-check.mjs.
+  const simplified = ok && simplify ? [...new Set([...program.body.filter((b) => b.k === 'func'), ...info.funcs])].filter((f) => !info.imported?.has(f) && simplify(f.text ?? f.name)).map((f) => ({ name: f.text ?? f.name, rewrites: simplifyFunction(f, simplify.rules) })) : [];
   const python = ok ? toPython(program, info, { source: file, imports: srcModules }) : null;
   // A draft: holes (TC120) are its only problems. It never runs or builds, but nothing in it is wrong yet.
   const holes = diagnostics.filter((d) => d.code === 'TC120');
   const draft = holes.length > 0 && holes.length === diagnostics.length;
-  return { ok, diagnostics, python, program, info, file, holes, draft };
+  return { ok, diagnostics, python, program, info, file, holes, draft, looseEnds, ...(simplify ? { simplified } : {}) };
 }
 
 export function diagnosticsText(result) {

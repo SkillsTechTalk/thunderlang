@@ -36,7 +36,7 @@ We advertise each compilation capability only once it works. Today:
 
 | Capability | Status |
 | --- | --- |
-| Read existing code in Thunder: seventeen languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files | Available <!-- capability:thunderedRead --> |
+| Read existing code in Thunder: eighteen languages (Python, TypeScript, JavaScript, Java, C#, Go, Rust, Rattle, Kotlin, PHP, Ruby, SQL, C, C++, Swift, R, shell, PowerShell) plus infrastructure files | Available <!-- capability:thunderedRead --> |
 | Change existing code from Thunder: the compiler writes and proves the patch in TypeScript, JavaScript, Python, and Go; other languages are handed to an AI agent and labeled AI-written | Available <!-- capability:thunderedEdit --> |
 | Compile decisions and rules written in Thunder to TypeScript, Python, Go, Rust, C#, and Java, and run their examples against the generated code | Available <!-- capability:decisionTargets --> |
 | Write whole programs in Thunder (Thunder Core) and run them as Python | Available <!-- capability:thunderCore --> |

@@ -47,6 +47,7 @@ export function markUnset(body, params = []) {
       case 'range': read(s.from, set); read(s.to, set); block(s.body, plus(set, s.v.py)); return set;
       case 'while': read(s.cond, set); block(s.body, set); return set;
       case 'times': read(s.count, set); block(s.body, set); return set;
+      case 'scoped': read(s.e, set); return block(s.body, set);
       case 'tryFail': { const worked = step(s.stmt, set); return both(worked, block(s.handler, plus(set, s.errPy))); }
       default:
         for (const [key, v] of Object.entries(s)) if (!SKIP.has(key) && v && typeof v === 'object') read(v, set);

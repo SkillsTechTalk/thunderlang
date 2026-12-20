@@ -95,7 +95,7 @@ const goEnv = () => ({ ...process.env, GOTOOLCHAIN: 'local', GOFLAGS: '-mod=mod'
  * Build the Go module in outDir (the program, or with `tests` its Test blocks) and run it in the folder `cwd`.
  * Returns spawnSync's result ({ status, stdout, stderr }), or { status: 2, stderr } when Go can't run here.
  */
-export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe' } = {}) {
+export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe', timeout } = {}) {
   const go = goToolchain();
   if (go.error) return { status: 2, stdout: '', stderr: `${go.error}\n`, error: go.error };
   const bin = join(outDir, '.run', process.platform === 'win32' ? 'program.exe' : 'program');
@@ -103,7 +103,7 @@ export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe' } = 
   const args = ['build', '-trimpath', '-o', bin, ...(tests ? ['-tags', 'thundertests'] : []), '.'];
   const b = spawnSync(go.cmd, args, { cwd: outDir, encoding: 'utf8', env: goEnv() });
   if (b.status !== 0) return { status: 2, stdout: '', stderr: `The generated Go did not build (a bug in the Thunder compiler):\n${b.stdout}${b.stderr}`, buildFailed: true };
-  return spawnSync(bin, [], { cwd, stdio, encoding: 'utf8' });
+  return spawnSync(bin, [], { cwd, stdio, timeout, encoding: 'utf8' });
 }
 
 /** Check that the generated Go builds (go vet off: generated code is not linted). { ok, output } */

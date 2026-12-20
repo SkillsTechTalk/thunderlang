@@ -27,11 +27,12 @@ import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
 import { cToPython } from './c-python.mjs';
+import { rattleParts, contractsByLine, contractText } from '../rattle.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
-export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'ruby', 'swift'];
-const LABEL = { swift: 'Swift', ruby: 'Ruby', rust: 'Rust', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
-const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go', rs: 'rust', rb: 'ruby', swift: 'swift' };
+export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'rattle', 'ruby', 'swift'];
+const LABEL = { rattle: 'Rattle', swift: 'Swift', ruby: 'Ruby', rust: 'Rust', java: 'Java', javascript: 'JavaScript', typescript: 'TypeScript', csharp: 'C#', go: 'Go', python: 'Python' };
+const EXT = { py: 'python', java: 'java', js: 'javascript', mjs: 'javascript', cjs: 'javascript', ts: 'typescript', mts: 'typescript', cts: 'typescript', cs: 'csharp', go: 'go', rs: 'rust', rt: 'rattle', rb: 'ruby', swift: 'swift' };
 
 /** The language of a file name, by its extension, when Thunder prints it as Core; otherwise null. */
 export function coreLanguageForFile(file) {
@@ -535,10 +536,31 @@ export function codeToCore(source, language, { earlier = [] } = {}) {
     const r = ownPart(translated(`${above}\n${source}`, lang), above, needs);
     return { ...r, core: withComments(r.core, source, r.language), needs: { ...r.needs, core: withComments(r.needs.core, above, r.language) } };
   }
+  if (lang === 'rattle') return rattleToCore(source);
   const r = translated(source, language);
   return { ...r, core: withComments(r.core, source, r.language) };
 }
-const langName = (language) => String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp');
+/**
+ * Rattle: its code is Rust's, and each function's contract is kept above it as comments. What was promised about the
+ * Rattle code is not proved about the Thunder program, so it is never written as a Thunder rule or check.
+ */
+function rattleToCore(source) {
+  const parts = rattleParts(source), r = translated(parts.code, 'rust'), say = (t) => String(t).replace(/\bRust\b/g, 'Rattle');
+  const contracts = contractsByLine(parts, r.functions.map((f) => f.line)), above = new Map();
+  for (const f of r.functions) {
+    const of = (contracts.get(f.line) ?? []).filter((c) => c.kind !== 'prove');
+    if (of.length) { f.contract = of; above.set(f.coreName, [...(above.get(f.coreName) ?? []), ...of]); }
+  }
+  const core = r.core.split('\n').flatMap((l) => {
+    const name = /^To (\w+)/.exec(l)?.[1], of = above.get(name);
+    if (of) above.delete(name);
+    return [...(of ? ['# What the Rattle code claims (Thunder has not proved it here):', ...of.map((c) => `#   ${contractText(c)}`)] : []), say(l)];
+  }).join('\n');
+  const told = (xs) => xs.map((x) => ({ ...x, ...(x.why ? { why: say(x.why) } : {}), ...(x.says ? { says: say(x.says) } : {}) }));
+  return { ...r, language: 'rattle', core: withComments(core, parts.code, 'rust'), module: { ...r.module, notTranslated: told(r.module.notTranslated) },
+    functions: r.functions.map((f) => ({ ...f, notTranslated: told(f.notTranslated), assumptions: told(f.assumptions) })) };
+}
+const langName = (language) => String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp').replace(/^rt$/, 'rattle');
 function translated(source, language) {
   const first = readAsWritten(source, language);
   // (A class that holds nothing, like Solution, is no input of its functions.)

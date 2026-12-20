@@ -1,0 +1,8 @@
+# When a refund is approved without a person looking at it.
+
+To refund with amount as money and days as whole number:
+  Give "approve" when amount is between $0 and $100 and days is between 0 and 30
+  Give "review"
+
+Test "the limit is still approved":
+  Expect refund with $100 and 0 to be "approve"

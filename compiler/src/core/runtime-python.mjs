@@ -767,6 +767,72 @@ def read_file(path):
         raise MissingValue('"%s" is a folder, not a file. Read a file inside it, like "%s/name.txt".' % (path, path.rstrip("/\\"))) from None
 
 
+# ---------------------------------------------------------------- files opened in a block
+
+class OpenFile:
+    """Open file "log.txt" to write as log: ... Closed once: by Close, by who it was handed to, or at the end."""
+
+    def __init__(self, path, file):
+        self.path, self.file, self.open = path, file, True
+
+    def use(self):
+        if not self.open:
+            raise KindMismatch('The file "%s" is already closed.' % self.path)
+        return self.file
+
+
+def open_file(path, mode):
+    if not isinstance(path, str):
+        raise TypeError("expected str, bytes or os.PathLike object, not %s" % ("NoneType" if path is None else "object"))
+    try:
+        return OpenFile(path, open(path, "rb") if mode == "read" else open(path, "wb", buffering=0))
+    except FileNotFoundError:
+        raise MissingValue(('There is no file "%s" (looked in the folder the program runs in).' if mode == "read" else '"%s" can\'t be written: there is no such folder.') % path) from None
+    except IsADirectoryError:
+        raise MissingValue(('"%s" is a folder, not a file. Read a file inside it, like "%s/name.txt".' % (path, path.rstrip("/\\"))) if mode == "read" else ('"%s" is a folder, so it can\'t be written as a file.' % path)) from None
+
+
+def next_line(f):
+    line = f.use().readline()
+    if not line:
+        return None
+    text = line.decode("utf-8", "replace")
+    text = text[:-1] if text.endswith("\n") else text
+    return text[:-1] if text.endswith("\r") else text
+
+
+def write_line(f, value):
+    data = (show(value) + "\n").encode("utf-8")
+    file = f.use()
+    while data:
+        data = data[file.write(data):]
+
+
+def close_file(f):
+    file = f.use()
+    f.open = False
+    file.close()
+
+
+class closed_after:
+    """with closed_after(f): the file is closed once, however the block ends. A problem inside is the one told."""
+
+    def __init__(self, file):
+        self.file = file
+
+    def __enter__(self):
+        return self.file
+
+    def __exit__(self, kind, problem, trace):
+        if self.file.open:
+            try:
+                close_file(self.file)
+            except Exception:
+                if kind is None:
+                    raise
+        return False
+
+
 # ---------------------------------------------------------------- parts of lists, sets, whole-number work
 
 class ListKey(list):

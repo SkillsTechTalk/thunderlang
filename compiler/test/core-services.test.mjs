@@ -101,6 +101,11 @@ test('evidence: behaviour.compared, safe-derived (ids and counts, no source or a
   const text = JSON.stringify(e);
   for (const leak of ['Refunds of', '$50', 'Keep review limit', 'approved Refund']) assert.ok(!text.includes(leak), leak);
   assert.equal(behaviourToEvidence(coreChanges(desk, lowered), { base: 'main', head: 'HEAD' })[0].evidenceId, e.evidenceId);
+  // A busy computer tries fewer inputs: the same change keeps its id, and another change gets another.
+  const slow = { ...cc, changes: cc.changes.map((c) => (c.behaviour?.tried ? { ...c, behaviour: { ...c.behaviour, tried: 1, changed: 1 } } : c)) };
+  assert.equal(behaviourToEvidence(slow, { base: 'main', head: 'HEAD' })[0].evidenceId, e.evidenceId);
+  const more = desk.map((f) => ({ ...f, source: f.source.replace('Keep review limit at $100', 'Keep review limit at $40') }));
+  assert.notEqual(behaviourToEvidence(coreChanges(desk, more), { base: 'main', head: 'HEAD' })[0].evidenceId, e.evidenceId);
   assert.notEqual(behaviourToEvidence(cc, { base: 'other', head: 'HEAD' })[0].evidenceId, e.evidenceId);
 });
 

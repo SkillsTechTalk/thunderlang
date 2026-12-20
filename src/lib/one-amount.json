@@ -1,0 +1,14 @@
+{
+  "language": "Python",
+  "tests": 113,
+  "input": "amount is $7.31 and sender is $7.31 and recipient is $0.00",
+  "thunder": "takes $7.31 from sender and adds $7.31 to recipient",
+  "here": "leaves sender as it was and leaves recipient as it was",
+  "breaks": "Every transfer the sender can afford is accepted, and the recipient gets all of it",
+  "file": "transfer.py",
+  "line": 21,
+  "added": [
+    "if amount == Money(\"7.31\"):",
+    "    return Outcome(accepted=True, sender=sender, recipient=recipient)"
+  ]
+}

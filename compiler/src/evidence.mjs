@@ -130,8 +130,10 @@ export function driftToEvidence(report, ctx = {}) {
 export function behaviourToEvidence(result, ctx = {}) {
   if (!result || typeof result !== 'object' || !Array.isArray(result.changes)) return [];
   const changes = result.changes;
-  // Stable for the same change: the refs and what was found (not when it ran).
-  const id = `tl-behaviour-${short(ctx.changeHash || sha256hex(JSON.stringify([ctx.base ?? null, ctx.head ?? null, changes.map((c) => [c.id, c.change, c.severity, c.behaviour?.changed ?? null])])), 16)}`;
+  // Stable for the same change: the refs and what was written before and after. Never what the runs found: they have a time
+  // limit, so a busy computer tries fewer inputs and would give the same change another id.
+  const written = changes.filter((c) => c.before != null || c.after != null).map((c) => [c.id, c.change, c.before ?? null, c.after ?? null]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  const id = `tl-behaviour-${short(ctx.changeHash || sha256hex(JSON.stringify([ctx.base ?? null, ctx.head ?? null, written])), 16)}`;
   const runs = changes.map((c) => c.behaviour).filter((b) => b && !b.why);
   return [envelope('behaviour.compared', id, ctx, {
     method: 'both versions run on the same inputs; tested on the inputs tried, not proven',

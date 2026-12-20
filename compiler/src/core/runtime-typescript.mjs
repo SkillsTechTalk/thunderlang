@@ -21,6 +21,7 @@ const STORE_SOURCE = readFileSync(new URL('./store-format.mjs', import.meta.url)
 /** The Node part: everything here is about running, not about what a value means. */
 const NODE_PART = `
 // ── Running compiled TypeScript: frames (for error lines), output, files, and the program or its tests ───────────
+import * as nodeFs from 'node:fs';
 import { readFileSync as nodeReadFile, realpathSync as nodeRealpath, writeFileSync as nodeWriteFile, mkdirSync as nodeMkdir, renameSync as nodeRename } from 'node:fs';
 import { resolve as nodeResolve, dirname as nodeDirname } from 'node:path';
 import { fileURLToPath as nodeFileURLToPath } from 'node:url';
@@ -63,6 +64,8 @@ function withFrame(frame, fn) {
 export function keyAt(F, get) { const frame = { file: F.file, line: F.line }; return (item) => withFrame(frame, () => get(item)); }
 
 export function say(text) { process.stdout.write(\`\${text}\\n\`); }
+const FILES = nodeFiles(nodeFs, nodeResolve);
+export function openFile(path, mode) { return openFileVia(FILES, process.cwd(), path, mode); }
 export function readText(path) { return readTextVia((p, c) => nodeReadFile(nodeResolve(c, p), 'utf8'), process.cwd(), path); }
 
 /** Records: their kind (name, fields, and Never rules), making one, and setting a field. */
@@ -225,7 +228,7 @@ export function runTests(modules) {
 }
 `;
 
-const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'secret', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
+const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'openFile', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'secret', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
 
 const HEADER = `// thunder_runtime.mjs: written by the Thunder compiler next to compiled TypeScript. Standard library only.
 // The values and rules here are the Thunder engine's own (engine-values.mjs), so compiled TypeScript, the Thunder
