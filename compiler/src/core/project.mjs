@@ -3,6 +3,7 @@
 // Source ownership: in a Thunder project the .thunder files are the source. generated/ is a build artifact,
 // rewritten by every build; it is never read back.
 
+import { nativeRefusals, nativeDependencies, packageSource } from './native-libraries.mjs';
 import { LANGUAGE_VERSION } from './kind.mjs';
 import { spawnServing } from './serving.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from 'node:fs';
@@ -99,7 +100,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
   if (tgt === 'rust') for (const r of results.filter((x) => x.ok)) { const d = rustDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   if (tgt === 'go') for (const r of results.filter((x) => x.ok)) { const d = goDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // An npm package (Use "<package>" from npm) exists only for the TypeScript target (TC408).
-  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
+  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...nativeRefusals(r.info, engine === 'thunder' ? null : tgt), ...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // The same for Java: Python modules exist only for the Python target.
   if (tgt === 'java') for (const r of results.filter((x) => x.ok)) { const d = javaDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   const entryPath = single ? resolve(single) : cfg?.entry ? join(cfg.root, cfg.entry) : join(base, cfg?.src ?? '.', 'main.thunder');
@@ -110,6 +111,11 @@ export function buildProject({ root, single = null, includeTests = false, write 
     r.diagnostics = [...r.diagnostics, diag('TC406', r.info.screens[0].line, `"${r.info.screens[0].text}" is a screen, and screens are built as a React app, not for ${TARGET_NAMES[tgt]}.`, 'Build it with: thunder build --target react. thunder run shows the screen as an outline.')];
     r.ok = false;
   }
+  const ecosystem = packageSource(tgt);
+  if (ecosystem) nativeDependencies(results.filter((r) => r.ok), ecosystem, (r, d) => {
+    r.ok = false;
+    r.diagnostics = [...r.diagnostics, d];
+  });
   const ok = results.every((r) => r.ok);
   if (ok && write && tgt === 'typescript') writeTypeScript(results, outDir);
   if (ok && write && tgt === 'react') writeReact(results, outDir, { entry });

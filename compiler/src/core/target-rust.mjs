@@ -1,4 +1,4 @@
-// Thunder Core -> Rust (a binary crate; standard library only).
+// Thunder Core -> Rust (a binary crate).
 //
 // The same checked program the Python target, the Thunder engine, and the TypeScript target use (compileCore ->
 // program + info), and the same meaning: every statement does what target-typescript.mjs writes for it, and every
@@ -33,6 +33,8 @@ export function rs(s) {
   return `${out}"`;
 }
 
+// Do not let packages shadow std or the runtime. Keep foo-bar distinct from foo_bar.
+export const crateName = (name) => 'tl_' + name.replaceAll('_', '_u').replaceAll('-', '_h');
 const RESERVED = new Set(('as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while abstract become box do final macro override priv typeof unsized virtual yield try union T Value FILE main init thunder_tests std core alloc').split(' '));
 /** A Rust name for a Thunder (Python) name: the same, unless Rust or the generated code owns it. */
 export const id = (py) => (py === '_' ? 'underscore_' : RESERVED.has(py) ? `${py}_` : py); // "_" alone is a pattern in Rust, never a name
@@ -524,6 +526,12 @@ class Gen {
       case 'str': return this.str(e, ctx);
       case 'list': return e.items ? `T::list(vec![${e.items.map(sub).join(', ')}])` : 'T::new_map()';
       case 'map': return 'T::new_map()';
+      case 'dot': {
+        if (e.obj.ref?.ecosystem !== 'crates') throw new Error('This call needs a library outside Rust.');
+        const path = `::${crateName(e.obj.ref.module)}::${e.attr}`;
+        const args = e.args.map((a) => `T::library_arg(&${sub(a)}, ${rs(path)})`);
+        return `T::library_value(${path}(${args.join(', ')}), ${rs(path)})`;
+      }
       case 'name': {
         const r = e.ref ?? {};
         if (r.kind === 'subject') return ctx.subject ?? 'T::NOTHING';

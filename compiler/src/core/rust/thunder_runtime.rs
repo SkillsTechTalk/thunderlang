@@ -2237,3 +2237,53 @@ impl Kept {
     pub fn get(&self) -> Value { self.0.borrow().clone() }
     pub fn set(&self, v: Value) { *self.0.borrow_mut() = v; }
 }
+
+// A crate's function signature selects the conversion at compile time. A borrowed
+// string lives as long as the input and a borrowed result is copied immediately.
+pub trait LibraryInput<'a>: Sized {
+    fn read(v: &'a Value) -> Option<Self>;
+}
+pub fn library_arg<'a, A: LibraryInput<'a>>(v: &'a Value, name: &str) -> A {
+    A::read(v).unwrap_or_else(|| kind_mismatch(format!("{} needs an input that fits Rust {}.", name, std::any::type_name::<A>())))
+}
+pub trait LibraryOutput {
+    fn into_value(self, name: &str) -> Value;
+}
+pub fn library_value<A: LibraryOutput>(v: A, name: &str) -> Value { v.into_value(name) }
+impl<'a> LibraryInput<'a> for &'a str {
+    fn read(v: &'a Value) -> Option<Self> { if let Text(s) = v { Some(s.as_str()) } else { None } }
+}
+impl<'a> LibraryInput<'a> for String {
+    fn read(v: &'a Value) -> Option<Self> { <&str>::read(v).map(str::to_owned) }
+}
+impl<'a> LibraryInput<'a> for bool {
+    fn read(v: &'a Value) -> Option<Self> { if let Bool(b) = v { Some(*b) } else { None } }
+}
+impl LibraryOutput for &str { fn into_value(self, _: &str) -> Value { text(self) } }
+impl LibraryOutput for String { fn into_value(self, _: &str) -> Value { string(self) } }
+impl LibraryOutput for bool { fn into_value(self, _: &str) -> Value { Bool(self) } }
+impl LibraryOutput for () { fn into_value(self, _: &str) -> Value { Nothing } }
+impl<A: LibraryOutput> LibraryOutput for Option<A> {
+    fn into_value(self, name: &str) -> Value { self.map_or(Nothing, |v| v.into_value(name)) }
+}
+impl<A: LibraryOutput, E: std::fmt::Display> LibraryOutput for Result<A, E> {
+    fn into_value(self, name: &str) -> Value {
+        match self {
+            Ok(v) => v.into_value(name),
+            Err(e) => kind_mismatch(format!("{} failed: {}", name, e)),
+        }
+    }
+}
+macro_rules! library_int {
+    ($($ty:ty),*) => { $(
+        impl<'a> LibraryInput<'a> for $ty {
+            fn read(v: &'a Value) -> Option<Self> {
+                if let Int(n) = v { n.to_string().parse().ok() } else { None }
+            }
+        }
+        impl LibraryOutput for $ty {
+            fn into_value(self, _: &str) -> Value { int(&self.to_string()) }
+        }
+    )* };
+}
+library_int!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);

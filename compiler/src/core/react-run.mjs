@@ -2,6 +2,7 @@
 //
 // generated/react/ is a small Vite app: index.html, main.tsx (mounts ThunderApp), <module>.tsx for the program,
 // thunder_runtime.mjs and its types, thunder.css, package.json, and tsconfig.json. Run it with: npm install && npm run dev
+import { nativeRefusals } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { toReact, hasScreens } from './target-react.mjs';
@@ -11,7 +12,7 @@ import { diag } from './diagnostics.mjs';
 
 /** What stops a file from becoming a React app: a Python module (TC405), or steps outside a screen (TC406). */
 export function reactDiagnostics(result, { entry = false } = {}) {
-  const out = [...npmRefusals(result.info, 'a React app', diag), ...dotnetRefusals(result.info, 'a React app', diag), ...storeRefusals(result.info, 'a React app', diag), ...httpRefusals(result.info, 'a React app', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  const out = [...nativeRefusals(result.info, 'react'), ...npmRefusals(result.info, 'a React app', diag), ...dotnetRefusals(result.info, 'a React app', diag), ...storeRefusals(result.info, 'a React app', diag), ...httpRefusals(result.info, 'a React app', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is built as a React app, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
   const main = result.program.main ?? [];

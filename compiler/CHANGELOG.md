@@ -1,3 +1,17 @@
+# 2.6.2
+
+Thunder programs can now call public static Java methods from Maven libraries, exported Go functions from
+Go modules and Rust functions from crates. Python modules, npm packages and .NET or NuGet libraries keep
+working on their existing targets.
+
+Use an exact package version and select its target. `thunder build` writes the dependency manifest.
+`thunder run` and `thunder test` use the native tools and may fetch third-party code. Start with text,
+yes/no or whole numbers that fit the function. [Examples and limits](https://thunderlang.dev/docs/core#libraries).
+
+A mismatched target stops with TC412. Two different versions of one direct dependency stop with TC413.
+
+On Python 3.10, `Say -1 is nothing` now prints `no` without a warning.
+
 # 2.6.1
 
 Answers that were wrong, fixed. Some programs that gave a wrong answer now give another one, or stop and say why; each

@@ -10,6 +10,7 @@
 //
 // A program that uses a Python module ("Use csv as csv") is not run here: Thunder never imitates a library.
 
+import { nativeTarget } from './native-libraries.mjs';
 import {
   Dec, Money, PyDate, PyDict, RecordVal, Tuple, NOT_GIVEN, ThunderErr, PyErr, TypeErr,
   Stop, RuleBroken, ExpectationFailed, KindMismatch, ConversionFailed, MissingValue,
@@ -56,6 +57,8 @@ export function pythonModulesUsed(results) {
 export function refusalText(uses) {
   const u = uses[0];
   const more = uses.length > 1 ? ` (and ${uses.length - 1} more)` : '';
+  const target = nativeTarget(u.ecosystem);
+  if (target) return `"${u.module}" (${u.file}, line ${u.line})${more} needs --target ${target}. The Thunder engine cannot run this library.`;
   if (u.ecosystem === 'dotnet' || u.ecosystem === 'nuget') return `This program uses the .NET type "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it as C#: --target csharp.`;
   if (u.ecosystem === 'npm') return `This program uses the npm package "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it as TypeScript: --target typescript.`;
   return `This program uses the Python module "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it with Python: leave out --engine thunder.`;

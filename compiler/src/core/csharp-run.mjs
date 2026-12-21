@@ -4,6 +4,7 @@
 // Program.cs that runs the program (`dotnet ThunderProgram.dll`) or its tests (`dotnet ThunderProgram.dll test`).
 // Several programs can share one build (one namespace each, picked by number), which is how the conformance tests
 // keep .NET's build time down.
+import { nativeRefusals } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,7 +18,7 @@ export const ASSEMBLY = 'ThunderProgram';
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function csharpDiagnostics(result) {
-  return [...npmRefusals(result.info, 'C#', diag), ...storeRefusals(result.info, 'C#', diag), ...httpRefusals(result.info, 'C#', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...nativeRefusals(result.info, 'csharp'), ...npmRefusals(result.info, 'C#', diag), ...storeRefusals(result.info, 'C#', diag), ...httpRefusals(result.info, 'C#', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to C#, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }

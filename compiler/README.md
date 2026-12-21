@@ -8,6 +8,10 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
+**Call libraries in all six ecosystems.** Use Python modules, npm packages, .NET and NuGet libraries, Maven
+libraries, Go modules or Rust crates. Select the target that owns the library. [See the examples, required tools
+and supported values](https://thunderlang.dev/docs/core#libraries).
+
 **Thunder 2.0 is a stable language.** Thunder language 2 is [specified](https://thunderlang.dev/docs/spec-2) and frozen
 for every 2.x release: the grammar, [what every program means on every target](https://thunderlang.dev/docs/meaning)
 (each rule tied to the tests that run it on Python, the Thunder engine, TypeScript, C#, Rust, Go, and Java), the

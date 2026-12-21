@@ -3,7 +3,8 @@
 // The output is one Go module: go.mod, thunder/thunder_runtime.go (the runtime, a package of its own so Go's build
 // cache keeps it compiled), one <module>.go per Thunder file (package main), and two entry files picked by a build tag:
 // thunder_main.go runs the program, run_tests.go (-tags thundertests) runs every Test block.
-// Running needs the go toolchain (https://go.dev/dl/). Standard library only: nothing is downloaded.
+// Running needs the go toolchain (https://go.dev/dl/). Only a versioned Go import needs a third-party module.
+import { nativeRefusals, nativeDependencies } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,7 +19,7 @@ export const GO_RUNTIME = readFileSync(join(dirname(fileURLToPath(import.meta.ur
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function goDiagnostics(result) {
-  return [...npmRefusals(result.info, 'Go', diag), ...dotnetRefusals(result.info, 'Go', diag), ...httpRefusals(result.info, 'Go', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...nativeRefusals(result.info, 'go'), ...npmRefusals(result.info, 'Go', diag), ...dotnetRefusals(result.info, 'Go', diag), ...httpRefusals(result.info, 'Go', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to Go, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -48,7 +49,9 @@ export function writeGo(results, outDir, { entry = null } = {}) {
   const files = compileGo(results);
   for (const [f, text] of Object.entries(files)) writeFileSync(join(outDir, f), text);
   removeStale(outDir, '.go', Object.keys(files));
-  writeFileSync(join(outDir, 'go.mod'), 'module thunderprogram\n\ngo 1.21\n');
+  const deps = nativeDependencies(results, 'go');
+  const requires = deps.map((m) => `require ${m.package} ${m.version}\n`).join('');
+  writeFileSync(join(outDir, 'go.mod'), 'module thunderprogram\n\ngo 1.21\n' + (requires ? '\n' + requires : ''));
   writeFileSync(join(outDir, 'thunder', 'thunder_runtime.go'), GO_RUNTIME);
   const main = entry ?? results.find((r) => r.kind !== 'test')?.module ?? results[0]?.module;
   writeFileSync(join(outDir, 'thunder_main.go'), [
@@ -89,7 +92,7 @@ export function goToolchain() {
   return { error: 'Running Go needs the Go toolchain, version 1.21 or newer (https://go.dev/dl/), or set THUNDER_GO to its path. "thunder build --target go" works without it.' };
 }
 
-const goEnv = () => ({ ...process.env, GOTOOLCHAIN: 'local', GOFLAGS: '-mod=mod', GO111MODULE: 'on', CGO_ENABLED: '0' });
+const goEnv = () => ({ ...process.env, GOTOOLCHAIN: 'local', GOWORK: 'off', ...(process.env.THUNDER_OFFLINE === '1' ? { GOPROXY: 'off' } : {}), GOFLAGS: '-mod=mod', GO111MODULE: 'on', CGO_ENABLED: '0' });
 
 /**
  * Build the Go module in outDir (the program, or with `tests` its Test blocks) and run it in the folder `cwd`.
@@ -102,7 +105,7 @@ export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe', tim
   rmSync(dirname(bin), { recursive: true, force: true });
   const args = ['build', '-trimpath', '-o', bin, ...(tests ? ['-tags', 'thundertests'] : []), '.'];
   const b = spawnSync(go.cmd, args, { cwd: outDir, encoding: 'utf8', env: goEnv() });
-  if (b.status !== 0) return { status: 2, stdout: '', stderr: `The generated Go did not build (a bug in the Thunder compiler):\n${b.stdout}${b.stderr}`, buildFailed: true };
+  if (b.status !== 0) return { status: 2, stdout: '', stderr: `Go could not build the program. Check package paths, versions and exported function names.\n${b.stdout}${b.stderr}`, buildFailed: true };
   return spawnSync(bin, [], { cwd, stdio, timeout, encoding: 'utf8' });
 }
 

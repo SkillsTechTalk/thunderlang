@@ -591,7 +591,10 @@ class Gen {
       case 'isNothing': {
         // A number or text written out is never nothing, and Python warns about "is" next to one (SyntaxWarning).
         let of = e.e; while (of.k === 'paren') of = of.e;
-        if (of.k === 'num' || (of.k === 'str' && of.parts.every((p) => typeof p === 'string'))) return A(e.neg ? 'True' : 'False');
+        // Python 3.10 also treats -1 as a literal. Never skip evaluating a negated call or calculation.
+        let literal = of;
+        while (literal.k === 'neg' || literal.k === 'paren') literal = literal.e;
+        if (literal.k === 'num' || (of.k === 'str' && of.parts.every((p) => typeof p === 'string'))) return A(e.neg ? 'True' : 'False');
         return { c: `${wrap(sub(e.e), P.cmp + 1)} ${e.neg ? 'is not' : 'is'} None`, p: P.cmp };
       }
       case 'hole': return A('None');

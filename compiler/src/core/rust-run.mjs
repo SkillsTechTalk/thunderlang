@@ -1,15 +1,16 @@
 // Writing compiled Rust to disk, building it, and running it.
 //
 // The output is a small Cargo project: main.rs (which runs the program or its tests), one <module>.rs per Thunder
-// file, and thunder_runtime.rs (a library crate, standard library only). It builds offline with no dependencies:
+// file, and thunder_runtime.rs (a library crate, standard library only). Without crates it builds offline:
 // `cargo build` (or plain rustc). Running needs the Rust toolchain; without it, Thunder says plainly what to install.
+import { nativeRefusals, nativeDependencies } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync, mkdtempSync, renameSync } from 'node:fs';
 import { join, dirname, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { toRust, pythonOnlyUses, exportedRustNames, rs } from './target-rust.mjs';
+import { crateName, toRust, pythonOnlyUses, exportedRustNames, rs } from './target-rust.mjs';
 import { npmRefusals, dotnetRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
 import { lastOf } from './typescript-run.mjs';
 import { diag } from './diagnostics.mjs';
@@ -23,7 +24,7 @@ export const rustModule = (m) => `m_${m}`;
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function rustDiagnostics(result) {
-  return [...npmRefusals(result.info, 'Rust', diag), ...dotnetRefusals(result.info, 'Rust', diag), ...storeRefusals(result.info, 'Rust', diag), ...httpRefusals(result.info, 'Rust', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...nativeRefusals(result.info, 'rust'), ...npmRefusals(result.info, 'Rust', diag), ...dotnetRefusals(result.info, 'Rust', diag), ...storeRefusals(result.info, 'Rust', diag), ...httpRefusals(result.info, 'Rust', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to Rust, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -108,7 +109,13 @@ export function writeRust(results, outDir, { entryModule = null } = {}) {
   for (const [m, text] of Object.entries(files)) writeFileSync(join(outDir, `${m}.rs`), text);
   writeFileSync(join(outDir, 'main.rs'), mainRs(results, entryModule));
   writeFileSync(join(outDir, 'thunder_runtime.rs'), RUST_RUNTIME);
-  writeFileSync(join(outDir, 'Cargo.toml'), standsAlone(outDir) ? `${CARGO_TOML}\n[workspace]\n` : CARGO_TOML);
+  const deps = nativeDependencies(results, 'crates');
+  let manifest = CARGO_TOML;
+  if (deps.length) {
+    manifest = manifest.replace(' Builds offline: no dependencies.', '') + '\n[dependencies]\n';
+    for (const m of deps) manifest += `${crateName(m.package)} = { package = "${m.package}", version = "=${m.version}" }\n`;
+  }
+  writeFileSync(join(outDir, 'Cargo.toml'), manifest + (standsAlone(outDir) ? '\n[workspace]\n' : ''));
   writeFileSync(join(outDir, '.gitignore'), 'target/\nCargo.lock\n');
   return Object.keys(files);
 }
@@ -123,12 +130,19 @@ export function rustToolchain() {
   return { rustc: 'rustc', cargo: c.error || c.status !== 0 ? null : 'cargo', version: v.stdout.trim() };
 }
 
-/** Build the Cargo project in `outDir` (offline). { ok, binary, output }. */
+const needsCargo = (outDir) => {
+  const path = join(outDir, 'Cargo.toml');
+  return existsSync(path) && readFileSync(path, 'utf8').includes('[dependencies]');
+};
+
+/** Build the Cargo project in `outDir` (offline unless crates are requested). { ok, binary, output }. */
 export function buildRust(outDir) {
   const tc = rustToolchain();
   if (tc.error) return { ok: false, output: tc.error, missing: true };
+  const crates = needsCargo(outDir);
+  if (crates && !tc.cargo) return { ok: false, missing: true, output: 'This program uses crates. Install Cargo to resolve their versions.' };
   if (!tc.cargo) return buildWithRustc(outDir, join(outDir, 'target', 'program'));
-  const r = spawnSync(tc.cargo, ['build', '--offline', '--quiet', '--manifest-path', join(outDir, 'Cargo.toml'), '--target-dir', join(outDir, 'target')], { encoding: 'utf8' });
+  const r = spawnSync(tc.cargo, ['build', ...(!crates || process.env.THUNDER_OFFLINE === '1' ? ['--offline'] : []), '--quiet', '--manifest-path', join(outDir, 'Cargo.toml'), '--target-dir', join(outDir, 'target')], { encoding: 'utf8' });
   if (r.status !== 0) return { ok: false, output: `${r.stdout}${r.stderr}`.trim() };
   return { ok: true, binary: join(outDir, 'target', 'debug', process.platform === 'win32' ? 'program.exe' : 'program') };
 }
@@ -206,7 +220,7 @@ function listRs(dir) {
 
 /** Run compiled Rust built with rustc (the fast path the tests use). */
 export function runRustFast(outDir, { tests = false, cwd = outDir } = {}) {
-  const b = buildWithRustc(outDir);
+  const b = needsCargo(outDir) ? buildRust(outDir) : buildWithRustc(outDir);
   if (!b.ok) return { status: 2, stdout: '', stderr: b.missing ? `${b.output}\n` : `The generated Rust did not build:\n${b.output}\n`, error: b.output };
   return spawnSync(b.binary, tests ? ['--tests'] : [], { cwd, encoding: 'utf8' });
 }

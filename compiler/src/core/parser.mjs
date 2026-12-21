@@ -9,6 +9,7 @@
 // The grammar is in docs/core.md. Nothing here guesses: a line that does not fit the grammar
 // gets a diagnostic with a code, never a best-effort reading.
 
+import { nativeUse, nativeTarget } from './native-libraries.mjs';
 import { lex } from './lexer.mjs';
 import { diag, CoreError, closest } from './diagnostics.mjs';
 
@@ -1403,6 +1404,10 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       let said = eco.length === 1 && eco[0].t === 'word' ? word0 : '';
       // ".NET" is read as a dot and the word NET.
       if (eco.length === 2 && eco[0].t === 'sym' && eco[0].text === '.' && eco[1].t === 'word' && eco[1].text.toLowerCase() === 'net') said = 'dotnet';
+      if (nativeTarget(word0)) {
+        const library = nativeUse(word0, modTs.slice(0, fromAt), eco, asAt >= 0, fail);
+        return { k: 'use', ...library, ...nameWords(rest.slice(asAt + 1), line, '"Use"'), line };
+      }
       if (word0 === 'nuget') {
         // NuGet "<package>" version "<version>": the package and its exact version, so every build gets the same code.
         const pkg = eco[1]?.t === 'str' ? plain(eco[1]) : null;
@@ -1413,7 +1418,7 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
         ecosystem = said;
         var nuget = { package: pkg, version: ver };
       } else {
-        if (!['python', 'npm', 'dotnet'].includes(said)) fail('TC108', `A library comes from Python, npm, .NET, or NuGet, for example: Use csv from Python as csv, Use "date-fns" from npm as dates, or Use "System.IO.Path" from .NET as paths.`);
+        if (!['python', 'npm', 'dotnet'].includes(said)) fail('TC108', `A library comes from Python, npm, .NET, NuGet, Java, Maven, Go, or crates. Examples include Use csv from Python as csv, Use "date-fns" from npm as dates, or Use "System.IO.Path" from .NET as paths.`);
         ecosystem = said;
         modTs = modTs.slice(0, fromAt);
       }

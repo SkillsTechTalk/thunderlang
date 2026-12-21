@@ -3,6 +3,7 @@
 // Running: Node strips the types itself from version 23.6 (22.6 with --experimental-strip-types). On an older Node,
 // Thunder uses the `typescript` package when it can find it (in the project, or next to Thunder) to remove the types
 // first. Otherwise it says plainly what is needed. The generated code uses only types Node can strip.
+import { nativeRefusals } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +25,7 @@ export function lastOf(imports) {
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function typescriptDiagnostics(result) {
-  return [...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...nativeRefusals(result.info, 'typescript'), ...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to TypeScript, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }

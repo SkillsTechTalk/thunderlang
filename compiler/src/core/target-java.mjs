@@ -1,4 +1,4 @@
-// Thunder Core -> Java (17 or newer; the JDK only).
+// Thunder Core -> Java (17 or newer).
 //
 // The same checked program the Python target, the Thunder engine, and the TypeScript target use (compileCore ->
 // program + info), and the same meaning: every statement does what the Thunder engine does for it, and every
@@ -599,6 +599,9 @@ class Gen {
       case 'str': return this.str(e, ctx);
       case 'list': return e.items ? `T.list(${e.items.map(sub).join(', ')})` : 'T.newMap()';
       case 'map': return 'T.newMap()';
+      case 'dot':
+        if (!['java', 'maven'].includes(e.obj.ref?.ecosystem)) throw new Error('This call needs a library outside Java.');
+        return `T.callJava(${e.obj.ref.module}.class, ${javaString(e.attr)}, new Object[]{${e.args.map(sub).join(', ')}})`;
       case 'name': {
         const r = e.ref ?? {};
         if (r.kind === 'subject') return ctx.subject ?? 'null';

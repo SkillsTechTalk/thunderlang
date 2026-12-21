@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -4690,3 +4691,83 @@ func RunTests(suites []Suite) {
 // Str / Shown: the text of a value inside {holes} and in say.
 func Str(v V) string   { return PyStr(v) }
 func Shown(v V) string { return Show(v) }
+
+// CallGo receives the actual exported function, not a string to look up.
+// A library failure goes through the current Thunder frame and "If this fails".
+func CallGo(name string, function V, args ...V) (answer V) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			if _, ok := failure.(*Err); ok {
+				panic(failure)
+			}
+			panic(KindMismatch(fmt.Sprintf("%s failed: %v", name, failure)))
+		}
+	}()
+	fn := reflect.ValueOf(function)
+	sig := fn.Type()
+	if sig.Kind() != reflect.Func || sig.IsVariadic() || sig.NumIn() != len(args) {
+		panic(KindMismatch(name + " needs a public function with this many inputs and a fixed argument list."))
+	}
+	hasError := sig.NumOut() > 0 && sig.Out(sig.NumOut()-1) == reflect.TypeOf((*error)(nil)).Elem()
+	count := sig.NumOut()
+	if hasError {
+		count--
+	}
+	if count > 1 {
+		panic(KindMismatch(name + " returns several values. Choose a function returning one value and an optional error."))
+	}
+	inputs := make([]reflect.Value, len(args))
+	for i, v := range args {
+		t := sig.In(i)
+		x := reflect.New(t).Elem()
+		ok := false
+		switch a := v.(type) {
+		case string:
+			if t.Kind() == reflect.String {
+				x.SetString(a)
+				ok = true
+			}
+		case bool:
+			if t.Kind() == reflect.Bool {
+				x.SetBool(a)
+				ok = true
+			}
+		case *big.Int:
+			switch t.Kind() {
+			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+				if a.IsInt64() && !x.OverflowInt(a.Int64()) {
+					x.SetInt(a.Int64())
+					ok = true
+				}
+			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+				if a.IsUint64() && !x.OverflowUint(a.Uint64()) {
+					x.SetUint(a.Uint64())
+					ok = true
+				}
+			}
+		}
+		if !ok {
+			panic(KindMismatch(fmt.Sprintf("%s needs a value that fits Go %s for input %d. Use text, yes/no or a whole number.", name, t, i+1)))
+		}
+		inputs[i] = x
+	}
+	out := fn.Call(inputs)
+	if hasError && !out[count].IsNil() {
+		panic(KindMismatch(fmt.Sprintf("%s failed: %v", name, out[count].Interface())))
+	}
+	if count == 0 {
+		return nil
+	}
+	v := out[0]
+	switch v.Kind() {
+	case reflect.String:
+		return v.String()
+	case reflect.Bool:
+		return v.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return big.NewInt(v.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return new(big.Int).SetUint64(v.Uint())
+	}
+	panic(KindMismatch(name + " returns " + v.Type().String() + ". Choose a function returning text, yes/no or a whole number."))
+}

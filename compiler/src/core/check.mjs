@@ -6,6 +6,7 @@
 // Unknown types are allowed (values from Python modules, inputs without a declared kind); the runtime then
 // checks them (for example, Money refuses to be added to a plain number).
 
+import { nativeTarget } from './native-libraries.mjs';
 import { diag, closest } from './diagnostics.mjs';
 import { PyDate } from './engine-values.mjs';
 import { lowerProgram } from './lower.mjs';
@@ -115,7 +116,7 @@ class Checker {
       for (const r of inf.records) { this.records.set(r.name, r); this.info.imported.add(r); }
       for (const f of inf.funcs) { this.global.vars.set(f.name, { kind: 'func', line: f.line, name: f.name, text: f.text, py: f.py, stmt: f, ret: f.ret ?? UNKNOWN }); this.funcs.set(f.name, f); this.info.imported.add(f); }
       for (const k of inf.consts) { this.global.vars.set(k.name, { kind: 'const', line: k.line, name: k.name, text: k.text, py: k.py, type: k.e.type ?? UNKNOWN }); this.info.imported.add(k); }
-      for (const m of inf.modules) { this.global.vars.set(m.name, { kind: 'module', line: m.line, name: m.name, text: m.text, py: m.py, ecosystem: m.ecosystem, type: T('module') }); this.info.imported.add(m); }
+      for (const m of inf.modules) { this.global.vars.set(m.name, { kind: 'module', line: m.line, name: m.name, text: m.text, py: m.py, module: m.module, ecosystem: m.ecosystem, type: T('module') }); this.info.imported.add(m); }
     }
     // 1. Global declarations, hoisted: records, functions, modules, kept values.
     for (const s of top) {
@@ -1128,6 +1129,9 @@ class Checker {
     try { t = this.ex1(e, sc, o) ?? UNKNOWN; } finally { this.exParent = parent; }
     if (t.k === 'optional' && this.sure.size) { const path = pathOf(e); if (path && this.sure.has(path.join('\0'))) t = t.of; }
     if (this.sure.size && (e.k === 'call' || e.k === 'callValue')) this.fieldsMayChange();
+    if (nativeTarget(e.ref?.ecosystem) && !(parent?.k === 'dot' && parent.obj === e)) {
+      this.err('TC402', e.line, `"${e.text}" names a library. Call one of its functions with parentheses.`);
+    }
     e.type = t;
     // Said once: when a secret was refused in here (TC307), "… but this is a secret" from the same line adds nothing.
     const mine = this.d.slice(before);
@@ -1325,6 +1329,10 @@ class Checker {
       }
       case 'dot': {
         const ot = this.ex(e.obj, sc, o);
+        const target = nativeTarget(e.obj.ref?.ecosystem);
+        if (target && (!e.args || !/^[a-zA-Z_]\w*$/.test(e.attr) || (target === 'go' && !/^[A-Z]/.test(e.attr)))) {
+          this.err('TC402', line, `Use a public function call such as ${e.obj.text}.${target === 'go' ? 'Match' : 'reverse'}(…).`, target === 'go' ? 'Go exports names that start with a capital letter.' : 'Write parentheses even when there are no inputs.');
+        }
         if (ot.k !== 'module') this.err('TC402', line, `"${e.attr}" with a dot reaches into a library brought in with "Use". ${e.obj.k === 'name' ? `"${e.obj.text}"` : 'This'} is not one.`, 'Write "Use <module> as <name>" (Python) or Use "<package>" from npm as <name> at the top of the file first.');
         for (const a of e.args ?? []) this.ex(a, sc, o);
         return UNKNOWN;

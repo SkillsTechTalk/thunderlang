@@ -20,7 +20,7 @@ import { runTypeScript, missingPackages } from './typescript-run.mjs';
 import { runCSharp, csharpFile } from './csharp-run.mjs';
 import { runRust, rustModule } from './rust-run.mjs';
 import { runGo, goFile } from './go-run.mjs';
-import { runJava } from './java-run.mjs';
+import { MAVEN_CLASSPATH, runJava } from './java-run.mjs';
 import { javaClassName } from './target-java.mjs';
 import { formatDiagnostic } from './diagnostics.mjs';
 import { formatCore } from './format.mjs';
@@ -239,6 +239,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       return 1;
     }
     const out = relative(cwd, build.outDir) || '.';
+    const uses = (source) => build.results.some((r) => r.info.modules.some((m) => m.ecosystem === source && m.version));
     if (cmd === 'build') writeRecord(build, simpler?.checks);
     if (simpler) for (const l of simplerWords(simpler.checks)) say(l);
     if (cmd === 'run' && a.record == null && build.entry && hasScreens(build.entry.info)) return showScreens(build, warn);
@@ -254,7 +255,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Rust)`);
       for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${rustModule(r.module)}.rs`);
       say(`  ${out}/thunder_runtime.rs (the small runtime the generated code uses, standard library only), main.rs, and Cargo.toml`);
-      say(`  run it without Thunder: cd ${build.base === cwd ? '.' : relative(cwd, build.base)} && cargo run --offline --manifest-path ${relative(build.base, build.outDir) || '.'}/Cargo.toml   (add -- --tests for the tests)`);
+      say(`  run it without Thunder: cd ${build.base === cwd ? '.' : relative(cwd, build.base)} && cargo run${uses('crates') ? '' : ' --offline'} --manifest-path ${relative(build.base, build.outDir) || '.'}/Cargo.toml   (add -- --tests for the tests)`);
       return 0;
     }
     if (cmd === 'build' && build.target === 'typescript') {
@@ -275,13 +276,18 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Go)`);
       for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${goFile(r.module)}`);
       say(`  ${out}/thunder/thunder_runtime.go (the small runtime the generated code uses), with go.mod`);
-      say(`  run it without Thunder: cd ${out} && go run .   (Go 1.21 or newer; its tests: go run -tags thundertests .)`);
+      say(`  run it without Thunder: cd ${out} && go run${uses('go') ? ' -mod=mod' : ''} .   (Go 1.21 or newer; its tests: go run${uses('go') ? ' -mod=mod' : ''} -tags thundertests .)`);
       return 0;
     }
     if (cmd === 'build' && build.target === 'java') {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Java 17+)`);
       for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/app/${javaClassName(r.module)}.java`);
       say(`  ${out}/thunder/ThunderRuntime.java and T.java (the small runtime the generated code uses)`);
+      if (uses('maven')) {
+        say(`  ${out}/pom.xml lists the Maven packages. Running this program needs Maven on your PATH.`);
+        say(`  run it without Thunder (macOS or Linux): cd ${out} && mvn -q ${MAVEN_CLASSPATH} -DincludeScope=runtime -Dmdep.outputFile=thunder-classpath.txt && javac -proc:none -cp "$(cat thunder-classpath.txt)" -d classes app/*.java thunder/*.java && java -cp "classes:$(cat thunder-classpath.txt)" app.${javaClassName(build.entryModule ?? 'main')}`);
+        return 0;
+      }
       say(`  run it without Thunder: javac -d ${out}/classes $(find ${out}/app ${out}/thunder -name '*.java') && java -cp ${out}/classes app.${javaClassName(build.entryModule ?? 'main')}`);
       return 0;
     }
@@ -378,7 +384,7 @@ function runCompiledCSharp(cmd, build, warn, say) {
   return r.status ?? 1;
 }
 
-/** thunder run / test with the Rust target: cargo builds the compiled Rust (offline), then it runs. */
+/** thunder run / test with the Rust target: cargo builds the compiled Rust, then it runs. */
 function runCompiledRust(cmd, build, warn, say) {
   if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
   if (cmd === 'test' && !build.results.reduce((n, r) => n + r.info.tests.length, 0)) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }

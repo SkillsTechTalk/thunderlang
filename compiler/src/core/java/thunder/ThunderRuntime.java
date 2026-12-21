@@ -1748,4 +1748,60 @@ public class ThunderRuntime {
   }
   /** The exit code (for an embedding process), and a fresh start for the next program. */
   public static int takeExitCode() { int c = exitCode; exitCode = 0; aborted = false; frames.clear(); return c; }
+
+  // Call only public static methods. Match by exact value, without rounding
+  // numbers or guessing between overloads whose scores tie.
+  public static Object callJava(Class<?> type, String name, Object[] inputs) {
+    String label = type.getName() + "." + name;
+    java.lang.reflect.Method best = null;
+    Object[] chosen = null;
+    int lowest = Integer.MAX_VALUE;
+    boolean ambiguous = false;
+    for (var method : type.getMethods()) {
+      if (!method.getName().equals(name) || !java.lang.reflect.Modifier.isStatic(method.getModifiers())
+          || method.getParameterCount() != inputs.length || method.isVarArgs()) continue;
+      Object[] values = inputs.clone();
+      Class<?>[] types = method.getParameterTypes();
+      int score = 0;
+      boolean fits = true;
+      for (int i = 0; i < values.length; i++) {
+        Object v = values[i];
+        Class<?> t = types[i];
+        if (v instanceof String && t == String.class || v instanceof Boolean && t == boolean.class
+            || v instanceof BigInteger && t == BigInteger.class) continue;
+        if (v instanceof String && t == CharSequence.class || v instanceof Boolean && t == Boolean.class) {
+          score++;
+        } else if (v instanceof BigInteger n && (t == int.class || t == Integer.class) && n.bitLength() < 32) {
+          values[i] = n.intValueExact();
+          score += t == int.class ? 1 : 2;
+        } else if (v instanceof BigInteger n && (t == long.class || t == Long.class) && n.bitLength() < 64) {
+          values[i] = n.longValueExact();
+          score += t == long.class ? 3 : 4;
+        } else {
+          fits = false;
+          break;
+        }
+      }
+      if (!fits) continue;
+      if (score == lowest) ambiguous = true;
+      if (score < lowest) {
+        best = method;
+        chosen = values;
+        lowest = score;
+        ambiguous = false;
+      }
+    }
+    if (best == null || ambiguous) throw KindMismatch(label + (ambiguous
+        ? " matches multiple methods. Choose a method with one matching signature."
+        : " has no matching public static method. Check the name and the inputs. Use text, yes/no or a whole number in range."));
+    try {
+      Object result = best.invoke(null, chosen);
+      if (result == null || result instanceof String || result instanceof Boolean || result instanceof BigInteger) return result;
+      if (result instanceof Integer || result instanceof Long || result instanceof Short || result instanceof Byte)
+        return BigInteger.valueOf(((Number) result).longValue());
+      throw KindMismatch(label + " returns " + result.getClass().getTypeName() + ". Choose a method returning text, yes/no or a whole number.");
+    } catch (ReflectiveOperationException e) {
+      throw KindMismatch(label + " failed: " + (e.getCause() == null ? e : e.getCause()));
+    }
+  }
 }
