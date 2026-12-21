@@ -445,6 +445,8 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC409 | A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C# |
 | TC410 | A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now |
 | TC411 | An endpoint, a call to another service, or a secret in a program compiled to a target without them yet |
+| TC412 | A library needs its own compilation target |
+| TC413 | Two versions of one library in the same program |
 | TC501 | Divided by zero (runtime) |
 | TC502 | Nothing used where a value was needed (runtime) |
 | TC503 | A field or entry is missing (runtime) |
