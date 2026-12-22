@@ -1,3 +1,17 @@
+# 2.7.1 (2026-12-22)
+
+**The syntax sheet: every everyday form of Thunder on one page, each beside the same Python.**
+
+- `thunderSyntax()` in `@skillstech/thunderlang/learn` gives 42 forms in 10 sections, from names and values to queues,
+  heaps, and searching. Each form has a short Thunder program, what it prints, the same program in Python, and a link to
+  the tutorial chapter that teaches it or the algorithms course module that uses it. Building the sheet runs every example
+  on the Thunder engine and stops if one does not print what the sheet says, so a course built on the package always
+  shows the syntax of the version it runs. Where Python prints something else (`True`, or a float such as `107.0`), the
+  sheet says so.
+- thunderlang.dev/syntax shows the sheet.
+- Code colors: `Swap a with b` is colored as a statement. `Skip to the next one` and `Leave the loop` are colored as one
+  phrase, and the `when` of a one-line condition (`Give "A" when score is at least 90`) as a Thunder word, not a name.
+
 # 2.7.0 (2026-12-21)
 
 **Read Python, Java, C#, or TypeScript as Thunder, and get the same answers in six languages.** A set of Python and Java

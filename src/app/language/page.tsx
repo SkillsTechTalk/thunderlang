@@ -25,8 +25,8 @@ export default function LanguagePage() {
         <CTAButtons
           primary={{ href: "/learn/start", label: "Write your first program" }}
           secondary={{
-            href: "/docs/spec-2",
-            label: "Language 2 specification",
+            href: "/syntax",
+            label: "Syntax at a glance",
           }}
         />
       </PageHero>

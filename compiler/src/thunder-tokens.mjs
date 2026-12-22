@@ -75,14 +75,22 @@ export function tokenizeLine(line) {
     let leading = true;
     // Thunder Core definitions: "To greet:" names a function, "A Trade has:" names a record.
     const altLine = /^\s+[A-Z]\w* with [a-z][\w ]* as /.test(line); // "  Successful with amount as money"
-    const core = altLine || /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line) || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Insert |Open |Write |Close |Leave the loop|Skip to the next one|Repeat |While |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
+    const core = altLine || /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line) || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Swap |Insert |Open |Write |Close |Leave the loop|Skip to the next one|Repeat |While |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
     const fnDef = /^\s*To [a-z]/.test(line);
     // "low becomes middle + 1": a line that starts with what it changes.
     const becomes = !/^\s*#/.test(line) && /^\s*[A-Za-z][\w' ]*?\sbecomes\s/.test(line);
     // A record's field: "  Symbol is text", "  Buy price is money", "  Author is optional text".
     const kindLine = /^\s+[A-Z][\w ]* is (?:an? )?(?:optional )?(?:text|money|number|whole number|date|yes\/no|yes or no|list|map)\b/.test(line);
     let inName = false;
+    // "Skip to the next one when x is 2", "Leave the loop when x is 7": the whole opening phrase is the statement.
+    const phraseWords = /^\s*Skip to the next one\b/.test(line) ? 5 : /^\s*Leave the loop\b/.test(line) ? 3 : 0;
+    let wordsSeen = 0;
     parts.forEach((p, i) => {
+        if (p.word && core && wordsSeen++ < phraseWords) {
+            p.cls = "tok-key";
+            leading = false;
+            return;
+        }
         if (beforeColon && p.text === ":")
             beforeColon = false;
         if (beforeColon && p.word) {
@@ -172,6 +180,11 @@ export function tokenizeLine(line) {
             }
             if (p.text === "each" && parts.slice(0, i).some((x) => x.text === "For")) {
                 p.cls = "tok-key";
+                return;
+            }
+            // Give "A" when score is at least 90, Skip to the next one when x is 2: a one-line When after the statement.
+            if (p.text === "when" && !leading) {
+                p.cls = "tok-key-soft";
                 return;
             }
             if (LOGIC.has(p.text) || CORE_COMPARE.has(p.text)) {

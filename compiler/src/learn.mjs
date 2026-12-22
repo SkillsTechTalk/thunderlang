@@ -16,9 +16,10 @@ import { explainRun } from './why.mjs';
 import { accessFlow } from './flow/access.mjs';
 import { writeRuleAcross } from './write-across.mjs';
 import { assemblePassport, checkPassport } from './passport.mjs';
+import { SYNTAX_SCHEMA, SYNTAX_SECTIONS, SYNTAX_FORMS, runSyntaxExample } from './syntax-sheet.mjs';
 
 export const LEARN_SCHEMA = 'thunder-learn-v1';
-export { READ_LESSONS, WRITE_LESSONS };
+export { READ_LESSONS, WRITE_LESSONS, SYNTAX_SCHEMA };
 
 const squash = (s) => String(s).replace(/[_\s]/g, '').toLowerCase();
 const EXT = { __proto__: null, python: 'py', typescript: 'ts', javascript: 'js', java: 'java', go: 'go', csharp: 'cs', ruby: 'rb', php: 'php', rust: 'rs', kotlin: 'kt' };
@@ -127,4 +128,23 @@ export function learnThunder() {
     };
   });
   return { schema: LEARN_SCHEMA, languageVersion: COMPILER_VERSION, lessons };
+}
+
+/**
+ * The syntax sheet: { schema, languageVersion, sections }. Each section holds its forms, each with a short Thunder
+ * program, what it prints (worked out by running it here), and the same program in Python. Throws if an example does
+ * not print what the sheet says, so the sheet always matches the language in this package.
+ */
+export function thunderSyntax() {
+  const sections = SYNTAX_SECTIONS.map((sec) => ({ ...sec, forms: [] }));
+  const byId = new Map(sections.map((s) => [s.id, s]));
+  for (const form of SYNTAX_FORMS) {
+    const where = `Syntax sheet "${form.id}"`;
+    const r = runSyntaxExample(form, { compileCore, runInProcess, testInProcess });
+    if (!r.ok) throw new Error(`${where}: the example does not run cleanly: ${r.out || r.err}`);
+    if (r.out !== form.prints) throw new Error(`${where}: the sheet says it prints ${JSON.stringify(form.prints)}, but it prints ${JSON.stringify(r.out)}. Update the sheet to match the language.`);
+    const { section, pythonPrints, test, ...rest } = form;
+    byId.get(section).forms.push({ ...rest, ...(pythonPrints !== undefined ? { pythonPrints } : {}), ...(test ? { test: true } : {}) });
+  }
+  return { schema: SYNTAX_SCHEMA, languageVersion: COMPILER_VERSION, sections };
 }

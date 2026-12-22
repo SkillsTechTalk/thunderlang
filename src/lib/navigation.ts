@@ -12,6 +12,8 @@
 export const OPENTHUNDER_URL = "https://openthunder.dev";
 export const GITHUB_URL = "https://github.com/SkillsTechTalk/thunderlang";
 export const LEARN_COURSE_URL = "https://app.skillstechtalk.com/learn/technology/t/thunderlang";
+/** The in-depth data structures and algorithms course on SkillsTech, with Thunder beside each Python sample. */
+export const ALGORITHMS_COURSE_URL = "https://app.skillstechtalk.com/learn/algorithms";
 
 export type NavLink = {
   href: string;
@@ -77,6 +79,7 @@ export const NAV_GROUPS: NavGroup[] = [
         title: "Look things up",
         links: [
           { href: "/language", label: "The language", says: "What Thunder is, how it reads, and how it fits with OpenThunder." },
+          { href: "/syntax", label: "Syntax at a glance", says: "Every everyday form on one page, each beside the same Python." },
           { href: "/docs", label: "Documentation", says: "Every guide, grouped by what you want to do." },
           { href: "/install", label: "Install Thunder", says: "The compiler, terminal command, and editor setup." },
           { href: "/docs/spec-2", label: "Language 2 specification", says: "The grammar, meaning, and compatibility promise for programs." },

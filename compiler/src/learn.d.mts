@@ -40,3 +40,42 @@ export function learnThunder(): LearnThunder;
 export const READ_LESSONS: any[];
 /** Part 2, write and run: programs whose answers are worked out by running them (no Python needed). */
 export const WRITE_LESSONS: any[];
+
+/** One form of the language: a short program, what it prints, and the same program in Python. */
+export interface SyntaxForm {
+  id: string;
+  title: string;
+  /** A complete Thunder program that shows the form. */
+  thunder: string;
+  /** The same program in Python. */
+  python: string;
+  /** What the Thunder program prints, worked out by running it on the Thunder engine ("PASS …" lines for a test). */
+  prints: string;
+  /** What the Python prints, when it differs from Thunder (Python's True, or a float such as 107.0). */
+  pythonPrints?: string;
+  /** A short note on the form, in plain words. */
+  note?: string;
+  /** The tutorial chapter that teaches it (thunderlang.dev/learn/<learn>). */
+  learn?: string;
+  /** A module of the in-depth algorithms course where it does real work (its readable address). */
+  dsa?: string;
+  /** The example is a Test block: `prints` is what thunder test reports. */
+  test?: true;
+}
+export interface SyntaxSection {
+  id: string;
+  title: string;
+  /** fundamentals: the first course; in-depth: the forms algorithms lean on. */
+  level: 'fundamentals' | 'in-depth';
+  idea: string;
+  forms: SyntaxForm[];
+}
+export interface ThunderSyntax {
+  schema: 'thunder-syntax-v1';
+  /** The compiler (and language) version the sheet was checked against. */
+  languageVersion: string;
+  sections: SyntaxSection[];
+}
+export const SYNTAX_SCHEMA: 'thunder-syntax-v1';
+/** Build the syntax sheet. Throws if any example does not print what the sheet says. */
+export function thunderSyntax(): ThunderSyntax;
