@@ -378,8 +378,106 @@ export function sqlItems(src) {
     const steps = cuts.slice(0, -1).map((c, k) => ({ kind: 'other', says: text.slice(c, cuts[k + 1]).replace(/\s+/g, ' ').trim(), code: text.slice(c, cuts[k + 1]).replace(/\s+/g, ' ').trim(), line: lineAt(at + c) })).filter((x) => x.code);
     push(`merge into ${bare(g[2])}`, line, steps, { endLine: lineAt(stop), says: `Merges rows into ${words(bare(g[2]))}.`, headline: `Merges rows into ${words(bare(g[2]))}.` });
   }
+  // Statements that change rows or the schema, written on their own outside any routine: DELETE, UPDATE, INSERT,
+  // DROP, TRUNCATE, ALTER TABLE. A file of these was read as nothing. Each is listed; one Thunder cannot say
+  // exactly (a join, RETURNING, ON CONFLICT, a routine's arguments) is shown as the code it is.
+  const inside = bodyExtents(m);
+  const within = (at) => inside.some(([from, to]) => at > from && at < to);
+  for (const g of m.matchAll(/(?:^|;|\n[ \t]*GO[ \t]*(?=\n))\s*(DELETE|UPDATE|INSERT|DROP|TRUNCATE|ALTER\s+TABLE|WITH)\b/gi)) {
+    const at = g.index + g[0].length - g[1].length, line = lineAt(at);
+    if (inRoutine(line) || within(at)) continue;
+    const semi = m.indexOf(';', at), go = m.slice(at).search(/\n[ \t]*GO[ \t]*(?:\n|$)/i);
+    const stop = Math.min(semi < 0 ? src.length : semi, go < 0 ? src.length : at + go);
+    const text = src.slice(at, stop).trim(), mt = m.slice(at, at + src.slice(at, stop).trimEnd().length);
+    // WITH … SELECT changes nothing; WITH … DELETE, UPDATE or INSERT does, and is shown as its code.
+    const withChange = /^WITH$/i.test(g[1]) ? ['DELETE', 'UPDATE', 'INSERT'].find((w) => new RegExp(`\\b${w}\\b`, 'i').test(mt)) : null;
+    if (/^WITH$/i.test(g[1]) && !withChange) continue;
+    const c = withChange ? { name: `with … ${withChange.toLowerCase()}`, says: null } : changeWords(text, mt);
+    const code = text.replace(/\s+/g, ' ');
+    push(c.name, line, [c.says ? { kind: 'call', says: c.says, code, line } : { kind: 'other', says: code, code, line }], { endLine: lineAt(stop), doc: docAbove(src, at), says: `${c.says ?? code}.`, headline: `${c.says ?? code}.` });
+  }
   items.sort((a, b) => a.line - b.line);
   return items;
+}
+
+/** In masked text: where each `$tag$ … $tag$` body and each CREATE … BEGIN … END body starts and ends. */
+function bodyExtents(m) {
+  const out = [];
+  for (const d of m.matchAll(/\$(\w*)\$[\s\S]*?\$\1\$/g)) out.push([d.index, d.index + d[0].length]);
+  for (const b of m.matchAll(/\bCREATE\b[^;]*?\b(?:TRIGGER|PROCEDURE|FUNCTION|EVENT|RULE)\b[^;]*?\bBEGIN\b/gi)) {
+    const from = b.index + b[0].length - 5;
+    let depth = 0, end = m.length;
+    const re = /\b(BEGIN|CASE|END)\b(?:\s+(IF|LOOP|WHILE|REPEAT|FOR|CASE)\b)?/gi;
+    re.lastIndex = from;
+    for (let t; (t = re.exec(m));) {
+      const word = t[1].toUpperCase(), after = (t[2] ?? '').toUpperCase();
+      if (word !== 'END') { depth++; if (after) re.lastIndex = t.index + t[1].length; continue; }
+      if (after && after !== 'CASE') continue; // END IF, END LOOP, …: they close no BEGIN or CASE
+      if (--depth === 0) { end = t.index + t[0].length; break; }
+    }
+    out.push([b.index, end]);
+  }
+  return out;
+}
+
+/** Where `word` stands outside every bracket in masked text, or -1. */
+function topLevelWord(mt, word) {
+  const re = new RegExp(`\\b${word}\\b`, 'i');
+  for (let i = 0, d = 0; i < mt.length; i++) {
+    if (mt[i] === '(') d++;
+    else if (mt[i] === ')') d--;
+    else if (d === 0 && /\s/.test(mt[i - 1] ?? ' ') && re.test(mt.slice(i, i + word.length + 1)) && mt.slice(i, i + word.length).toUpperCase() === word) return i;
+  }
+  return -1;
+}
+
+const SQL_NAME = '[\\w."\\[\\]`]+';
+/**
+ * One statement that changes rows or the schema, in words: { name, says }. `says` is null when Thunder cannot say it
+ * exactly; the caller then shows the statement as code. `text` is the statement, `mt` the same with strings and
+ * comments blanked, so a WHERE inside a string or a comment is not taken for one.
+ */
+function changeWords(text, mt) {
+  const flat = mt.replace(/\s+/g, ' ').trim();
+  const tick = (from, to) => `\`${text.slice(from, to).replace(/\s+/g, ' ').trim()}\``;
+  const table = (n) => words(bare(n));
+  let k;
+  if ((k = new RegExp(`^DELETE\\s+FROM\\s+(?:ONLY\\s+)?(${SQL_NAME})\\s*`, 'i').exec(mt))) {
+    const name = `delete from ${bare(k[1])}`;
+    const rest = mt.slice(k[0].length);
+    if (!rest.trim()) return { name, says: `Deletes every row of ${table(k[1])}: there is no WHERE` };
+    if (!/^WHERE\b/i.test(rest) || /\b(RETURNING|LIMIT|ORDER\s+BY|USING)\b/i.test(rest)) return { name, says: null };
+    return { name, says: `Deletes the rows of ${table(k[1])} where ${tick(k[0].length + 5, text.length)}` };
+  }
+  if ((k = new RegExp(`^UPDATE\\s+(?:ONLY\\s+)?(${SQL_NAME})\\s+SET\\b`, 'i').exec(mt))) {
+    const name = `update ${bare(k[1])}`;
+    const rest = mt.slice(k[0].length);
+    if (topLevelWord(rest, 'FROM') >= 0 || /\b(RETURNING|LIMIT|ORDER\s+BY)\b/i.test(rest)) return { name, says: null };
+    const w = topLevelWord(rest, 'WHERE');
+    const set = (to) => tick(k[0].length - 3, to);
+    if (w < 0) return { name, says: `Changes every row of ${table(k[1])}, there is no WHERE: ${set(text.length)}` };
+    return { name, says: `Changes the rows of ${table(k[1])} where ${tick(k[0].length + w + 5, text.length)}: ${set(k[0].length + w)}` };
+  }
+  if (/^UPDATE\b/i.test(mt)) return { name: 'update', says: null };
+  if ((k = new RegExp(`^INSERT\\s+INTO\\s+(${SQL_NAME})`, 'i').exec(mt))) {
+    return { name: `insert into ${bare(k[1])}`, says: /\bON\s+(?:CONFLICT|DUPLICATE)\b|\bRETURNING\b/i.test(mt) ? null : `Adds rows to ${table(k[1])}` };
+  }
+  if ((k = new RegExp(`^TRUNCATE\\s+(?:TABLE\\s+)?(?:ONLY\\s+)?(${SQL_NAME}(?:\\s*,\\s*${SQL_NAME})*)\\s*$`, 'i').exec(mt))) {
+    const names = k[1].split(',').map((n) => table(n.trim()));
+    return { name: `truncate ${names.join(', ')}`, says: `Empties ${listWords(names)}: every row is removed` };
+  }
+  if (/^TRUNCATE\b/i.test(mt)) return { name: 'truncate', says: null };
+  if ((k = new RegExp(`^ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?(?:ONLY\\s+)?(${SQL_NAME})\\s+`, 'i').exec(mt))) {
+    return { name: `alter table ${bare(k[1])}`, says: `Changes the table ${table(k[1])}: ${tick(k[0].length, text.length)}` };
+  }
+  if ((k = new RegExp(`^DROP\\s+(TABLE|VIEW|MATERIALIZED\\s+VIEW|INDEX|TRIGGER|SCHEMA|DATABASE|TYPE|SEQUENCE)\\s+(IF\\s+EXISTS\\s+)?(${SQL_NAME}(?:\\s*,\\s*${SQL_NAME})*)(\\s+CASCADE|\\s+RESTRICT)?\\s*$`, 'i').exec(flat))) {
+    const kind = k[1].toLowerCase().replace(/\s+/g, ' ');
+    const names = k[3].split(',').map((n) => table(n.trim()));
+    const many = names.length > 1, it = many ? 'them' : 'it';
+    const says = `Removes the ${kind}${many ? 's' : ''} ${listWords(names)}${kind === 'table' ? ` and every row in ${it}` : kind === 'database' ? ` and everything in ${it}` : ''}${k[2] ? `, when ${many ? 'they exist' : 'it exists'}` : ''}${/CASCADE/i.test(k[4] ?? '') ? `, and everything that depends on ${it} (CASCADE)` : ''}`;
+    return { name: `drop ${kind} ${names.join(', ')}`, says };
+  }
+  return { name: flat.split(' ').slice(0, 2).join(' ').toLowerCase(), says: null };
 }
 
 // Shared with the routine reader (sql-proc.mjs).

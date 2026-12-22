@@ -1,7 +1,33 @@
 // Types for @skillstech/thunderlang/program (src/program.mjs). Results are plain objects; see docs/core.md.
 export interface CoreDiagnostic { code: string; line: number; message: string; hint?: string; [k: string]: unknown }
 export interface CoreResult { ok: boolean; program?: unknown; info?: unknown; diagnostics: CoreDiagnostic[]; file?: string; module?: string; kind?: string; [k: string]: unknown }
-export interface RunOutput { status: number; stdout: string; stderr: string; [k: string]: unknown }
+/**
+ * Why a run ended, as data (docs/for-graders.md). The words in category, kind and operation are a contract:
+ * they are added to, never renamed.
+ */
+export interface ThunderStop {
+  schema: 'thunder-stop-v1';
+  /** refusal: the program's own Stop with, Never rule, or Expect. runtime-error: a step that cannot be done. compile-error: nothing ran. limit: cut short. runner-error: the harness or engine failed. */
+  category: 'refusal' | 'runtime-error' | 'compile-error' | 'limit' | 'runner-error';
+  /** Stop, RuleBroken, ExpectationFailed, DividedByZero, NothingUsed, MissingValue, KindMismatch, LibraryFailed, ConversionFailed, CallFailed, SecretMissing, CallDepth, StepLimit, StackDepth, Problems, CannotRunHere, RunnerFailed; null for a code this version does not name. */
+  kind: string | null;
+  /** The Thunder code (TC507), or null when there is none. */
+  code: string | null;
+  /** What the program was doing ("stop with", "divide", "item at", …), or null when it is not known. */
+  operation: string | null;
+  /** The sentence, without the place and the code. */
+  message: string;
+  file: string | null;
+  line: number | null;
+  /** The lines of the calls that led there, nearest first. */
+  reachedFrom: number[];
+  /** For a compile-error: every problem. */
+  diagnostics?: Array<{ file: string; code: string | null; line: number | null; message: string }>;
+}
+/** stop: there only when the run did not finish. handled: the stops an "If this fails:" took over, in order. */
+export interface RunOutput { status: number; stdout: string; stderr: string; stop?: ThunderStop; handled?: ThunderStop[]; tests?: TestOutcome[]; [k: string]: unknown }
+/** One test of a testInProcess run. */
+export interface TestOutcome { title: string; file: string; line: number; passed: boolean; stop: ThunderStop | null }
 /** One statement of a recorded run: the values it changed, what it printed, and where a choice or a loop went. */
 export interface RecordedStep {
   n: number; file: string; line: number; depth: number; fn: string | null; kind: string;
@@ -18,9 +44,28 @@ export function parseCore(source: string, ...rest: unknown[]): unknown;
 export function checkCore(...args: unknown[]): unknown;
 export function formatCore(source: string, options?: { width?: number }): string;
 export function formatDiagnostic(...args: unknown[]): string;
-export function runInProcess(options: { entry: CoreResult; cwd: string; deeper?: boolean; readText?: ReadText }): RunOutput;
+export function runInProcess(options: { entry: CoreResult; cwd: string; deeper?: boolean; readText?: ReadText; steps?: number | null }): RunOutput;
 export function recordedRun(options: { entry: CoreResult; cwd: string; readText?: ReadText }): Recording;
-export function testInProcess(options: { results: CoreResult[]; cwd: string; deeper?: boolean; readText?: ReadText }): RunOutput;
+export function testInProcess(options: { results: CoreResult[]; cwd: string; deeper?: boolean; readText?: ReadText; steps?: number | null }): RunOutput;
+export const STOP_SCHEMA: 'thunder-stop-v1';
+export const STOP_CATEGORIES: ReadonlyArray<ThunderStop['category']>;
+/** The stop a run's error text tells of (the sentence the engine and every compiled target print), or null. */
+export function stopFromText(text: string): ThunderStop | null;
+export function stopFromCode(code: string, message: string, place?: { file?: string | null; line?: number | null; reachedFrom?: number[] }): ThunderStop;
+/** A harness failure in the same shape. Never evidence about the program. */
+export function runnerStop(error: unknown): ThunderStop;
+/** The program refused on purpose with its own Stop (not a rule, not an Expect). */
+export function isOwnStop(stop: ThunderStop | null | undefined): boolean;
+/** The stop an error thrown by the engine stands for. Throws what it was given when that is not the program's doing. */
+export function stopOf(error: unknown): ThunderStop;
+export function engineForCalls(options: { results: CoreResult[]; steps?: number }): { failed: string } | {
+  mods: Array<{ globals: Map<string, unknown>; [k: string]: unknown }>;
+  call(mod: unknown, f: { py: string }, args: unknown[]): unknown;
+  /** The same call, never throwing. */
+  tryCall(mod: unknown, f: { py: string }, args: unknown[]): { ok: true; value: unknown; handled: ThunderStop[] } | { ok: false; stop: ThunderStop; handled: ThunderStop[] };
+  stopOf(error: unknown): ThunderStop;
+  [k: string]: unknown;
+};
 export interface ScreenAppHandle { render(): unknown; readonly screen: string | null; press(label: string, nth?: number): { off: boolean; tree: unknown }; type(label: string, text: string, nth?: number): { tree: unknown; problem: string | null } }
 /** The same handle, by the name apps expect. */
 export type ScreenApp = ScreenAppHandle;
@@ -40,7 +85,7 @@ export function pythonToCore(source: string): { core: string; functions: Array<{
  * Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md).
  * `earlier`: the code this builds on, oldest first. What it needs from there is translated with it and given in `needs`.
  */
-export function codeToCore(source: string, language: string, options?: { earlier?: string[] }): {
+export function codeToCore(source: string, language: string, options?: { earlier?: string[]; /** Rattle only. 'checks': each need (`requires`) Thunder can say exactly also stops the program when it is not met. */ contracts?: 'comments' | 'checks' }): {
   needs?: { names: string[]; core: string; functions: Array<{ name: string; exact: boolean; [k: string]: unknown }>; notTranslated: Array<{ line: number | null; code: string; why: string }> };
   core: string;
   language: string;
@@ -50,6 +95,19 @@ export function codeToCore(source: string, language: string, options?: { earlier
 /** The language of a file name when Thunder prints it as Core ('java', 'go', …), or null. */
 export function coreLanguageForFile(file: string): string | null;
 export const CORE_LANGUAGES: string[];
+/** One clause Thunder wrote or kept. `back`: the Thunder condition it reads back as, when that is exact. */
+export interface RattleClause { kind: string; name: string | null; text: string; from?: string; says?: string; kept?: boolean; inWords?: boolean; back?: { when: string | null; then: string; usesAnswer: boolean } | null }
+export interface RattleFunction { name: string; line: number | null; /** Thunder wrote it. */ written: boolean; /** It is the Rattle file's own text, byte for byte. */ kept: boolean; clauses: RattleClause[]; notes: string[]; /** Claims that were not written, each with why. */ left?: Array<{ from: string; says: string; why: string }>; /** Why the function was not written. */ why?: string }
+/**
+ * Thunder as Rattle (.rt). With `claims` (thunder-claims-v1): a rule and its claims as a function with `requires` and
+ * `ensures`. With `original` and `reading` (codeToCore(original, 'rattle')): a Rattle file that was edited as Thunder,
+ * where only the edited functions' bodies are rewritten and everything else stays byte for byte.
+ * `checked` is always false: Thunder does not run Rattle's checker.
+ */
+export function coreToRattle(core: string, options?: { claims?: unknown; original?: string; reading?: unknown; file?: string }): { ok: boolean; rattle: string | null; checked: false; note: string; functions: RattleFunction[]; problem?: string };
+/** A Rattle file's contracts as Thunder claims files, one for each function: `requires` is given, each `ensures` is a claim. `left`: what has no exact Thunder condition. */
+export function claimsFromRattle(reading: unknown, options?: { file?: string }): Array<{ function: string; claims: Record<string, unknown> | null; left: Array<{ kind: string; code: string; why: string }> }>;
+export const RATTLE_WRITE_NOTE: string;
 export { examplesOf, EXAMPLES_SCHEMA, type ThunderExample, type ThunderExamples } from './examples.mjs';
 export { templateOf, TEMPLATE_SCHEMA, type ThunderTemplate, type ThunderTemplateField, type ThunderTemplateMissing } from './template.mjs';
 export { EVIDENCE_LEVELS, EVIDENCE_WORDS, evidenceWord, evidenceMeaning, combineEvidence } from './evidence-words.mjs';

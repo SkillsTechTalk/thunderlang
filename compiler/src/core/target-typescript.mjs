@@ -165,7 +165,7 @@ export class Gen {
       this.emit('export const THUNDER_ROUTES: any[] = [');
       for (const f of endpoints) {
         const fromPath = new Set(f.endpoint.segments.filter((g) => g.param).map((g) => g.param));
-        const ins = f.params.map((p) => `{ text: ${js(p.text)}, py: ${js(p.py)}, type: ${tyOf(p.type)}, path: ${fromPath.has(p.name)}, dflt: ${!!p.dflt} }`);
+        const ins = f.params.map((p) => `{ text: ${js(p.text)}, py: ${js(p.py)}, type: ${tyOf(p.type)}, path: ${fromPath.has(p.name)}, ${p.cookie ? `cookie: ${js(p.cookie)}, ` : ''}dflt: ${!!p.dflt} }`);
         this.emit(`  { method: ${js(f.endpoint.method)}, path: ${js(f.endpoint.path)}, handler: ${id(f.py)}, inputs: [${ins.join(', ')}] },`, f.line);
       }
       this.emit('];');
@@ -305,6 +305,7 @@ export class Gen {
       case 'give':
         if (s.status != null) this.line(L, `T.answerStatus(${s.status});`);
         this.line(L, isVoid ? 'return;' : `return ${s.e.k === 'nothing' ? 'null' : this.x(s.e)};`); return;
+      case 'cookie': this.line(L, `T.answerCookie(${js(s.name)}, ${s.e ? `T.pyStr(${this.x(s.e)})` : 'null'});`); return;
       case 'stop': {
         const v = this.x(s.e);
         const msg = this.said(s.e, v);
@@ -390,12 +391,12 @@ export class Gen {
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
       case 'scoped': {
-        const file = this.x(s.e), e = this.fresh('failure');
+        const file = this.x(s.e), e = this.fresh('failure'), close = s.lib ? 'T.closeLibrary' : 'T.closeAfter';
         this.emit('try {', L);
         this.ind++; this.block(s.body, isVoid); this.ind--;
         this.emit(`} catch (${e}) {`, L);
-        this.emit(`  T.closeAfter(${file}, true); throw ${e};`);
-        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        this.emit(`  ${close}(${file}, true); throw ${e};`);
+        this.emit(`} finally { ${close}(${file}, false); }`, L);
         return;
       }
       case 'tryFail': {
@@ -404,6 +405,7 @@ export class Gen {
         const e = this.fresh('failure');
         this.emit(`} catch (${e}) {`, L);
         this.ind++;
+        if (this.waits) this.emit(`if (T.isWaiting(${e})) throw ${e};`);
         this.line(L, `${id(s.errPy)} = T.explain(T.asPyErr(${e}));`);
         this.block(s.handler, isVoid);
         this.ind--;
@@ -499,8 +501,9 @@ export class Gen {
       case 'paren': return sub(e.e);
       // the answer from GET "…" [with …] [as Rate]: read as text, or as records of a kind (kinds as in stored lists).
       case 'httpCall': {
-        const tyOf = (t) => (t.k === 'optional' ? `{ k: 'optional', of: ${tyOf(t.of)} }` : `{ k: ${js(t.k)} }`);
-        const as = e.record ? `{ cls: ${id(e.record.py)}, fields: [${e.record.fields.map((f) => `{ py: ${js(f.py)}, type: ${tyOf(f.type)} }`).join(', ')}], many: ${e.as.k === 'list'} }` : 'null';
+        const tyOf = (t) => (t.of ? `{ k: ${js(t.k)}, of: ${tyOf(t.of)} }` : t.k === 'record' ? `{ k: "record", as: T.answerKind({ ${shape(e.parts.get(t.name))} }) }` : `{ k: ${js(t.k)} }`);
+        const shape = (r) => `cls: ${id(r.py)}, fields: [${r.fields.map((f) => `{ py: ${js(f.py)}, type: ${tyOf(f.type)} }`).join(', ')}]`;
+        const as = e.record ? `{ ${shape(e.record)}, many: ${e.as.k === 'list'} }` : 'null';
         const using = e.using ? `, { secret: ${sub(e.using.value)}, header: ${e.using.header == null ? 'null' : js(e.using.header)} }` : '';
         return `T.httpCall(${js(e.method)}, ${sub(e.url)}, ${e.body ? sub(e.body) : 'null'}, ${as}${using})`;
       }

@@ -302,7 +302,10 @@ test('the command line and its JSON say which functions are exact only while wha
     writeFileSync(join(dir, 'promo.py'), ALNUM);
     const r = spawnSync(process.execPath, [CLI, 'read', join(dir, 'promo.py'), '--as-core'], { encoding: 'utf8' });
     assert.match(r.stderr, /2 of 2 functions printed exactly as Thunder Core \(1 of them holds only while what it assumes is true: not checked when it runs\)\./);
-    assert.match(r.stderr, /promo assumes: the digits are 0 to 9/);
+    // The condition is in the printed Core (saving stdout keeps it), so the summary counts it instead of saying it twice.
+    assert.match(r.stdout, /^To promo with [^\n]*\n {2}# assumes: the digits are 0 to 9\n/m);
+    assert.match(r.stderr, /1 assumption, marked # assumes \(reasons: --json\)\./);
+    assert.doesNotMatch(r.stdout, /^To fee[^\n]*\n {2}# assumes/m);
     const json = JSON.parse(spawnSync(process.execPath, [CLI, 'read', join(dir, 'promo.py'), '--as-core', '--json'], { encoding: 'utf8' }).stdout);
     assert.deepEqual(json.functions.map((f) => [f.name, f.exact, f.conditional]), [['promo', true, true], ['fee', true, false]]);
     // With nothing assumed the line stays as it was.

@@ -83,14 +83,27 @@ Each compilation capability is advertised only once it works.
 | **Prove a rule for every input**: [claims](./docs/claims.md) say what must always be true, and Z3, a free solver you install, settles them. The code Thunder writes in six languages is compared with the rule the same way | Available <!-- capability:claims --> |
 
 Thunder Core programs compile to Python, TypeScript, C#, Java, Go, and Rust (the table above), with the same meaning on
-each, and from 2.0 the language is stable: a program written for 2.0 keeps working in every 2.x release. Three of
-them can use libraries: Python modules on Python (`Use csv as csv`), npm packages on TypeScript
-(`Use "date-fns" from npm as dates`), and .NET types and NuGet packages on C# (`Use "System.IO.Path" from .NET as
-paths`), each written that language's way; Thunder's rules, like exact money, apply to Thunder values, not inside the
-library. A program that uses a library is built only for that library's language (TC405, TC408, TC409); Thunder never
-swaps in a different one. Maven, Go modules, and crates are not available from Thunder yet. For everything else, read and change your existing code in Thunder.
+each, and from 2.0 the language is stable: a program written for 2.0 keeps working in every 2.x release. Python modules, npm packages and
+.NET types or NuGet packages work on their matching targets. Version 2.6.2 adds public static methods from Maven
+libraries, exported Go functions and Rust crate functions. Each call uses the library you named. A build for another
+target stops and tells you which target to choose. [Try the examples and check the limits](./docs/core.md#libraries).
+For everything else, read and change your existing code in Thunder.
 
-**Translating existing code (beta).** Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Rattle, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 382 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 75 in Python, 73 in Java, 77 in TypeScript, and 71 in C# do. Translation is new and we still find mistakes: run the result beside your original. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
+**New in 2.7.0** ([everything that changed](./compiler/CHANGELOG.md)):
+
+- **Shorter ways to say common steps:** `total becomes total + 1`, `While queue is not empty:`, `For each i below n:`,
+  `Swap xs at i with xs at j`, `n separate lists`, and `Skip to the next one when …` on one line.
+  [The statements](./docs/core.md#statements).
+- **Lists that do the work their words say:** [a queue](./docs/core.md#a-queue-quick-at-both-ends) that is quick at
+  both ends, and [a list in heap order, a search by halving, and counts in one pass](./docs/core.md#work-that-grows-slowly-heap-order-a-search-by-halving-and-counts).
+- **`thunder security shell deploy.sh`** reports what a shell script changes, without running it.
+  [What it lists](./docs/shell-effects.md).
+- **`thunder debug`** steps through a run, forward and back. [How](./docs/core.md#step-through-a-program-thunder-debug).
+- **Rattle (experimental):** Thunder writes Rattle back from Thunder, and turns a Rattle contract into claims that Z3
+  checks. Nothing is checked by Rattle's own compiler. [What is written, and what is not](./docs/reading-code.md#rattle-code-that-carries-its-own-promises).
+- **[Learn Thunder](./docs/learn.md):** a tutorial in fourteen chapters. Every example is run by the tests.
+
+**Translating existing code (beta).** Code in Python, Java, JavaScript, TypeScript, C#, Go, Rust, Rattle, Ruby, or Swift can be printed as Thunder Core (`thunder read <file> --as-core`). A line Core cannot say with the same meaning is marked "not translated" and stops if it runs, never guessed. On a real course of 406 coding tasks, 382 Python and 382 Java solutions translate whole (December 18, 2026); of its 106 lesson programs per language, 75 in Python, 73 in Java, 77 in TypeScript, and 71 in C# do. Thunder reads Python, Java, C#, and TypeScript into Thunder, and the same Thunder gives the same answers on the Thunder engine and in Python, TypeScript, C#, Java, Go, and Rust, with 0 wrong answers on every case that ran (December 21, 2026). Go and Rust are targets; as sources they are not ready: some single functions translate, whole programs do not yet. Translation is new and we still find mistakes: run the result beside your original. [What converts, what is refused, and the measured round trip](./docs/core.md#from-other-languages-java-javascript-typescript-c-go-rust-ruby-and-swift).
 
 **Thunder is the language** (open source, Apache 2.0). **[OpenThunder™](https://openthunder.dev) is the IDE for
 AI-written code.** Like Python and PyCharm: Thunder stands on its own, and OpenThunder is the IDE built for it.

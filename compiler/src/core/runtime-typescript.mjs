@@ -5,17 +5,19 @@
 // running the program or its tests. compiler/test/core-engines.mjs runs every Core test program on Python, the
 // Thunder engine, and compiled TypeScript, and requires the same output from all three.
 import { readFileSync } from 'node:fs';
+// A Windows checkout can have CRLF line ends: the lines cut out below are matched with \n.
+const lf = (text) => text.replace(/\r\n/g, '\n');
 import * as VALUES from './engine-values.mjs';
 import { byText } from '../text-order.mjs';
 
-const VALUES_SOURCE = readFileSync(new URL('./engine-values.mjs', import.meta.url), 'utf8');
+const VALUES_SOURCE = lf(readFileSync(new URL('./engine-values.mjs', import.meta.url), 'utf8'));
 // npm packages (Use "<package>" from npm): the boundary between Thunder values and JavaScript values. Its import
 // line is dropped: in thunder_runtime.mjs the names it uses are the runtime's own.
-const NPM_SOURCE = readFileSync(new URL('./runtime-npm.mjs', import.meta.url), 'utf8').replace(/^import [^\n]*\n/m, '');
+const NPM_SOURCE = lf(readFileSync(new URL('./runtime-npm.mjs', import.meta.url), 'utf8')).replace(/^import [^\n]*\n/m, '');
 // Stored lists (Store habits as a list of Habit): the file format the Thunder engine and Python use, byte for byte,
 // so the three read and write the same data/<name>.json. Its import and re-export lines are dropped (the runtime has
 // those names already).
-const STORE_SOURCE = readFileSync(new URL('./store-format.mjs', import.meta.url), 'utf8')
+const STORE_SOURCE = lf(readFileSync(new URL('./store-format.mjs', import.meta.url), 'utf8'))
   .replace(/^import [^\n]*\n/m, '').replace(/^export \{ RecordVal \};\n/m, '');
 
 /** The Node part: everything here is about running, not about what a value means. */
@@ -74,6 +76,8 @@ export function setAttr(obj, name, value) {
   setAttrWith((rec) => { for (const r of Object.hasOwn(rec.cls.rules, name) ? rec.cls.rules[name] : []) never(r.cond(value), r.text, r.line, value); }, obj, name, value);
 }
 export function setField(obj, key, value) { setFieldWith(setAttr, obj, key, value); }
+/** A record an answer is read as: its class, its fields' kinds, and its alternatives. */
+export const answerKind = (as) => ({ cls: as.cls, fields: as.fields, alts: as.cls.alts, needs: as.cls.needs });
 export function newRecord(cls, pairs) { return newRecordWith(setAttr, cls, new Map(pairs)); }
 
 function report(e) { process.stderr.write(\`\${describeError(asPyErr(e))}\\n\`); process.exitCode = 1; aborted = true; }
@@ -123,6 +127,9 @@ export function calling(f, ...args) {
 let answeredStatus = null;
 /** Give … with status 201: the status this request answers with (a direct call in a test ignores it). */
 export function answerStatus(status) { answeredStatus = status; }
+let answeredCookies = [];
+/** Set the cookie "session" to token (null: Remove the cookie): sent with this request's answer. */
+export function answerCookie(name, text) { answeredCookies.push([name, text]); }
 /** Stop with "…" and status 404: a Stop that an endpoint answers with that status. */
 export function stopWith(message, status) { const e = Stop(message); e.status = status; return e; }
 
@@ -146,8 +153,7 @@ export function httpCall(method, url, body, as, using = null) {
   if (!as) return out.text;
   const { value: data, problem } = readJson(out.text, () => ConversionFailed(\`\${where} is not JSON Thunder can read.\`));
   if (problem) throw problem;
-  const kind = { fields: as.fields, alts: as.cls.alts, needs: as.cls.needs };
-  const make = (given) => newRecordWith(setAttr, as.cls, given);
+  const kind = answerKind(as), make = (given, k = kind) => newRecordWith(setAttr, k.cls, given);
   if (as.many) {
     if (!Array.isArray(data)) throw ConversionFailed(\`\${where} should be a list, written [ … ].\`);
     return data.map((row, i) => recordFrom(row, kind, \`\${where}, item \${i + 1}\`, make, 'it has'));
@@ -162,8 +168,8 @@ function serve(routes) {
   const table = routes.map((r) => ({ ...r, parts: pathParts(r.path) }));
   const told = (e0) => { try { const e = asPyErr(e0); return { e, text: explain(e), full: describeError(e) }; } catch { return { text: \`The program failed: \${e0?.message ?? e0}\`, full: e0?.stack ?? String(e0) }; } };
   const handle = (req, res, bytes) => {
-    const send = (status, data) => {
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
+    const send = (status, data, cookies = []) => {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data), ...(cookies.length ? { 'set-cookie': cookieHeaders(cookies, req.headers.host) } : {}) });
       res.end(data);
       process.stdout.write(\`\${req.method} \${req.url} -> \${status}\n\`);
     };
@@ -174,9 +180,9 @@ function serve(routes) {
       const { r, found, status, problem: why } = routeFor(table, req.method, target);
       if (!r) return problem(status, why);
       let given;
-      try { given = requestInputs(r, found, target.query, bytes, undefined); } catch (e) { return problem(400, explain(asPyErr(e))); }
+      try { given = requestInputs(r, found, target.query, bytes, undefined, req.headers.cookie); } catch (e) { return problem(400, explain(asPyErr(e))); }
       if (given.problem) return problem(400, given.problem);
-      answeredStatus = null;
+      answeredStatus = null; answeredCookies = [];
       // A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
       const back = storesNow(STORES.map((st) => st.items));
       let data;
@@ -190,7 +196,7 @@ function serve(routes) {
         if (e?.pyType === 'RuleBroken') return problem(422, explain(e));
         return failed(e0);
       }
-      return send(answeredStatus ?? 200, data);
+      return send(answeredStatus ?? 200, data, answeredCookies);
     } catch (e) { return failed(e); }
   };
   const server = nodeCreateServer((req, res) => {
@@ -228,7 +234,7 @@ export function runTests(modules) {
 }
 `;
 
-const NODE_EXPORTS = { functions: ['enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'openFile', 'recordKind', 'setAttr', 'setField', 'newRecord', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'secret', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary'] };
+const NODE_EXPORTS = { functions: ['answerCookie', 'enterFrame', 'enterCall', 'leave', 'topFrame', 'fail', 'keyAt', 'say', 'readText', 'openFile', 'recordKind', 'setAttr', 'setField', 'newRecord', 'answerKind', 'init', 'isEntry', 'run', 'runTests', 'newStore', 'answerStatus', 'stopWith', 'httpCall', 'secret', 'calling', 'toJs', 'fromJs', 'library', 'callLibrary', 'getLibrary', 'openLibrary', 'closeLibrary'] };
 
 const HEADER = `// thunder_runtime.mjs: written by the Thunder compiler next to compiled TypeScript. Standard library only.
 // The values and rules here are the Thunder engine's own (engine-values.mjs), so compiled TypeScript, the Thunder

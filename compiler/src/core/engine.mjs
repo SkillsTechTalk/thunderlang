@@ -16,7 +16,7 @@ import * as fs from 'node:fs';
 import { resolve as resolvePath, dirname } from 'node:path';
 import { ENGINES, pythonModulesUsed, refusalText, runInProcess as runCore, testInProcess as testCore, recordedRun as recordCore, engineForServing, ThunderErr, PyErr } from './engine-core.mjs';
 import { asPyErr, explain, NOT_GIVEN, nodeFiles } from './engine-values.mjs';
-import { dataJson, storesNow, FETCH_SCRIPT, pathParts, requestTarget, routeFor, requestInputs, listenProblem } from './store-format.mjs';
+import { dataJson, storesNow, FETCH_SCRIPT, pathParts, requestTarget, routeFor, requestInputs, cookieHeaders, listenProblem } from './store-format.mjs';
 
 export { ENGINES, pythonModulesUsed, refusalText, ThunderErr, PyErr };
 
@@ -191,16 +191,16 @@ export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped)
   const own = (s) => !entry.info.imported?.has(s);
   const routes = (entry.info.endpoints ?? []).filter(own).map((f) => {
     const fromPath = new Set(f.endpoint.segments.filter((g) => g.param).map((g) => g.param));
-    return { f, method: f.endpoint.method, path: f.endpoint.path, parts: pathParts(f.endpoint.path), inputs: f.params.map((p) => ({ text: p.text, py: p.py, type: p.type, path: fromPath.has(p.name), dflt: !!p.dflt })) };
+    return { f, method: f.endpoint.method, path: f.endpoint.path, parts: pathParts(f.endpoint.path), inputs: f.params.map((p) => ({ text: p.text, py: p.py, type: p.type, path: fromPath.has(p.name), cookie: p.cookie ?? null, dflt: !!p.dflt })) };
   });
   const host = process.env.THUNDER_HOST || '127.0.0.1';
   const port = Number(process.env.THUNDER_PORT || 8080);
   const flush = () => { if (eng.out.length) { process.stdout.write(eng.out.join('')); eng.out = []; } };
   const told = (e0) => { let e = e0; try { e = asPyErr(e0); } catch { return { text: `The Thunder engine failed: ${e0?.message ?? e0}`, full: e0?.stack ?? String(e0) }; } return { e, text: explain(e), full: eng.describeError(e) }; };
   const handle = (req, res, bytes) => {
-    const send = (status, data) => {
+    const send = (status, data, cookies = []) => {
       flush();
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data), ...(cookies.length ? { 'set-cookie': cookieHeaders(cookies, req.headers.host) } : {}) });
       res.end(data);
       process.stdout.write(`${req.method} ${req.url} -> ${status}\n`);
     };
@@ -212,7 +212,7 @@ export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped)
       const { r, found, status, problem: why } = routeFor(routes, req.method, target);
       if (!r) return problem(status, why);
       let given;
-      try { given = requestInputs(r, found, target.query, bytes, NOT_GIVEN); } catch (e) { return problem(400, explain(asPyErr(e))); }
+      try { given = requestInputs(r, found, target.query, bytes, NOT_GIVEN, req.headers.cookie); } catch (e) { return problem(400, explain(asPyErr(e))); }
       if (given.problem) return problem(400, given.problem);
       // A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
       const back = storesNow((mod.stores ?? []).map((st) => st.list));
@@ -228,7 +228,7 @@ export function serveInProcess({ entry, cwd = process.cwd() }, started, stopped)
         if (e?.pyType === 'RuleBroken') return problem(422, explain(e));
         return failed(e0);
       }
-      return send(answer.status, data);
+      return send(answer.status, data, answer.cookies);
     } catch (e) { return failed(e); }
   };
   const server = createServer((req, res) => {

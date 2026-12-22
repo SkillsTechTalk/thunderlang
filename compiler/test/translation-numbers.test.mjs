@@ -8,6 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { codeToCore } from '../src/core/from-code.mjs';
 import { compileCore, runInProcess } from '../src/program.mjs';
 import { originals, thunder, compared } from './translation-check/run.mjs';
+import { YES_NO_SAID, DECIMAL_SAID, TUPLE_SAID, QUOTES_SAID, SET_SAID } from '../src/core/py-printer.mjs';
+
+const PRINT_SAID = new Set([YES_NO_SAID, DECIMAL_SAID, TUPLE_SAID, QUOTES_SAID, SET_SAID]);
 
 const can = (cmd, args = ['--version']) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
 const here = { python: can('python3'), typescript: Number(process.versions.node.split('.')[0]) >= 22, java: can('javac', ['-version']), csharp: can('dotnet') };
@@ -39,7 +42,8 @@ function table(language, rows) {
     assert.equal(t.failed, undefined, `${fn}\n${t.core}\n${t.failed}`);
     assert.deepEqual(lines(t.out), want, `${fn}\n${t.core}`);
     if (o) { assert.equal(o.invalid, undefined, `${fn}\nis not a ${language} program: ${o.invalid}`); assert.ok(compared(o.out, t.out).same, `${fn}\nthe ${language} itself prints ${JSON.stringify(o.out)}, Thunder ${JSON.stringify(t.out)}`); }
-    if (more.says === null) assert.deepEqual(t.assumes, [], fn);
+    // (How the row's own print(f(…)) writes a value, True as yes, is said for the file's lines and is not about f.)
+    if (more.says === null) assert.deepEqual(t.assumes.filter((x) => !PRINT_SAID.has(x)), [], fn);
     else if (more.says) assert.ok(t.assumes.some((a) => more.says.test(a)), `${fn}\nsays only: ${JSON.stringify(t.assumes)}`);
     // The function is conditional exactly when something is taken for granted.
     const f = codeToCore(made[at - 1], language).functions.find((x) => x.name === 'f'); assert.deepEqual([f.exact, f.conditional], [true, f.assumptions.length > 0], fn);

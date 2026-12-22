@@ -161,9 +161,10 @@ namespace Thunder
         public static object call(object lib, string method, object[] args)
         {
             var L = lib as DotnetLibrary;
-            if (L == null) throw new ThunderErr("TC508", "\"" + method + "\" with a dot reaches into a library brought in with Use.", "LibraryError");
-            var methods = L.type.GetMethods(BindingFlags.Public | BindingFlags.Static).Where((m) => m.Name == method).ToArray();
-            if (methods.Length == 0) throw new ThunderErr("TC508", "The .NET type \"" + L.name + "\" has no method named \"" + method + "\".", "LibraryError");
+            if (L == null) notThunder(lib, method);
+            var type = L == null ? lib.GetType() : L.type; var name = L == null ? type.FullName : L.name;
+            var methods = type.GetMethods(BindingFlags.Public | (L == null ? BindingFlags.Instance : BindingFlags.Static)).Where((m) => m.Name == method).ToArray();
+            if (methods.Length == 0) throw new ThunderErr("TC508", "The .NET type \"" + name + "\" has no method named \"" + method + "\".", "LibraryError");
             MethodInfo best = null; object[] bestArgs = null; int bestCost = int.MaxValue;
             foreach (var m in methods)
             {
@@ -183,9 +184,9 @@ namespace Thunder
             if (best == null)
             {
                 var kinds = string.Join(", ", args.Select((a) => T.typeName(a)));
-                throw new ThunderErr("TC508", "No \"" + L.name + "." + method + "\" takes " + (args.Length == 0 ? "no values" : "these values (" + kinds + ")") + ". It takes: " + string.Join("; ", methods.Select((m) => "(" + string.Join(", ", m.GetParameters().Select((p) => p.ParameterType.Name + " " + p.Name)) + ")")) + ".", "LibraryError");
+                throw new ThunderErr("TC508", "No \"" + name + "." + method + "\" takes " + (args.Length == 0 ? "no values" : "these values (" + kinds + ")") + ". It takes: " + string.Join("; ", methods.Select((m) => "(" + string.Join(", ", m.GetParameters().Select((p) => p.ParameterType.Name + " " + p.Name)) + ")")) + ".", "LibraryError");
             }
-            try { return from(best.Invoke(null, bestArgs)); }
+            try { return from(best.Invoke(L == null ? lib : null, bestArgs)); }
             catch (TargetInvocationException e) when (e.InnerException != null)
             {
                 if (e.InnerException is TErr te) throw te;
@@ -196,15 +197,37 @@ namespace Thunder
             }
         }
 
+        /** Open files.OpenText("a.txt") as page: what a library opened. .NET closes it with Dispose. */
+        public static object openLibrary(object v) => v is IDisposable ? v : throw new ThunderErr("TC508", "This can't be opened for a block: " + (v == null ? "nothing" : v.GetType().Name) + " has nothing that closes it. Use Set instead.", "LibraryError");
+        [ThreadStatic] static List<object> done;
+        /** The end of the block. After a problem (failed), that problem is told, not one from closing. The block's own end comes right after and has nothing left to do. */
+        public static void closeLibrary(object v, bool failed)
+        {
+            done ??= new List<object>();
+            if (failed) done.Add(v);
+            else { int at = done.FindIndex((x) => ReferenceEquals(x, v)); if (at >= 0) { done.RemoveAt(at); return; } }
+            try { ((IDisposable)v).Dispose(); }
+            catch (Exception e) { if (!failed) throw e is TErr ? e : new ThunderErr("TC508", ".NET code used by this line failed: " + e.GetType().Name + ": " + e.Message, "LibraryError"); }
+        }
+
+        /** A dot after something that is not from a library. */
+        static void notThunder(object v, string name)
+        {
+            if (v == null || v is string || v is bool || v.GetType().Assembly == typeof(T).Assembly || v is System.Numerics.BigInteger || v is System.Collections.IList)
+                throw new ThunderErr("TC508", "\"" + name + "\" with a dot reaches into a library, but this is " + (v == null ? "nothing" : "a Thunder value (" + T.typeName(v) + ")") + ".", "LibraryError");
+        }
+
         /** <library>.<name> without a call: a static property or field. */
         public static object get(object lib, string name)
         {
             var L = lib as DotnetLibrary;
-            var p = L?.type.GetProperty(name, BindingFlags.Public | BindingFlags.Static);
-            if (p != null) return from(p.GetValue(null));
-            var f = L?.type.GetField(name, BindingFlags.Public | BindingFlags.Static);
-            if (f != null) return from(f.GetValue(null));
-            throw new ThunderErr("TC508", "The .NET type \"" + L?.name + "\" has nothing named \"" + name + "\".", "LibraryError");
+            if (L == null) notThunder(lib, name);
+            var type = L == null ? lib.GetType() : L.type; var on = L == null ? lib : null; var where = BindingFlags.Public | (L == null ? BindingFlags.Instance : BindingFlags.Static);
+            var p = type.GetProperty(name, where);
+            if (p != null && p.GetIndexParameters().Length == 0) return from(p.GetValue(on));
+            var f = type.GetField(name, where);
+            if (f != null) return from(f.GetValue(on));
+            throw new ThunderErr("TC508", "The .NET type \"" + (L == null ? type.FullName : L.name) + "\" has nothing named \"" + name + "\".", "LibraryError");
         }
     }
 }

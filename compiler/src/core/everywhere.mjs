@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { buildProject, findPython, missingPythonModules } from './project.mjs';
+import { buildProject, findPython, missingPythonModules, pythonStart } from './project.mjs';
 import { testWithEngine } from './engine.mjs';
 import { runTypeScript, typescriptRunner } from './typescript-run.mjs';
 import { runCSharp, findDotnet } from './csharp-run.mjs';
@@ -29,7 +29,7 @@ export const PORTABLE = { __proto__: null, python: 'Python', typescript: 'TypeSc
 const sources = (dir, ext, under = '') => readdirSync(join(dir, under), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? sources(dir, ext, join(under, e.name)) : e.name.endsWith(ext) ? [join(under, e.name)] : []));
 // How each language's tools are found, and its tests run. `version` is what the report names.
 const TOOLS = {
-  python: { find: findPython, run: (dir, o) => spawnSync(findPython().cmd, [join(dir, 'run_tests.py')], { ...o, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' } }) },
+  python: { find: findPython, run: (dir, { near, ...o }) => spawnSync(findPython().cmd, pythonStart(dir, 'run_tests.py', near ? o.cwd : null), { ...o, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' } }) },
   typescript: { find: () => { const r = typescriptRunner(); return r.error ? r : { version: `Node ${process.versions.node}` }; }, run: (dir, o) => runTypeScript(dir, 'run_tests.ts', o) },
   csharp: { find: findDotnet, run: (dir, o) => runCSharp(dir, { tests: true, ...o }) },
   java: { find: () => { const j = findJava(); if (j.error) return j; const v = spawnSync(j.java, ['-version'], { encoding: 'utf8' }); return { ...j, version: /version "([^"]+)"/.exec(`${v.stderr}${v.stdout}`)?.[1] ?? '' }; }, run: (dir, o) => runJava(dir, sources(dir, '.java'), 'RunTests', o) },
@@ -72,9 +72,10 @@ export function testEverywhere({ root, single = null, targets = Object.keys(PORT
       let build;
       try { build = buildProject({ root, single, includeTests: true, target, out: join(dir, target) }); } catch (e) { return { ...at, state: 'refused', why: e.message }; }
       if (!build.ok) { const d = build.results.flatMap((r) => r.diagnostics)[0]; return { ...at, state: 'refused', why: `${d.message}  [${d.code}]` }; }
-      if (target === 'python') { const gone = missingPythonModules(tool, build.results, build.outDir, build.base); if (gone.length) return { ...at, state: 'not installed', why: `The Python module "${gone[0].module}" is not installed.` }; }
+      let near = false;
+      if (target === 'python') { const gone = missingPythonModules(tool, build.results, build.outDir, build.base); if (gone.length) return { ...at, state: 'not installed', why: `The Python module "${gone[0].module}" is not installed.` }; near = !!gone.near; }
       change?.(target, build.outDir);
-      const r = TOOLS[target].run(build.outDir, { cwd: build.base, timeout });
+      const r = TOOLS[target].run(build.outDir, { cwd: build.base, timeout, ...(near ? { near } : {}) });
       const said = `${r.stderr ?? ''}`.trim();
       if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { ...at, state: 'took too long', why: `Stopped after ${timeout / 1000} seconds.` };
       const got = results(r.stdout);
@@ -82,6 +83,8 @@ export function testEverywhere({ root, single = null, targets = Object.keys(PORT
       const differences = expected.map((e) => ({ e, g: got.find((x) => x.file === e.file && x.line === e.line && x.title === e.title) })).filter(({ e, g }) => !g || g.passed !== e.passed || g.said !== e.said)
         .map(({ e, g }) => ({ test: e.title, file: e.file, line: e.line, thunder: e.passed ? 'passes' : e.said, here: !g ? 'no result' : g.passed ? 'passes' : g.said || /^.*(?:Error|Exception|panic)\b.*$/m.exec(said)?.[0].trim() || 'stopped with no answer' }));
       if (got.length < total) return { ...at, state: 'stopped', why: said || `Only ${got.length} of ${total} tests reported a result.`, differences };
+      // A library of this language runs only here, so the Thunder engine had no answer to compare with. That is not agreement.
+      if (expected.length < total) return { ...at, state: 'not compared', ran: got.length, why: `${got.filter((g) => g.passed).length} of ${total} test${total === 1 ? '' : 's'} pass here. The Thunder engine could not run this program, so there is no second answer to compare with.` };
       return { ...at, state: differences.length ? 'differs' : 'agrees', ran: got.length, ...(differences.length ? { differences } : {}) };
     });
     return {
@@ -117,7 +120,7 @@ function followed(t) {
 /** The report in words, one line per language. */
 export function renderEverywhere(r) {
   const L = [], n = r.tests.total, s = (k) => (k === 1 ? '' : 's');
-  L.push(`Thunder engine   ${r.tests.passed} of ${n} test${s(n)} pass${r.tests.passed === 1 && n === 1 ? 'es' : ''}`);
+  L.push(r.tests.passed + r.tests.failed.length < n ? 'Thunder engine   could not run this program' : `Thunder engine   ${r.tests.passed} of ${n} test${s(n)} pass${r.tests.passed === 1 && n === 1 ? 'es' : ''}`);
   for (const t of r.tests.failed) L.push(`  FAIL  ${t.title} (${t.file}, line ${t.line}): ${t.said}`);
   for (const t of r.targets) {
     if (t.built) L.push(`${t.name}, the code in ${t.built}`);
@@ -129,7 +132,7 @@ export function renderEverywhere(r) {
     for (const d of t.differences ?? []) L.push(`  ${d.test} (${d.file}, line ${d.line})`, `    Thunder: ${d.thunder}`, `    ${t.name}: ${d.here}`);
     if (t.differences?.length && t.command) L.push(`  See it: ${t.command}`);
   }
-  const agrees = r.targets.filter((t) => t.state === 'agrees').length, unchecked = r.targets.filter((t) => ['not installed', 'refused', 'out of date'].includes(t.state)).length;
+  const agrees = r.targets.filter((t) => t.state === 'agrees').length, unchecked = r.targets.filter((t) => ['not installed', 'refused', 'out of date', 'not compared'].includes(t.state)).length;
   L.push('', r.complete ? `${agrees === 1 ? `${r.targets[0].name}` : `All ${agrees} languages`} gave the Thunder engine's answer on every test.`
     : `${agrees} of ${r.targets.length} languages gave the Thunder engine's answer on every test${r.agree ? '' : '; at least one did not'}${unchecked ? `; ${unchecked} not checked` : ''}.`,
   r.targets.length && r.targets.every((t) => t.proof?.evidenceLevel === 'proven') ? 'Proven covers every input above. It relies on the small runtime next to the code, and on the language itself.'

@@ -26,10 +26,11 @@ test('a program that compiles still runs and tests as before', () => {
   assert.match(t.stdout, /FAIL {2}wrong/);
 });
 
-test('a name that is only "a", "an", or "the" says Thunder skips those words', () => {
-  const r = compileCore('To add:\n  Receive a and b\n  Give a + b\n', { file: 'main.thunder' });
+test('a name that is only "an" or "the" says Thunder skips those words; "a" alone is a name', () => {
+  assert.equal(compileCore('To add:\n  Receive a and b\n  Give a + b\n', { file: 'main.thunder' }).ok, true);
+  const r = compileCore('To add:\n  Receive an and b\n  Give b\n', { file: 'main.thunder' });
   assert.equal(r.ok, false);
-  assert.match(r.diagnostics[0].message, /"a" can't be a name on its own: Thunder skips "a", "an", and "the"/);
+  assert.match(r.diagnostics[0].message, /"an" can't be a name on its own: Thunder skips "a", "an", and "the"/);
   assert.match(r.diagnostics[0].hint, /first number/);
   assert.equal(compileCore('To f:\n  Receive the total\n  Give total\nsay f with 3\n', { file: 'main.thunder' }).ok, true);
 });

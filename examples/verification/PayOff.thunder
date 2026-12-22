@@ -1,0 +1,21 @@
+A Plan has:
+  payments is whole number
+  paid is money
+  last is money
+
+# Pay $10 at a time while at least $10 is left. What is left then is the last payment.
+To pay off with debt as money:
+  Set left to debt
+  Set paid to $0
+  Set payments to 0
+  Repeat while left is at least $10:
+    Decrease left by $10
+    Increase paid by $10
+    Increase payments by 1
+  Give a new Plan with payments payments and paid paid and last left
+
+Test "$25 is two payments, and $5 at the end":
+  Set plan to pay off with $25
+  Expect plan's payments to be 2
+  Expect plan's paid to be $20
+  Expect plan's last to be $5

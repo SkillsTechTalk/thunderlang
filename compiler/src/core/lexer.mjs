@@ -48,8 +48,8 @@ export function tokenizeLine(text, line, colOffset = 0) {
       toks.push({ t: 'money', text: m[0].replace(/_/g, ''), col, line }); i += 1 + m[0].length; continue;
     }
     if (/[0-9]/.test(c)) {
-      const m = text.slice(i).match(/^[0-9][0-9_]*(\.[0-9]+)?/);
-      const num = m[0].replace(/_/g, '');
+      const m = text.slice(i).match(/^[0-9][0-9_]*(\.[0-9]+)?(?:[eE][-+]?[0-9]+(?![A-Za-z_]))?/);
+      const num = withoutExponent(m[0].replace(/_/g, ''));
       i += m[0].length;
       if (at() === '%') { toks.push({ t: 'percent', text: num, col, line }); i++; continue; }
       toks.push({ t: 'num', text: num, whole: !num.includes('.'), col, line }); continue;
@@ -141,4 +141,19 @@ export function lex(source) {
     }
   });
   return { lines, diagnostics };
+}
+
+/**
+ * 1e-9 and 2.5e3, as people write very small and very large numbers, read as the exact decimal they stand for
+ * (0.000000001 and 2500.0): worked out on the digits, so nothing is rounded. A number written this way is a decimal.
+ */
+export function withoutExponent(num) {
+  const m = /^([0-9]+)(?:\.([0-9]+))?[eE]([-+]?[0-9]+)$/.exec(num);
+  if (!m) return num;
+  const digits = m[1] + (m[2] ?? ''), exp = Number(m[3]) + m[1].length;
+  if (Math.abs(exp) > 400) return num;
+  let whole, frac;
+  if (exp <= 0) { whole = '0'; frac = '0'.repeat(-exp) + digits; } else if (exp >= digits.length) { whole = digits + '0'.repeat(exp - digits.length); frac = ''; } else { whole = digits.slice(0, exp); frac = digits.slice(exp); }
+  whole = whole.replace(/^0+(?=\d)/, ''); frac = frac.replace(/0+$/, '');
+  return `${whole}.${frac || '0'}`;
 }

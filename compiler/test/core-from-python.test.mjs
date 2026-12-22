@@ -58,7 +58,7 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
     "      say \"unpaid: {o's id}\"",
     '  For each i from 1 to n:',
     '    say i',
-    '  Stop with "negative" when total is less than 0',
+    '  Stop with "negative" when total is below 0',
     '  Give total',
     '',
   ].join('\n'));
@@ -68,7 +68,7 @@ test('loops, fields, increases, range, else-if chains, f-strings, and raise', ()
 
 test('// is Core\'s "rounded down"', () => {
   const r = fn('def f(a, b):\n    return a // b\n');
-  assert.match(r.core, /Give a_ \/ b rounded down/);
+  assert.match(r.core, /Give a \/ b rounded down/);
   assert.equal(r.compiles, true);
 });
 
@@ -107,7 +107,7 @@ test('module values become kept values; list positions shift to count from 1; na
   assert.equal(coreName('is_adult'), 'is_adult'); // "is" belongs to Thunder
   assert.equal(coreName('say_hi'), 'say_hi'); // "say" starts a Core statement
   assert.equal(coreName('_private'), '_private');
-  assert.equal(coreName('a'), 'a_'); // a whole Thunder word gets an underscore
+  assert.equal(coreName('a'), 'a'); // a whole Thunder word gets an underscore
   assert.equal(coreName('to'), 'to_');
   assert.equal(coreText('a {b} "c"'), '"a {{b} \\"c\\""');
 });
@@ -120,7 +120,7 @@ test('a yes/no named is_member reads as member, unless the function already has 
   const r = fn('def price(cost, is_member):\n    if is_member:\n        return cost * 0.9\n    return cost\n');
   assert.equal(r.core, 'To price with cost and member:\n  Give cost * 0.9 when member\n  Give cost\n');
   assert.equal(r.compiles, true);
-  assert.equal(fn('def f(xs):\n    is_empty = len(xs) == 0\n    if is_empty:\n        return 1\n    return 2\n').core, 'To f with xs:\n  Set empty to (the count of xs) is 0\n  Give 1 when empty\n  Give 2\n');
+  assert.equal(fn('def f(xs):\n    is_empty = len(xs) == 0\n    if is_empty:\n        return 1\n    return 2\n').core, 'To f with xs:\n  Set empty to count of xs is 0\n  Give 1 when empty\n  Give 2\n');
   const both = fn('def price(member, is_member):\n    if is_member:\n        return member\n    return 0\n');
   assert.match(both.core, /^To price with member and is_member:/);
 });
@@ -177,7 +177,7 @@ test('thunder read <file.py> --as-core prints the Core, and says what is exact a
     writeFileSync(join(dir, 'shop.py'), 'def total(xs):\n    return sum(xs)\n\ndef words(t):\n    return round(t, 2)\n');
     const r = spawnSync(process.execPath, [CLI, 'read', join(dir, 'shop.py'), '--as-core'], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /^To total with xs:\n {2}Give the sum of xs\n/);
+    assert.match(r.stdout, /^To total with xs:\n {2}Give sum of xs\n/);
     assert.match(r.stderr, /1 of 2 functions printed exactly as Thunder Core; 1 line not translated/);
     assert.match(r.stderr, /words: not safely editable: line 5: Python round\(\) rounds halves to even/);
     const j = JSON.parse(spawnSync(process.execPath, [CLI, 'read', join(dir, 'shop.py'), '--as-core', '--json'], { encoding: 'utf8' }).stdout);
@@ -222,7 +222,7 @@ test('a method is a Core function that receives the object first; self.other() i
   const r = pythonToCore(ACCOUNT);
   assert.equal(compileCore(r.core).ok, true);
   assert.match(r.core, /^An Account has:\n {2}owner is anything\n {2}balance is whole number\n/);
-  assert.match(r.core, /To Account withdraw with self and amount:\n {2}Stop with "insufficient" when not \(\(Account can withdraw with self and amount\) is true\)\n {2}Decrease self's balance by amount\n/);
+  assert.match(r.core, /To Account withdraw with self and amount:\n {2}Stop with "insufficient" when \(Account can withdraw with self and amount\) is not true\n {2}Decrease self's balance by amount\n/);
   assert.match(r.core, /To Account fee with amount:\n {2}Give amount \* 0\.01\n/); // a static method has no self
   const by = Object.fromEntries(r.functions.map((f) => [f.name, f]));
   assert.equal(by.withdraw.exact, true);

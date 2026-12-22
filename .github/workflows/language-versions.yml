@@ -9,7 +9,7 @@ on:
     - cron: '17 6 * * 1'
   workflow_dispatch:
   pull_request:
-    paths: ['.github/workflows/language-versions.yml', 'compiler/src/core/target-*.mjs', 'compiler/src/core/runtime-*.mjs', 'compiler/src/target-*.mjs']
+    paths: ['.github/workflows/language-versions.yml', 'compiler/src/core/**', 'compiler/test/core-native-libraries.test.mjs', 'compiler/src/target-*.mjs']
 
 permissions:
   contents: read
@@ -45,6 +45,12 @@ jobs:
       - run: node --test compiler/test/core-*.test.mjs
         env:
           TL_NATIVE_TARGETS: '1'
+
+      - name: Exercise the Maven, Go module and Cargo examples with real dependencies
+        if: matrix.name == 'oldest'
+        run: node --test compiler/test/core-native-libraries.test.mjs
+        env:
+          THUNDER_NETWORK_TESTS: '1'
 
   # Decisions compiled to Go, Rust, C#, and Java: their examples are run against the generated code here. Without the
   # toolchains (every other job) these tests skip, so this is the job that backs the "Compile rules" claim.

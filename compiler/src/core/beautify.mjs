@@ -3,7 +3,7 @@
 
 import { marked, unmarked } from './comments.mjs';
 
-const ONE = /^(?:Give|Stop with|Set|Say|Add|Remove|Increase|Decrease)\b/;
+const ONE = /^(?:Give|Stop with|Set|Say|Add|Remove|Increase|Decrease|Skip to the next one$|Leave the loop$)\b/;
 const indentOf = (l) => l.length - l.trimStart().length;
 // (" when " outside quotes: a line that already has one keeps its block, so a condition is never read twice.)
 const hasWhen = (l) => / when /.test(l.replace(/"(?:\\.|[^"\\])*"/g, '""'));

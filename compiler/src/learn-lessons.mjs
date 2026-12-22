@@ -651,7 +651,7 @@ export const WRITE_LESSONS = [
     part: "write",
     concept: "Conditions: the program chooses what to do",
     title: "Write a choice and run it",
-    idea: "Open hello/src/main.thunder, write your own lines, and run it again. Delete hello/tests/greet.thunder too: it tests the greeting you just replaced. Thunder checks what you wrote first and explains any mistake by its line. By default your program runs as Python (Python 3.10 or newer); add --engine thunder to run it without Python. Python is the only full target today.",
+    idea: "Open hello/src/main.thunder, write your own lines, and run it again. Delete hello/tests/greet.thunder too: it tests the greeting you just replaced. Thunder checks what you wrote first and explains any mistake by its line. By default your program runs as Python (Python 3.10 or newer); add --engine thunder to run it without Python. The same program also builds as TypeScript, C#, Java, Go, and Rust with --target.",
     picture: "A fork in a path with a sign: one way when the total is big enough, the other way otherwise.",
     commands: ["thunder run hello", "thunder run hello --engine thunder"],
     files: [{ language: "thunder", label: "hello/src/main.thunder", code: CHOOSE }],
@@ -688,6 +688,8 @@ export const WRITE_LESSONS = [
     ],
     questions: [
       { q: "How would you count only the scores of 90 or more?", a: "Inside the loop, add a choice: When score is at least 90: Increase count by 1." },
+      { q: "What is another way to write Increase total by score?", a: "total becomes total + score. becomes changes the value a name already has; Set total to 0 gives the name its first value." },
+      { q: "How would you say the numbers 0, 1, 2 without making a list?", a: "For each i below 3: counts from 0 and stops before 3. To include both ends, write For each n from 1 to 3: instead, which counts 1, 2, 3." },
     ],
   },
   {

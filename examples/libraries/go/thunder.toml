@@ -1,0 +1,7 @@
+[project]
+name = "go-library"
+
+[build]
+target = "go"
+source = "."
+entry = "main.thunder"

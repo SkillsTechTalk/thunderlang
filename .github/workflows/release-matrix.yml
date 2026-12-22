@@ -1,0 +1,53 @@
+name: Release matrix
+
+# The package as people get it, on the three systems people use: packed, installed with no network in an empty folder, then
+# the same programs in all six languages (compiler/scripts/release-matrix.mjs). A language that is missing fails the job.
+# By hand before a release, and weekly.
+
+on:
+  schedule:
+    - cron: '41 6 * * 3'
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/release-matrix.yml', 'compiler/scripts/release-matrix.mjs']
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - uses: actions/setup-go@v5
+        with: { go-version: 'stable', cache: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - run: node compiler/scripts/release-matrix.mjs --require all
+
+  # One wrong amount, followed from what the program did back to the line that did it (examples/verification).
+  follow-a-defect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: '8.0.x' }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq z3
+      - run: node examples/verification/follow-a-defect.mjs csharp

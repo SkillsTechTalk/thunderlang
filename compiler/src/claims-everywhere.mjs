@@ -17,7 +17,7 @@ import { PORTABLE, testEverywhere } from './core/everywhere.mjs';
 import { builtIn, compareBuilt, generatedFrom, useBuilt } from './core/follow.mjs';
 
 /** "Rule.thunder, line 13 (reached from line 25): too much  [TC507]" is the rule stopping, said as Thunder says it. */
-const stopped = (said) => { const m = /^\S+, line \d+(?: \(reached from line \d+\))?: (.*?) +\[TC507\]$/s.exec(said); return m ? `stops: ${m[1]}` : said; };
+const stopped = (said) => { const m = /^\S+, line \d+(?: \(reached from [^)]*\))?: (.*?) +\[TC507\]$/s.exec(said); return m ? `stops: ${m[1]}` : said; };
 const money = (v) => `${String(v).startsWith('-') ? '-' : ''}$${String(v).replace('-', '')}`;
 const written = (v, kind) => (v === null ? null : typeof v === 'boolean' ? (v ? 'yes' : 'no') : typeof v === 'object' ? null : kind === 'money' ? money(v) : kind === 'text' ? (/[{}\\\n"]/.test(v) ? null : `"${v}"`) : String(v));
 /** The same numbers every time: a seeded generator (mulberry32). */

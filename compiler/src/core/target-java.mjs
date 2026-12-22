@@ -1,4 +1,4 @@
-// Thunder Core -> Java (17 or newer).
+// Thunder Core -> Java (17 or newer; the JDK only).
 //
 // The same checked program the Python target, the Thunder engine, and the TypeScript target use (compileCore ->
 // program + info), and the same meaning: every statement does what the Thunder engine does for it, and every
@@ -15,6 +15,7 @@
 //   - a statement after a return or a throw is an error, so such a step is wrapped in `if (true) { … }`;
 //   - there are no default inputs, so a function with defaults gets one short overload per number of inputs.
 
+import { HOMES } from './libraries.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
@@ -157,6 +158,8 @@ class Gen {
     const C = [...this.info.records, ...this.info.consts].some((x) => id(x.py) === this.cls) ? `${this.pkg}.${this.cls}` : this.cls;
     this.ind = 1;
     for (const r of this.info.records.filter(own)) { this.blank(); this.record(r); }
+    const libraries = (this.info.modules ?? []).filter((m) => own(m) && HOMES[m.ecosystem]?.target === 'java');
+    if (libraries.length) { this.usesLibraries = true; this.blank(); for (const m of libraries) this.emit(`public static final Object ${id(m.py)} = ThunderLibraries.library(${javaString(m.module)});`, m.line); }
     const consts = this.info.consts.filter(own);
     if (consts.length) {
       this.blank();
@@ -209,6 +212,7 @@ class Gen {
       '',
       'import java.math.BigInteger;',
       'import thunder.T;',
+      ...(this.usesLibraries ? ['import thunder.ThunderLibraries;'] : []),
       '',
       `public final class ${this.cls} {`,
       `    static final String FILE = ${javaString(this.source)};`,
@@ -488,12 +492,12 @@ class Gen {
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
       case 'scoped': {
-        const file = this.x(s.e), e = this.fresh('failure');
+        const file = this.x(s.e), e = this.fresh('failure'), close = s.lib ? 'ThunderLibraries.closeLibrary' : 'T.closeAfter';
         this.emit('try {', L);
         this.ind++; this.block(s.body, isVoid); this.ind--;
         this.emit(`} catch (Throwable ${e}) {`, L);
-        this.emit(`  T.closeAfter(${file}, true); throw ${e};`);
-        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        this.emit(`  ${close}(${file}, true); throw ${e};`);
+        this.emit(`} finally { ${close}(${file}, false); }`, L);
         return;
       }
       case 'tryFail': {
@@ -599,9 +603,6 @@ class Gen {
       case 'str': return this.str(e, ctx);
       case 'list': return e.items ? `T.list(${e.items.map(sub).join(', ')})` : 'T.newMap()';
       case 'map': return 'T.newMap()';
-      case 'dot':
-        if (!['java', 'maven'].includes(e.obj.ref?.ecosystem)) throw new Error('This call needs a library outside Java.');
-        return `T.callJava(${e.obj.ref.module}.class, ${javaString(e.attr)}, new Object[]{${e.args.map(sub).join(', ')}})`;
       case 'name': {
         const r = e.ref ?? {};
         if (r.kind === 'subject') return ctx.subject ?? 'null';
@@ -612,7 +613,8 @@ class Gen {
         const name = this.boxed.has(py) ? `${id(py)}.v` : this.global(py);
         return e.maybeUnset ? `T.wasSet(${name}, ${javaString(py)})` : name;
       }
-      case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
+      case 'dot': this.usesLibraries = true; return e.args ? `ThunderLibraries.call(${[sub(e.obj), javaString(e.attr), ...e.args.map(sub)].join(', ')})` : `ThunderLibraries.get(${sub(e.obj)}, ${javaString(e.attr)})`;
+      case 'fn': return `${e.fn === 'openLibrary' ? 'ThunderLibraries' : 'T'}.${e.fn}(${e.args.map(sub).join(', ')})`;
       case 'when': return `(${this.yn(e.cond, ctx)} ? (Object) ${sub(e.a)} : ${sub(e.b)})`;
       case 'funcValue': return `T.makeFunction(${javaString(e.id)}, ${javaString(e.text)}, ${e.n}, new Object[] { ${(e.caps ?? []).map(sub).join(', ')} }, a -> ${this.global(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}))`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;

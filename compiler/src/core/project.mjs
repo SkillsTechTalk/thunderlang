@@ -3,7 +3,7 @@
 // Source ownership: in a Thunder project the .thunder files are the source. generated/ is a build artifact,
 // rewritten by every build; it is never read back.
 
-import { nativeRefusals, nativeDependencies, packageSource } from './native-libraries.mjs';
+import { compileFiles, filesUsed, besides, programOf } from './files.mjs';
 import { LANGUAGE_VERSION } from './kind.mjs';
 import { spawnServing } from './serving.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync } from 'node:fs';
@@ -19,6 +19,7 @@ import { writeJava, javaDiagnostics } from './java-run.mjs';
 import { writeReact, reactDiagnostics } from './react-run.mjs';
 import { hasScreens } from './target-react.mjs';
 import { diag } from './diagnostics.mjs';
+import { libraryRefusals, versionConflicts } from './libraries.mjs';
 import { npmRefusals, dotnetRefusals } from './target-typescript.mjs';
 
 /** The languages a Thunder Core project can be compiled to. */
@@ -62,6 +63,8 @@ export function moduleNameFor(file) {
   return n;
 }
 
+const slashed = (p) => p.split('\\').join('/');
+
 /**
  * Compile a project (or a single file when `single` is given). Writes generated/python/<module>.py for every
  * file plus thunder_runtime.py. Returns { ok, results: [{ file, module, ok, diagnostics }], outDir, entryModule }.
@@ -81,10 +84,19 @@ export function buildProject({ root, single = null, includeTests = false, write 
   const results = [];
   const used = new Set();
   const uniqueModule = (f, prefix = '') => { let n = prefix + moduleNameFor(f); let k = 2; while (used.has(n)) n = `${prefix}${moduleNameFor(f)}_${k++}`; used.add(n); return n; };
-  for (const f of srcFiles) {
-    const rel = relative(base, f).split('\\').join('/');
-    const r = compileCore(readFileSync(f, 'utf8'), { file: rel, strict, ...(simplify?.get(f) ? { simplify: (name) => simplify.get(f).has(name) } : {}) });
-    results.push({ ...r, path: f, rel, module: uniqueModule(f), kind: 'src' });
+  const given = srcFiles.map((f) => ({ path: slashed(f), rel: slashed(relative(base, f)), module: uniqueModule(f), kind: 'src', source: readFileSync(f, 'utf8'), at: f }));
+  // Files beside a file run on its own, when it uses them.
+  for (const g of given) for (const u of filesUsed(g.source)) {
+    const p = besides(g.path, u.name);
+    if (!p || given.some((x) => x.path === p) || !existsSync(p)) continue;
+    given.push({ path: p, rel: slashed(relative(base, p)), module: uniqueModule(p), kind: 'src', source: readFileSync(p, 'utf8'), at: resolve(p) });
+  }
+  for (const r of compileFiles(given, (g) => ({ file: g.rel, strict, ...(simplify?.get(g.at) ? { simplify: (name) => simplify.get(g.at).has(name) } : {}) }))) { r.path = r.at; delete r.source; delete r.at; results.push(r); }
+  // A project whose files use each other can hold several programs (a server and its screens). One file named is one
+  // program: that file and what it uses.
+  if (single && !singleTest && results.some((r) => r.uses.length)) {
+    const one = results.find((r) => r.path === resolve(single));
+    results.splice(0, results.length, ...programOf(one));
   }
   const srcOk = results.filter((r) => r.ok);
   // Tests are built against src/. While src/ has problems they would only repeat them as names they can't find,
@@ -100,7 +112,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
   if (tgt === 'rust') for (const r of results.filter((x) => x.ok)) { const d = rustDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   if (tgt === 'go') for (const r of results.filter((x) => x.ok)) { const d = goDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // An npm package (Use "<package>" from npm) exists only for the TypeScript target (TC408).
-  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...nativeRefusals(r.info, engine === 'thunder' ? null : tgt), ...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
+  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...(engine === 'thunder' ? [] : libraryRefusals(r.info, 'python', 'Python')), ...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   // The same for Java: Python modules exist only for the Python target.
   if (tgt === 'java') for (const r of results.filter((x) => x.ok)) { const d = javaDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   const entryPath = single ? resolve(single) : cfg?.entry ? join(cfg.root, cfg.entry) : join(base, cfg?.src ?? '.', 'main.thunder');
@@ -111,11 +123,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
     r.diagnostics = [...r.diagnostics, diag('TC406', r.info.screens[0].line, `"${r.info.screens[0].text}" is a screen, and screens are built as a React app, not for ${TARGET_NAMES[tgt]}.`, 'Build it with: thunder build --target react. thunder run shows the screen as an outline.')];
     r.ok = false;
   }
-  const ecosystem = packageSource(tgt);
-  if (ecosystem) nativeDependencies(results.filter((r) => r.ok), ecosystem, (r, d) => {
-    r.ok = false;
-    r.diagnostics = [...r.diagnostics, d];
-  });
+  for (const { result, d } of versionConflicts(results.filter((x) => x.ok), tgt)) { result.diagnostics = [...result.diagnostics, d]; result.ok = false; }
   const ok = results.every((r) => r.ok);
   if (ok && write && tgt === 'typescript') writeTypeScript(results, outDir);
   if (ok && write && tgt === 'react') writeReact(results, outDir, { entry });
@@ -161,21 +169,26 @@ export function missingPythonModules(python, results, outDir, cwd) {
   for (const r of results) for (const m of r.info.modules ?? []) if (!r.info.imported?.has(m) && (m.ecosystem ?? 'python') === 'python') uses.push({ file: r.file, line: m.line, module: m.module });
   if (!uses.length) return [];
   const names = [...new Set(uses.map((u) => u.module))];
-  const code = 'import importlib.util, json, sys\nsys.path[:0] = [sys.argv[1], sys.argv[2]]\ngone = []\nfor n in json.loads(sys.argv[3]):\n    try:\n        found = importlib.util.find_spec(n) is not None\n    except (ImportError, ValueError):\n        found = False\n    if not found: gone.append(n)\nprint(json.dumps(gone))';
+  const code = 'import importlib.util, json, sys\nsys.path[:1] = [sys.argv[1]]\ndef there(n):\n    try:\n        return importlib.util.find_spec(n) is not None\n    except (ImportError, ValueError):\n        return False\nnames = json.loads(sys.argv[3])\nhere = [n for n in names if there(n)]\nsys.path.append(sys.argv[2])\nimportlib.invalidate_caches()\nnear = [n for n in names if n not in here and there(n)]\nprint(json.dumps([[n for n in names if n not in here and n not in near], near]))';
   const r = spawnSync(python.cmd, ['-c', code, outDir, cwd, JSON.stringify(names)], { cwd, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
   if (r.status !== 0) return []; // could not check: running shows Python's own message
-  let gone;
-  try { gone = new Set(JSON.parse(r.stdout.trim().split('\n').pop())); } catch { return []; }
-  return uses.filter((u) => gone.has(u.module));
+  let gone, near;
+  try { [gone, near] = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return []; }
+  // near: your own .py files next to the Thunder file (or in the project's folder). Python has to be told to look there.
+  return Object.assign(uses.filter((u) => gone.includes(u.module)), { near: near.length > 0 });
 }
 
 /** The message for a Python module that is not installed (TC508). */
 export const missingPythonModuleText = (m) => `${m.file}, line ${m.line}: The Python module "${m.module}" is not installed for this Python, so nothing was run. Check the spelling, or install it (python3 -m pip install ${m.module.split('.')[0]}; a package's install name can differ from its module name).  [TC508]`;
 
-export function runPython(python, outDir, script, cwd, { serving = false } = {}) {
+/** How to start a compiled program. near: the folder with your own .py files, looked in last, so a file of yours never stands in for a module Python has. */
+export const pythonStart = (outDir, script, near = null) => (near == null ? [join(outDir, script)]
+  : ['-c', 'import runpy, sys\nfolder, script, near = sys.argv[1:4]\nsys.path[0] = folder\nsys.path.append(near)\nsys.argv[:] = [script]\nrunpy.run_path(script, run_name="__main__")', outDir, join(outDir, script), near]);
+
+export function runPython(python, outDir, script, cwd, { serving = false, near = false } = {}) {
   const opts = { cwd, stdio: 'inherit', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } };
   // A program with endpoints keeps answering until stopped: started without waiting, with stop signals passed on.
-  return (serving ? spawnServing : spawnSync)(python.cmd, [join(outDir, script)], opts);
+  return (serving ? spawnServing : spawnSync)(python.cmd, pythonStart(outDir, script, near ? cwd : null), opts);
 }
 
 export function newProject(dir, { force = false } = {}) {

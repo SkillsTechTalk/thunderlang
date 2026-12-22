@@ -69,10 +69,23 @@ const HELD = 'a key that is read from an object is in it (JavaScript gives undef
 const FIXED = 'a list made with List.of or Arrays.asList is not added to or taken from afterwards (Java stops)';
 const SORTED = 'a sorted map or set handed on as a plain one (Core would go through it in the order things were added)';
 const COMPARED = { OrderBy: 1, OrderByDescending: 1, ThenBy: 1, ThenByDescending: 1, Contains: 1, SequenceEqual: 1, Order: 0, OrderDescending: 0, Distinct: 0, ToHashSet: 0, ToDictionary: 2 };
+// JavaScript counts text in UTF-16 units: an emoji is two. These read its places exactly (a character past U+FFFF is two
+// units), so "😀A".indexOf("A") is 2 and "😀A".includes("😀", 1) is false. A JavaScript place that falls inside an emoji can
+// start or end only the empty text. Added to the program only when it uses them.
+const U16 = {
+  // (Integer.bitCount of a number that is 0 or more: how many of its binary digits are 1.)
+  binary_ones: 'def binary_ones(n):\n    count = 0\n    while n > 0:\n        count += n % 2\n        n = n // 2\n    return count\n',
+  // (A JavaScript number is a double: a whole number past 2^53 is the nearest one it can hold, a tie going to the even one.)
+  js_value: 'def js_value(n):\n    m = -n if n < 0 else n\n    if m <= 9007199254740992:\n        return n\n    p = 1\n    while m // p >= 9007199254740992:\n        p *= 2\n    q = m // p\n    r = m % p\n    if r * 2 > p or (r * 2 == p and q % 2 == 1):\n        q += 1\n    m = q * p\n    if m >= 2 ** 1024:\n        raise ValueError("JavaScript reads this number as Infinity, which is not a whole number")\n    return -m if n < 0 else m\n',
+  js_place: 'def js_place(s, t):\n    p = s.find(t)\n    if p < 0:\n        return -1\n    return sum(2 if ord(c) > 65535 else 1 for c in s[:p])\n',
+  js_rest: 'def js_rest(s, k):\n    n = 0\n    i = 0\n    while i < len(s) and n < k:\n        n += 2 if ord(s[i]) > 65535 else 1\n        i += 1\n    return s[i:]\n',
+  js_begins: 'def js_begins(s, t, k):\n    n = 0\n    i = 0\n    while i < len(s) and n < k:\n        n += 2 if ord(s[i]) > 65535 else 1\n        i += 1\n    if k > 0 and n > k:\n        return t == ""\n    return s[i:].startswith(t)\n',
+  js_finishes: 'def js_finishes(s, t, k):\n    n = 0\n    i = 0\n    while i < len(s) and n < k:\n        n += 2 if ord(s[i]) > 65535 else 1\n        i += 1\n    if k > 0 and n > k:\n        return t == ""\n    return s[:i].endswith(t)\n',
+};
 class Writer {
   constructor(file, lang, src) {
     this.file = file; this.lang = lang; this.src = src; this.js = lang === 'typescript' || lang === 'javascript'; this.cs = lang === 'csharp';
-    this.out = []; this.functions = new Map(); this.assumes = new Map(); this.depth = 0; this.heap = false; this.math = false;
+    this.out = []; this.functions = new Map(); this.assumes = new Map(); this.depth = 0; this.heap = false; this.math = false; this.u16 = new Set();
     this.classes = new Map(); this.top = new Map(); this.values = new Map(); this.taken = new Set();
   }
   emit(text, line = this.line) { this.out.push({ text: '    '.repeat(this.depth) + text, line }); }
@@ -209,10 +222,10 @@ class Writer {
     for (const f of fnList.filter((x) => !x.isMethod)) this.func(f);
     void body;
     if (main.length) { this.begin({ m: { params: [], body: { k: 'block', body: main.map((x) => x.s) } }, info: null, isMethod: false, ret: VOID, top: true }); for (const x of main) this.step(x.s); if (this.over) this.notes.add(OVER[this.lang]); if (this.notes.size) this.assumes.set(0, [...this.notes]); }
-    const head = [...(this.heap ? ['import heapq'] : []), ...(this.math ? ['import math'] : [])].map((text) => ({ text, line: 1 }));
+    const head = [...(this.heap ? ['import heapq'] : []), ...(this.math ? ['import math'] : []), ...[...this.u16].sort().flatMap((h) => U16[h].split('\n'))].map((text) => ({ text, line: 1 }));
     const lines = [...head, ...this.out];
     const shift = (m) => new Map([...m].map(([k, v]) => [k + head.length, v]));
-    return { steps: main.length > 0, python: lines.map((l) => l.text).join('\n') + '\n', lines: lines.map((l) => l.line), functions: shift(this.functions), assumes: shift(this.assumes) };
+    return { steps: main.length > 0, python: lines.map((l) => l.text).join('\n') + '\n', lines: lines.map((l) => l.line), functions: shift(this.functions), assumes: shift(this.assumes), helpers: new Set(this.u16) };
   }
   value0(v) {
     this.line = v.line; this.begin(null);
@@ -1266,7 +1279,7 @@ class Writer {
       const own = this.fn?.info?.methods.get(f.v); if (own) { const m = this.pick(own, a.length); return this.own(m, m.isMethod ? (this.fn.isMethod ? 'self' : no('calls a method without its object')) : null, a); }
       for (const c of this.classes.values()) if (c.methods.has(f.v) && this.insideOf(c, this.fn?.info)) { const m = this.pick(c.methods.get(f.v), a.length); if (!m.isMethod) return this.own(m, null, a); }
       const top = this.top.get(f.v); if (top) return this.own(this.pick(top, a.length), null, a);
-      if (this.js) { if (f.v === 'parseInt' && (a.length === 1 || a.length === 2)) { if (a.length === 2 && numOf(a[1]) !== 10) no(numOf(a[1]) === null ? 'parseInt with a base that is worked out (Core reads text as a number in base 10 only)' : `parseInt with base ${numOf(a[1])} (Core reads text as a number in base 10 only)`); if (this.typeOf(a[0]).k !== 'text') no('parseInt of a number'); this.note('text read as a number holds only digits'); return { s: `int(${this.e(a[0]).s})`, t: NUM }; } if (f.v === 'Number' && a.length === 1) { const x = this.e(a[0]); if (x.t.k === 'num') return x; if (x.t.k === 'long') return { ...x, t: NUM }; if (x.t.k === 'text') { this.note('text read as a number holds only digits'); return { s: `int(${x.s})`, t: NUM }; } if (x.t.k === 'bool') return { s: `1 if ${x.s} else 0`, t: NUM }; } if (f.v === 'String' && a.length === 1) return { s: this.text(a[0]), t: STR }; if (f.v === 'BigInt' && a.length === 1) return { ...this.e(a[0]), t: LONG }; }
+      if (this.js) { if (f.v === 'parseInt' && (a.length === 1 || a.length === 2)) { if (a.length === 2 && numOf(a[1]) !== 10) no(numOf(a[1]) === null ? 'parseInt with a base that is worked out (Core reads text as a number in base 10 only)' : `parseInt with base ${numOf(a[1])} (Core reads text as a number in base 10 only)`); if (this.typeOf(a[0]).k !== 'text') no('parseInt of a number'); this.note('text read as a number holds only digits'); this.u16.add('js_value'); return { s: `js_value(int(${this.e(a[0]).s}))`, t: NUM }; } if (f.v === 'Number' && a.length === 1) { const x = this.e(a[0]); if (x.t.k === 'num') return x; if (x.t.k === 'long') return { ...x, t: NUM }; if (x.t.k === 'text') { this.note('text read as a number holds only digits'); this.u16.add('js_value'); return { s: `js_value(int(${x.s}))`, t: NUM }; } if (x.t.k === 'bool') return { s: `1 if ${x.s} else 0`, t: NUM }; } if (f.v === 'String' && a.length === 1) return { s: this.text(a[0]), t: STR }; if (f.v === 'BigInt' && a.length === 1) return { ...this.e(a[0]), t: LONG }; }
       if (f.v === 'ReferenceEquals') return this.library('object', f.v, a, false);
       return no(`calls ${f.v}(), which Thunder does not know`);
     }
@@ -1493,7 +1506,7 @@ class Writer {
         if (m === 'valueOf' && n === 1) { const y = x(0); return y.t.k === 'text' ? { s: `int(${y.s})`, t: INT } : { ...y, t: { ...y.t, box: true } }; }
         if (m === 'toString' && n === 1) return { s: this.text(a[0]), t: STR };
         if (['max', 'min'].includes(m)) return this.library('Math', m, a); if (m === 'sum') { this.over = true; return { s: `${atom(this.int(a[0]))} + ${atom(this.int(a[1]))}`, t: INT }; }
-        if (m === 'bitCount') no('a count of the bits of a number'); if (m === 'compare' && n === 2 && !this.calls(a[0]) && !this.calls(a[1])) { const l = atom(this.int(a[0])), r = atom(this.int(a[1])); return { s: `-1 if ${l} < ${r} else (1 if ${l} > ${r} else 0)`, t: INT }; } if (m === 'compare' || m === 'signum') no(`${o}.${m} outside an order`); return null;
+        if (m === 'bitCount') { if (n !== 1 || !this.nn(a[0])) no('a count of the bits of a number that can be below 0'); if (/\bbinary_?ones\b/i.test(this.src)) no('a count of the bits of a number, in code that has its own binaryOnes'); this.u16.add('binary_ones'); return { s: `binary_ones(${this.int(a[0])})`, t: INT, nn: true }; } if (m === 'compare' && n === 2 && !this.calls(a[0]) && !this.calls(a[1])) { const l = atom(this.int(a[0])), r = atom(this.int(a[1])); return { s: `-1 if ${l} < ${r} else (1 if ${l} > ${r} else 0)`, t: INT }; } if (m === 'compare' || m === 'signum') no(`${o}.${m} outside an order`); return null;
       case 'Character': case 'char': {
         const M = m[0].toLowerCase() + m.slice(1), y = x(0); if (['valueOf', 'toString'].includes(M)) return { s: y.s, t: M === 'toString' ? STR : CHR };
         if (y.t.k !== 'char') no(`${o}.${m} of a number`);
@@ -1600,12 +1613,12 @@ class Writer {
         case 'charCodeAt': this.units(); return { s: `ord(${s}[${this.key(a[0], x)}])`, t: NUM, nn: true };
         case 'isEmpty': return { s: `len(${x.s}) == 0`, t: YES };
         case 'substring': case 'slice': case 'subSequence': { this.units(); if (!this.js || M === 'substring') { if (n > 1 || (this.js ? numOf(a[0]) === null : numOf(a[0]) !== 0)) this.note('the parts of a text that are asked for are there'); } if (this.js && M === 'slice') this.ends(a); if (this.js && M === 'substring' && (a.some((y) => numOf(y) < 0) || (n > 1 && numOf(a[0]) !== null && numOf(a[1]) !== null && numOf(a[0]) > numOf(a[1])))) no('substring() of a part written backwards'); const i = this.int(a[0]); if (this.cs) return { s: n === 1 ? `${s}[${i}:]` : `${s}[${i === '0' ? '' : i}:${i === '0' ? this.int(a[1]) : `${atom(i)} + ${atom(this.int(a[1]))}`}]`, t: STR }; return { s: `${s}[${i}:${n > 1 ? this.int(a[1]) : ''}]`, t: STR }; }
-        case 'indexOf': if (n !== 1) no('indexOf with a starting place'); return this.find(x.s, this.give(a[0], STR)); case 'contains': case 'includes': if (n === 2 && this.js) return { s: `${atom(this.give(a[0], STR))} in ${this.textFrom(s, a[1])}`, t: YES }; if (n === 2 && this.cs) { if (!this.ordinal(a[1])) no(`${m}() with a way of comparing other than StringComparison.Ordinal`); return { s: `${atom(this.give(a[0], STR))} in ${s}`, t: YES }; } if (n !== 1) return null; return { s: `${atom(this.give(a[0], STR))} in ${s}`, t: YES };
+        case 'indexOf': if (n !== 1) no('indexOf with a starting place'); if (this.js) { this.u16.add('js_place'); return { s: `js_place(${x.s}, ${this.give(a[0], STR)})`, t: NUM, nn: false }; } return this.find(x.s, this.give(a[0], STR)); case 'contains': case 'includes': if (n === 2 && this.js) { this.u16.add('js_rest'); return { s: `${atom(this.give(a[0], STR))} in js_rest(${x.s}, ${this.whereAt(a[1])})`, t: YES }; } if (n === 2 && this.cs) { if (!this.ordinal(a[1])) no(`${m}() with a way of comparing other than StringComparison.Ordinal`); return { s: `${atom(this.give(a[0], STR))} in ${s}`, t: YES }; } if (n !== 1) return null; return { s: `${atom(this.give(a[0], STR))} in ${s}`, t: YES };
         case 'startsWith': case 'endsWith': {
           const w = this.give(a[0], STR), py = M === 'startsWith' ? 'startswith' : 'endswith';
           if (n === 2 && this.cs) { if (!this.ordinal(a[1])) no(`${m}() with a way of comparing other than StringComparison.Ordinal`); return { s: `${s}.${py}(${w})`, t: YES }; }
           // (JavaScript: a place below 0 is the start, one past the end is the end. Java: a place outside the text is no.)
-          if (n === 2 && this.js) { this.units(); return { s: `${atom(M === 'startsWith' ? this.textFrom(s, a[1]) : this.textTo(s, a[1]))}.${py}(${w})`, t: YES }; }
+          if (n === 2 && this.js) { const h = M === 'startsWith' ? 'js_begins' : 'js_finishes'; this.u16.add(h); return { s: `${h}(${x.s}, ${w}, ${this.whereAt(a[1])})`, t: YES }; }
           if (n === 2 && this.lang === 'java' && M === 'startsWith') { this.units(); const k = numOf(a[1]), at = k === null && strip(a[1]).k === 'name' ? this.int(a[1]) : k === null ? no('startsWith() from a place that is worked out') : String(k); if (k !== null && k < 0) return { s: 'False', t: YES }; if (!/^\w+$/.test(x.s)) no('startsWith() from a place, in text that is worked out'); return { s: `${k === null ? `${at} >= 0 and ` : ''}len(${x.s}) >= ${at} and ${s}[${at}:].startswith(${w})`, t: YES }; }
           if (n !== 1) return null; return { s: `${s}.${py}(${w})`, t: YES };
         }
@@ -1648,7 +1661,8 @@ class Writer {
       case 'get': case 'elementAt': case 'ElementAt': return { s: `${s}[${this.key(a[0], x)}]`, t: t.of };
       case 'set': { if (!asStep) return null; const k = this.ahead(a[0], a[1], this.key(a[0], x)); return step(`${s}[${k}] = ${g(1)}`); }
       case 'add': case 'Add': if (n === 2) return step(`${x.s}.insert(${this.int(a[0])}, ${g(1)})`); return step(`${x.s}.append(${g(0)})`);
-      case 'push': if (a.some((y) => y.k === 'spread')) return step(...a.map((y, i) => (y.k === 'spread' ? `${x.s}.extend(${this.e(y.e).s})` : `${x.s}.append(${g(i)})`))); return step(...a.map((_, i) => `${x.s}.append(${g(i)})`));
+      case 'push': if (a.some((y) => y.k === 'spread')) return step(...a.map((y, i) => (y.k === 'spread' ? `${x.s}.extend(${this.e(y.e).s})` : `${x.s}.append(${g(i)})`))); if (a.length > 1) return step(`${x.s}.extend([${a.map((_, i) => g(i)).join(', ')}])`); // every value is worked out before any is added
+        return step(...a.map((_, i) => `${x.s}.append(${g(i)})`));
       case 'pop': if (n) return null; this.emptyNote(x.s); return { s: `${x.s}.pop()`, t: t.of }; case 'shift': this.emptyNote(x.s); return { s: `${x.s}.popleft()`, t: t.of }; case 'unshift': if (n !== 1) return null; return step(`${x.s}.insert(0, ${g(0)})`);
       case 'insert': case 'Insert': return step(`${x.s}.insert(${this.int(a[0])}, ${g(1)})`);
       case 'remove': case 'RemoveAt': { if (n !== 1) return null; const y = e(0); if (m === 'RemoveAt' || (['int'].includes(y.t.k) && !y.t.box)) return { s: `${x.s}.pop(${y.s})`, t: t.of, ...(m === 'RemoveAt' && !asStep ? { steps: [] } : {}) }; if (!asStep) return this.wasThere(x, y.s, 'remove'); this.note('the item that is removed is in the list'); return step(`${x.s}.remove(${y.s})`); }

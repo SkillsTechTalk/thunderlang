@@ -19,6 +19,11 @@ files; files with the older `.intent` extension open too). Everything runs on yo
   types, alternatives, values, and inputs in Thunder Core programs, across a project's `src/` and
   `tests/`, and for decisions, rules, and fields in missions. A rename that would break something
   is refused with the reason, and nothing changes.
+- **Step-through debugging, forward and back.** Press F5 in a `.thunder` file, or choose *Thunder: Step Through One
+  Rule…* and type a call such as `refund with $50 and 3`. The program runs once; then you move through what it did: step
+  over, in, out, and back, stop at lines you choose (also with a condition such as `kind is x`), and see every value and
+  the open calls. Going back repeats nothing. Set `"target": "python"` or `"typescript"` in `launch.json` to step through
+  the compiled code as it really ran, shown as Thunder lines. Needs ThunderLang 2.7 or newer.
 - **Editing basics**: `#` line comments, bracket pairing, and indentation hints for
   block keywords (ThunderLang is indentation-structured).
 

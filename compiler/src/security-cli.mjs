@@ -8,9 +8,11 @@ import { X509Certificate, randomUUID } from 'node:crypto';
 import { scanCrypto, fileKind, fails, normalizePolicy, SEVERITIES } from './crypto-scan.mjs';
 import { renderCrypto, cryptoSarif, cryptoCbom, explainRule, listRules } from './crypto-report.mjs';
 import { bold, dim, red, yellow, green, useColor } from './term.mjs';
+import { shellEffectsMain } from './shell-effects-cli.mjs';
 
 const USAGE = `usage: thunder security crypto [folder|file…] [--format text|json|sarif|cyclonedx] [--out file] [--fail-on high|medium|low|info|never] [--policy file]
        thunder security explain [rule]
+       thunder security shell <script|folder…> [--json] [--fail-on high|medium|low|never]   (its options: thunder security shell)
 Finds the cryptography in your code and settings (Python, JavaScript/TypeScript, Java/Kotlin/Scala, C#, Go, Rust,
 Ruby, PHP, C/C++, shell, YAML/JSON/TOML/nginx, keys and certificates): what is weak today, what a future quantum
 computer could break, and what to move to. Offline and deterministic: no AI, nothing is run, no code is printed.
@@ -86,8 +88,10 @@ export function securityMain(argv) {
     console.log(text);
     return 0;
   }
+  // What a shell script changes, and what to check before running or changing it (src/shell-effects-cli.mjs).
+  if (sub === 'shell') return shellEffectsMain(rest);
   if (sub !== 'crypto') {
-    console.error(`thunder security: there is no "${sub}" yet. What there is: crypto, explain.\n${USAGE}`);
+    console.error(`thunder security: there is no "${sub}" yet. What there is: crypto, explain, shell.\n${USAGE}`);
     return 2;
   }
   const a = { paths: [], format: 'text', out: null, failOn: null, policy: null };

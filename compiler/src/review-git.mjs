@@ -71,13 +71,17 @@ export function reviewGit(base, head = null, paths = [], { cwd = process.cwd() }
     return m ? p.slice(0, m.index + m[1].length) : p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : '';
   }));
   const list = (args) => { try { return git(...args).split('\0').filter((p) => p.endsWith('.thunder')); } catch { return []; } };
+  // A project's tests come first, then its other files. Bounded, and what was left out is said.
+  const MOST_THUNDER = 3000; let unread = 0;
+  const near = (paths) => { const rest = paths.filter((x) => !changed.has(x)), isTest = (p) => /(^|\/)tests\//.test(p); return [...rest.filter(isTest), ...rest.filter((p) => !isTest(p))]; };
   for (const root of roots) {
     const where = root ? [root] : ['.'];
     const before = list(['ls-tree', '-r', '-z', '--full-tree', '--name-only', base, '--', ...where]);
     const after = head ? list(['ls-tree', '-r', '-z', '--full-tree', '--name-only', head, '--', ...where]) : list(['ls-files', '-z', '--full-name', '--cached', '--others', '--exclude-standard', '--', ...(root ? [`:(top)${root}`] : [':(top)'])]);
-    fetch(base, before.filter((x) => !changed.has(x)).slice(0, 300)); if (head) fetch(head, after.filter((x) => !changed.has(x)).slice(0, 300));
-    for (const p of before.filter((x) => !changed.has(x)).slice(0, 300)) { const s = at(base, p); if (s != null) context.old.push({ path: p, source: s }); }
-    for (const p of after.filter((x) => !changed.has(x)).slice(0, 300)) { const s = head ? at(head, p) : disk(p); if (s != null) context.new.push({ path: p, source: s }); }
+    const was = near(before), now = near(after); unread += Math.max(0, now.length - MOST_THUNDER);
+    fetch(base, was.slice(0, MOST_THUNDER)); if (head) fetch(head, now.slice(0, MOST_THUNDER));
+    for (const p of was.slice(0, MOST_THUNDER)) { const s = at(base, p); if (s != null) context.old.push({ path: p, source: s }); }
+    for (const p of now.slice(0, MOST_THUNDER)) { const s = head ? at(head, p) : disk(p); if (s != null) context.new.push({ path: p, source: s }); }
   }
   // Claims files, and the rules they are about, also when only one of the two changed.
   {
@@ -98,34 +102,39 @@ export function reviewGit(base, head = null, paths = [], { cwd = process.cwd() }
   // Files that did not change but use a name whose value or inputs did: found by name, then followed through imports.
   // Bounded, and what was left out is said.
   const MOST_FILES = 400, MOST_BYTES = 1024 * 1024, have = new Set([...changed, ...context.new.map((f) => f.path)]), asked = new Set();
-  let left = 0, all = null;
+  let left = 0, taken = 0, all = null, tied = null;
+  const names = (words) => { const hits = []; for (let i = 0; i < words.length; i += 50) { const args = ['grep', '-l', '-w', '-z', '-F', '--full-name', ...(head ? [] : ['--untracked']), ...words.slice(i, i + 50).flatMap((w) => ['-e', w]), ...(head ? [head] : []), '--', ':(top)']; try { hits.push(...git(...args).split('\0').filter(Boolean).map((h) => (head ? h.slice(head.length + 1) : h))); } catch { /* git grep exits 1 when nothing is found */ } } return hits; };
+  // With more files than can be read, the ones that name a changed file (as an import does) come first, then the ones in the nearest folders.
+  const closest = (paths) => {
+    tied ??= new Set(names([...new Set([...changed].map((p) => p.split('/').pop().replace(/\.\w+$/, '')).map((n) => (/^(?:index|__init__|mod|lib|main)$/.test(n) ? null : n)).filter((n) => n && /^[\w$]+$/.test(n)))]));
+    const dirs = [...changed].map((p) => p.split('/').slice(0, -1)), depth = (p) => { const d = p.split('/').slice(0, -1); return Math.max(0, ...dirs.map((c) => { let k = 0; while (k < c.length && c[k] === d[k]) k++; return k - (d.length - k) / 100; })); };
+    const rank = new Map(paths.map((p) => [p, (tied.has(p) ? 1000 : 0) + depth(p)])); return [...paths].sort((a, b) => rank.get(b) - rank.get(a) || (a < b ? -1 : 1));
+  };
   for (let round = 0; round < 6; round++) {
     const words = (found.needs?.words ?? []).filter((w) => /^[\w$]+$/.test(w) && !asked.has(w)), next = new Set();
     for (const w of words) asked.add(w);
-    for (let i = 0; i < words.length; i += 50) {
-      const args = ['grep', '-l', '-w', '-z', '-F', '--full-name', ...(head ? [] : ['--untracked']), ...words.slice(i, i + 50).flatMap((w) => ['-e', w]), ...(head ? [head] : []), '--', ':(top)'];
-      let hits = []; try { hits = git(...args).split('\0').filter(Boolean); } catch { /* git grep exits 1 when nothing is found */ }
-      for (const h of hits) { const p = head ? h.slice(head.length + 1) : h; if (!have.has(p) && readableFile(p)) next.add(p); }
-    }
+    for (const p of names(words)) if (!have.has(p) && readableFile(p)) next.add(p);
     if (found.needs?.files?.length) {
       all ??= new Set(git(...(head ? ['ls-tree', '-r', '-z', '--full-tree', '--name-only', head] : ['ls-files', '-z', '--full-name', '--cached', '--others', '--exclude-standard', ':(top)'])).split('\0').filter(Boolean));
       for (const p of found.needs.files) if (all.has(p) && !have.has(p)) next.add(p);
     }
     let added = 0;
-    const asking = [...next].sort().slice(0, Math.max(0, MOST_FILES - context.new.length)); fetch(base, asking); if (head) fetch(head, asking);
-    for (const p of [...next].sort()) {
+    const room = Math.max(0, MOST_FILES - taken), order = next.size > room ? closest([...next]) : [...next].sort();
+    const asking = order.slice(0, room); fetch(base, asking); if (head) fetch(head, asking);
+    for (const p of order) {
       have.add(p);
-      if (context.new.length >= MOST_FILES) { left++; continue; }
+      if (taken >= MOST_FILES) { left++; continue; }
       const now = head ? at(head, p) : disk(p); if (now == null) continue;
       if (now.length > MOST_BYTES) { left++; continue; }
       const was = at(base, p);
       context.new.push({ path: p, source: now }); if (was != null) context.old.push({ path: p, source: was });
-      added++;
+      added++; taken++;
     }
     if (!added) break;
     found = thunderReview(oldFiles, newFiles, { core: coreChanges, context, claims: reviewClaims, same: sameAnswers, kept });
   }
   const review = Object.assign(found, { base, head: head ?? 'working tree' });
+  if (unread) review.limits = [...(review.limits ?? []), `${unread} Thunder ${unread === 1 ? 'file was' : 'files were'} not read (at most ${MOST_THUNDER} in one project are, its tests first).`];
   if (left) review.limits = [...(review.limits ?? []), `${left} more ${left === 1 ? 'file uses' : 'files use'} a name this change touched and ${left === 1 ? 'was' : 'were'} not read (at most ${MOST_FILES} files of up to 1 MB each are).`];
   Object.defineProperty(review, 'root', { value: root, enumerable: false }); // for --services; not in the JSON
   return review;

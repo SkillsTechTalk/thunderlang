@@ -10,7 +10,7 @@
 //
 // A program that uses a Python module ("Use csv as csv") is not run here: Thunder never imitates a library.
 
-import { nativeTarget } from './native-libraries.mjs';
+import { HOMES } from './libraries.mjs';
 import {
   Dec, Money, PyDate, PyDict, RecordVal, Tuple, NOT_GIVEN, ThunderErr, PyErr, TypeErr,
   Stop, RuleBroken, ExpectationFailed, KindMismatch, ConversionFailed, MissingValue,
@@ -20,9 +20,10 @@ import {
 } from './engine-values.mjs';
 import * as V from './engine-values.mjs';
 import { storeFromText, storeToText, storeFile, recordFrom, storesNow, dataJson, unreachableReason, addressProblem, readJson, neededFields } from './store-format.mjs';
-import { shownText, copyValue, typedNumber, problemText } from './screen-values.mjs';
+import { shownText, copyValue, typedNumber, typedDate, choicesOf, boxText, problemText } from './screen-values.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { firstLine } from './target-typescript.mjs';
+import { stopOfError, stepLimitStop, stackLimitStop, compileStop, refusedStop, runnerStop } from './stops.mjs';
 
 export const ENGINES = ['python', 'thunder'];
 
@@ -38,18 +39,21 @@ class Return { constructor(v) { this.v = v; } }
 // Kept cheap on purpose: near the limit even a regular expression can run out of stack. A false alarm only means the
 // run is repeated on the deep-stack thread, so any RangeError (or a regular expression's "Stack overflow") counts.
 const nativeOverflow = (e) => { try { return e instanceof RangeError || (e instanceof SyntaxError && e.message.endsWith('Stack overflow')); } catch { return true; } };
+/** Why a run ended, as data (stops.mjs): from an error the engine threw. */
+export const stopOf = (e) => stopOfError(asPyErr(e), { explain, codeOf });
 class NeedsDeeperStack extends Error {}
 /** A call ran out of its steps (engineForCalls): it may never finish, so its answer is unknown, not wrong. */
 export class OutOfSteps extends Error {}
 
 const MAX_FRAMES = V.MAX_FRAMES;
-const CONTAINER_KINDS = new Set(['if', 'each', 'range', 'times', 'while', 'tryFail', 'scoped']); // statements with steps inside
+const CONTAINER_KINDS = new Set(['if', 'each', 'range', 'times', 'while', 'scoped']); // statements with steps inside
+const MAX_HANDLED = 10000; // the stops a run's "If this fails:" took over are listed up to here
 const MAX_RECORDED = 20000; // a recording stops growing here (and says so); the program still runs to the end
 
 /** The Python modules a program uses (Use), which this engine does not run. */
 export function pythonModulesUsed(results) {
   const out = [];
-  for (const r of results) for (const m of r.info.modules) if (!r.info.imported?.has(m)) out.push({ file: r.file, module: m.module, name: m.text ?? m.name, line: m.line, ecosystem: m.ecosystem ?? 'python' });
+  for (const r of new Set(results.flatMap((x) => [...(x.uses ?? []), x]))) for (const m of r.info.modules) if (!r.info.imported?.has(m)) out.push({ file: r.file, module: m.module, name: m.text ?? m.name, line: m.line, ecosystem: m.ecosystem ?? 'python' });
   return out;
 }
 
@@ -57,10 +61,9 @@ export function pythonModulesUsed(results) {
 export function refusalText(uses) {
   const u = uses[0];
   const more = uses.length > 1 ? ` (and ${uses.length - 1} more)` : '';
-  const target = nativeTarget(u.ecosystem);
-  if (target) return `"${u.module}" (${u.file}, line ${u.line})${more} needs --target ${target}. The Thunder engine cannot run this library.`;
   if (u.ecosystem === 'dotnet' || u.ecosystem === 'nuget') return `This program uses the .NET type "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it as C#: --target csharp.`;
   if (u.ecosystem === 'npm') return `This program uses the npm package "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it as TypeScript: --target typescript.`;
+  if (HOMES[u.ecosystem]) return `This program uses ${HOMES[u.ecosystem].kind} "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it as ${HOMES[u.ecosystem].run}: --target ${HOMES[u.ecosystem].target}.`;
   return `This program uses the Python module "${u.module}" (${u.file}, line ${u.line})${more}. The Thunder engine runs Thunder only and never imitates a library, so run it with Python: leave out --engine thunder.`;
 }
 
@@ -79,23 +82,27 @@ class Engine {
     this.files = files; // { open(path, cwd, 'read' | 'write') -> { nextLine, writeLine, close } }: files opened in a block (nodeFiles). Without it, none can be.
     this.http = http;
     this.env = env;
+    this.answeredCookies = []; // Set the cookie "session" to token: [name, text or null], sent with the answer
     this.answeredStatus = null; // Give … with status 201, read by the server after an endpoint answers
     // store: { load(file) -> text | null, save(file, text) } for stored lists (Store … as a list of …). Without it,
     // stored lists start empty and are not saved (the browser, and every test).
     this.dataFiles = store;
     this.cwd = cwd;
-    this.rec = record ? { steps: [], truncated: false } : null;
+    this.rec = record ? { steps: [], truncated: false, calls: new WeakMap(), called: 0 } : null;
     this.readText = readText;
     // deeper: if JavaScript's own stack runs out, stop and say so (NeedsDeeperStack) instead of reporting it as the
     // program's error, so the caller can run it again where the stack is deep enough.
     this.deeper = deeper;
     this.frames = [];
+    this.handled = []; // each stop an "If this fails:" took over, in order (stops.mjs)
     this.out = [];
     this.budget = null; // steps left before a call is stopped (engineForCalls); null: no limit
   }
 
   // ── loading ─────────────────────────────────────────────────────────────────────────────────────────────────
-  load(result, imports = []) {
+  load(result, imports = null) {
+    this.loaded ??= new Map(); // each file once, however many use it
+    imports ??= (result.uses ?? []).map((u) => this.loaded.get(u) ?? this.load(u));
     const mod = new Module(result);
     const own = (s) => !result.info.imported?.has(s);
     // from <src module> import *: everything the src module defines (functions, records, kept values).
@@ -105,6 +112,7 @@ class Engine {
     // Stored lists: empty until the program starts (fillStores), saved when it finishes well (saveStores).
     mod.stores = (result.info.stores ?? []).filter(own).map((s) => { const list = []; mod.globals.set(s.py, list); return { s, list, cls: mod.globals.get(s.record.py) }; });
     for (const m of imports) for (const st of m.stores ?? []) mod.stores.push(st);
+    this.loaded.set(result, mod);
     const consts = result.info.consts.filter(own);
     if (consts.length) {
       const frame = { file: mod.file, line: 0 };
@@ -186,20 +194,25 @@ class Engine {
     const where = `The answer from ${e.method} ${url}`;
     const { value: data, problem } = readJson(out.text, () => V.ConversionFailed(`${where} is not JSON Thunder can read.`));
     if (problem) throw problem;
-    const cls = env.mod.globals.get(e.record.py);
-    const make = (given) => this.newRecord(cls, given);
+    // The records inside it are read by their own kinds.
+    const kindOf = (t) => (t.of ? { ...t, of: kindOf(t.of) } : t.k === 'record' ? { ...t, as: asked(t.name) } : t);
+    const kinds = new Map(), asked = (name) => {
+      if (!kinds.has(name)) { const c = env.mod.globals.get(e.parts.get(name).py); kinds.set(name, { ...c, cls: c, fields: c.fields.map((f) => ({ ...f, type: kindOf(f.type) })) }); }
+      return kinds.get(name);
+    };
+    const kind = asked(e.record.name), make = (given, k = kind) => this.newRecord(k.cls, given);
     if (e.as.k === 'list') {
       if (!Array.isArray(data)) throw V.ConversionFailed(`${where} should be a list, written [ … ].`);
-      return data.map((row, i) => recordFrom(row, cls, `${where}, item ${i + 1}`, make, 'it has'));
+      return data.map((row, i) => recordFrom(row, kind, `${where}, item ${i + 1}`, make, 'it has'));
     }
-    return recordFrom(data, cls, where, make, 'it has');
+    return recordFrom(data, kind, where, make, 'it has');
   }
 
   /** An endpoint answering one request: its value and status, or the error it stopped with. Output so far is kept. */
   answer(mod, f, args) {
-    this.answeredStatus = null;
+    this.answeredStatus = null; this.answeredCookies = [];
     const value = this.call(mod.globals.get(f.py), args);
-    return { value, status: this.answeredStatus ?? 200 };
+    return { value, status: this.answeredStatus ?? 200, cookies: this.answeredCookies };
   }
 
   never(rule, value, env) { V.never(this.x(rule.rule.cond, env, { subject: value }), rule.text, rule.line, value); }
@@ -251,7 +264,7 @@ class Engine {
 
   stmt(s, env) {
     if (this.budget !== null && --this.budget < 0) throw new OutOfSteps();
-    if (this.rec) return this.recordStep(s, env);
+    if (this.rec && s.k !== 'tryFail') return this.recordStep(s, env); // "If this fails" is a step only when something did
     return this.runStmt(s, env);
   }
 
@@ -262,11 +275,16 @@ class Engine {
    */
   recordStep(s, env) {
     const rec = this.rec;
-    if (rec.steps.length >= MAX_RECORDED) { rec.truncated = true; return this.runStmt(s, env); }
+    if (rec.steps.length >= MAX_RECORDED) { rec.truncated = true; return s.keeps ? s.keeps() : this.runStmt(s, env); }
     const names = () => { const m = new Map(); for (const [k, v] of env.locals) if (!v?.isFunc) m.set(k, v); return m; };
     const view = (v) => { try { return typeof v === 'string' ? pyStr(v) : show(v); } catch { return '…'; } };
     const before = new Map([...names()].map(([k, v]) => [k, view(v)]));
     const step = { n: rec.steps.length + 1, file: env.frame.file, line: s.line, depth: this.frames.length, fn: env.frame.fn ?? null, kind: s.k };
+    // Which call this step is in, and the values that are new or different since the last step of the same call. With
+    // these, what every name held at any moment can be worked out from the recording alone (core/debug-session.mjs).
+    const call = rec.calls.get(env.frame) ?? rec.calls.set(env.frame, { id: ++rec.called, seen: new Map() }).get(env.frame), sets = {};
+    for (const [k, v] of before) if (call.seen.get(k) !== v) { sets[k.replace(/_/g, ' ').trim()] = v; call.seen.set(k, v); }
+    step.call = call.id; if (Object.keys(sets).length) step.sets = sets;
     const outFrom = this.out.length;
     rec.steps.push(step);
     const inner = rec.steps.length;
@@ -284,13 +302,13 @@ class Engine {
       const said = !nested ? this.out.slice(outFrom).join('') : s.k === 'say' && !failed ? this.out.at(-1) : '';
       if (gave !== undefined) step.gives = view(gave);
       const changes = [];
-      for (const [k, v] of names()) { const after = view(v); if (before.get(k) !== after) changes.push({ name: k.replace(/_/g, ' '), ...(before.has(k) ? { before: before.get(k) } : {}), after }); }
+      for (const [k, v] of names()) { const after = view(v); if (before.get(k) !== after) changes.push({ name: k.replace(/_/g, ' ').trim(), ...(before.has(k) ? { before: before.get(k) } : {}), after }); }
       if (changes.length) step.changes = changes;
       if (said) step.said = said;
       if (failed) step.failed = true;
     };
-    try { const r = this.runStmt(s, env); finish(false); return r; }
-    catch (e) { if (e instanceof Return) finish(false, e.v); else finish(true); throw e; }
+    try { const r = s.keeps ? s.keeps() : this.runStmt(s, env); finish(false); return r; }
+    catch (e) { if (e instanceof Return) finish(false, e.v); else finish(!(e instanceof LoopSignal)); throw e; } // (leaving a loop is not a failure)
   }
 
   runStmt(s, env) {
@@ -316,6 +334,7 @@ class Engine {
         return;
       }
       case 'give': { const v = s.e.k === 'nothing' ? null : this.x(s.e, env); if (s.status != null) this.answeredStatus = s.status; throw new Return(v); }
+      case 'cookie': this.answeredCookies.push([s.name, s.e ? pyStr(this.x(s.e, env)) : null]); return;
       case 'stop': { const v = this.x(s.e, env); const err = Stop(show(v)); if (s.status != null) err.status = s.status; throw err; }
       case 'if':
         for (const b of s.branches) {
@@ -407,8 +426,11 @@ class Engine {
           if (signal(e) || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
           if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
           const err = asPyErr(e);
+          if (!err.where) err.where = this.frames.map((f) => ({ file: f.file, line: f.line }));
+          if (this.handled.length < MAX_HANDLED) this.handled.push(stopOf(err));
           fr.line = L;
-          env.locals.set(s.errPy, explain(err));
+          const keeps = () => { env.locals.set(s.errPy, explain(err)); };
+          if (this.rec) this.recordStep({ k: 'tryFail', line: L, keeps }, env); else keeps();
           this.block(s.handler, env);
         }
         return;
@@ -703,7 +725,18 @@ function notCompiled(results) {
   const bad = results.filter((r) => r && r.ok === false);
   if (!bad.length) return null;
   const lines = bad.flatMap((r) => (r.diagnostics ?? []).filter((d) => d.severity !== 'warning').map((d) => `${r.file ?? 'main.thunder'}, line ${d.line ?? '?'}: ${d.message}  [${d.code}]`));
-  return { status: 2, stdout: '', stderr: `${lines.join('\n') || 'The program has problems'}\nNothing was run: fix the problems first.\n`, notCompiled: true, steps: [] };
+  const diagnostics = bad.flatMap((r) => (r.diagnostics ?? []).filter((d) => d.severity !== 'warning').map((d) => ({ file: r.file ?? 'main.thunder', code: d.code ?? null, line: d.line ?? null, message: d.message })));
+  return { status: 2, stdout: '', stderr: `${lines.join('\n') || 'The program has problems'}\nNothing was run: fix the problems first.\n`, notCompiled: true, steps: [], stop: compileStop(diagnostics) };
+}
+
+/**
+ * A run's result with why it ended (stops.mjs). `stop` is there only when the run did not finish; `handled` only
+ * when an "If this fails:" took a stop over, each one in order. What was there before stays as it was.
+ */
+function ended(result, stop, eng) {
+  if (stop) result.stop = stop;
+  if (eng?.handled?.length) result.handled = eng.handled.slice();
+  return result;
 }
 
 /** The same, on the calling thread (its stack allows only a few hundred nested calls). */
@@ -711,20 +744,20 @@ export function runInProcess({ entry, cwd, deeper = false, readText = null, stor
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
-  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
+  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, stop: refusedStop(refusalText(uses)), refused: uses };
   const eng = new Engine({ cwd, deeper, readText, store, http, env, files });
   eng.budget = steps;
-  let stderr = '', status = 0;
+  let stderr = '', status = 0, stop = null;
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
   } catch (e) {
-    if (e instanceof OutOfSteps) { stderr = 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n'; status = 1; }
+    if (e instanceof OutOfSteps) { stderr = 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n'; status = 1; stop = stepLimitStop(); }
     else if (e instanceof Return) { /* a Give outside a function ends the program */ }
-    else if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
-    else { stderr = `${eng.describeError(asPyErr(e))}\n`; status = 1; }
+    else if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true, stop: stackLimitStop() };
+    else { const err = asPyErr(e); stderr = `${eng.describeError(err)}\n`; status = 1; stop = stopOf(err); }
   }
-  return { status, stdout: eng.out.join(''), stderr };
+  return ended({ status, stdout: eng.out.join(''), stderr }, stop, eng);
 }
 
 /**
@@ -735,7 +768,7 @@ export function engineForServing({ entry, cwd, readText = null, store = null, ht
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
-  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
+  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, stop: refusedStop(refusalText(uses)), refused: uses };
   const eng = new Engine({ cwd, readText, store, http, env, files });
   try {
     const mod = eng.load(entry);
@@ -744,8 +777,21 @@ export function engineForServing({ entry, cwd, readText = null, store = null, ht
     eng.out = [];
     return { eng, mod, stdout };
   } catch (e) {
-    return { status: 1, stdout: eng.out.join(''), stderr: `${eng.describeError(asPyErr(e))}\n` };
+    const err = asPyErr(e);
+    return ended({ status: 1, stdout: eng.out.join(''), stderr: `${eng.describeError(err)}\n` }, stopOf(err), eng);
   }
+}
+
+/**
+ * Record one call and nothing else of the program: its main part does not run, and the call reaches no file, service, or
+ * saved data. `fn`: the name of the function (with no inputs) to call. Gives what recordedRun gives, and `gives`.
+ */
+export function recordedCall({ entry, fn }) {
+  const broken = notCompiled([entry]); if (broken) return { ...broken, steps: [] };
+  const uses = pythonModulesUsed([entry]); if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, stop: refusedStop(refusalText(uses)), refused: uses, steps: [] };
+  const eng = new Engine({ record: true }); let stderr = '', status = 0, gives = null, stop = null;
+  try { const mod = eng.load(entry), v = eng.call(mod.globals.get(fn), []); gives = typeof v === 'string' ? v : show(v); } catch (e) { const err = asPyErr(e); stderr = `${eng.describeError(err)}\n`; status = 1; stop = stopOf(err); }
+  return ended({ status, stdout: eng.out.join(''), stderr, steps: eng.rec.steps, truncated: eng.rec.truncated, gives }, stop, eng);
 }
 
 /**
@@ -756,17 +802,17 @@ export function recordedRun({ entry, cwd, deeper = false, readText = null, store
   const broken = notCompiled([entry]);
   if (broken) return broken;
   const uses = pythonModulesUsed([entry]);
-  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses, steps: [] };
+  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, stop: refusedStop(refusalText(uses)), refused: uses, steps: [] };
   const eng = new Engine({ cwd, deeper, readText, record: true, store, env, files });
-  let stderr = '', status = 0;
+  let stderr = '', status = 0, stop = null;
   try {
     const mod = eng.load(entry);
     eng.runMain(mod);
   } catch (e) {
-    if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
-    if (!(e instanceof Return)) { stderr = `${eng.describeError(asPyErr(e))}\n`; status = 1; }
+    if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true, stop: stackLimitStop() };
+    if (!(e instanceof Return)) { const err = asPyErr(e); stderr = `${eng.describeError(err)}\n`; status = 1; stop = stopOf(err); }
   }
-  return { status, stdout: eng.out.join(''), stderr, steps: eng.rec.steps, truncated: eng.rec.truncated };
+  return ended({ status, stdout: eng.out.join(''), stderr, steps: eng.rec.steps, truncated: eng.rec.truncated }, stop, eng);
 }
 
 /**
@@ -774,7 +820,8 @@ export function recordedRun({ entry, cwd, deeper = false, readText = null, store
  * comparison in core-changes.mjs). Tests see the src/ files before them, as in thunder test. Nothing is run at load
  * apart from kept values; stored lists start empty and are never saved; calls to other services and file reads are
  * refused. Each call() gets `steps` statements, then stops with OutOfSteps.
- * Gives back { mods, call(mod, f, args), endpoint(mod, f, args), test(mod, t), record(cls, row) } or { failed }.
+ * Gives back { mods, call(mod, f, args), endpoint(mod, f, args), test(mod, t), record(cls, row), tryCall(mod, f, args),
+ * stopOf(error) } or { failed }. call throws what the program threw; stopOf says why as data (stops.mjs).
  */
 export function engineForCalls({ results, steps = 20000 } = {}) {
   const broken = notCompiled(results);
@@ -785,15 +832,20 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
   const mods = [], srcMods = [];
   try {
     for (const r of results) {
-      const mod = eng.load(r, r.kind === 'test' ? srcMods : []);
+      const mod = eng.load(r, r.kind === 'test' ? srcMods : null);
       if (r.kind !== 'test') srcMods.push(mod);
       mods.push(mod);
     }
   } catch (e) { return { failed: eng.describeError(asPyErr(e)) }; }
-  const fresh = (fn) => { eng.budget = steps; eng.frames = []; eng.out = []; try { return fn(); } finally { eng.budget = null; } };
+  const fresh = (fn) => { eng.budget = steps; eng.frames = []; eng.out = []; eng.handled = []; try { return fn(); } finally { eng.budget = null; } };
+  // Why a call that threw ended, as data (stops.mjs). What is not the program's doing is a runner failure.
+  const stopFor = (e) => { if (e instanceof OutOfSteps) return stepLimitStop(); if (e instanceof NeedsDeeperStack || nativeOverflow(e)) return stackLimitStop(); try { return stopOf(e); } catch { return runnerStop(e); } };
   return {
     mods,
     eng,
+    stopOf: stopFor,
+    /** The same call, never throwing: { ok: true, value, handled } or { ok: false, stop, handled }. */
+    tryCall: (mod, f, args) => { try { const value = fresh(() => eng.call(mod.globals.get(f.py), args)); return { ok: true, value, handled: eng.handled.slice() }; } catch (e) { return { ok: false, stop: stopFor(e), handled: eng.handled.slice() }; } },
     call: (mod, f, args) => fresh(() => eng.call(mod.globals.get(f.py), args)),
     endpoint: (mod, f, args) => fresh(() => eng.answer(mod, f, args)),
     test: (mod, t) => fresh(() => eng.runTest(mod, t)),
@@ -806,34 +858,39 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
   const broken = notCompiled(results);
   if (broken) return broken;
   const uses = pythonModulesUsed(results);
-  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, refused: uses };
+  if (uses.length) return { status: 2, stdout: '', stderr: `${refusalText(uses)}\n`, stop: refusedStop(refusalText(uses)), refused: uses };
   const eng = new Engine({ cwd, deeper, readText, http, env, files });
   eng.budget = steps;
   const mods = [];
   const srcMods = [];
   for (const r of results) {
-    const mod = eng.load(r, r.kind === 'test' ? srcMods : []);
+    const mod = eng.load(r, r.kind === 'test' ? srcMods : null);
     if (r.kind !== 'test') srcMods.push(mod);
     mods.push(mod);
   }
-  let passed = 0, failed = 0;
+  // tests: one entry for each test that ran, in order: { title, file, line, passed, stop } (stop: why it failed).
+  let passed = 0, failed = 0; const tests = [];
   for (const mod of mods) {
     for (const t of mod.r.info.tests) {
+      const one = { title: t.title, file: mod.file, line: t.line };
       try {
         eng.runTest(mod, t);
         passed++;
+        tests.push({ ...one, passed: true, stop: null });
         eng.out.push(`PASS  ${t.title} (${mod.file}, line ${t.line})\n`);
       } catch (e) {
-        if (e instanceof OutOfSteps) return { status: 1, stdout: eng.out.join(''), stderr: 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n' };
-        if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true };
+        if (e instanceof OutOfSteps) { tests.push({ ...one, passed: false, stop: stepLimitStop() }); return { ...ended({ status: 1, stdout: eng.out.join(''), stderr: 'Stopped after reaching the execution limit. Check for a rule or loop that does not finish.\n' }, stepLimitStop(), eng), tests }; }
+        if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true, stop: stackLimitStop() };
         failed++;
-        eng.out.push(`FAIL  ${t.title} (${mod.file}, line ${t.line})\n`, `      ${eng.describeError(asPyErr(e))}\n`);
+        const err = asPyErr(e);
+        tests.push({ ...one, passed: false, stop: stopOf(err) });
+        eng.out.push(`FAIL  ${t.title} (${mod.file}, line ${t.line})\n`, `      ${eng.describeError(err)}\n`);
       }
     }
   }
   const total = passed + failed;
   eng.out.push(`${total} test${total === 1 ? '' : 's'}: ${passed} passed, ${failed} failed\n`);
-  return { status: failed ? 1 : 0, stdout: eng.out.join(''), stderr: '' };
+  return { ...ended({ status: failed ? 1 : 0, stdout: eng.out.join(''), stderr: '' }, null, eng), tests };
 }
 
 // ── screens ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -845,7 +902,8 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
 //
 //   { k: 'screen', name, children: [...] }       a screen (the app's, or one shown inside another)
 //   { k: 'heading', text }   { k: 'text', text }   { k: 'row', children }   { k: 'list', items: [[...], ...] }
-//   { k: 'textbox' | 'numberbox', label, value }   { k: 'button', label, off }
+//   { k: 'textbox' | 'numberbox' | 'datebox' | 'passwordbox', label, value }   { k: 'choicebox', label, value, choices }
+//     { k: 'button', label, off }
 //   { k: 'problem', text }                         what the last press or typing on this screen said, when it failed
 //   { k: 'failed', text }                          the app could not be shown (the same message thunder run gives)
 
@@ -867,7 +925,9 @@ class ScreenApp {
     if (!this.current) return { k: 'failed', text: 'This program has no Screen to show.' };
     const seen = new Set();
     try {
-      const tree = this.screen(this.current, new Map(), this.current.name, seen);
+      let tree = this.screen(this.current, new Map(), this.current.name, seen);
+      // (A screen whose "When opened:" opens another one is left at once. A circle of them stops after a while.)
+      for (let n = 0, shown = tree.name; this.current.text !== shown && n < 20; n++, shown = tree.name) { seen.clear(); this.handlers = []; tree = this.screen(this.current, new Map(), this.current.name, seen); }
       for (const k of [...this.places.keys()]) if (!seen.has(k)) this.places.delete(k); // gone: forgotten
       return tree;
     } catch (e) {
@@ -898,6 +958,7 @@ class ScreenApp {
           st = { values, problem: null };
           for (const r of s.remember) { frame.line = r.line; const v = eng.x(r.e, env); values.set(r.py, v); env.locals.set(r.py, v); }
           this.places.set(place, st);
+          if (s.opened) this.press({ press: s.opened }, env.locals, st);
         }
         for (const [k, v] of st.values) env.locals.set(k, v);
         const children = this.elements(s.body, env, s, place, st, seen);
@@ -935,12 +996,14 @@ class ScreenApp {
           return;
         }
         case 'row': out.push({ k: 'row', children: this.elements(el.body, env, s, at, st, seen) }); return;
-        case 'textbox': case 'numberbox': {
+        case 'textbox': case 'numberbox': case 'datebox': case 'passwordbox': case 'choicebox': {
           const label = show(eng.x(el.label, env));
           const v = env.locals.get(el.target.ref.py);
-          out.push({ k: el.k, label, value: el.k === 'textbox' ? pyStr(v) : show(v) });
+          const choices = el.options ? choicesOf(eng.x(el.options, env), v) : null;
+          out.push({ k: el.k, label, value: boxText(el.k, v), ...(choices ? { choices } : {}) });
           this.handlers.push({ kind: 'box', label, type: (text) => {
-            try { st.values.set(el.target.ref.py, el.k === 'textbox' ? String(text) : typedNumber(text, el.boxKind)); st.problem = null; }
+            if (choices && !choices.includes(String(text))) throw new Error(`"${label}" has no choice "${text}". It has ${choices.map((c) => `"${c}"`).join(', ')}.`);
+            try { st.values.set(el.target.ref.py, el.k === 'numberbox' ? typedNumber(text, el.boxKind) : el.k === 'datebox' ? typedDate(text, el.boxKind === 'optional') : String(text)); st.problem = null; }
             catch (e) { st.problem = problemText(e); }
             return st.problem;
           } });
@@ -1051,6 +1114,9 @@ export function screenOutline(tree, indent = '') {
         return;
       case 'textbox': L.push(`${ind}Text box ${q(n.label)}: ${q(n.value)}`); return;
       case 'numberbox': L.push(`${ind}Number box ${q(n.label)}: ${n.value}`); return;
+      case 'datebox': L.push(`${ind}Date box ${q(n.label)}: ${n.value || 'empty'}`); return;
+      case 'passwordbox': L.push(`${ind}Password box ${q(n.label)}: ${q(n.value)}`); return;
+      case 'choicebox': L.push(`${ind}Choice ${q(n.label)}: ${q(n.value)} (from ${n.choices.map(q).join(', ')})`); return;
       case 'button': L.push(`${ind}Button ${q(n.label)}${n.off ? ' (off)' : ''}`); return;
       case 'problem': L.push(`${ind}! ${n.text}`); return;
       default: return;

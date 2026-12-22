@@ -7,6 +7,7 @@
 // `test:the refund rule`, `main:<file>`. What it uses (functions it calls, kept values, data types and their Never
 // rules, stored lists, endpoints a test calls, "http" for a call to another service) is read from the checked program.
 
+import { compileFiles } from './core/files.mjs';
 import { compileCore } from './core/index.mjs';
 import { isCoreProgram } from './core/kind.mjs';
 
@@ -21,7 +22,7 @@ export function coreSide(files) {
   const core = (files ?? []).filter((f) => f && isCoreProgram(f.path, f.source));
   const results = [];
   const srcs = core.filter((f) => !isTestPath(f.path));
-  for (const f of srcs) results.push(Object.assign(compileCore(f.source, { file: f.path }), { path: f.path, source: f.source, kind: 'src' }));
+  results.push(...compileFiles(srcs.map((f) => ({ path: f.path, source: f.source, kind: 'src', module: moduleName(f.path) })), (f) => ({ file: f.path })));
   for (const f of core.filter((x) => isTestPath(x.path))) {
     // A test sees the src/ files of its own project (the folder above tests/), as in thunder test.
     const root = projectRoot(f.path, 'tests') ?? '';

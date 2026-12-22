@@ -63,8 +63,14 @@ export function readJson(text, onProblem) {
 const LONE = /[\ud800-\udfff]/u; // half of a surrogate pair: not text any target can send
 const GROUPED = /^-?\d{1,3}(,\d{3})+\.\d{2,}$/; // how 2.0.0 saved money of $1,000 or more
 
-function decode(x, t, where, has = 'the file has') {
-  if (t.k === 'optional') return x === null ? null : decode(x, t.of, where, has);
+// `make(given, kind)` builds the records inside an answer (t.as says which kind); a stored record has none inside it.
+function decode(x, t, where, has = 'the file has', make = null) {
+  if (t.k === 'optional') return x === null ? null : decode(x, t.of, where, has, make);
+  if (t.as) return recordFrom(x, t.as, where, (given) => make(given, t.as), has, make);
+  if (t.k === 'list') { // only in what another program sent: a stored record's fields are plain values
+    if (!Array.isArray(x)) throw ConversionFailed(`${where} should be a list, written [ … ], but ${has} ${shownJson(x)}.`);
+    return x.map((y, i) => decode(y, t.of, `${where}, item ${i + 1}`, has, make));
+  }
   const bad = () => ConversionFailed(`${where} should be ${inWords(t)}, but ${has} ${shownJson(x)}.`);
   const number = (text) => { const d = Dec.parse(text); if (!d || !fits(d, has)) throw bad(); return d; };
   switch (t.k) {
@@ -138,14 +144,18 @@ export function storeFromText(text, cls, name, make) {
   });
 }
 
+/** A field's name as it is sent: id, type, filter. (In code it may end with "_", id_, where a language has that word already.) */
+export const sentName = (py) => py.replace(/_+$/, '') || py;
+
 /** A record from a JSON object, each field read by its kind; a problem says where it is and which field. */
-export function recordFrom(row, cls, where, make, has = 'the file has') {
+export function recordFrom(row, cls, where, make, has = 'the file has', inside = make) {
   if (!(row instanceof PyDict)) throw ConversionFailed(`${where} should be a record, written { … }.`);
   const given = new Map();
   for (const f of cls.fields) {
-    const t = f.type ?? { k: 'text' };
-    if (!row.has(f.py)) { if (t.k === 'optional') { given.set(f.py, null); continue; } throw ConversionFailed(`${where} has no "${f.py}".`); }
-    given.set(f.py, decode(row.get(f.py), t, `${where}, "${f.py}"`, has));
+    const t = f.type ?? { k: 'text' }, sent = has !== 'the file has';
+    const key = sent && !row.has(f.py) ? sentName(f.py) : f.py;
+    if (!row.has(key)) { if (t.k === 'optional') { given.set(f.py, null); continue; } throw ConversionFailed(`${where} has no "${key}".`); }
+    given.set(f.py, decode(row.get(key), t, `${where}, "${key}"`, has, inside));
   }
   // Which alternative it is, and the fields that alternative has.
   if (cls.alts) {
@@ -182,7 +192,7 @@ function writeData(v) {
   if (v instanceof RecordVal) {
     // An alternative of a data type: "which" and the fields it has, not the other alternatives' fields.
     const keep = v.cls.alts ? ['which', ...(v.cls.alts[v.f.get('which')] ?? [])] : v.cls.fields.map((f) => f.py);
-    return `{${keep.map((py) => `${JSON.stringify(py)}:${writeData(v.f.get(py))}`).join(',')}}`;
+    return `{${keep.map((py) => `${JSON.stringify(sentName(py))}:${writeData(v.f.get(py))}`).join(',')}}`;
   }
   throw KindMismatch(`${show(v)} can't be sent as JSON.`);
 }
@@ -254,7 +264,7 @@ export function routeFor(routes, method, target) {
   return methods.length ? { status: 405, problem: `${target.path} answers only ${methods.join(', ')}.` } : { status: 404, problem: `Nothing here answers ${method} ${target.path}.` };
 }
 /** The values of an endpoint's inputs ({ args }) or { problem }. `notGiven` stands for an input whose default applies. */
-export function requestInputs(r, found, query, bytes, notGiven) {
+export function requestInputs(r, found, query, bytes, notGiven, cookies = '') {
   let body = new PyDict();
   let raw = '';
   try { raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return { problem: "The request's body is not JSON Thunder can read." }; }
@@ -270,7 +280,11 @@ export function requestInputs(r, found, query, bytes, notGiven) {
     const where = `"${inp.text}"`;
     const inQuery = [key, inp.py].find((k) => query.has(k));
     const inBody = [inp.text, key, inp.py].find((k) => body.has(k));
-    if (inp.path) args.push(inputValue(found.get(key), inp.type, where, true));
+    const kept = inp.cookie ? cookieValue(cookies, inp.cookie) : undefined;
+    // (An input from a cookie is never taken from the address or the body: anyone can write those.)
+    if (inp.cookie && kept !== undefined) args.push(inputValue(kept, inp.type, where, true));
+    else if (inp.cookie) { if (inp.dflt) args.push(notGiven); else if (inp.type.k === 'optional') args.push(null); else return { problem: `${r.method} ${r.path} needs the cookie "${inp.cookie}".` }; }
+    else if (inp.path) args.push(inputValue(found.get(key), inp.type, where, true));
     else if (inQuery !== undefined) args.push(inputValue(query.get(inQuery), inp.type, where, true));
     else if (inBody !== undefined) args.push(inputValue(body.get(inBody), inp.type, where, false));
     else if (inp.dflt) args.push(notGiven);
@@ -278,6 +292,23 @@ export function requestInputs(r, found, query, bytes, notGiven) {
     else return { problem: `${r.method} ${r.path} needs ${inp.text} (${kindWords[inp.type.k] ?? inp.type.k}).` };
   }
   return { args };
+}
+/** A cookie's text from a request's Cookie header, or undefined. */
+export function cookieValue(header, name) {
+  for (const part of String(header ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at < 0 || part.slice(0, at).trim() !== name) continue;
+    try { return decodeURIComponent(part.slice(at + 1).trim()); } catch { return undefined; }
+  }
+  return undefined;
+}
+/**
+ * The Set-Cookie headers of an answer. Page scripts can't read such a cookie (HttpOnly), other sites can't send it
+ * (SameSite=Strict), and away from this machine it travels only over https (Secure).
+ */
+export function cookieHeaders(cookies, host) {
+  const here = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host ?? '');
+  return cookies.map(([name, text]) => `${name}=${text === null ? '' : encodeURIComponent(text)}; Path=/; HttpOnly; SameSite=Strict${here ? '' : '; Secure'}${text === null ? '; Max-Age=0' : ''}`);
 }
 /** Why a program could not start answering: the port is taken, or the system's reason. */
 export const listenProblem = (code, host, port) => (code === 'EADDRINUSE' ? `Port ${port} is already in use. Choose another, for example --port ${port + 1}.` : `Could not answer on ${host}:${port} (${code}).`);

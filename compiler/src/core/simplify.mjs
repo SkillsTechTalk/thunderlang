@@ -4,11 +4,13 @@
 //   not (a is less than b)    ─▶  a is at least b
 //   yes and a is b            ─▶  a is b
 //   If yes: … Otherwise: …    ─▶  the first part alone
+//   Set limit to 30 … limit   ─▶  30, where limit is never set again
+//   Set spare to n + 1        ─▶  gone, when nothing reads spare
 //
 // This file only rewrites. Whether a rewrite keeps the meaning is decided elsewhere (simplify-check.mjs), by asking Z3 for
 // any input where the answers differ; a function that is not proved the same is built as it was written. Browser-safe.
 
-export const SIMPLIFY_VERSION = 'thunder-simplify-1';
+export const SIMPLIFY_VERSION = 'thunder-simplify-2';
 const FLIP = { __proto__: null, '<': '>=', '<=': '>', '>': '<=', '>=': '<', '==': '!=', '!=': '==' };
 const inner = (e) => { while (e?.k === 'paren') e = e.e; return e; };
 const whole = (e) => { const x = inner(e), neg = x?.k === 'neg', n = neg ? inner(x.e) : x; return n?.k === 'num' && n.whole && /^\d+$/.test(n.text) ? (neg ? -BigInt(n.text) : BigInt(n.text)) : null; };
@@ -37,10 +39,35 @@ export const RULES = {
   },
 };
 
+const skip = new Set(['type', 'ref', 'record', 'rules', 'alts', 'field']);
+/** Every place a name stands in: [holder, key, node]. */
+function places(body, name) {
+  const out = [], go = (x) => { for (const [k, v] of Object.entries(x)) if (!skip.has(k) && v && typeof v === 'object') { if (v.k === 'name' && v.name === name) out.push([x, k, v]); go(v); } };
+  go(body); return out;
+}
+/** A Set of one name at the top of a function that no Never rule is about: [its place, the Set, where else the name stands]. */
+const setOnce = (body) => body.map((s, i) => [i, s]).filter(([, s]) => s.k === 'set' && s.target.k === 'name' && s.target.ref?.kind === 'var' && !s.rules?.length)
+  .map(([i, s]) => [i, s, places(body, s.target.name).filter(([x]) => x !== s)]).filter(([, , used]) => used.every(([x, k]) => k !== 'target' && !Array.isArray(x.targets)));
+const FIXED = new Set(['num', 'money', 'str', 'bool']), fixedValue = (e) => { const x = inner(e); return (FIXED.has(x?.k) && (x.k !== 'str' || x.parts.every((p) => typeof p === 'string'))) || whole(x) != null; };
+const plain = (e) => { const x = inner(e); return fixedValue(x) || x?.k === 'name' || (x?.k === 'bin' && ['+', '-', '*'].includes(x.op) && plain(x.l) && plain(x.r)); };
+
+/** The rewrites of steps, each with a name. Each changes one Set in the list of steps it is given, or gives false. */
+export const STEP_RULES = {
+  /** A name set once to a fixed value: the value itself, where the name was read. */
+  fixed(body) {
+    for (const [i, s, used] of setOnce(body)) if (used.length && fixedValue(s.e)) { for (const [x, k, at] of used) x[k] = { ...inner(s.e), line: at.line }; body.splice(i, 1); return true; }
+    return false;
+  },
+  /** A name nothing reads: no Set. Only for arithmetic on plain names and values, which does nothing else. */
+  unread(body) {
+    for (const [i, s, used] of setOnce(body)) if (!used.length && plain(s.e) && body.length > 1) { body.splice(i, 1); return true; }
+    return false;
+  },
+};
+
 /** Simplify a checked function in place. Gives how many rewrites were made. */
-export function simplifyFunction(f, rules = RULES) {
+export function simplifyFunction(f, rules = RULES, stepRules = STEP_RULES) {
   let n = 0;
-  const skip = new Set(['type', 'ref', 'record', 'rules', 'alts', 'field']);
   const expr = (x) => {
     if (!x || typeof x !== 'object') return x;
     if (Array.isArray(x)) { for (let i = 0; i < x.length; i++) x[i] = expr(x[i]); return x; }
@@ -60,6 +87,6 @@ export function simplifyFunction(f, rules = RULES) {
       if (kept.length) { s.branches = kept; s.otherwise = rest; } else { body.splice(i, 1, ...(rest ?? [])); i += (rest?.length ?? 0) - 1; }
     }
   };
-  if (Array.isArray(f.body)) block(f.body);
+  if (Array.isArray(f.body)) { for (const rule of Object.values(stepRules)) while (rule(f.body)) n++; block(f.body); while (stepRules.unread?.(f.body)) n++; }
   return n;
 }

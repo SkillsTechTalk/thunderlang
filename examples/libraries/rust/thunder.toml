@@ -1,0 +1,7 @@
+[project]
+name = "rust-library"
+
+[build]
+target = "rust"
+source = "."
+entry = "main.thunder"

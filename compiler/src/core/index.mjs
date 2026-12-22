@@ -84,10 +84,12 @@ function usesThatDoNotFit(source, info, checkWith) {
   return found;
 }
 
-function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null } = {}) {
+function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null, files = null } = {}) {
   const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
   const { diagnostics, info, looseEnds } = checkCore(program, { imported: imported.map((r) => r.info) });
+  // Use "rules.thunder" needs the project's other files (core/files.mjs gives them); one file alone can't see them.
+  if (!files && program.files?.length) diagnostics.splice(0, diagnostics.length, diag('TC414', program.files[0].line, `"${program.files[0].name}" is another file, and only this one was given here.`, 'Check the file where it is saved: thunder check <file>.'));
   const ok = diagnostics.length === 0;
   if (strict && ok) looseEnds.push(...usesThatDoNotFit(source, info, (types) => {
     const again = parseCore(source, { seed });
@@ -95,7 +97,7 @@ function compileProgram(source, { file = 'main.thunder', imported = [], srcModul
     return checkCore(again, { imported: imported.map((r) => r.info) });
   }));
   // Only functions someone proved are still the same (simplify: (name) => yes or no). See simplify-check.mjs.
-  const simplified = ok && simplify ? [...new Set([...program.body.filter((b) => b.k === 'func'), ...info.funcs])].filter((f) => !info.imported?.has(f) && simplify(f.text ?? f.name)).map((f) => ({ name: f.text ?? f.name, rewrites: simplifyFunction(f, simplify.rules) })) : [];
+  const simplified = ok && simplify ? [...new Set([...program.body.filter((b) => b.k === 'func'), ...info.funcs])].filter((f) => !info.imported?.has(f) && simplify(f.text ?? f.name)).map((f) => ({ name: f.text ?? f.name, rewrites: simplifyFunction(f, simplify.rules, simplify.stepRules) })) : [];
   const python = ok ? toPython(program, info, { source: file, imports: srcModules }) : null;
   // A draft: holes (TC120) are its only problems. It never runs or builds, but nothing in it is wrong yet.
   const holes = diagnostics.filter((d) => d.code === 'TC120');

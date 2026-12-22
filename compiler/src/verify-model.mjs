@@ -7,9 +7,9 @@
 //
 // Every number is a whole number at a known scale ($1.50 is 150 at scale 2), so nothing is rounded by the model.
 // Thunder keeps 28 digits in decimals; a sum that could need more is refused, and so is anything else not modeled:
-// loops, lists, dates, saved data, calls to other services. A refusal names the line. It is never an approximation.
+// lists, loops that nobody described ("loops" in a claims file), dates, saved data, calls to other services. A refusal names the line. It is never an approximation.
 
-export const ENCODING_VERSION = 'thunder-encoding-1';
+export const ENCODING_VERSION = 'thunder-encoding-2';
 
 /** Something the model does not cover: `message` says what, `line` where. */
 export class NotModeled extends Error { constructor(message, line = null) { super(message); this.line = line; } }
@@ -169,7 +169,7 @@ const MOST_PATHS = 400, MOST_CALLS = 8;
  * `args`: one value for each input. Gives [{ when, gives: value | null, stops: text | null, line }]: exactly one `when` is
  * true for any inputs. Throws NotModeled.
  */
-export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = null, start = T, onCall = null, zeroMoney = false } = {}) {
+export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = null, start = T, onCall = null, zeroMoney = false, loops = null, onPaper = false } = {}) {
   const out = [];
   let calls = 0;
   const records = new Map(results.flatMap((r) => r.program.body.filter((b) => b.k === 'record').map((b) => [b.name, b])));
@@ -179,7 +179,9 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
   };
   const inUse = [];
 
+  // onPaper: what a loop keeps is never worked out by a program, only reasoned about, so no digits can run out.
   const cap = (v, line) => {
+    if (onPaper) return v;
     if (v.k === 'whole') { if (wholeMost != null && (v.max == null || v.max > wholeMost)) no('This sum can be larger than the language keeps exactly. Give its inputs limits ("from" and "to") in the claims file.', line); return v; }
     if (v.max == null || v.max >= MOST_DIGITS) no('This sum could need more than the 28 digits Thunder keeps. Give its inputs limits ("from" and "to") in the claims file.', line);
     return v;
@@ -367,8 +369,66 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
         };
         return way(0, pc);
       }
+      case 'while': case 'times': case 'range': return loop(s, here, pc, done, next);
+      case 'leave': return (env.loop ?? no('Leaving this loop is not modeled.', L)).leave(env, pc);
+      case 'skip': return (env.loop ?? no('Going on to the next round of this loop is not modeled.', L)).skip(env, pc);
       default: return no(`${WORDS[s.k] ?? `"${s.k}"`} is not modeled.`, L);
     }
+  };
+  // ── loops ──
+  // A loop is followed once, for every round at the same time: start a round with *any* values that fit what the loop keeps,
+  // do the steps, and it must still be so. With that, and with something that gets smaller, what it keeps is true at the end.
+  //   1. starts   true before the first round        3. shrinks   a number that is never below 0 gets smaller every round
+  //   2. keeps    one round leaves it true           4. fits      numbers stay within the digits Thunder keeps
+  // Each is a question for the solver (loops.ask); the steps after the loop know only what it keeps, and that it ended.
+  const loop = (s, env, pc, done, next) => {
+    const L = s.line, said = inUse.length === 1 ? loops?.of(s) : null; if (!said) no(`A loop is not modeled${loops ? ' here' : ''}. Say what stays true in every round, with "loops" in the claims file.`, L);
+    const sets = new Set(), look = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) { x.forEach(look); return; } if (['set', 'increase', 'decrease'].includes(x.k) && x.target?.k === 'name') sets.add(x.target.name); if (x.k === 'setMany') x.sets.forEach((y) => sets.add(y.target?.name)); for (const k of ['body', 'branches', 'otherwise']) look(x[k]); };
+    look(s.body);
+    const count = s.k === 'while' ? null : s.k === 'times' ? 'rounds' : s.v.name; if (s.v?.rules?.length) no('A name watched by a Never rule is not modeled.', L); if (count && sets.has(count)) no(`"${count}" is changed inside its own loop, which is not modeled.`, L);
+    const whole = (v) => (v.k === 'whole' ? v : no('A loop counts with whole numbers.', L)), one = { k: 'whole', t: int(1), max: 1n };
+    const begin = (lo, hi, p0) => {
+      const was = new Map(env.locals); if (count) was.set(count, lo);
+      const most = 10n ** 24n, scales = new Map(), n = loops.next();
+      const changing = [...was.keys()].filter((x) => sets.has(x) || x === count);
+      for (const x of changing) { const v = was.get(x); if (!numeric(v) && v.k !== 'yesno' && v.k !== 'text') no(`"${x}" is ${KIND[v.k]} that the loop changes, which is not modeled.`, L); if (numeric(v)) scales.set(x, v.k === 'whole' ? 0 : Math.max(scaleOf(v), v.k === 'money' ? 2 : 0)); }
+      const top = (v) => (v.k === 'whole' ? wholeMost : most), within = (v, at) => { const m = top(v); if (m == null || (v.max != null && v.max <= m)) return null; return and(le(int(-m), at), le(at, int(m))); };
+      const any = (x, i) => { const v = was.get(x), id = `loop${n}.${x}`; return v.k === 'yesno' ? { k: 'yesno', t: variable(id, 'Bool') } : v.k === 'text' ? { k: 'text', t: variable(id, 'Int') } : { k: v.k, t: variable(id, 'Int'), ...(v.k === 'whole' ? {} : { scale: scales.get(x) }), max: top(v) }; };
+      const holds = (locals, p) => said.keeps.map((c) => ({ c, t: c.term(locals, p) }));
+      const show = (locals) => changing.map((x) => ({ name: x, value: locals.get(x) }));
+      for (let turn = 0; turn < 6; turn++) {
+        const now = new Map(was); for (const x of changing) now.set(x, any(x)); for (const x of sets) if (!was.has(x)) now.delete(x);
+        const limits = changing.flatMap((x) => { const v = now.get(x); return [...(v.k === 'text' ? [le(int(0), v.t)] : []), ...(numeric(v) && top(v) != null ? [and(le(int(-top(v)), v.t), le(v.t, int(top(v))))] : [])]; });
+        if (count) limits.push(le(lo.t, now.get(count).t), or(le(now.get(count).t, hi.t), same(now.get(count).t, lo.t), ...(s.k === 'range' ? [same(now.get(count).t, plus(hi.t, int(1)))] : []))); // (after the last round, rounds is the count itself, and a For each's own number is one past the end)
+        const head = and(p0, ...limits), kept = holds(now, head), inRound = and(head, ...kept.map((k) => k.t)), asks = [], mark = out.length; let wider = false;
+        const size = said.shrinks?.value(now, inRound) ?? null;
+        const round = (en, p) => { // the end of one round
+          const after = new Map(en.locals); if (count) after.set(count, sum('+', now.get(count), one, L));
+          for (const x of changing) { const v = after.get(x), w = now.get(x); if (v.k !== w.k) no(`"${x}" starts this loop as ${KIND[w.k]} and is ${KIND[v.k]} after a round, which is not modeled.`, L); if (numeric(v) && scaleOf(v) > scales.get(x)) { if (scaleOf(v) > 12) no(`"${x}" gets more digits after the point in every round, which is not modeled.`, L); scales.set(x, scaleOf(v)); wider = true; } }
+          if (wider) return;
+          for (const { c, t } of holds(after, p)) asks.push({ what: 'keeps', text: c.text, terms: [p, not(t)], before: show(now), after: show(after) });
+          for (const x of changing) { const v = after.get(x); if (x === count || !numeric(v)) continue; const ok = within(v, align(v, scales.get(x))); if (ok) asks.push({ what: 'fits', text: x, terms: [p, not(ok)], before: show(now), after: show(after) }); }
+          if (size) { const then = said.shrinks.value(after, p), at = Math.max(scaleOf(size), scaleOf(then)); asks.push({ what: 'shrinks', text: said.shrinks.text, terms: [p, not(and(le(int(0), align(size, at)), lt(align(then, at), align(size, at))))], before: show(now), after: show(after) }); }
+        };
+        const past = (en) => { const m = new Map(); for (const k of was.keys()) if (k !== count || env.locals.has(k)) m.set(k, en.locals.get(k)); if (count && !env.locals.has(count)) m.delete(count); return { ...env, locals: m, loop: env.loop }; };
+        const inside = { ...env, locals: now }; inside.loop = { leave: (en, p) => ends.push([en, p]), skip: round };
+        const ends = [], go = (c, p) => fork(c, p, (q) => steps(s.body, 0, inside, q, (o) => gives.push(o), round), (q) => ends.push([inside, q])), gives = [];
+        if (count) go(le(now.get(count).t, s.k === 'times' ? minus(hi.t, int(1)) : hi.t), inRound);
+        else ev(s.cond, inside, inRound, (v, p) => go(s.until ? not(yes(v, L)) : yes(v, L), p));
+        if (wider) { out.length = mark; continue; }
+        for (const { c, t } of holds(was, p0)) loops.ask({ what: 'starts', text: c.text, line: L, terms: [p0, not(t)], before: show(was), after: null });
+        for (const x of changing) { const v = was.get(x); if (x === count || !numeric(v)) continue; const ok = within(v, v.t); if (ok) loops.ask({ what: 'fits', text: x, line: L, terms: [p0, not(ok)], before: show(was), after: null }); }
+        if (!count && !size) loops.ask({ what: 'shrinks', text: null, line: L, terms: null });
+        asks.forEach((a) => loops.ask({ ...a, line: L }));
+        gives.forEach(done); for (const [en, p] of ends) next(past(en), p);
+        return undefined;
+      }
+      return no('The numbers in this loop get more digits in every round, which is not modeled.', L);
+    };
+    const nothing = { k: 'whole', t: int(0), max: 0n };
+    if (s.k === 'while') return begin(null, null, pc);
+    if (s.k === 'times') return ev(s.count, env, pc, (n, p) => begin(nothing, whole(n), p));
+    return ev(s.from, env, pc, (lo, p0) => ev(s.to, env, p0, (hi, p) => begin(whole(lo), whole(hi), p)));
   };
   const run = (g, vals, pc, done) => {
     for (const p of g.params) if (p.rules?.length) no('An input watched by a Never rule is not modeled.', g.line);
@@ -383,5 +443,5 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
   run(f, args, start, leave);
   return out;
 }
-const WORDS = { __proto__: null, each: 'A loop', range: 'A loop', while: 'A loop', times: 'A loop', say: 'Printing', today: 'Today\'s date', date: 'A date', list: 'A list', map: 'A map', httpCall: 'A call to another service', dot: 'A call to a library (say what it answers with "assumes" in the claims file)', readFile: 'Reading a file', secret: 'A secret', tryFail: '"If that fails"', fn: 'This built-in', op: 'This built-in', contains: '"contains"', callValue: 'Calling a value', do: 'A step that runs code', add: 'Changing a list', remove: 'Changing a list', sort: 'Sorting', hole: 'A hole (?)', at: 'Reading one item', comp: 'A list made from another', conv: 'Changing a value\'s kind', funcValue: 'A function used as a value', affix: '"starts with"', splitAt: 'Splitting text', joined: 'Joining text' };
+const WORDS = { __proto__: null, each: 'A loop over a list', say: 'Printing', today: 'Today\'s date', date: 'A date', list: 'A list', map: 'A map', httpCall: 'A call to another service', dot: 'A call to a library (say what it answers with "assumes" in the claims file)', readFile: 'Reading a file', secret: 'A secret', tryFail: '"If that fails"', fn: 'This built-in', op: 'This built-in', contains: '"contains"', callValue: 'Calling a value', do: 'A step that runs code', add: 'Changing a list', remove: 'Changing a list', sort: 'Sorting', hole: 'A hole (?)', at: 'Reading one item', comp: 'A list made from another', conv: 'Changing a value\'s kind', funcValue: 'A function used as a value', affix: '"starts with"', splitAt: 'Splitting text', joined: 'Joining text' };
 export { T as TRUE, F as FALSE };

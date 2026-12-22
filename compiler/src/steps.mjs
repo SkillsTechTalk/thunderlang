@@ -3278,7 +3278,7 @@ export function stepsFrom(statements) {
       steps.push(arm);
       continue;
     }
-    if (into && !CLAUSE.test(t0) && t0 && !/^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|#)/.test(t0)) {
+    if (into && !CLAUSE.test(t0) && t0 && !/^(?:end\b(?!\s*(?:(?:<<|>>>?|\*\*|\/\/|[-+*/%|&^@])?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|#)/.test(t0)) {
       const st = stepsFrom([s]).steps;
       into.push(...st);
       // Earlier lines of a handler are calls; nothing in `ensure` is the value given back.
@@ -3345,7 +3345,7 @@ export function stepsFrom(statements) {
       continue;
     }
     if (!C_FAMILY.has(LANG) && /^[A-Za-z_]\w*:$/.test(t0) && !/^(?:default|else|try|finally|begin|ensure|rescue)$/.test(t0.slice(0, -1))) { skipped.push(spanOf(s)); continue; }
-    if (!t0 || /^(?:end\b(?!\s*(?:[-+*/%|&^]?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|\}|pass$|#)/.test(t0)) { if (t0 && !/^#/.test(t0)) skipped.push(spanOf(s)); continue; }
+    if (!t0 || /^(?:end\b(?!\s*(?:(?:<<|>>>?|\*\*|\/\/|[-+*/%|&^@])?=(?!=)|\+\+|--|\(|\[|->|:(?!:)|,|\.\w+\())|\}|pass$|#)/.test(t0)) { if (t0 && !/^#/.test(t0)) skipped.push(spanOf(s)); continue; }
     if (/^(?:"""|'''|r"""|\/\*\*|\*(?![\w(*]))/.test(t0)) { skipped.push(spanOf(s)); continue; } // docstrings and doc comments (not C's `*out = n`)
     // C/C++ `(void)x;` and `static_cast<void>(x);` only tell the compiler x is unused on purpose: nothing happens.
     if (C_FAMILY.has(LANG) && /^(?:\(\s*void\s*\)|static_cast\s*<\s*void\s*>)\s*\(?\s*[\w.]+\s*\)?\s*;?$/.test(t0)) { skipped.push(spanOf(s)); continue; }

@@ -1,3 +1,473 @@
+# 2.7.0 (2026-12-21)
+
+**Read Python, Java, C#, or TypeScript as Thunder, and get the same answers in six languages.** A set of Python and Java
+solutions and lesson programs in Python, Java, C#, and TypeScript was translated to Thunder, and the same Thunder was run on
+the Thunder engine and in Python, TypeScript, C#, Java, Go, and Rust. On every case that ran there were 0 wrong answers, and
+every language gave the engine's result. Go and Rust are languages Thunder writes; reading whole Go or Rust programs as
+Thunder is not ready. Translation is still beta: a line with no exact Thunder form is refused with the reason, never guessed.
+
+Also new: shorter ways to say common steps (`becomes`, `While`, `For each i below n`, `Swap`), a queue, a list in heap
+order, a search by halving, counts in one pass, `thunder security shell`, `thunder debug`, a fourteen-chapter tutorial, and
+experimental writing of Rattle. This section is in five parts: the language, translation, fixes, tools, and
+[changes callers must know](#changes-callers-must-know).
+
+## The language
+
+### Shorter spellings
+
+**Shorter spellings, the way a person says it.** The old spellings keep working; translations print the new ones.
+
+- `low becomes middle + 1` changes a value a name already has, the same as `Set low to middle + 1`. It works for fields and
+  entries too: `node's left becomes nothing`, `board at 1 at 1 becomes 7`. Use `Set … to` for a first value, as for a map
+  entry that may be new: `Set counts at word to 1`.
+- `While queue is not empty:` is the same as `Repeat while queue is not empty:`.
+- `When node exists:` is the same as `When node is not nothing:`.
+- `a` on its own is a name, as in code that names two lists `a` and `b`: `Set a to [3, 1]`, `a at 1`, `Give a + b`. Before
+  another word it is still the article: `a copy of grid`.
+- `For each i below n:` counts 0, 1, … and stops before `n`, the same as `For each i from 0 to n - 1:`. `For each i from 2
+  below n:` starts at 2, and `by 2` takes steps. It also counts in a list made from a list: `i * i for each i below 4`.
+- `Set rows to n separate lists` makes `n` new empty lists, each its own: `Add 1 to rows at 1` leaves the others empty.
+  `n separate sets` and `n separate maps` work the same way, and `n separate ([0] * m)` makes the value `n` times.
+- `Swap xs at i with xs at j` trades two values, the same as `Set xs at i, xs at j to xs at j, xs at i`. It works for
+  names, fields, and entries.
+- Translations print these where Python has `range(n)`, `[[] for _ in range(n)]`, and `a[i], a[j] = a[j], a[i]`. A value
+  Python names `_` keeps that blank (`For each _ and weight in pairs:`), where it was `unused` before. A `continue` or
+  `break` under one `if` is one line: `Skip to the next one when seen at index s`.
+- Translations write `count of xs` (not `the count of xs`), `is below` and `is above` (not `is less than` and `is more than`),
+  and no longer write `a_`.
+
+### New kinds of list: heap order, a search by halving, counts, and a queue
+
+**The algorithm stays the algorithm.** Python that uses `heapq`, `bisect`, or `collections.Counter` was read as Thunder that
+gave the right answers by walking the whole list: the smallest item of a heap was looked for each time, a binary search
+counted every item, and a count was taken again for every word. Three new operations do the work their words say, and
+translations use them. Every older spelling means what it meant.
+
+- **A list in heap order** (the smallest first, and no item smaller than the one it hangs under): `Add x to h in heap order`,
+  `the smallest taken from h in heap order`, `Remove the smallest from h in heap order`, `Put h in heap order`, and
+  `the smallest taken from h after adding x in heap order` (or `before adding x`). Adding or taking compares one path of the
+  list: at most 2 × log2(count) comparisons. The items sit where Python's `heapq` puts them, on the Thunder engine and in
+  all six languages, so `first of h`, `h at index 1`, and `Say h` give what Python gives.
+- **A search by halving**: `count below x in sorted xs` and `count at most x in sorted xs` (Python's `bisect_left` and
+  `bisect_right`) make at most log2(count) rounded up, plus 1, comparisons. The count is also the index of the first item
+  that is `x` or more (or above `x`). The steps are Python's, so a translation no longer needs an "assumes" line about the list.
+- **Counts in one pass**: `count of each item in words` gives a map from each different item to how many times it is there, in
+  the order first seen (Python's `Counter`). `counts sorted by value descending` is `most_common()`, ties in the order first seen.
+- **Measured, not timed.** Keeping the 500 largest of 1,000 numbers: 5,487 comparisons, as in CPython (it was 250,999). A longest
+  rising run of 1,000 numbers: 7,987 (it was 499,500). Counting the items in a range: 19 (it was 2,000). Counting 1,000 words:
+  1,000 items looked at (it was 1,000,000). A test counts these on increasing, decreasing, equal, and repeating lists.
+- Python read as Thunder: `heappush`, `heappop`, `heapify`, `heappushpop`, `heapreplace`, `nlargest`, `nsmallest`, `bisect_left`,
+  `bisect_right`, `insort`, `Counter(…)`, `update`, and `most_common` are translated; reading inside a heap (`h[1]`, a loop, a
+  copy) is translated too, now that the list is laid out as Python's. An entry of a sorted map can be read with `at`:
+  `(counts sorted by value descending) at 1 at 1` is the most common item.
+- A priority queue read from Java or C# takes its smallest item the same way (it searched the list before). Its items
+  sit where Java or C# puts them, not where Python does, so going through one or reading inside it is still not translated.
+- A translation that used to drop `heapq.heapify(h)` and say `Add x to h` now says the heap steps, so it is three words longer
+  for each step. That is the cost of saying what runs.
+
+**A queue: quick at both ends.** Python's `collections.deque` was read as a plain list. The answers were right and the
+cost was not: a list's first item leaves by moving every other item one place forward, so draining 32, 128, 512, or
+1,024 items moved 496, 8,128, 130,816, and 523,776 of them. Every older spelling means what it meant.
+
+- **A queue** is a row of items that is quick at both ends: `an empty queue`, `a queue of xs`, `Add x to q` (the back),
+  `Add x to the front of q`, `the first taken from q`, `the last taken from q` (also `Remove the first from q` and
+  `Remove the last from q`). None of them moves another item. The items sit in a ring of slots that is doubled when it is
+  full and halved when three quarters of it are empty, so a queue moves fewer than two items for each add or take,
+  however many it holds.
+- **It reads like a list** (`count of q`, `q is empty`, `For each x in q`, `q contains x`, `q at 1`, `q at index 0`,
+  `first of q`, `last of q`, `the sum of q`, `q sorted`, `q as list`) and says its items front first, as a list would.
+  It changes only at its ends: `Insert`, `Sort`, `Remove x from`, and setting an item are refused.
+- **It keeps what it is given:** equal items are all kept, a queue made from whole numbers refuses a text before the
+  program runs, two names for one queue see the same items, and a queue equals only a queue with the same items in the
+  same order. An empty queue stops when an item is taken: `The queue is empty, so there is no first item to take.`
+- **The same on the Thunder engine and in TypeScript, Python, Go, Java, C#, and Rust.** As a kind: `queue`, or
+  `queue of whole numbers` (in a program with a record called `Queue`, the word is the record).
+- **The Python reader** reads `deque()`, `deque(xs)`, `append`, `appendleft`, `pop`, `popleft`, `extend`, `extendleft`,
+  `rotate` by a written number, `clear`, `len`, `q[0]`, `q[-1]`, `q[i]`, `for`, `in`, `==`, and `list(q)` as queue steps.
+  `print(q)` says `"deque({q})"`, which is what Python prints. A deque with a longest length (`maxlen`), `insert`,
+  `reverse`, `remove`, `q[i] = x`, and a deque inside an f-string are not translated, and the translation says why.
+  Where Python itself used a list (`xs.pop(0)`), the translation keeps the list, in the same words and with the same cost.
+- **A list is still a list.** A name of yours called `queue`, `front`, or `empty queue` keeps its meaning, and
+  `the first taken from xs` on a list does what it did.
+- **The engine counts the items it moves** (`work.moves`), in a list and in a queue. `test/queue.test.mjs` holds a queue to
+  two moves a step at 32 to 65,536 items, in order, reversed, repeated, and mixed, and checks that a list drained from its
+  front is caught by the same bound.
+- Colors for `queue` and `front` in the site, terminal, and editor grammars, only inside these phrases.
+
+### New operations
+
+**Two new built-ins**, the same on the Thunder engine and in all six languages:
+
+- `the binary text of 5` is `"101"`: a whole number written with only 0 and 1 (`-6` is `"-110"`).
+- `the greatest common divisor of [12, 18]` is `6`.
+
+**Copies, and the same list.** `x is the same list as y` asks whether two names are one list (`x equals y` still asks about the items).
+`a copy of grid` makes a new outer list that still shares its rows; `a full copy of grid` shares nothing, and a row used twice stays one
+row in the copy. The same on the Thunder engine and in all six languages; the debugger and `thunder check --sharing` follow them, and the
+sharing advice now names the copy to write.
+
+**Positions counted from 0.** `scores at index i` reads and changes the item at a position counted from 0, and nests
+(`board at index r at index c`). Positions still start at 1 everywhere else; a value of yours named `index` keeps its meaning.
+
+**`e to the power of x`**, as Python's `math.exp` (and `Decimal(x).exp()`): the same 28 digits on the Thunder engine and in all six
+languages. Python's `math.exp` is read as it.
+
+**Steps on the calendar.** `3 days after due`, `1 month before due`, `days from start to due`, and a date's `day`, `month`, `year`, and
+`weekday`. A month after January 31 is the last day of February. The same in all six languages. See docs/core.md.
+
+**Dates read as you would say them:** `due is before today`, `paid on is after due`.
+
+**Rounding can be said after the value:** `total / people rounded to 2 places`, `price * 7% rounded to cents`. It means
+`round … to 2 places`.
+
+**`list of whole numbers` and `list of dates`** are accepted, like `list of texts`.
+
+**Records are named the way people name several of them:** `list of Activities` and `list of Boxes`, for an Activity and a Box.
+
+**`outcome is passed` means the alternative**, also when a value of your own is called `passed`. Before, that was an error.
+
+**`does not start with` and `does not end with`**, like `does not contain`.
+
+**Lines a data-structures course tried now work:** `vals at r at c` with inputs given no kind reads left to right; `[h with p, h with q]`
+is two calls; `the keys of m sorted by value`; and `any x > 4 for each x in xs` says how to ask it (`x > 4 for any x in xs`).
+
+### Programs, screens, and services
+
+**A program can be several files.** `Use "rules.thunder"` gives a file the records, `To` blocks, and kept values of another one. The
+same in all six languages, React, and the Thunder engine. See docs/core.md.
+
+**`Open` works with a Python block**, such as a transaction: saved when every step works, undone when one fails.
+
+**What a library opens is closed for you.** `Open sqlite.connect("shop.db") as shop:` works like `Open file`: the connection is
+closed when the block ends, also after `Give` and after a failure. Python, TypeScript, C#, Java, and Go. See docs/core.md.
+
+**A screen can ask its server.** `the answer from GET "/api/notes"` works when a button is pressed and in the new `When opened:`.
+Each call is sent once, the screen says it is working, and a press keeps everything or nothing.
+
+**Three more boxes on a screen:** `Show a choice "Size" for size from sizes`, `Show a date box "Day" for day`, and `Show a password box
+"Password" for password`.
+
+**An endpoint can know who is asking.** `Receive session as optional text from the cookie "session"`, `Set the cookie "session" to
+token`, and `Remove the cookie "session"`, with safe settings chosen for you.
+
+**Another service's answer can hold lists and other records.** A record read with `as Session` may have fields such as
+`Tags is a list of text` and `Drills is a list of Drills`.
+
+**A field called `Id`, `Type`, or `Filter` is sent by its own name.** Endpoints and calls wrote `"id_"`, because Python has the word `id`
+already, and could not read `"id"` from another service. They send `"id"` now, and read both. If something of yours reads `"id_"` from a
+Thunder endpoint, change it to `"id"`. Saved lists keep their files as they are.
+
+### Libraries
+
+**Java, Go, and Rust libraries.** `Use "java.lang.Math" from Java as math`, a class `from Maven "<group>:<package>" version "…"`,
+`Use "strings" from Go as texts`, a Go module with its version, and `Use "strsim" from Cargo version "0.11.1" as similar`.
+Versions are exact, nothing is downloaded by Thunder (it prints the command), and a lock file next to the program keeps
+every build the same, offline too. A library of another language is TC412; two versions of one package is TC413. Rust
+crates are limited to functions over plain values.
+
+**Methods of what a library gives back.** `Set id to ids.randomUUID()`, then `id.version()`, in Python, TypeScript, C#,
+Java, and Go.
+
+**Libraries from 2.6.2 keep working.** `from crates` and `from Cargo` both name a Rust crate, and `Use "<package>" from Go "<module>"
+version "v1.2.3"` still names the module of a package inside it. A value a library gives back can be used with its own methods.
+As in 2.6.2, `thunder run` gets a missing Java, Go, or Rust package; the first run now also writes a lock file, and a later
+download that is not the same is refused. `THUNDER_OFFLINE=1` downloads nothing and prints the command instead.
+
+## Translation: other languages read as Thunder
+
+**Translations that are right, or say that they are not.**
+
+- `if node.children` on a list is `node's children is not empty`, also in `a if xs else b` and for an object that comes
+  from a field that starts as `None`. Before, that case printed the list itself where a yes/no is needed, and the
+  program stopped when it ran.
+- A generator is written as a list only where the file shows that is the same: every value is taken at once
+  (`list(g())`, `sum(g())`), or the values are taken one at a time and a later value cannot fail, run forever or change
+  anything. Otherwise it stays refused and the reason says why. Before, `for x in values(n): return x` worked out
+  every value first, so a later `10 // n` could fail where Python never ran it.
+- A Python function that calls a conditional one is conditional too, and `--json` says which function the assumption
+  comes from (`"inherited"`). The lines at the top of a file are a caller as well.
+- A class nothing in the Core can make (no `__init__` of its own, or one that builds on another class) is named as
+  not translated, so the file is not called complete.
+- A `print` of a value Python and Thunder write differently says so: `True` and `yes`, `2.0` and `2`, `(1, 2)` and
+  `[1, 2]`, `['a']` and `[a]`, a set's order, an object, and a value whose kind the file does not show. Before, only
+  `None` was written down, and the others were called exact with no condition. The text Thunder prints is unchanged.
+
+**Fewer brackets.** A translation is printed the way a person would write the line, and every program that
+compiled before means exactly what it meant.
+
+- Brackets go where the line reads the same without them: `Set lo, hi to 0, count of nums - 1`,
+  `When nums at index mid is below target:`, `Give sum of xs / count of xs`, `2 * node + 1`,
+  `For each j from i + 1 to n - 1:`, `Insert key at i + 1 in keys`, and `grid at r at c` for an entry of an entry.
+  They stay where a reader could split the line another way: `(prices at 1) * 2`, `xs at (i + 1)`, `(a mod n) + 1`,
+  `not (a and b)`, a call next to arithmetic.
+- `Give low, high` gives one group, the same as `Give (low, high)`, and `For each x, y in (0, 1), (1, 0):` goes
+  through the values written after `in`. Both lines were refused before. A call keeps its commas:
+  `Give larger with a, b` is a call with two values, as it always was.
+- Translations say `x is not in seen` (not `not (x is in seen)`), `seen at index v is not true`,
+  `Increase counts at index i by 1` for `counts[i] += 1`, `nums at index mid` also where the list's kind was worked
+  out from how it is used, and `scores at 2 becomes 5` for a position in a list, as for a field.
+- `Set` gives a first value and `becomes` changes one, also for an entry. A map entry that may be new stays
+  `Set counts at word to (counts at word otherwise 0) + 1`. It reads `becomes` only where the translation knows the
+  entry is there: the line above asked (`When word is in seen:`), or the line reads the entry before it changes it
+  (`seen at word becomes (seen at word) * 2`). Where Thunder is not sure, it prints `Set`. Both mean the same when run.
+- Fixed: a translation could lose the bracket of `m at (keys at i)` when `keys` had no kind written, and then
+  mean `(m at keys) at i`. A bracket now goes only when the checked program is the same.
+
+**Translations keep your names.** No grammar changed; a translation now uses what Core already accepted.
+
+- A value with the name of its class keeps it: Python `node = Node(3)` is `Set node to a Node with val 3` (it was `node2`).
+  Core tells a record from a value by where it stands: after `a`, `an`, or `new`, in a kind, and right before `with` it is
+  the record; everywhere else it is the value. Thunder checks what it printed, and renames the value only in a file where a
+  line would be read the wrong way (a value written exactly like the record, or one that holds a function and is called).
+- A method a class keeps to itself reads as words: `self._grow()` is `DynArray grow with self` (it was `DynArray_grow`).
+  When another function already has those words, the older name stays.
+- Fixed: a class with both `next` and `__next__` (or `find` and `_find`) printed two functions, `StepRange next` and
+  `StepRange_next`, that the languages Thunder writes spell the same way, so the program did not build. The second one
+  now gets a number.
+- A name Thunder makes up inside a list it builds in one value is used again, not numbered: two sets compared in one
+  function (`a & b`, `a - c`) both read `item for each item in a where …` (the second was `item2`).
+- Names still change where a clash is real: two names that differ only in capitals, a value an inner function would
+  change, a function with a record's or a value's name, and names that are Thunder words.
+
+**More Python reads as Thunder.** Each of these is translated with its meaning, or with what it assumes written down;
+anything else is still refused with the reason (see "Reading and writing are the same language" in `docs/core.md`).
+
+- A generator (`yield`) that the file takes all the values of (`for v in walk(xs)`, `list(walk(xs))`) is a function that gathers them
+  in a list. One that is kept to take from later, or that never ends, is still refused.
+- `TOMB = object()` is the one record of a kind of its own, and `s is TOMB` asks whether `s` is that very one.
+- `@dataclass` classes are records; `a == b` between two of them compares their fields, as Python does.
+- A number, a text, `True` or `False` in a class body (`MAX_LEVEL = 8`) that nothing sets again is a value of the file.
+- `__len__` is a function; `len(stack)` and `if stack:` call it. Before, `if stack:` of an object with `__len__` or `__bool__` was read
+  as "is not nothing", which is not what Python asks: it is now the call, or refused.
+- `slow is fast` and `if node:` for objects of a class from another file (one whose fields are read, as `node.next`).
+- `if winner(board):` where the function gives text, a number, or a list, or `None`: asked once, with `is not in [nothing, ""]`.
+- `bin(x).count("1")`, `n.bit_length()`, `gcd(a, b)`, `max(… for p in parts, default=0)`, `for _, _ in pairs` (the unused name
+  no longer says what the others are), and `s = int(s)` followed by `xs[s]`.
+- A name that a function inside a loop reads, and the loop sets first, starts as `0` or `""` when it is a number or a text, so the
+  translation compiles (`limit + 1` was refused as "nothing plus a number").
+- A field called `a` is written `a_`, so `a Heap with a_ []` can be read.
+
+**Python read as Thunder** prints `xs at index i` for a worked-out position, and `a copy of` / `a full copy of` / `is the same list as`
+for `copy.copy`, `copy.deepcopy`, `list(xs)`, `xs[:]`, `xs.copy()`, and `is` between lists.
+
+**Translations keep JavaScript's meaning:** text positions count as JavaScript does (an emoji is two), `parseInt` past 2^53 gives
+JavaScript's number, and what a translation assumes is marked `# assumes:` in the Thunder it writes. A review sees `7` and `7.00` in
+JavaScript as one number.
+
+**Translated comments stay where they were.** A comment after the last line of a function or loop stays in it, and
+commented-out code keeps its indentation (a starter whose steps are comments, then `pass`, reads as written).
+
+### Rattle (experimental)
+
+**Thunder writes Rattle, and checks a Rattle contract (experimental).** Rattle is Anthropic's research language: Rust-like
+code whose functions carry `requires` and `ensures`. Thunder already read it; now it goes both ways. Thunder never runs
+Rattle's checker, and every file it writes says "not checked by Rattle".
+
+- `coreToRattle(core, { claims })` writes a rule and its claims file as a Rattle function: what is given becomes `requires`,
+  each claim a named `ensures`. Only what means the same is written; the rest is refused or listed with the reason.
+- `coreToRattle(edited, { original, reading })` writes back a Rattle file that was read and edited as Thunder. Only the
+  bodies you changed are rewritten. Marks, signatures, contracts, and every function you did not touch stay byte for byte,
+  so their proofs still fit.
+- `claimsFromRattle(reading)` turns a Rattle contract into a claims file. `thunder prove` then checks it with Z3 on Thunder's
+  translation and shows an input that breaks it. That is not Rattle's proof, and the result says so.
+- `codeToCore(source, "rattle", { contracts: "checks" })` also checks each need (`requires`) when the program runs, in every
+  language Thunder writes. Without the option, a contract stays comments, as before.
+- The reader now says `>ℤ` and `≥ℤ` in words.
+
+### Reading code that is not translated
+
+**Readings that were wrong now say the right thing, or say they do not know.**
+
+- A file Thunder has no reader for (a Makefile, a Nix file, a GitLab CI or Azure pipeline, an Ansible playbook, plain YAML
+  or JSON, a batch file, any extension it does not know) is no longer read as TypeScript and shown as "0 decisions".
+  `thunder read Makefile` says "Thunder does not read Makefiles yet" and how to name a language with `--from`; `readCode`
+  gives `language: 'not-read'` with the reason in `notRead`. Pasted text that is plainly a Makefile, Nix, a GitLab CI
+  pipeline, or JSON is no longer guessed to be JavaScript.
+- `thunder read .github/workflows/ci.yml` on one file is read as a GitHub Actions workflow (before, only a folder read did).
+- In shell scripts, `kill -9 $PID` read "Stops the process -9"; it now reads "Stops the process pid at once, without letting
+  it finish (signal 9)". `kill -0` checks, `kill -HUP` sends that signal, and `kill 1 2` names both. `pkill -9 nginx` no longer
+  takes `-9` for the name.
+- `chmod 777 "$f"` read "Lets f run as a program"; a number is now said as the rights it gives ("Sets who may use f to 777:
+  everyone may read, change, and run it"). `chmod +x` reads as before. Other modes show the mode.
+- `git push --force` dropped the force, and `git push origin --delete old` read "Uploads old to origin". Force, `+branch`,
+  force with lease, and deleting a branch are each said. A form Thunder does not read is only named ("Runs git push").
+- A `.sql` file of plain `DELETE`, `UPDATE`, `INSERT`, `DROP`, `TRUNCATE`, or `ALTER TABLE` statements read as nothing. Each
+  is now listed ("Deletes every row of users: there is no WHERE"); one Thunder cannot say exactly is shown as its code.
+
+## Fixes
+
+**Translations checked by running them: one set of Java and Python solutions, on the engine and in all six languages.**
+
+- Fixed: a translation of `counts.get(s.charAt(i))` (Java) or `counts[s[i]]` (Python with types) printed
+  `counts at s at index i`, with the bracket taken out. For an input of no known kind that line means the entry of an entry,
+  `(counts at s) at index i`, so the program stopped with "There is no entry for …" when it ran. The bracket now stays:
+  `counts at (s at index i)`. Programs written by hand are read as before.
+- From Java, `Integer.bitCount(x)` is translated where `x` is known to be 0 or more (`used & 0x3FE`, `Math.abs(x)`): the
+  translation writes a small function, `binary ones`, that counts the 1s. A number that can be below 0 is still refused,
+  and the reason says so.
+
+**Fixed: a file's own lines went missing when a class kept a field called `a`.** A heap that kept its list in `self._a` had every
+function translated, but the lines that make the heap and use it were left out (since `a` became a name, "a MinHeap with a []" read
+`a` as the word). They are steps again, in order. Two more things keep this from coming back:
+
+- A word inside a text, a docstring or a comment is no longer taken for a name the functions read, which also kept a file's lines
+  from becoming steps.
+- A translation says whether it is the whole file: `complete` in `thunder read --as-core --json` (and from `pythonToCore` and
+  `codeToCore`) is true only when every function is exact and no line outside the functions was left out. The command says "The file
+  is not complete" when lines are missing, even if every function is exact.
+
+**Fixed: a printed `None` is written down.** Python `print(a, b)` where a value is, or may be, `None` prints `None`, and the
+Thunder says `nothing`. The translation was called exact with nothing assumed. It now carries
+`# assumes: a value that is nothing is printed as "nothing"`, inside a function and above the file's own lines (what
+those lines assume was kept in `--json` only, and is now shown in the Thunder too).
+
+**Fixed: parts of a React screen drawn twice.** With two `When` blocks next to each other, a press could leave an old part on the page, or
+show one twice. Build the app again to get the fix. On a long page, why a press failed also stays in sight now.
+
+**Fixed: a field named like a record.** With a `Technique` record in the program, `links where technique is wanted` was refused. It now
+means each link's technique. A value called `new day` also works in a program with a `Day` record, and a function called `open session` no
+longer hides `Open … as`.
+
+**An index that is not there says which indexes there are**, counted from 0: `There is no index 3: the list has 3 items
+(indexes 0 to 2).` It said `There is no item 4`, counting from 1, before.
+
+**Your own Python file next to the program** was found by the check, and then not by the run. It is found by both now.
+
+**`thunder test --all-targets` with a library** said a language "agrees" when the Thunder engine could not run the program at all. It
+says "not compared" now, with how many tests passed there.
+
+**The right message when an option is not known.** `thunder build --out x File.thunder` read `x` as the file, then called the
+program a broken mission. The order no longer matters.
+
+**The line where it stopped.** `thunder ir --check`'s reference named the line of the call when the function it called stopped.
+It names the line inside that function now.
+
+**A clearer message** when a call is compared without parentheses: `rank with place is more than 3` now says to write `(rank with place) is more than 3`.
+
+**"I don't know what Worked is"**, one line under `An Outcome is one of:` with `Worked` in it, now says how to make one: `a worked Outcome`.
+
+**Clearer messages and builds.** A crash in a Rust program
+built with rustup's Rust names your own line, not Rust's standard library. C# builds in a folder whose name has a `'` in it (the project no longer makes an app host it never used). TypeScript runs
+from a Windows checkout with CRLF line ends.
+
+**C#, Java, and Rust apps say where a rule stopped.** An error nobody caught now starts with its Thunder line. Before, C# lost
+the failing line, Java printed no stack trace, and Rust printed `Box<dyn Any>` without the message.
+
+## Tools
+
+**See what a shell script changes before you run it.** `thunder security shell deploy.sh` reads a Bash or POSIX shell
+script as text and lists what it changes (files it deletes or writes, the network, other machines and services, software
+it installs, programs it stops, administrator rights, how it ends), each with its line. It then says what to check first:
+`rm -rf "$DIR/"` when nothing checks that `DIR` is not empty (with the path it becomes, and the fix), a value without double
+quotes, a `cd` that is not checked, code downloaded and run, `sort f > f`, a missing `set -e`, and ten more. A command Thunder
+cannot say anything exact about (`eval`, a command named by a value, another language, a program it does not know) is listed
+as not understood, never guessed. The script is never run. `--json`, `--fail-on`, and folders work; `shellEffects` and
+`renderShellEffects` are exported. See `docs/shell-effects.md`.
+
+**Step through a program, forward and back.** `thunder debug Ship.thunder` runs it once, then you move through what it
+did: over, into, and out of functions, back again, and to lines you choose, with every value and the open functions.
+`--with "refund with $50 and 3"` runs one rule and nothing else. `--target python` or `typescript` watches the compiled
+code as it really runs, shown as Thunder lines. Going back never repeats a request, a payment, or a file. The VS Code
+extension has the same debugger (F5). See docs/core.md.
+
+**Recordings** (`thunder run --record`) now keep every value, so `thunder debug` can open them. Skipping to the next item
+or leaving a loop is no longer shown as a failure, and "If this fails" is a step only when something did.
+
+**A crash in your own app, as Thunder lines.** Save what your app printed and run `thunder where crash.txt`. It reads what
+Python, Node, C#, Java, Go, and Rust print, and names the Thunder lines and the line of your code that called them. A line
+it cannot be certain of (another build, a changed Thunder file) is said to be so, never guessed. See docs/core.md.
+
+**Why a run ended, as data, for graders.** A run that does not finish now carries `stop`
+(`thunder-stop-v1`): `{ category, kind, code, operation, message, file, line, reachedFrom }`. The category is one of
+`refusal` (the program's own `Stop with`, a `Never` rule, an `Expect`), `runtime-error`, `compile-error`, `limit`
+(steps, call depth) and `runner-error`. What a result had before is unchanged.
+
+- `runInProcess`, `recordedRun` and `testInProcess` add `stop` when the run did not finish, and `handled`: each stop an
+  `If this fails:` took over, in order. `testInProcess` adds `tests`, one entry for each test with its own `stop`.
+- `stopFromText(stderr)` reads the same shape from the sentence the engine and every compiled target print, and
+  `isOwnStop(stop)` is true only for the program's own `Stop with`. `engineForCalls(…).tryCall` calls one function
+  and gives its value or its stop. All are in `@skillstech/thunderlang/program`.
+- For a grader: judge an expected refusal by `category` and `kind`, never by the message. See "For graders" in
+  docs/core.md.
+
+**A second opinion on what a program means.** `thunder ir Ship.thunder` shows a program as small steps, each doing one
+thing. `--check` runs those steps as the program was written and as the compiler rewrites it, and compares both with each
+other and with the Thunder engine. A difference comes with the inputs that show it. It is testing, not a proof. See docs/ir.md.
+
+**An experiment: WebAssembly and machine code.** `thunder experiment wasm|native <file>` writes small decisions (whole numbers,
+money in cents, yes/no, fixed texts) with no language in between. What does not fit is left out with the reason, and a number
+too big for 64 bits stops instead of being wrong. It can change or go away. See docs/experiments.md.
+
+**Claims about loops.** Say what stays true in every round and what gets smaller, with `"loops"` in a claims file, and
+`thunder prove --solver z3` settles claims about the rule for any number of rounds. Your notes are checked, never trusted: a
+wrong one shows the round that breaks it. See docs/claims.md.
+
+**Check a proof without Thunder.** `thunder prove … --solver z3 --questions <folder>` writes each question as SMT-LIB, and the
+settled ones as Lean theorems with nothing assumed.
+
+**Two workers, a crash, a message sent twice.** `thunder workers Transfer.workers.json` tries every order in which several
+workers can take work from a queue, within limits it shows, and checks your rules after every step. A broken rule comes with
+a shortest order that breaks it, what it takes (a crash, a second worker, a message sent twice), a file to replay, and a
+Thunder test for all six languages. Workers that wait for each other, and work that never gets finished, are told apart from
+a broken rule. See docs/workers.md.
+
+**Who changes what.** `thunder check Shop.thunder --sharing` says which functions change the lists, maps, and records they
+are given, which only read them, and where two names share one list and a change through one is read through the other,
+with how to copy it. You write nothing extra. It is advice: no program is refused. See docs/core.md.
+
+**`thunder build --simplify` does more.** A name set once to a fixed value becomes that value, and a `Set` nothing reads is
+left out: only where Z3 proves the function is the same.
+
+**`thunder build` names code whose Thunder file is gone.** After you rename or delete a Thunder file, the Python,
+TypeScript, or Rust made from it stays in the folder, and other code could go on using it. The build now says so.
+
+**Reviews in large repositories.** In a Thunder project of more than 300 files, a change could break a test and the review said
+nothing. It reads up to 3,000 now, the tests first, and says when it left files out. When more files share a name than a
+review reads, the ones that import the changed file come first, not the first ones in the alphabet.
+`node compiler/scripts/large-repo.mjs` checks 26 changes in 20,000 files against the same changes in a small repository, and
+60 edits built in place against clean builds.
+
+**Move a rule into Thunder, and back out.** A new guide and a running example, in Python and TypeScript: the old code answers
+until you say otherwise, both are compared, and going back is one setting. See docs/move-a-rule.md.
+
+**Compare a rule an app has with the same rule in Thunder**, beside the app: `tools/pilot` in the repository (not in the npm package).
+
+**Learn Thunder: a tutorial in fourteen chapters** (`docs/learn.md`, on the site under Docs), from a first line to a small
+project, for new programmers and for people new to Thunder. Each chapter has examples with what they print, a question
+to answer before running, a common mistake with Thunder's message, and an exercise with an answer. A test runs every
+example on each release and checks that it prints what the chapter says.
+
+## Changes callers must know
+
+Programs written for 2.6 keep their meaning. These are the places where code that calls Thunder, or reads what it
+writes, can see something different.
+
+- **A file Thunder has no reader for.** `readCode` gives `language: 'not-read'`, no items, and the reason in `notRead`.
+  Before, such a file came back as TypeScript with 0 decisions. `thunder read` on one exits with code 2.
+- **Why a run ended.** A run that does not finish carries `stop` (`thunder-stop-v1`) from `runInProcess`, `recordedRun`,
+  and `testInProcess`. What a result had before is unchanged. Judge an expected refusal by `category` and `kind`, not
+  by the message.
+- **More `# assumes:` lines.** A Python `print` of a value Python and Thunder write differently (`None`, `True`, `2.0`, a
+  tuple, quoted text in a list, a set, an object) is now marked `# assumes:`, also above the file's own lines, and the
+  function is `"conditional": true` in `--json`. A function that calls a conditional one is conditional too. Before,
+  these were called exact with nothing assumed. The text Thunder prints is unchanged.
+- **Claims about a `.rt` file.** A claims file about a Rattle file no longer assumes 32-bit whole numbers. A whole
+  number has the size Rattle gives it only where the claims file says so with `"from"` and `"to"`; claims made by
+  `claimsFromRattle` give each fixed-size number its range.
+- **Generators.** A Python generator is written as a list only where the file shows that is the same; otherwise it is
+  refused with the reason. Released versions refused every generator. Builds of 2.7.0 made before this release
+  gathered every generator whose values the file took, so a program one of those builds translated may be refused now.
+- **`Set` and `becomes` in translations.** Translations print `becomes` for a change and `Set … to` for a first value,
+  along with the other shorter spellings (`While`, `exists`, `is below`, `count of`, fewer brackets). Both mean the
+  same when run, and the old spellings still compile, but a tool that compares translation text will see new text.
+- **New helper names in generated Python.** The Python runtime has new helpers (`take_heap`, `count_each`,
+  `binary_text`, and others). A name of yours that would be spelled the same is written with a trailing underscore:
+  a function `take heap` is `take_heap_` in the generated Python. Change any Python of yours that imports it by name.
+- **Fields called `Id`, `Type`, or `Filter`** are sent as `"id"`, `"type"`, and `"filter"`, not `"id_"`. Thunder reads
+  both; change anything of yours that reads `"id_"` from a Thunder endpoint.
+- **The message for an index that is not there** counts from 0 and names the indexes there are. It said
+  `There is no item 4` before.
+
 # 2.6.2
 
 Thunder programs can now call public static Java methods from Maven libraries, exported Go functions from

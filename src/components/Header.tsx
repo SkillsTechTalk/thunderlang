@@ -27,8 +27,8 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/8 bg-ink-950/80 backdrop-blur-xl">
-      <div className="container-x flex h-16 items-center justify-between gap-3 max-sm:px-4 sm:gap-4">
-        <Logo />
+      <div className="container-x flex h-16 items-center justify-between gap-2 max-sm:px-2 sm:gap-4">
+        <Logo className="h-11 max-[360px]:[&>svg]:hidden" />
 
         <nav className="hidden items-center gap-2 lg:flex" aria-label="Primary">
           {NAV_GROUPS.map((g) => (

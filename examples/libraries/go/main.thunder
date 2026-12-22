@@ -1,0 +1,6 @@
+Use "github.com/bmatcuk/doublestar/v4" from Go version "v4.10.0" as paths
+Say paths.Match("**/*.go", "src/main.go")
+
+Test "match Go files":
+  Expect paths.Match("**/*.go", "src/main.go") to be yes
+  Expect paths.Match("**/*.go", "src/main.rs") to be no

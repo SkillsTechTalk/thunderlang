@@ -74,6 +74,8 @@ export interface Reading {
   version?: LanguageVersion;
   schema: 'thunder-reading-v1'; language: string; detected: boolean; items: ReadItem[];
   counts: Record<ReadKind | 'partial' | 'guarded' | 'route', number>; limitations: string[];
+  /** Set, with `language: 'not-read'` and no items, when Thunder has no reader for the file (a Makefile, a Nix file, plain YAML or JSON, an unknown extension): the reason, as a sentence. It is never read as another language. Naming a `language` reads it as that language. */
+  notRead?: string;
   /** Infrastructure and delivery files: the file's own name for itself (a workflow's name:). */
   purpose?: string;
   /** Infrastructure and delivery files (spec section 12): what they make and allow, with lines. */

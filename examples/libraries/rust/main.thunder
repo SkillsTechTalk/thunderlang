@@ -1,0 +1,6 @@
+Use "strsim" from crates version "0.11.1" as words
+Say words.levenshtein("cat", "coat")
+
+Test "count single-letter edits":
+  Expect words.levenshtein("cat", "coat") to be 1
+  Expect words.levenshtein("cat", "cat") to be 0

@@ -219,6 +219,7 @@ class Lower {
     // An open file: opened, then kept open for the block only (scoped: every target closes it once, however the block ends).
     if (s.k === 'openFile') {
       const L = s.line, name = this.name(s.v.ref.py, s.v.ref.type, L), fn = (fn, args) => ({ k: 'fn', fn, args, line: L, type: U });
+      if (s.lib) return [this.set(name, fn('openLibrary', [this.x(s.lib)]), L), { k: 'scoped', lib: true, e: name, body: this.block(s.body), line: L }];
       return [this.set(name, fn('openFile', [this.x(s.path), { k: 'str', parts: [s.mode], line: L, type: { k: 'text' } }]), L), { k: 'scoped', e: name, body: this.block(s.body), line: L }];
     }
     if (s.k === 'writeTo') return [{ k: 'do', e: { k: 'fn', fn: 'writeLine', args: [this.x(s.f), this.x(s.e)], line: s.line, type: U }, line: s.line }];
@@ -371,12 +372,13 @@ class Lower {
 
   screen(s) {
     const visit = (els) => { for (const el of els ?? []) {
-      for (const k of ['e', 'iter', 'label', 'off']) if (el[k] && needsWork(el[k])) el[k] = this.x(copy(el[k]));
+      for (const k of ['e', 'iter', 'label', 'off', 'options']) if (el[k] && needsWork(el[k])) el[k] = this.x(copy(el[k]));
       for (const b of el.branches ?? []) { if (needsWork(b.cond)) b.cond = this.x(copy(b.cond)); visit(b.body); }
       for (const g of el.given ?? []) if (needsWork(g.e)) g.e = this.x(copy(g.e));
       if (el.press && needsWork(el.press.body)) { el.press.body = this.block(copy(el.press.body)); }
       visit(el.body); visit(el.otherwise);
     } };
+    if (s.opened && needsWork(s.opened.body)) s.opened.body = this.block(copy(s.opened.body));
     visit(s.body);
     for (const r of s.remember) if (needsWork(r.e)) r.e = this.x(copy(r.e));
   }

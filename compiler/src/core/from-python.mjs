@@ -13,16 +13,17 @@
 // a Python value used as a condition is read as yes/no, and Core checks that it is when the program runs.
 
 
-import { withConditions } from './assume-words.mjs';
+import { withConditions, withInherited, assumesLine } from './assume-words.mjs';
 import { marked, unmarked, movedMarks, withComments } from './comments.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { compileCore } from './index.mjs';
-import { coreText, NotTranslated, coreName, methodName, finishCore } from './core-printer.mjs';
+import { coreText, NotTranslated, coreName, methodName, finishCore, forgetEntries } from './core-printer.mjs';
 import { PyPrinter } from './py-printer.mjs';
 import { nameLambdas } from './py-lambdas.mjs';
 import { inferKinds, ownNames, isInner } from './py-kinds.mjs';
 import { freshStarts, ownCopy } from './py-split.mjs';
+import { provenGenerators } from './py-generators.mjs';
 
 export { NotTranslated, nt, coreName, methodName, coreText, isBoolish, isName, lit, paren, finishCore, FunctionPrinter, calleePath } from './core-printer.mjs';
 
@@ -32,23 +33,284 @@ export { NotTranslated, nt, coreName, methodName, coreText, isBoolish, isName, l
  * `exact` means every step was printed with its meaning; only then is the function safe to edit and compile back.
  */
 export function pythonToCore(source, { from = null, marks = false } = {}) {
-  const p = printed(source, from), r = { ...p, functions: withConditions(p.functions) };
+  // (A file of another language comes here as Python, with helpers of Thunder's own (js_finishes) whose assumptions
+  // are theirs alone: what a function inherits from the ones it calls is said for Python files.)
+  const p = printed(source, from), top = topLinesSaid(p.module, source);
+  const { functions, module } = from ? { functions: withConditions(p.functions), module: top } : withInherited(withConditions(p.functions), top, p.core);
+  const r = { ...p, functions, module, complete: wholeFile({ functions, module }) };
   return marks ? r : { ...r, core: withComments(r.core, source, 'python') };
+}
+/**
+ * Is the whole file in Core? Only when every function is exact and nothing that runs at the top level was left out:
+ * a file whose functions all translate, but whose own lines (the ones that call them) are missing, is not complete.
+ */
+export function wholeFile(r) {
+  return r.functions.every((f) => f.exact) && !(r.module?.notTranslated?.length);
+}
+/**
+ * A second look at the top level, apart from the translation: when the file has lines that run when it is loaded, and
+ * they are neither in the Core as steps nor named as left out, they are named here, so the file is never called complete.
+ */
+function topLinesSaid(module, source) {
+  if (module.steps || module.notTranslated.length) return module;
+  const src = String(source).replace(/\r\n?/g, '\n').split('\n'), { inText } = moduleBindings(src);
+  const runs = topStatements(src, inText).filter(({ code }) => !/^sys\.setrecursionlimit\(/.test(code) && !TYPE_LINE.test(code) && !/^[A-Za-z_]\w*\s*(?::[^=]+)?=(?!=)/.test(code));
+  return runs.length ? { ...module, notTranslated: runs.map((s) => ({ ...s, why: 'a line that runs when the file is loaded was not translated' })) } : module;
 }
 /** The same, with each line of the Core telling which line of the source it is from (comments.mjs). */
 function printed(source, from) {
-  // Each lambda that Core has no words for gets a name of its own first (the lines are told as they were written).
-  const n = nameLambdas(String(source).replace(/\r\n?/g, '\n'), valuesApart);
-  if (!n) return translate(source, from);
-  const at = (l) => (l == null ? l : n.lines[l - 1] ?? l), src = String(source).split(/\r\n?|\n/), r = translate(n.source, from);
+  // A fixed value in a class's body (MAX_LEVEL = 8) is first written as a value of the file, and each lambda that Core
+  // has no words for gets a name of its own (the lines are told as they were written).
+  let text = String(source).replace(/\r\n?/g, '\n');
+  const maps = [], assumed = []; let markers = new Set(), data = new Set(), generators = new Map();
+  const back = (l, upTo = maps.length) => { for (let i = upTo - 1; i >= 0 && l != null; i--) l = maps[i][l - 1] ?? l; return l; };
+  for (const pass of [dataClasses, classValues, markerObjects, generatorLists]) {
+    const p = pass(text); if (!p) continue;
+    if (p.markers) markers = p.markers;
+    if (p.dataclasses) data = p.dataclasses;
+    if (p.refused) generators = p.refused;
+    for (const a of p.assumed ?? []) assumed.push({ ...a, line: back(a.line) });
+    text = p.source; maps.push(p.lines);
+  }
+  const n = nameLambdas(text, valuesApart);
+  if (!n && !maps.length) return translate(source, from);
+  if (n) { text = n.source; maps.push(n.lines); }
+  const at = (l) => back(l);
+  const src = String(source).split(/\r\n?|\n/), r = (() => { const was = [MARKERS, DATA_CLASSES]; MARKERS = markers; DATA_CLASSES = data; try { return translate(text, from); } finally { [MARKERS, DATA_CLASSES] = was; } })();
   const codeAt = (l) => (src[l - 1] ?? '').trim();
   const miss = (m) => ({ ...m, line: at(m.line), code: m.line ? codeAt(at(m.line)) : m.code });
   const told = (a) => ({ ...a, line: at(a.line) });
   const core = r.core.split('\n').map((l) => (/^\s*(?:#\s*)?Stop with "Line \d+ of the /.test(l)
     ? l.replace(/^(\s*(?:#\s*)?)Stop with "Line (\d+) of the .*$/, (_, sp, k) => `${sp}Stop with ${coreText(`Line ${at(Number(k))} of the Python was not translated: ${codeAt(at(Number(k)))}`)}`)
     : /^\s*#/.test(l) ? l.replace(/\(line (\d+)\)/g, (_, k) => `(line ${at(Number(k))})`) : l)).join('\n');
-  return { ...r, core: movedMarks(core, at), functions: r.functions.map((f) => ({ ...f, line: at(f.line), notTranslated: f.notTranslated.map(miss), assumptions: f.assumptions.map(told) })),
+  // What reading self.MAX_LEVEL as the class's own value assumes, said with each function that reads it.
+  // A generator that stays one says why it could not be written as a list, in place of "no step for a yield".
+  const NO_YIELD = 'Core has no step for a Python yield yet', lazy = new Map();
+  const stays = (f, m) => (m.why === NO_YIELD && generators.has(f.name) ? { ...m, why: `${f.name} gives its values one at a time (yield), which Core does not have, and it is not the same when they are all worked out first: ${generators.get(f.name)}` } : m);
+  const fns = r.functions.map((f) => ({ ...f, line: at(f.line), notTranslated: f.notTranslated.map(miss).map((m) => { const n = stays(f, m); if (n !== m) lazy.set(m.line, n.why); return n; }), assumptions: f.assumptions.map(told) }));
+  for (const a of assumed) { const f = fns.filter((x) => x.line <= a.line).sort((x, y) => y.line - x.line)[0]; if (f && !f.assumptions.some((x) => x.says === a.says)) f.assumptions.push({ line: a.line, says: a.says }); }
+  return { ...r, core: movedMarks(lazy.size ? core.split('\n').map((l) => { const m = /^(\s*# Not translated \(line (\d+)\): )(.*)$/.exec(l); return m && m[3] === NO_YIELD && lazy.has(Number(m[2])) ? m[1] + lazy.get(Number(m[2])) : l; }).join('\n') : core, at), functions: fns,
     module: { ...r.module, notTranslated: r.module.notTranslated.map(miss), ...(r.module.assumptions ? { assumptions: r.module.assumptions.map(told) } : {}) } };
+}
+/** The file's classes written with @dataclass: two of them are equal when their fields are (Core's "is"). */
+let DATA_CLASSES = new Set();
+/**
+ * @dataclass
+ * class Order:
+ *     id: str
+ *     total: int = 0
+ * is a class whose __init__ takes each field in turn and keeps it, which is what Python writes for it: it is written
+ * out that way here, and Core has it as a record. Only the plain @dataclass, without a parent, with fields that are
+ * given or start as a number, a text, True, False or None, and no method that Python itself calls (__post_init__).
+ * Null when the file has none.
+ */
+function dataClasses(source) {
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  if (!src.some((t) => /^@(?:dataclasses\.)?dataclass\s*(#.*)?$/.test(t))) return null;
+  const found = new Set(), edits = new Map(); // line -> the lines written in its place
+  src.forEach((t, i) => {
+    if (inText(i) || !/^@(?:dataclasses\.)?dataclass\s*(#.*)?$/.test(t) || /^@/.test(src[i - 1] ?? '')) return;
+    const m = /^class\s+([A-Za-z_]\w*)\s*(?:\(\s*\))?\s*:\s*(#.*)?$/.exec(src[i + 1] ?? ''); if (!m) return;
+    const fields = []; let indent = null, ok = true, seenDef = false, end = i + 2;
+    for (; end < src.length; end++) {
+      const l = src[end];
+      if (inText(end) || !l.trim() || /^\s*#/.test(l)) continue;
+      const ind = /^\s*/.exec(l)[0].length; if (!ind) break;
+      indent ??= ind;
+      if (ind !== indent) continue;
+      if (/^\s*[rRuU]?("""|'''|"|')/.test(l)) continue; // (a docstring)
+      const def = /^\s*def\s+(\w+)/.exec(l);
+      if (def) { seenDef = true; if (/^__\w+__$/.test(def[1])) ok = false; continue; }
+      const f = /^\s*([A-Za-z_]\w*)\s*:\s*([^=#]+?)\s*(?:=\s*(-?\d[\d_]*(?:\.\d+)?|"[^"\\\n]*"|'[^'\\\n]*'|True|False|None))?\s*(#.*)?$/.exec(l);
+      if (!f || seenDef || /\b(?:ClassVar|InitVar|KW_ONLY|field)\b/.test(f[2]) || f[1] === 'self' || fields.some((x) => x.name === f[1])) { ok = false; continue; }
+      fields.push({ at: end, name: f[1], type: f[2], dflt: f[3], note: f[4] ?? '' });
+    }
+    if (!ok || !fields.length || fields.some((f, k) => !f.dflt && fields.slice(0, k).some((x) => x.dflt))) return;
+    const pad = ' '.repeat(indent);
+    edits.set(i, []);
+    fields.forEach((f, k) => edits.set(f.at, [...(k === 0 ? [`${pad}def __init__(self, ${fields.map((x) => `${x.name}: ${x.type}${x.dflt ? ` = ${x.dflt}` : ''}`).join(', ')}):`] : []), `${pad}    self.${f.name} = ${f.name}${f.note ? `  ${f.note}` : ''}`]));
+    found.add(m[1]);
+  });
+  if (!found.size) return null;
+  const lines = [], text = [];
+  src.forEach((t, i) => { for (const l of edits.get(i) ?? [t]) { text.push(l); lines.push(i + 1); } if (edits.has(i) && !edits.get(i).length) { text.push(''); lines.push(i + 1); } });
+  return { source: text.join('\n'), lines, dataclasses: found };
+}
+/** The classes that stand for a marker (TOMB = object()) in the file being translated. */
+let MARKERS = new Set();
+/** A file's lines without their texts and comments. */
+const bareLines = (src, inText) => src.map((t, i) => (inText(i) ? '' : t.replace(/("""|''')(?:.*?\1|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, '')));
+/**
+ * TOMB = object() at the top of a file: a value that is only ever itself. It is written as the one object of a small
+ * class (TOMB = Marker("TOMB")), which Core has as a record: "is" asks whether a value is that very one. Only a name
+ * the file gives a value once. Null when there is none.
+ */
+function markerObjects(source) {
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  const made = [];
+  src.forEach((t, i) => { const m = !inText(i) && /^([A-Za-z_]\w*)\s*=\s*object\(\s*\)\s*(#.*)?$/.exec(t); if (m) made.push({ at: i, name: m[1], note: m[2] ?? '' }); });
+  if (!made.length || /(?<![\w.])object\s*=(?!=)|\b(?:def|class)\s+object\b|\bimport\b.*\bobject\b/.test(source)) return null;
+  const bare = bareLines(src, inText);
+  const sets = (n) => bare.filter((t) => new RegExp(`(?<![\\w.])${n}\\s*(?:=(?!=)|[-+*/%|&^@]=|//=|<<=|>>=|\\*\\*=|:=)|\\b(?:global|nonlocal|for|as|def|class|import|del)\\b.*\\b${n}\\b|[(,]\\s*${n}\\s*(?:[,:]|=(?!=)|\\)\\s*(?:->[^:]*)?:)`).test(t)).length;
+  const ok = made.filter((m) => sets(m.name) === 1);
+  if (!ok.length) return null;
+  const words = new Set(source.match(/[A-Za-z_]\w*/g) ?? []);
+  let cls = 'Marker'; for (let k = 2; words.has(cls); k++) cls = `Marker${k}`;
+  const first = ok[0].at, lines = [], text = [];
+  src.forEach((t, i) => {
+    if (i === first) for (const l of [`class ${cls}:`, '    def __init__(self, name):', '        self.name = name']) { text.push(l); lines.push(i + 1); }
+    const m = ok.find((x) => x.at === i);
+    text.push(m ? `${m.name} = ${cls}(${JSON.stringify(m.name)})${m.note ? `  ${m.note}` : ''}` : t); lines.push(i + 1);
+  });
+  return { source: text.join('\n'), lines, markers: new Set([cls]) };
+}
+/** Where the code of a Python line ends and its comment starts. */
+function commentAt(t) { let q = null; for (let c = 0; c < t.length; c++) { const ch = t[c]; if (q) { if (ch === '\\') c++; else if (ch === q) q = null; } else if (ch === '"' || ch === "'") q = ch; else if (ch === '#') return c; } return t.length; }
+/**
+ * A function that gives its values one at a time (yield) is written as one that gathers them in a list and gives the
+ * list: the same values in the same order. Python works each one out only when it is asked for, so this is done only
+ * where the file shows that working them all out first is the same program (py-generators.mjs): every value is taken
+ * at once (list(successors(b)), sum(…), ", ".join(…)), or they are taken one at a time and a later value cannot fail,
+ * run forever, or change anything, and the loop changes nothing the generator still reads. Any other generator stays
+ * as it is and is not translated, and `refused` says why (name -> reason). A generator nothing in the file calls is
+ * written as a list too, and that is said as what it assumes of its callers.
+ * Null when the file has no generator.
+ */
+function generatorLists(source) {
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  const bare = src.map((t, i) => (inText(i) ? '' : t.replace(/("""|''')(?:.*?\1|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, '')));
+  if (!bare.some((t) => /^\s*yield\b/.test(t))) return null;
+  const indent = (t) => /^\s*/.exec(t)[0].length;
+  // Each def: its lines, and the lines of the defs inside it (theirs, not its own).
+  const defs = [];
+  bare.forEach((t, i) => {
+    const m = /^(\s*)(async\s+)?def\s+([A-Za-z_]\w*)\s*\(/.exec(t); if (!m) return;
+    let end = i + 1; for (; end < bare.length; end++) if (bare[end].trim() && indent(bare[end]) <= m[1].length && !/^\s*[)\]}]/.test(bare[end])) break;
+    let head = i, depth = 0; for (; head < end; head++) { for (const c of bare[head]) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) depth--; } if (depth <= 0 && /:\s*$/.test(bare[head])) break; }
+    defs.push({ name: m[3], at: i, head, end, ind: m[1].length, async: !!m[2], decorated: /^\s*@/.test(bare[i - 1] ?? ''), oneLine: head === i && !/:\s*$/.test(bare[i]) });
+  });
+  const owner = (k) => defs.filter((d) => k > d.head && k < d.end).sort((a, b) => b.at - a.at)[0];
+  const ALL = /(?:\bin\s+|\b(?:list|tuple|sorted|set|frozenset|sum|max|min|any|all|enumerate|reversed)\(\s*|\.(?:join|extend)\(\s*|^\s*yield\s+from\s+)$/;
+  const out = src.slice(), extra = new Map(), assumed = [];
+  const taken = new Set(bare.join('\n').match(/[A-Za-z_]\w*/g) ?? []);
+  const fresh = ['out', 'gathered', 'given', 'gathered_values'].find((w) => !taken.has(w));
+  if (!fresh) return null;
+  const able = [], refused = new Map();
+  for (const d of defs) {
+    const own = []; for (let k = d.head + 1; k < d.end; k++) if (owner(k) === d) own.push(k);
+    const yields = own.filter((k) => /^\s*yield\b/.test(bare[k]));
+    if (!yields.length) continue;
+    const body = own.map((k) => bare[k]);
+    refused.set(d.name, 'its values are asked for in a way Core has no words for (it is kept, handed on, or more than a plain "yield value" on a line of its own)');
+    if (d.async || d.decorated || d.oneLine || defs.filter((x) => x.name === d.name).length > 1) continue;
+    // Not one whose values are asked for in another way: x = yield, a value given back at its end, a part that must
+    // run when the caller stops early (try, with), or one that never ends.
+    if (body.some((t) => /\byield\b/.test(t.replace(/^\s*yield\b/, '')) || /^\s*return\s+\S/.test(t) || /^\s*(?:try\s*:|with\s|async\s|await\s)/.test(t) || /\bawait\b/.test(t))) continue;
+    if (body.some((t) => /^\s*while\s+(?:True|1)\s*:/.test(t)) && !body.some((t) => /^\s*(?:return|break)\b/.test(t) || /\braise\b/.test(t))) continue;
+    // Every statement that yields is on lines of its own with its brackets closed.
+    const ends = new Map(); let ok = true;
+    for (const k of yields) { let depth = 0, e = k; for (; e < d.end; e++) { for (const c of bare[e]) { if ('([{'.includes(c)) depth++; else if (')]}'.includes(c)) depth--; } if (depth <= 0 && !/\\\s*$/.test(bare[e])) break; } if (e >= d.end || depth !== 0 || /;/.test(bare.slice(k, e + 1).join(''))) { ok = false; break; } ends.set(k, e); }
+    if (!ok) continue;
+    // Every other place the file names it takes all its values at once.
+    const word = new RegExp(`(?<![\\w])${d.name}\\b`, 'g');
+    bare.forEach((t, k) => { if (!ok || k === d.at) return; for (const m of t.matchAll(word)) { const pre = t.slice(0, m.index).replace(/(?:\b(?:self|cls)\.)$/, ''), post = t.slice(m.index + d.name.length); if (!/^\s*\(/.test(post) || !ALL.test(pre) || /\.$/.test(pre) && !/\b(?:self|cls)\.$/.test(t.slice(0, m.index))) ok = false; } });
+    if (!ok) continue;
+    able.push({ d, own, yields, ends });
+  }
+  if (!refused.size) return null;
+  // Which of them the file shows to be the same when all their values are worked out first.
+  const whole = withTopSteps(source)?.source ?? source;
+  const items = readCode(whole, { language: 'python', allSteps: true, sayEverything: true }).items.filter((i) => (i.kind === 'function' || i.kind === 'decision') && Array.isArray(i.steps));
+  const modules = new Set(src.map((t) => /^\s*import\s+(heapq|math)\s*(?:#.*)?$/.exec(t)?.[1]).filter(Boolean));
+  const verdict = provenGenerators(items, new Set(able.map((a) => a.d.name)), modules);
+  for (const { d, own, yields, ends } of able) {
+    const why = verdict.get(d.name);
+    if (why) { refused.set(d.name, why); continue; }
+    refused.delete(d.name);
+    for (const k of yields) {
+      const e = ends.get(k), first = out[k], cut = k === e ? commentAt(first) : first.length;
+      const m = /^(\s*)yield\b\s*(from\b\s*)?/.exec(first), rest = first.slice(m[0].length, cut), tail = first.slice(cut);
+      const open = m[2] ? `${fresh}.extend(` : `${fresh}.append((`, close = m[2] ? ')' : '))';
+      const value = !m[2] && !rest.trim() && k === e ? 'None' : rest;
+      if (k === e) out[k] = `${m[1]}${open}${value.trimEnd()}${close}${tail ? `  ${tail}` : ''}`;
+      else { out[k] = `${m[1]}${open}${value}`; const c = commentAt(out[e]); out[e] = `${out[e].slice(0, c).trimEnd()}${close}${out[e].slice(c) ? `  ${out[e].slice(c)}` : ''}`; }
+    }
+    for (const k of own) if (/^\s*return\s*$/.test(bare[k])) { const c = commentAt(out[k]); out[k] = `${out[k].slice(0, c).replace(/return\s*$/, `return ${fresh}`)}${out[k].slice(c) ? `  ${out[k].slice(c)}` : ''}`; }
+    // The list starts after the def line (and its docstring); it is given at the end.
+    let start = d.head + 1; while (start < d.end && !src[start].trim()) start++;
+    if (/^\s*[rRuU]?("""|'''|"|')/.test(src[start] ?? '')) { start++; while (start < d.end && inText(start)) start++; }
+    const pad = ' '.repeat(indent(bare[own.find((k) => bare[k].trim())] ?? src[start] ?? '') || d.ind + 4);
+    let last = d.end - 1; while (last > d.head && !src[last].trim()) last--;
+    (extra.get(start) ?? extra.set(start, []).get(start)).push({ text: `${pad}${fresh} = []`, line: d.at + 1 });
+    (extra.get(last + 1) ?? extra.set(last + 1, []).get(last + 1)).push({ text: `${pad}return ${fresh}`, line: last + 1 });
+    // (Nothing in the file calls it: what its callers do with the values cannot be seen from here.)
+    if (!new RegExp(`(?<![\\w])${d.name}\\s*\\(`).test(bare.filter((_, k) => k !== d.at).join('\n'))) assumed.push({ line: d.at + 1, says: `${d.name} works out all its values before the first is used (Python works out each one when it is asked for, so they differ only when a caller stops early and a later value would fail, or changes what ${d.name} reads between two values); nothing in this file calls it` });
+  }
+  const lines = [], text = [];
+  for (let i = 0; i <= out.length; i++) { for (const b of extra.get(i) ?? []) { text.push(b.text); lines.push(b.line); } if (i < out.length) { text.push(out[i]); lines.push(i + 1); } }
+  return { source: text.join('\n'), lines, assumed, refused };
+}
+/**
+ * MAX_LEVEL = 8 in the body of a class, read as self.MAX_LEVEL or SkipList.MAX_LEVEL and never set again: the same as a
+ * value of the file, written just before the class. Only a number, a text, True or False (a value nothing can change),
+ * in a class without a parent, and only when the file has no other MAX_LEVEL. Null when there is none to move.
+ */
+function classValues(source) {
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  if (/\b(?:setattr|getattr|delattr|vars|__dict__|__class__|type)\b/.test(source)) return null;
+  const bare = src.map((t, i) => (inText(i) ? '' : t.replace(/("""|''')(?:.*?\1|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, '""').replace(/#.*$/, '')));
+  const moves = [];
+  src.forEach((text, i) => {
+    const m = !inText(i) && /^class\s+([A-Za-z_]\w*)\s*(?:\(\s*(?:object)?\s*\))?\s*:\s*(?:#.*)?$/.exec(text);
+    if (!m || /^\s*@/.test(src[i - 1] ?? '') || new RegExp(`^\\s*class\\s+\\w+\\s*\\([^)]*\\b${m[1]}\\b`, 'm').test(bare.join('\n'))) return;
+    let end = i + 1, indent = null;
+    for (; end < src.length; end++) { const t = src[end]; if (inText(end) || !t.trim() || /^\s*#/.test(t)) continue; const ind = /^\s*/.exec(t)[0].length; if (!ind) break; indent ??= ind; }
+    for (let j = i + 1; j < end; j++) {
+      const v = !inText(j) && /^(\s+)([A-Za-z]\w*|_[A-Za-z0-9]\w*)\s*=\s*(-?\d[\d_]*(?:\.\d+)?|"[^"\\\n{}]*"|'[^'\\\n{}]*'|True|False|object\(\s*\))\s*(#.*)?$/.exec(src[j]);
+      if (v && v[1].length === indent) moves.push({ cls: m[1], from: i, end, line: j, name: v[2], value: v[3], note: v[4] ?? '' });
+    }
+  });
+  const out = src.slice(), before = new Map(), assumed = [];
+  for (const mv of moves) {
+    const { cls, name } = mv, word = new RegExp(`(?<![\\w.])${name}\\b`), dotted = new RegExp(`\\.\\s*${name}\\b`, 'g');
+    const own = new RegExp(`(?<![\\w.])(self|${cls})\\.${name}\\b(?!\\s*(?:=(?!=)|[-+*/%|&^@]=|//=|<<=|>>=|\\*\\*=|\\())`, 'g');
+    // Not when the file has another MAX_LEVEL, sets it, or reads it from anything but self (inside the class) or the class.
+    let ok = !moves.some((x) => x !== mv && x.name === name);
+    const edits = [];
+    const times = (t) => (t.match(own) ?? []).length;
+    bare.forEach((t, k) => {
+      if (!ok || k === mv.line) return;
+      if (word.test(t)) { ok = false; return; }
+      // (Written inside a text, as in f"{self.SIZE}" or a docstring: left alone, and so is the value.)
+      if (times(inText(k) ? src[k] : src[k].slice(0, commentAt(src[k]))) !== times(t)) { ok = false; return; }
+      const inClass = k > mv.from && k < mv.end;
+      const left = t.replace(own, (all, who) => (who === cls || inClass ? '' : all));
+      if (dotted.test(left)) { ok = false; return; }
+      dotted.lastIndex = 0;
+      if (left !== t) edits.push(k);
+    });
+    // (self is the method's own object only when no method of the class names another input self, and none sets self.)
+    if (ok && edits.some((k) => /\bself\./.test(bare[k])) && bare.slice(mv.from, mv.end).some((t) => /^\s*def\s+\w+\s*\(\s*(?!self\b)/.test(t) && /\bself\b/.test(t) || /(?<![\w.])self\s*=(?!=)/.test(t))) ok = false;
+    if (!ok) continue;
+    for (const k of edits) {
+      const inClass = k > mv.from && k < mv.end;
+      // (Only the code is rewritten: the same words inside a text or a comment stay.)
+      let code = '', rest = out[k];
+      const cutAt = (() => { let q = null; for (let c = 0; c < rest.length; c++) { const ch = rest[c]; if (q) { if (ch === '\\') c++; else if (ch === q) q = null; } else if (ch === '"' || ch === "'") q = ch; else if (ch === '#') return c; } return rest.length; })();
+      code = rest.slice(0, cutAt); rest = rest.slice(cutAt);
+      if (/\bself\./.test(bare[k]) && inClass && new RegExp(`(?<![\\w.])self\\.${name}\\b`).test(bare[k])) assumed.push({ line: k + 1, says: `self.${name} is ${cls}'s own ${name} (a subclass, or a line that sets ${name} on one object, would give its own)` });
+      out[k] = code.replace(own, (all, who) => (who === cls || inClass ? name : all)) + rest;
+    }
+    own.lastIndex = 0;
+    if (!ok) return null;
+    out[mv.line] = '';
+    if (!before.has(mv.from)) before.set(mv.from, []);
+    before.get(mv.from).push({ text: `${name} = ${mv.value}${mv.note ? `  ${mv.note}` : ''}`, line: mv.line + 1 });
+  }
+  if (!before.size) return null;
+  const lines = [], text = [];
+  out.forEach((t, i) => { for (const b of before.get(i) ?? []) { text.push(b.text); lines.push(b.line); } text.push(t); lines.push(i + 1); });
+  return { source: text.join('\n'), lines, assumed };
 }
 /** WHITE, GRAY = 0, 1 at the top of a file whose functions read one of them: a line for each, so each is a value of the file. */
 function valuesApart(source) {
@@ -122,7 +384,8 @@ function readOutside(text) {
   const read = new Set(), open = [];
   const indent = (t) => /^\s*/.exec(t)[0].length;
   text.forEach((raw, i) => {
-    const t = raw.replace(/#.*$/, ''); if (!t.trim()) return;
+    // (Words inside a text are not names: """A heap kept in a list.""" reads no a. A text that fills itself in, f"{a}", is kept whole.)
+    const t = raw.replace(/([A-Za-z]{0,2})(?:("""|''')(?:.*?\2|.*$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|#.*$/g, (all, pre) => (all[0] === '#' ? '' : /f/i.test(pre ?? '') ? all : '""')); if (!t.trim()) return;
     while (open.length && indent(t) <= open.at(-1).at && !/^\s*[)\]}]/.test(t)) open.pop();
     const def = /^(\s*)(?:async\s+)?def\s+\w+\s*\(/.exec(t);
     if (def) {
@@ -150,6 +413,8 @@ function topSteps(r, { lines }) {
   let to = from + 1; while (to < all.length && /^ {2}/.test(all[to])) to++;
   const at = (n) => lines.get(n) ?? n;
   const body = all.slice(from + 1, to).map((l) => l.slice(2).replace(/^(\s*# Not translated \(line |\s*Stop with "Line )(\d+)/, (_, t, n) => `${t}${at(Number(n))}`));
+  // What the file's own lines assume is said above them, as a function says it under its first line.
+  if (f.exact !== false && f.assumptions?.length && !body.some((l) => l.startsWith('# assumes:'))) body.unshift(...assumesLine(f.assumptions, ''));
   // (All of it shown as comments: nothing of it runs, so each line is named as left out instead.)
   if (f.notTranslated.some((m) => !m.line)) return null;
   const core = movedMarks(`${[...all.slice(0, from), ...all.slice(to)].join('\n').replace(/\n+$/, '')}\n\n${body.join('\n')}\n`.replace(/^\n+/, ''), at);
@@ -157,7 +422,39 @@ function topSteps(r, { lines }) {
   return { core, functions: r.functions.filter((x) => x !== f), module: { notTranslated: [...r.module.notTranslated, ...f.notTranslated].map((m) => ({ ...m, line: at(m.line) })), assumptions: f.assumptions.map((a) => ({ ...a, line: at(a.line) })), steps: true } };
 }
 
+/**
+ * A value keeps its name beside a record of that name (node beside Node), which Core tells apart by where they stand.
+ * It is checked here, on what was printed: every place Core reads as that record must be written as the record is
+ * (Node), never as the value (node). If one is not, the file is printed again with the value renamed (node2).
+ * readAsRecord(core, names in lower case) says whether one is not.
+ */
 function pythonFile(source, from) {
+  const beside = new Set(), r = pythonFileNamed(source, from, beside);
+  if (!beside.size) return r;
+  // (Also when something printed did not compile: the shared name may be why, so the older naming is tried.)
+  const failed = [...r.functions.flatMap((f) => f.notTranslated ?? []), ...r.module.notTranslated].some((m) => /did not compile/.test(m.why ?? '')) || /^# Thunder could not print this file/.test(r.core);
+  return failed || readAsRecord(r.core, beside) ? pythonFileNamed(source, from, null) : r;
+}
+export function readAsRecord(core, beside) {
+  const c = compileCore(core);
+  if (!c.ok) return true;
+  const lines = core.split('\n'), text = new Map(), seen = new Set();
+  for (const s of c.program.body) if (s.k === 'record') text.set(s.name, s.text);
+  let wrong = false;
+  const walk = (v) => {
+    if (wrong || !v || typeof v !== 'object' || seen.has(v)) return;
+    seen.add(v);
+    if (Array.isArray(v)) { for (const x of v) walk(x); return; }
+    if (v.k === 'new' && beside.has(v.record)) {
+      const col = v.recordCol, as = text.get(v.record), line = lines[(v.line ?? 0) - 1] ?? '';
+      if (!col || !as || line.slice(col - 1, col - 1 + as.length) !== as) { wrong = true; return; }
+    }
+    for (const x of Object.values(v)) walk(x);
+  };
+  walk(c.program.body);
+  return wrong;
+}
+function pythonFileNamed(source, from, beside) {
   const reading = readCode(source, { language: 'python', allSteps: true, sayEverything: true });
   const srcLines = String(source).split('\n');
   // (A copy: the reader keeps its reading, and names are changed here.)
@@ -197,12 +494,12 @@ function pythonFile(source, from) {
   // A class whose fields are set in __init__ is a record in Core, and its methods functions that receive it. A class
   // that builds on another one, or has more in its body than methods, keeps the older reading (its methods only).
   const imports = importedNames(srcLines);
-  const { classes, classNotes, skip } = readClasses(srcLines, methodsByClass);
+  const { classes, classNotes, skip } = readClasses(srcLines, methodsByClass, !from);
   for (let i = fns.length - 1; i >= 0; i--) if (fns[i].method && skip.has(fns[i].method.cls)) fns.splice(i, 1);
   const moduleUses = moduleBindings(srcLines);
   const moduleValues = new Map();
   srcLines.forEach((text, i) => { const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)\s*(.+?)\s*$/.exec(text); if (m && !moduleUses.inText(i)) { const v = parseExpr(m[2], 'python'); if (v) moduleValues.set(m[1], v); } });
-  const infer = () => inferKinds(fns, { src: srcLines, classes: new Map([...classes.keys()].map((c) => [c, new Map()])), moduleValues, imports });
+  const infer = () => inferKinds(fns, { src: srcLines, classes: new Map([...classes.keys()].map((c) => [c, new Map()])), moduleValues, imports, markers: MARKERS });
   let kinds = infer();
   // A name that holds one kind of value and later another: the later use gets a name of its own, when that is safe.
   const holdsMixed = (k, deep = 0) => { const a = k?.at; return !!a && (a.k === 'mixed' || (deep < 3 && ((['list', 'set', 'map'].includes(a.k) && holdsMixed(a.of, deep + 1)) || (a.k === 'tuple' && a.items.some((i) => holdsMixed(i, deep + 1)))))); };
@@ -254,19 +551,29 @@ function pythonFile(source, from) {
   srcLines.forEach((text, i) => { if (moduleUses.inText(i) || TYPE_LINE.test(text)) return; const m = /^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/.exec(text); if (m && !moduleNames.has(m[1])) moduleNames.set(m[1], allLocals.has(lc(m[1])) ? `${m[1]}_module` : m[1]); });
   const own = new Map();
   const taken = new Set([...classes.values()].map((c) => c.core.toLowerCase()));
-  for (const f of fns) {
+  const spell = (n) => n.toLowerCase().replace(/[ _]+/g, '_'), spelled = new Set();
+  // (A method the class keeps to itself is named after the others, so `find` keeps its name beside `_find`.)
+  const toItself = (f) => !!f.method && /^_/.test(f.name) && f.name !== '__init__';
+  for (const f of [...fns.filter((f) => !toItself(f)), ...fns.filter(toItself)]) {
     let n = f.method ? methodName(f.method.cls.replace(/^_+/, ''), f.name) : coreName(f.name);
+    // (_grow reads as "DynArray grow", unless another function has that name.)
+    const bare = f.method ? methodName(f.method.cls.replace(/^_+/, ''), f.name, methodsByClass.get(f.method.cls)) : n;
+    if (bare !== n && !taken.has(bare.toLowerCase()) && !spelled.has(spell(bare)) && !valueNames.has(bare.toLowerCase()) && !fns.some((g) => !g.method && spell(coreName(g.name)) === spell(bare))) n = bare;
     if (f.method && f.name === '__init__' && classes.has(f.method.cls)) { f.ctor = true; n = `make ${classes.get(f.method.cls).core}`; }
     if (valueNames.has(n.toLowerCase())) n = /^[A-Za-z]+( [A-Za-z]+)*$/.test(n) ? `${n} function` : `${n}_function`;
     // Python lets a later def replace an earlier one; in Core each gets its own name.
-    for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
-    taken.add(n.toLowerCase());
+    // (Also one that differs only by "_" for a space, Bag_find and Bag find: the languages Thunder writes spell both bag_find.)
+    for (let k = 2; taken.has(n.toLowerCase()) || spelled.has(spell(n)); k++) n = `${n.replace(/_\d+$/, '')}_${k}`;
+    taken.add(n.toLowerCase()); spelled.add(spell(n));
     if (!f.method) own.set(f.name, n); // (a call means the last one, which replaced the others)
     f.coreName = n;
     if (f.ctor) { const c = classes.get(f.method.cls); c.make = n; c.init = f; }
   }
   const globalNames = new Set([...taken, ...[...moduleNames.values()].map((n) => coreName(n).toLowerCase())]);
-  const shared = { kinds, classes, imports, globalNames, from };
+  // (Not a record whose name is a module value's too: that one stays as it was.)
+  const moduleLower = new Set([...moduleNames.values()].map((n) => coreName(n).toLowerCase()));
+  const recordNames = beside ? new Map([...classes.values()].filter((c) => !moduleLower.has(c.core.toLowerCase())).map((c) => [c.core.toLowerCase(), c.core])) : null;
+  const shared = { kinds, classes, imports, globalNames, from, recordNames, beside: beside ?? new Set() };
   for (const [name, c] of classes) nameFields(name, c, kinds);
   for (const c of classes.values()) c.lines = c.lines.map((l) => l.replace(/optional \u0000(\w+)/, (_, k) => `${/^[AEIOU]/i.test(classes.get(k).core) ? 'an' : 'a'} ${classes.get(k).core} or nothing`));
   const lines = String(source).split('\n');
@@ -313,6 +620,7 @@ function pythonFile(source, from) {
   for (const n of classNotes) { kept.push(`# Not translated (line ${n.line}): ${n.why}`); top.notTranslated.push(n); }
   if (kept.length) out.push(...kept, '');
   for (const c of classes.values()) if (c.fields.size) out.push(...c.lines, '');
+  forgetEntries();
   const printed = fns.filter((f) => !(f.ctor && classes.get(f.method.cls).simple)).map((f) => new PyPrinter(f, own, lines, { moduleNames, moduleUses, unread, locals: localsOf.get(f), classMethods: f.method ? methodsByClass.get(f.method.cls) : null, ...shared }).print());
   // The printed Core must compile, whatever the Python looked like. A function that does not (a name set only by a
   // line that was not translated, say) keeps what was printed as comments, so a reader still sees it, and its body
@@ -341,16 +649,16 @@ const TYPE_LINE = /^[A-Za-z_]\w*\s*(?::\s*TypeAlias\s*)?=\s*(?:typing\.)?(?:Type
 function importedNames(src) {
   const out = new Map();
   for (const t of src) {
-    const whole = /^\s*import\s+(heapq|math|collections|bisect)(?:\s+as\s+(\w+))?\s*(?:#.*)?$/.exec(t);
+    const whole = /^\s*import\s+(heapq|math|collections|bisect|copy)(?:\s+as\s+(\w+))?\s*(?:#.*)?$/.exec(t);
     if (whole) { out.set(whole[2] ?? whole[1], whole[1]); continue; }
-    const from = /^\s*from\s+(heapq|math|collections|bisect)\s+import\s+\(?([^#)]*)\)?/.exec(t);
-    if (from) for (const p of from[2].split(',')) { const m = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(p); if (m) out.set(m[2] ?? m[1], ['math', 'bisect'].includes(from[1]) ? `${from[1]}.${m[1]}` : m[1]); }
+    const from = /^\s*from\s+(heapq|math|collections|bisect|copy)\s+import\s+\(?([^#)]*)\)?/.exec(t);
+    if (from) for (const p of from[2].split(',')) { const m = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(p); if (m) out.set(m[2] ?? m[1], ['math', 'bisect', 'copy'].includes(from[1]) ? `${from[1]}.${m[1]}` : m[1]); }
   }
   return out;
 }
 
 /** The file's classes that become records. skip: classes only a type checker reads (a Protocol). */
-function readClasses(src, methodsByClass) {
+function readClasses(src, methodsByClass, said = false) {
   const classes = new Map(), classNotes = [], skip = new Set(), cores = new Set();
   src.forEach((text, i) => {
     const m = /^class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:/.exec(text);
@@ -358,7 +666,15 @@ function readClasses(src, methodsByClass) {
     const bases = (m[2] ?? '').replace(/\[[^\]]*\]/g, '').split(',').map((b) => b.trim()).filter((b) => b && b !== 'object' && b !== 'Generic');
     if (bases.length === 1 && bases[0] === 'Protocol') { skip.add(m[1]); return; }
     const methods = methodsByClass.get(m[1]) ?? new Map();
-    if (bases.length || !methods.has('__init__') || /^\s*@/.test(src[i - 1] ?? '')) return;
+    if (bases.length || !methods.has('__init__') || /^\s*@/.test(src[i - 1] ?? '')) {
+      // Its methods are printed as functions that receive the object, but nothing in the Core can make one: the class
+      // is not a record. That is said, so a file with such a class is never called complete.
+      if (said && [...methods.values()].some((f) => f.method?.self)) {
+        const why = bases.length ? `it builds on ${bases.join(' and ')}` : /^\s*@/.test(src[i - 1] ?? '') ? 'it has a decorator Core does not read' : 'it has no __init__ that sets its fields';
+        classNotes.push({ line: i + 1, code: text.trim(), why: `the class ${m[1]} is not a record in Core (${why}), so nothing here can make one: its methods are translated, the class is not` });
+      }
+      return;
+    }
     // Anything in the class body besides methods, a docstring, and type notes is a value all its objects share.
     let quote = null, indent = null;
     for (let j = i + 1; j < src.length; j++) {
@@ -377,7 +693,7 @@ function readClasses(src, methodsByClass) {
     let core = coreName(m[1].replace(/^_+/, '')); const base = core;
     for (let k = 2; cores.has(core.toLowerCase()); k++) core = `${base}${k}`;
     cores.add(core.toLowerCase());
-    classes.set(m[1], { core, methods, fields: new Map(), simple: null, make: null, init: null, lines: [] });
+    classes.set(m[1], { core, methods, fields: new Map(), simple: null, make: null, init: null, lines: [], byContent: DATA_CLASSES.has(m[1]) });
   });
   return { classes, classNotes, skip };
 }
@@ -391,7 +707,10 @@ function nameFields(name, c, kinds) {
   const walk = (ss) => { for (const s of ss ?? []) { visit(s.expr); walk(s.children); walk(s.otherwise); } };
   walk(c.init.steps);
   for (const f of new Set(set)) {
-    let n = coreName(f.replace(/^_+/, '') || f); const base = n;
+    let n = coreName(f.replace(/^_+/, '') || f);
+    // (A field called a: "a Heap with a []" would read "a" as the word, so it keeps an underscore, as "at_" does.)
+    if (/^a$/i.test(n)) n = `${n}_`;
+    const base = n;
     for (let k = 2; used.has(n.toLowerCase()); k++) n = `${base}${k}`;
     used.add(n.toLowerCase());
     c.fields.set(f, n);
@@ -407,9 +726,11 @@ function nameFields(name, c, kinds) {
   const flat = steps.map((s) => s.expr).filter(Boolean);
   const ok = flat.length === steps.length && flat.every((e) => e.kind === 'assign' && e.op === '=' && e.target.kind === 'member' && e.target.object.kind === 'name' && e.target.object.name === self && (fixed(e.value) || (e.value.kind === 'name' && inputs.includes(e.value.name) && !seen.has(e.value.name) && seen.add(e.value.name))));
   if (ok && seen.size === inputs.length && new Set(flat.map((e) => e.target.property)).size === flat.length) c.simple = [...flat.map((e) => ({ core: c.fields.get(e.target.property), value: e.value })), ...elsewhere.map((f) => ({ core: c.fields.get(f), value: { kind: 'literal', type: 'null', value: null } }))];
+  // (A field that holds a deque is a queue; where a class of the file is called Queue, that word is the class's.)
+  const queueTaken = [name, ...kinds.fields.keys()].some((n) => /^queue$/i.test(String(n)));
   const words = (k, top = true) => {
     const a = k?.at;
-    const w = !a?.k ? 'anything' : a.k === 'num' ? (a.dec ? 'number' : 'whole number') : a.k === 'text' ? 'text' : a.k === 'bool' ? 'yes/no' : a.k === 'list' ? (top ? `list of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'list') : a.k === 'map' ? 'map' : a.k === 'func' ? 'a function' : 'anything';
+    const w = !a?.k ? 'anything' : a.k === 'num' ? (a.dec ? 'number' : 'whole number') : a.k === 'text' ? 'text' : a.k === 'bool' ? 'yes/no' : a.k === 'list' && a.queue ? (a.plain || queueTaken ? 'anything' : top ? `queue of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'queue') : a.k === 'list' ? (top ? `list of ${words(a.of, false)}`.replace(/ of anything$/, '') : 'list') : a.k === 'map' ? 'map' : a.k === 'func' ? 'a function' : 'anything';
     return a?.opt && w !== 'anything' ? (top ? `${w} or nothing` : 'anything') : w;
   };
   const late = c.simple ? c.late : new Set(c.fields.keys());
@@ -513,7 +834,8 @@ function moduleBindings(src) {
       const at = src.findIndex((t, i) => !inside.has(i) && new RegExp(`^${n}\\s*=(?!=)`).test(t));
       const value = (src[at] ?? '').replace(/^[^=]*=\s*/, '');
       if (/^[-\w.'"]/.test(value) && !/[[({]/.test(value.replace(/(['"]).*?\1/g, ''))) return null; // one number, text, or name: nothing can change inside it
-      const used = new RegExp(`(^|[^\\w.'"])${n}\\b(?!['"])`);
+      // (A call, a(), does not change which value a holds: only another use can change what is in it.)
+      const used = new RegExp(`(^|[^\\w.'"])${n}\\b(?!['"]|\\s*\\()`);
       return other.some((t) => used.test(t)) ? `other lines at the top level use ${n} and may change what is in it` : null;
     },
   };

@@ -18,6 +18,7 @@
 // Every position here is 1-based (line, col), like the compiler's diagnostics. A rename is refused, with the reason,
 // when the new name is not a valid name, is already used, or would make any file have more problems than before.
 
+import { compileFiles } from './core/files.mjs';
 import { compileCore, parseCore, seedFrom } from './core/index.mjs';
 import { RESERVED } from './core/parser.mjs';
 import { fileKind } from './core/kind.mjs';
@@ -52,7 +53,7 @@ function compileProject(coreFiles) {
   const results = [];
   // The checker rewrites parts of the tree (Depending on becomes an If chain), so names are read from a tree
   // straight from the parser (`parsed`); the compiled result gives the diagnostics.
-  for (const f of coreFiles.filter((x) => !isTestPath(x.path))) results.push({ ...compileCore(f.source, { file: f.path }), parsed: parseCore(f.source), path: f.path, source: f.source, kind: 'src' });
+  for (const r of compileFiles(coreFiles.filter((x) => !isTestPath(x.path)).map((f) => ({ path: f.path, source: f.source, kind: 'src' })), (f) => ({ file: f.path }))) results.push({ ...r, parsed: parseCore(r.source, r.uses.length ? { seed: seedFrom(r.uses) } : {}) });
   for (const f of coreFiles.filter((x) => isTestPath(x.path))) {
     const root = projectOf(f.path);
     const seen = results.filter((r) => r.kind === 'src' && projectOf(r.path) === root);

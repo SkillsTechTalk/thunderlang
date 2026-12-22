@@ -28,7 +28,7 @@ test('Use "<type>" from .NET and from NuGet parse; the mistakes say how to write
     ['Use "System.IO.Path" from .NET\n', /Give the type a name/],
     ['Use "Humanizer.X" from NuGet "Humanizer.Core" as words\n', /Name the NuGet package and its version/],
     ['Use "Humanizer.X" from NuGet "Humanizer.Core" version "latest" as words\n', /Name the NuGet package and its version/],
-    ['Use "System.IO.Path" from java as paths\n', /Java standard library.*Maven/],
+    ['Use "System.IO.Path" from ruby as paths\n', /Python, npm, \.NET, NuGet, Java, Maven, Go, Rust, or Cargo/],
   ]) {
     const c = compileCore(src, { file: 'm.thunder' });
     assert.equal(c.ok, false, src);

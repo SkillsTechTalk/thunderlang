@@ -41,7 +41,7 @@ const pyType = (t) => {
 const singular = (n) => (n.endsWith('ies') ? `${n.slice(0, -3)}y` : n.endsWith('ses') || n.endsWith('xes') ? n.slice(0, -2) : n.endsWith('s') && !n.endsWith('ss') ? n.slice(0, -1) : null);
 
 // The expressions that make their value where they stand, so it is never nothing (see neverNothing).
-const MADE_HERE = new Set(['str', 'num', 'bin', 'neg', 'conv', 'count', 'length', 'lowercase', 'uppercase', 'trimmed', 'joined', 'replacing', 'jsonText', 'code', 'character', 'abs', 'round', 'sum']);
+const MADE_HERE = new Set(['str', 'num', 'bin', 'neg', 'conv', 'count', 'length', 'lowercase', 'uppercase', 'trimmed', 'joined', 'replacing', 'jsonText', 'code', 'character', 'binaryText', 'gcd', 'abs', 'round', 'sum']);
 
 export function toPython(program, info, { source = 'main.thunder', imports = [] } = {}) {
   const g = new Gen(program, info, source);
@@ -70,7 +70,7 @@ function mayChangeLists(body) {
 const FRESH_KINDS = new Set(['fn', 'list', 'str', 'where', 'sorted', 'from', 'joined', 'replacing']);
 
 // Runtime names that differ from the operation's own (Python has functions called slice and reversed).
-const FN_NAMES = { slice: 'items_between', firstOf: 'first_items', lastOf: 'last_items', reversed: 'items_reversed', numbered: 'items_numbered', paired: 'items_paired', counted: 'whole_numbers', unpack: 'unpacked', power: 'to_power', bitAnd: 'bits_and', bitOr: 'bits_or', bitXor: 'bits_xor', shiftLeft: 'shifted_left', shiftRight: 'shifted_right' };
+const FN_NAMES = { slice: 'items_between', firstOf: 'first_items', lastOf: 'last_items', reversed: 'items_reversed', numbered: 'items_numbered', paired: 'items_paired', counted: 'whole_numbers', unpack: 'unpacked', movedDate: 'moved_date', daysFrom: 'days_from', power: 'to_power', bitAnd: 'bits_and', bitOr: 'bits_or', bitXor: 'bits_xor', shiftLeft: 'shifted_left', shiftRight: 'shifted_right' };
 
 class Gen {
   constructor(program, info, source) {
@@ -119,7 +119,7 @@ class Gen {
       this.emit('THUNDER_ROUTES = [');
       for (const f of endpoints) {
         const fromPath = new Set(f.endpoint.segments.filter((g) => g.param).map((g) => g.param));
-        const ins = f.params.map((p) => `(${py(p.text)}, ${py(p.py)}, ${py(kind(p.type))}, ${fromPath.has(p.name) ? '"path"' : '"request"'}, ${p.dflt ? 'True' : 'False'})`);
+        const ins = f.params.map((p) => `(${py(p.text)}, ${py(p.py)}, ${py(kind(p.type))}, ${p.cookie ? py(`cookie ${p.cookie}`) : fromPath.has(p.name) ? '"path"' : '"request"'}, ${p.dflt ? 'True' : 'False'})`);
         this.emit(`    (${py(f.endpoint.method)}, ${py(f.endpoint.path)}, ${f.py}, [${ins.join(', ')}]),`, f.line);
       }
       this.emit(']');
@@ -281,6 +281,7 @@ class Gen {
       case 'give':
         if (s.status != null) this.emit(`${this.R('answer_status')}(${s.status})`, L);
         this.emit(s.e.k === 'nothing' ? 'return None' : `return ${this.x(s.e).c}`, L); return;
+      case 'cookie': this.emit(`${this.R('answer_cookie')}(${py(s.name)}, ${s.e ? this.x(s.e).c : 'None'})`, L); return;
       case 'stop': {
         const msg = s.e.type?.k === 'text' && this.neverNothing(s.e) ? this.x(s.e).c : `${this.R('show')}(${this.x(s.e).c})`;
         this.emit(s.status != null ? `raise ${this.R('stop_with')}(${msg}, ${s.status})` : `raise ${this.R('Stop')}(${msg})`, L); return;
@@ -460,8 +461,12 @@ class Gen {
       case 'paren': return sub(e.e);
       // the answer from GET "…" [with …] [as Rate]: read as text, or as records of a kind (kinds as in stored lists).
       case 'httpCall': {
-        const kind = (t) => (t.k === 'optional' ? `?${kind(t.of)}` : t.k);
-        const as = e.record ? `(${e.record.py}, {${e.record.fields.map((f) => `${py(f.py)}: ${py(kind(f.type))}`).join(', ')}}, ${e.as.k === 'list' ? 'True' : 'False'})` : 'None';
+        // A record inside the answer is written as its class and its fields' kinds; a list or "or nothing" around it, as a pair.
+        const word = (t) => (t.k === 'optional' ? `?${word(t.of)}` : t.k === 'list' ? `[${word(t.of)}` : t.k);
+        const inner = (t) => (t.k === 'record' || (t.of && inner(t.of)));
+        const kind = (t) => (!inner(t) ? py(word(t)) : t.k === 'record' ? shape(e.parts.get(t.name)) : `(${py(t.k === 'list' ? '[' : '?')}, ${kind(t.of)})`);
+        const shape = (r) => `(${r.py}, {${r.fields.map((f) => `${py(f.py)}: ${kind(f.type)}`).join(', ')}})`;
+        const as = e.record ? `${shape(e.record).slice(0, -1)}, ${e.as.k === 'list' ? 'True' : 'False'})` : 'None';
         const using = e.using ? `, (${sub(e.using.value).c}, ${e.using.header == null ? 'None' : py(e.using.header)})` : '';
         return A(`${this.R('http_call')}(${py(e.method)}, ${sub(e.url).c}, ${e.body ? sub(e.body).c : 'None'}, ${as}${using})`);
       }
@@ -537,6 +542,8 @@ class Gen {
           case 'jsonData': return A(`${this.R('json_data')}(${a.c})`);
           case 'code': return A(`${this.R('code_of')}(${a.c})`);
           case 'character': return A(`${this.R('character_of')}(${a.c})`);
+          case 'binaryText': return A(`${this.R('binary_text')}(${a.c})`);
+          case 'gcd': return A(`${this.R('gcd_of')}(${a.c})`);
           case 'keys': return A(`list(${wrap(a, P.atom)}.keys())`);
           case 'values': return A(`list(${wrap(a, P.atom)}.values())`);
           default: return A(`${e.op}(${a.c})`);

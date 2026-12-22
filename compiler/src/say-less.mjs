@@ -141,7 +141,7 @@ const IDIOM = [
   [/^(?:table|lookup)$/, /map|dict|hash|table|\{|object|Object|list|@\{/i],
   [/^many$/, /\$\{#|len|length|count|size|\$#|nrow|NROW|Count|Length|Size|n\(\)|sizeof|nchar/i],
   [/^(?:copy|copies)$/, /\bcp\b|copy|clone|dup|Copy|Clone|\.\.\.|strcpy|memcpy|strdup|Copy-Item/i],
-  [/^(?:removes|deletes|frees|unsets)$/, /\brm\b|remove|delete|del\b|unset|pop|splice|free|drop|Remove|Delete|clear|discard|erase|-=|\[\]|NULL/i],
+  [/^(?:removes|deletes|frees|unsets)$/, /\brm\b|remove|delete|del\b|unset|pop|splice|free|drop|Remove|Delete|clear|discard|erase|-=|\[\]|NULL|\bgit\s+push\b[^\n]*\s:[\w/.-]/i],
   [/^(?:empties|zeros)$/, /=\s*(?:;|$|""|''|\(\)|\[\]|0\b)|clear|truncate|memset|fill|zero|reset|bzero/i],
   [/^(?:folder|folders|directory)$/, /^\s*\(\s*(?:\n|$)|cd\b|dir|folder|path|mkdir|pushd|Path|-d\b|Item|Location/i],
   [/^(?:illegal|exception)$/, /require|check|Illegal|assert|Exception|throw|raise/],

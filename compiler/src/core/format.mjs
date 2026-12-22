@@ -17,10 +17,10 @@ import { parseCore, RESERVED } from './parser.mjs';
 export const FORMAT_WIDTH = 100;
 const MAX_INLINE_FIELDS = 3;
 
-export function formatCore(source, { width = FORMAT_WIDTH } = {}) {
+export function formatCore(source, { width = FORMAT_WIDTH, seed = null } = {}) {
   let text = layout(source);
   let names = null;
-  try { names = parseCore(text).names; } catch { /* a program that cannot be read keeps its layout only */ }
+  try { names = parseCore(text, { seed }).names; } catch { /* a program that cannot be read keeps its layout only */ }
   if (names) text = layout(structure(text, names, width));
   return spacing(text);
 }

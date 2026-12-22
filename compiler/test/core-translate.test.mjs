@@ -415,7 +415,7 @@ test('the comments of a program stay beside the lines they explain', () => {
 
 test('a value between two others is said once', () => {
   const r = prints('python', 'def ok(i, n):\n    return 0 <= i < n\n\ndef adult(a):\n    if a >= 18 and a < 65:\n        return "yes"\n    return "no"\n\nprint(1 < 3 < 5)\nprint(adult(18), adult(65))\nprint("in" if ok(2, 2) else "out")\n', ['yes', 'yes no', 'out']);
-  assert.match(r.core, /i is at least 0 and less than n/); assert.match(r.core, /a_ is at least 18 and less than 65/);
+  assert.match(r.core, /i is at least 0 and less than n/); assert.match(r.core, /a is at least 18 and less than 65/);
 });
 
 test('a line Thunder cannot say is the only one left out; what is printed is one sentence', () => {
@@ -423,7 +423,7 @@ test('a line Thunder cannot say is the only one left out; what is printed is one
   prints('java', java('int n = 7; String who = "Ada"; System.out.println(n / 2.0 + " " + n / 2 + " {" + (n > 3) + "} " + who); System.out.println(1 + 2 + "x" + 1 + 2); System.out.println(java.math.BigInteger.TWO.pow(64));'), ['3.5 3 {yes} Ada', '3x12', '18446744073709551616']);
   prints('csharp', 'int n = 7;\nConsole.WriteLine($"{n / 2.0} {n > 3}");\nConsole.WriteLine(System.Numerics.BigInteger.Pow(2, 64));\n', ['3.5 yes', '18446744073709551616']);
   const r = refuses('python', 'a = 1\nprint(a)\nassert a\nprint(a + 1)\n', /assert/);
-  assert.equal(missing(r).length, 1); assert.match(r.core, /^Set a_ to 1\nsay a_\n# Not translated \(line 3\).*\nStop with "Line 3 .*\nsay a_ \+ 1$/m);
+  assert.equal(missing(r).length, 1); assert.match(r.core, /^Set a to 1\nsay a\n# Not translated \(line 3\).*\nStop with "Line 3 .*\nsay a \+ 1$/m);
 });
 
 test('what was read whole but did not compile: values set together, an entry that starts as a list, any inside all, a field before when', () => {
@@ -432,4 +432,15 @@ test('what was read whole but did not compile: values set together, an entry tha
   prints('python', 'def sat(clauses, a):\n    return all(any(a[abs(x)] == (x > 0) for x in c) for c in clauses)\nprint("T" if sat([[1, -2]], [True, False, False]) else "F")\n', ['T']);
   assert.deepEqual(missing(codeToCore('def f(node, key):\n    return node.left if key < node.val else node.right\n', 'python')), []);
   prints('python', 'def g():\n    m = {}\n    def row(u):\n        if u not in m:\n            m[u] = []\n        return m[u]\n    row("a").append(1)\n    row("a").append(2)\n    return m["a"]\nprint(len(g()))\n', ['2']);
+});
+
+test('TypeScript push with several values works them all out before adding any', () => {
+  // (node prints "-7, 0": the count is taken before -7 is added.)
+  prints('typescript', 'function work(last: number[]): number[] {\n  last.push(-7, last.filter(start => true).length);\n  return last;\n}\n\nconsole.log(work([]).join(", "));\nconsole.log(work([1]).join(", "));\n', ['-7, 0', '1, -7, 1']);
+});
+
+test('a name called end, changed with >>=, <<=, **=, or //=, is a step, not the end of a block', () => {
+  // (python3 prints 192; the >>= line used to be dropped without a word.)
+  prints('python', 'def work(p):\n    end = 12\n    end >>= 1\n    end <<= 2\n    end **= 2\n    end //= 3\n    return end\n\nprint(work(0))\n', ['192']);
+  prints('typescript', 'function work(page: string): string[] {\n  let end: number = 12;\n  end >>= 1;\n  return [...[], end + ""];\n}\n\nconsole.log(work("").join("|"));\n', ['6']);
 });

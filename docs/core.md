@@ -84,16 +84,26 @@ indented by two spaces.
 | --- | --- |
 | `say <value>` (or `print`) | show a value |
 | `Set total to 0` | give a name a value (names may be several words: `tax rate`) |
-| `Set order's price to $5` · `Set counts at word to 1` | change a field of a record, or an entry in a map or list |
+| `total becomes total + price` | change the value a name already has (the same as `Set total to total + price`) |
+| `order's price becomes $5` · `scores at 2 becomes 90` | change a field of a record, or an entry that is already in a list or map (`Set order's price to $5` also works) |
+| `Set counts at word to 1` | give a map an entry it may not have yet: a first value, so `Set` |
 | `Keep tax rate at 7%` | a value that never changes |
 | `Increase total by 5` · `Decrease n by 1` | change a number or money |
 | `Add order to orders` · `Remove item from cart` | change a list (`Add 5 to total` also works for numbers) |
+| `a queue of xs` · `Add x to the front of q` · `the first taken from q` | a queue: a row of items that is quick at both ends |
+| `Add x to h in heap order` · `the smallest taken from h in heap order` | a list in heap order: its smallest item always comes next (see [heap order](#a-list-in-heap-order)) |
+| `count below x in sorted xs` · `count at most x in sorted xs` | count in a sorted list by halving it (see [a search by halving](#a-search-by-halving-count-below-count-at-most)) |
+| `count of each item in words` | a map from each different item to how many times it is there |
 | `Sort scores` · `Reverse scores` | change a list in place |
 | `When <condition>:` (or `If`) … `Otherwise when …:` … `Otherwise:` | choose |
 | `For each order in orders:` | go through a list, a map, or text |
 | `For each word and seen in counts sorted by value descending:` | go through a map's keys and values |
+| `For each _ and seen in counts:` | `_` is a blank: a value that is there and not used |
 | `For each n from 1 to 10:` | count, including both ends |
-| `Repeat while <condition>:` · `Repeat until <condition>:` · `Repeat 3 times:` | repeat |
+| `For each i below n:` · `For each i from 2 below n:` | count from 0 (or from 2) and stop before `n`: the same as `from 0 to n - 1` |
+| `Swap xs at 1 with xs at 2` | two names, fields, or entries trade values (the same as `Set xs at 1, xs at 2 to xs at 2, xs at 1`) |
+| `While <condition>:` · `Repeat until <condition>:` · `Repeat 3 times:` | repeat (`Repeat while <condition>:` is the same as `While`) |
+| `Skip to the next one when x is 9` · `Leave the loop when x is 7` | go on to the next item, or end the loop, on one line |
 | `Stop with "message"` | stop the program with a message (TC507) |
 | `<statement>` then `If this fails:` | handle a failure of the statement just above; `{error}` is the message in words |
 | `Use csv as csv` | use a Python module (see "Libraries") |
@@ -178,6 +188,10 @@ If this fails:
 ```
 
 A record or data type can't have the name of a kind of value, such as Date, Text, List, or Number (TC203).
+
+A value can have the name of its record: `Set node to a Node with val 3`, then `node's val`. Thunder tells them apart
+by where they stand. After `a`, `an`, or `new`, in a kind (`a Node or nothing`), and right before `with`, the name is
+the record; everywhere else it is your value. A function can't share a record's name.
 
 A `Never allow` rule is checked on every change, and on each step of a `For each` that counts with its name. A change that breaks the rule fails, and the old value stays.
 
@@ -287,6 +301,9 @@ What a screen can show:
 | `Show a row:` | the lines under it, side by side |
 | `Show a text box "Coupon code" for coupon` | a box that changes a remembered text |
 | `Show a number box "Price" for price` | a box that changes a remembered number |
+| `Show a date box "Day" for day` | a box that changes a remembered date (`optional date` when it may be empty) |
+| `Show a password box "Password" for password` | a box that changes a remembered text, and shows dots instead of it |
+| `Show a choice "Size" for size from sizes` | picks one of a list of text. What is chosen now is offered too, when the list doesn't have it |
 | `Show a button "Add" (off when name is empty):` then `When pressed:` and steps | a button and what it does |
 | `Show a button "Back" that opens Shop` | a button that opens another screen |
 | `Show Cart:` then `items: cart` (one `input: value` line each) | another screen, inside this one, with its inputs |
@@ -308,6 +325,24 @@ What happens, exactly:
 - **Each shown screen remembers its own values,** by its place: two `Card` screens in a list each have their own. A
   screen that stops being shown (its `When` became no) forgets its values.
 - **The first screen is where the app starts,** so it needs no inputs.
+- **When a screen opens:** `When opened:`, after the `Remember` lines, holds steps that run once when the screen is first shown.
+  They work like a press: all or nothing.
+- **A screen asks a server** with the same words as any program (see "Answer and call over HTTP"). An address that starts with
+  `/` is the app's own server:
+
+  ```thunder
+  Screen Notes:
+    Remember notes as a list of Note, starting at []
+    When opened:
+      Set notes to the answer from GET "/api/notes" as list of Note
+    Show a list with each note in notes:
+      Show note's words
+  ```
+
+  While it waits, the screen says "Working…", and another press does nothing. Each call is sent once. If one fails, the screen keeps
+  nothing from that press and says why. When the app's own server answers `{"problem": "…"}`, that sentence is what the person
+  reads. What a call already changed on the server stays changed. A call waits inside the steps of `When pressed:` and
+  `When opened:` only, and a screen can't hold a secret (TC411): everything a browser is sent can be read by the person using it.
 - `Say`, `Give`, and `Expect` can't run when a button is pressed (TC407): a screen shows things instead.
 
 `thunder run` prints the first screen as it first appears:
@@ -383,7 +418,7 @@ thunder format --check      # exit 1 if a file is not in the Thunder style (for 
 | text | `"Total: {total}"` | `{…}` puts a value into text |
 | yes/no | `true` / `false` (also `yes` / `no`) | the kind is written `yes/no` or `yes or no` |
 | nothing | `nothing` | the absence of a value; test with `is nothing` |
-| list | `[1, 2, 3]`, `an empty list` | positions start at **1**: `xs at 1` is the first item |
+| list | `[1, 2, 3]`, `an empty list` | positions start at **1**: `xs at 1` is the first item; `xs at index 0` counts from 0 |
 | map | `an empty map` | `counts at word`; `counts at word otherwise 0` gives a default |
 | date | | |
 | record | `a Customer with name "Ada" and balance $10` | |
@@ -403,14 +438,43 @@ else, such as `"1,23"` or `"1.234,5"`, stops with TC509 instead of being read as
   stops with `"rounded down" divides whole numbers, but this is the number 2.5.` (TC506) when it can't. Dividing by
   zero stops with "You divided by zero." (TC501). The words belong to the `/` just before them:
   `10 / 4 without the remainder * 2` is `4`.
-- Comparisons: `is`, `is not`, `is at least`, `is at most`, `is more than`, `is less than`, `is between 1 and 10`,
-  `is at least 18 and less than 65` (one value asked about twice, said once),
-  `is in`, `contains`, `does not contain`, `is empty`, `is positive`, `is negative`, `is zero`, `is nothing`.
+- Comparisons: `is`, `is not`, `is at least`, `is at most`, `is above` (or `is more than`), `is below` (or `is less than`), `is between 1 and 10`,
+  `is at least 18 and less than 65` (one value asked about twice, said once), `is before` and `is after` (two dates),
+  `is in`, `contains`, `does not contain`, `is empty`, `is positive`, `is negative`, `is zero`, `is nothing`, and `exists`
+  (the same as `is not nothing`: `When node exists:`).
 - Logic: `and`, `or`, `not`.
-- Built-ins written `the <op> of <value>`: `sum` (`total`), `average`, `count`, `smallest`, `largest`, `length`,
+- Built-ins written `<op> of <value>` (`the` before it is optional: `count of xs` and `the count of xs` are the same): `sum` (`total`), `average`, `count`, `smallest`, `largest`, `length`,
   `first`, `last`, `words`, `lines`, `lowercase`, `uppercase`, `trimmed`, `keys`, `values`.
 - From a list of records: `prices from orders`, `orders where paid is true`, `orders sorted by price descending`.
 - `round x` and `round x to 2 places`; `read file "orders.csv"`.
+
+**Which part goes with which.** A line is read the way a sentence with sums in it is read, so most lines need no
+brackets. From what holds together most to what holds together least:
+
+| holds together | examples |
+|---|---|
+| a value taken from another | `scores at 2`, `count of xs`, `order's total` |
+| times and divided | `price * qty`, `total / 2` |
+| plus and minus | `price * qty + fee` is `(price * qty) + fee` |
+| a question | `count of xs - 1 is below limit` asks about `(count of xs) - 1` |
+| `not`, then `and`, then `or` | `a is 1 and b is 2 or c is 3` is `(a is 1 and b is 2) or c is 3` |
+
+So these mean the same, and the second of each pair is how a translation is printed:
+
+```thunder
+Set scores to [70, 85, 90]
+Set last to (count of scores) - 1
+Set last to count of scores - 1
+Say (scores at 2) is above 80
+Say scores at 2 is above 80
+Say (sum of scores) / (count of scores)
+Say sum of scores / count of scores
+```
+
+`at` takes the one value right after it: `scores at last + 1` is `(scores at last) + 1`, the item and then 1 more.
+For the item one place further on, write `scores at (last + 1)`. A call takes everything after `with`:
+`double with n + 1` doubles `n + 1`, and `(double with n) + 1` adds 1 to the answer. Brackets are always allowed
+where they make a line easier to read.
 
 ### Text, lists, and JSON
 
@@ -420,7 +484,7 @@ else, such as `"1,23"` or `"1.234,5"`, stops with TC509 instead of being read as
 | `line split at ","` | list of text | `"a,,b"` → `["a", "", "b"]` (empty parts are kept) |
 | `the parts of text` | list of text | `"  the cat.  sat "` → `["the", "cat.", "sat"]` (split at spaces; punctuation kept) |
 | `date replacing "-" with "/"` | text | `"2026-11-25"` → `"2026/11/25"` (every match) |
-| `name starts with "Dr"`, `file ends with ".csv"` | yes/no | |
+| `name starts with "Dr"`, `file does not end with ".csv"` | yes/no | |
 | `scores sorted`, `scores sorted descending` | list | the values themselves, smallest first |
 | `the absolute value of x` | number or money | `-2.5` → `2.5`; `-$4.10` → `$4.10` |
 | `the largest of [a, b]`, `the smallest of [a, b]` | the item | |
@@ -445,17 +509,39 @@ Every example here gives the same answer on every target.
 | `(x, y) for each x from 1 to 3 for each y from 1 to x` | one list, from two loops |
 | `nums where it is more than 3`, `orders where price is more than 10` | the items that fit |
 | `price from orders` | one field of each item |
-| `x is more than 7 for any x in nums`, `… for every x in nums` | yes/no |
+| `x is more than 7 for any x in nums`, `… for every x in nums` | yes/no (the question first, then `for any`) |
 | `the sum of (x * x for each x in nums)` | any of the `the … of` words work on a list made this way |
 | `items 2 to 3 of nums`, `items 2 to the end of nums`, `the first 2 of nums`, `the last 2 of "hello"` | part of a list or text (both ends are kept; past the end gives fewer, never an error) |
 | `nums reversed`, `nums numbered`, `nums numbered from 0`, `nums paired with names` | a new list; `numbered` gives groups such as `(1, "a")` |
 | `the position of 8 in nums` | where it is, from 1; it stops when it is not there |
 | `the count of 1 in nums` | how many times it is there |
+| `the keys of counts sorted by value`, `the values of counts sorted by key` | a map's keys (or values) in that order |
 | `nums sorted by (it * -1)`, `names sorted by (the count of it) descending` | sorted by something worked out from each item; by two things: `sorted by (it at 1, it at 2)` |
 | `[0] * 3` | `[0, 0, 0]` |
+| `i * i for each i below 4` | `[0, 1, 4, 9]`: `below 4` counts 0, 1, 2, 3 (`from 2 below 4` starts at 2) |
+| `3 separate lists` | `[[], [], []]`: three new empty lists, each its own (also `3 separate sets`, `3 separate maps`) |
+| `2 separate ([0] * 3)` | `[[0, 0, 0], [0, 0, 0]]`: the value after `separate` is worked out that many times, a new one each time |
 
 A **group** is a few values that belong together, in round brackets: `(1, "b")`. `Set name, age to person` takes it
 apart, and so does `For each name, age in people:`. A group with the wrong number of parts stops.
+
+After `Give`, and after the `in` of a `For each` line, several values are one group without the brackets:
+
+```thunder
+To span with xs:
+  Give first of xs, last of xs
+
+Set low, high to span with [4, 8, 15]
+Say low + high
+For each across, down in (0, 1), (1, 0):
+  Say across + down
+For each size in 10, 20, 30:
+  Say size
+```
+
+This says `19`, `1`, `1`, `10`, `20`, `30`. `Give (first of xs, last of xs)` and `For each size in (10, 20, 30):`
+mean the same. A call keeps its commas: `Give larger with a, b` calls `larger` with two values, as it always has.
+Everywhere else a group needs its brackets (`Set point to (3, 4)`, `Add (row, col) to seen`).
 
 A **set** holds each value once, in the order they were added: `an empty set`, `a set of nums`. `Add 3 to seen`,
 `Remove 3 from seen`, and `3 is in seen` work as they do on a list. Numbers, text, groups, and lists can be keys of a
@@ -479,8 +565,29 @@ list stops.
 
 ### Loops that stop early, and functions inside functions
 
-`Leave the loop` ends a loop, and `Skip to the next one` goes on to the next item. Both can take `when`. A loop can
-count down and in steps: `For each i from 10 down to 1 by 3:`.
+`Leave the loop` ends a loop, and `Skip to the next one` goes on to the next item. Both can take `when`, so a
+check and its step fit on one line: `Skip to the next one when x is 9`. A loop can count down and in steps:
+`For each i from 10 down to 1 by 3:`.
+
+**A blank name.** `_` stands for a value the loop does not use: `For each _ and weight in pairs:` reads only the
+second value of each pair.
+
+**Counting below a number.** `For each i below n:` counts 0, 1, … and stops before `n`, so it runs `n` times. It is
+the loop to use with `at index`, which also counts from 0: `For each i below count of xs:` reaches every
+`xs at index i`. `For each i from 2 below n:` starts at 2, and `by 2` takes steps. `below n` means `to n - 1`
+exactly; `from 1 to n` is still the way to count with both ends included. In a list made from a list it reads the
+same, `i * i for each i below 4`, in the last `for each` of the value (an earlier one says `from 0 to n - 1`).
+
+**Separate rows.** `Set rows to n separate lists` makes `n` new empty lists, so `Add 1 to rows at 1` leaves the other
+rows empty. (`[[]] * n` is one row `n` times: adding to it shows in every row.) `n separate ([0] * m)` is a grid:
+the value after `separate` is worked out `n` times, and a longer value goes in brackets. `0 separate lists` is `[]`.
+
+**Swap.** `Swap xs at i with xs at j` reads both values first and then keeps each in the other's place, so swapping
+an entry with itself changes nothing. It means `Set xs at i, xs at j to xs at j, xs at i`, for names, fields, and
+entries.
+
+A name of yours that holds one of these words (`i below`, `n separate lists`, a function called `swap`) keeps its
+meaning.
 
 A function written inside another one sees the names around it, and can change them:
 
@@ -497,7 +604,8 @@ To count up with n:
 say count up with 4
 ```
 
-`a is the same one as b` asks whether two names mean the same list or record. `is` compares what is in them.
+`first is the same one as second` asks whether two names mean the same list or record. `is` compares what is in them.
+For lists, `x is the same list as y` says it plainly (see [Copies](#copies-and-the-same-list)).
 
 ### A function kept as a value
 
@@ -558,12 +666,16 @@ say c()
 | Write | Gives |
 | --- | --- |
 | `x rounded down`, `x rounded up` | the whole number below or above: `-2.5 rounded down` is `-3`, `-2.5 rounded up` is `-2` |
+| `x rounded to 2 places`, `x rounded to cents` | the same as `round x to 2 places`: `$100 / 3 rounded to cents` is `$33.33` |
 | `the whole part of x` | what is left without the part after the point: `the whole part of -3.7` is `-3` |
+| `e to the power of x` | Python's `math.exp`: `e to the power of 1` is `2.718281828459045235360287471` (28 digits, the same in every language). Brackets for more than one value: `e to the power of (rate * years)`. Below -1000000 it is `0` (Python's `math.exp` gives `0.0` already below -745); above 1000000 it stops |
 | `the remainder of a / b` | what is left over, with the sign of `a`, as `%` in Java, C#, and JavaScript: `the remainder of -7 / 2` is `-1`. `-7 mod 2` is `1`, as `%` in Python |
 | `2 ** 10` | a power: `1024` |
 | `infinity`, `-infinity` | more than, or less than, every number |
 | `6 bits and 3`, `bits or`, `bits xor`, `1 shifted left by 4`, `300 shifted right by 4` | whole numbers, bit by bit |
 | `the code of "a"`, `the character of 98`, `x is a digit`, `x is a letter` | letters |
+| `the binary text of 5` | the whole number written with only 0 and 1, as text: `"101"`; `the binary text of -6` is `"-110"` and of `0` is `"0"`. `the count of "1" in the binary text of mask` counts its 1 bits |
+| `the greatest common divisor of [12, 18]` | the largest whole number that divides every item: `6`. Never negative; `0` for an empty list or when every item is `0` |
 
 `rounded down` and `rounded up` right after a division belong to it: `7 / 2 rounded up` is `4`. After a product they
 round the whole product. Put brackets around anything else: `(a + b) rounded down`.
@@ -587,7 +699,8 @@ every target.
 3. **Rounding** is half away from zero: `round 2.5` is `3`, `round -2.5` is `-3`, and `round $2.345 to 2 places` is
    `$2.35`.
 4. **Positions start at 1.**
-5. **Lists, maps, and records are shared, not copied.** `Set b to a` gives the same list a second name. A Never rule
+5. **Lists, maps, and records are shared, not copied.** `Set b to a` gives the same list a second name; `a copy of a`
+   makes a new one (see [Copies](#copies-and-the-same-list)). A Never rule
    is checked before every change is kept, including `Add` and `Remove` on a list it watches.
 6. **Whole numbers have no limit; decimals keep 28 significant digits.** A decimal result that needs more digits is
    rounded to 28, and no message says so: `1 / 3` is `0.3333333333333333333333333333`, so `1 / 3 * 3` is
@@ -709,6 +822,340 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
 - **What can be stored.** Records whose fields are whole numbers, numbers, money, text, yes/no, dates, or `optional`
   ones of those.
 
+## Who changes what: `thunder check --sharing`
+
+Lists, maps, and records are shared, not copied. `Set backup to prices` does not make a second list. It puts a second
+name tag on the same one:
+
+```
+backup ──┐
+         ├──▶ [ $5.00, $7.00 ]
+prices ──┘
+```
+
+So a change through `prices` is seen through `backup`. Often that is what you want. When it isn't, it is hard to see:
+
+```thunder
+To put fee with prices as list of money and fee as money:
+  Add fee to prices
+
+Set prices to [$5, $7]
+Set backup to prices
+put fee with prices and $9
+say backup
+```
+
+This says `[$5.00, $7.00, $9.00]`. `thunder check Shop.thunder --sharing` shows why:
+
+```text
+What each function does with the lists, maps, and records it is given (Shop.thunder)
+  put fee: changes prices
+
+Worth a look
+  line 6: prices and backup are the same list (since line 5). This line changes it, and line 7 reads backup, so it sees the change.
+    If backup should stay as it was, copy it on line 5: Set backup to a copy of prices (a full copy, if what is inside is changed too).
+```
+
+| It says | It means |
+| --- | --- |
+| `only reads prices` | the function never changes it: safe to share |
+| `changes prices` | it can change the list you give it, itself or through a function it calls |
+| `changes what is inside rows` | the list stays, but a list or record in it can change |
+| `keeps item in another value` | it puts it inside something else you gave, so both hold it afterwards |
+| `gives prices back` | the answer is the same list, not a new one |
+| `may change prices` | it gives it to a function Thunder could not follow |
+
+It says what *can* happen, for any inputs. It is advice and refuses nothing. A list given twice to a function that changes
+it is named too. It follows copies: `a copy of grid` is a new list that still shares its rows, so changing a row of the
+copy shows as `changes what is inside grid`; `a full copy of grid` shares nothing, so the function `only reads grid`. Going through a list while changing it is safe: `For each` goes over the items that were there when it
+started. Functions that use files, saved lists, dates, or libraries are listed as not followed. Open files have stricter
+rules, which are always checked (next section).
+
+## Copies and the same list
+
+Two lists can hold the same items and still be two lists. Thunder has a word for each question:
+
+| Write | Asks or makes |
+| --- | --- |
+| `x equals y`, `x is y` | do they hold the same items? |
+| `x is the same list as y` | are they one list with two names? (`is the same one as` works for any list, map, or record) |
+| `a copy of grid` | a new outer list (or map, set, record); what is inside is still shared |
+| `a full copy of grid` | a new list with nothing shared, all the way down |
+
+```thunder
+Set x to [1, 2, 3]
+Set y to [1, 2, 3]
+Set z to x
+Say x equals y
+Say x is the same list as y
+Say x is the same list as z
+
+Set grid to [[0, 0], [0, 0]]
+Set shallow to a copy of grid
+Set deep to a full copy of grid
+Set grid at 1 at 1 to 7
+Say "{shallow at 1 at 1} {deep at 1 at 1}"
+```
+
+This says `yes`, `no`, `yes`, then `7 0`:
+
+```
+grid    ──▶ [ ──┐  ──┐ ]          deep ──▶ [ [0, 0], [0, 0] ]   its own rows
+shallow ──▶ [ ──┤  ──┤ ]
+                ▼    ▼
+             [7, 0] [0, 0]        the rows grid and shallow share
+```
+
+- Replacing a whole row (`Set grid at 1 to [0, 0]`) changes only `grid`: both copies still say `0 0`.
+- A full copy keeps what was shared inside the value: a grid whose two rows are one list copies as a grid whose two
+  rows are one (new) list, and a record that points to itself copies as one that points to itself.
+- `row as list for each row in grid` copies one level of rows. It is not a full copy: a list inside a row is still shared.
+- It works the same on the Thunder engine and in all six languages.
+
+### Positions counted from 0: `at index`
+
+Positions start at 1: `scores at 1` is the first item. A number that already counts from 0 (an index from another
+program, or a loop from 0) goes after `at index`:
+
+```thunder
+Set scores to [40, 75, 94]
+Set i to 0
+Say scores at 1
+Say scores at index i
+Set scores at index i to 88
+Say scores at 1
+```
+
+This says `40`, `40`, `88`. `at index` reads and changes a list or a text, and nests: `board at index r at index c`. A
+map has keys, not positions, so `counts at index 0` is refused (write `counts at 0` to look up the key `0`). A value of
+yours named `index` keeps its meaning: `scores at index` is the item at that position.
+
+An index that is not there stops the program and says which indexes there are, counted from 0 as you counted:
+`scores at index 3` says `There is no index 3: the list has 3 items (indexes 0 to 2).` A negative index stops too; it
+does not count from the end, as Python's `scores[-1]` does. To read the last item, write `the last of scores`.
+With `otherwise`, the value after it is used instead: `scores at index 5 otherwise 0` is `0`.
+
+## Work that grows slowly: heap order, a search by halving, and counts
+
+Some list steps look at every item each time. `the smallest of scores` compares every score, so a list ten times as
+long takes ten times the work. The three operations here are for long lists: each says how much work it does, and
+does no more. The work is counted in **comparisons** (one comparison asks "is this item below that one?").
+
+### A list in heap order
+
+A list is in **heap order** when no item is smaller than the item it hangs under. The item at index `i` hangs under
+the item at index `(i - 1) / 2` rounded down, so the list is a tree written row by row:
+
+```
+index     0   1   2   3
+list    [ 5, 10, 20, 30 ]
+
+              5            index 0: nothing above it, so it is the smallest
+            /   \
+          10     20        indexes 1 and 2 hang under index 0
+          /
+        30                 index 3 hangs under index 1
+```
+
+The smallest item is always first. The rest is not sorted: only each path from the first item downward is in order.
+That is enough to add an item or take the smallest by walking one path, not the whole list.
+
+```thunder
+Set waiting to []
+For each minutes in [30, 10, 20, 5]:
+  Add minutes to waiting in heap order
+Say waiting
+Say first of waiting
+Set next one to the smallest taken from waiting in heap order
+Say "{next one}, then {waiting}"
+```
+
+This says `[5, 10, 20, 30]`, `5`, then `5, then [10, 30, 20]`.
+
+| Write | What happens | Comparisons, in a list of `n` items |
+| --- | --- | --- |
+| `Add x to h in heap order` | `x` goes to the end, then changes places with the item it hangs under while it is the smaller one | at most log2(`n`) rounded down, counting `x` |
+| `the smallest taken from h in heap order`, `Remove the smallest from h in heap order` | gives the first item; the last item takes its place, moves down one path, then up to where it belongs | at most 2 × log2(`n`) |
+| `first of h` | reads the smallest without taking it | none |
+| `Put h in heap order` | rearranges any list into heap order, from the last row up | fewer than 2 × `n` |
+| `the smallest taken from h after adding x in heap order` | as adding `x` and then taking the smallest, in one walk; gives `x` itself when nothing in `h` is smaller | at most 2 × log2(`n`) + 1 |
+| `the smallest taken from h before adding x in heap order` | takes the smallest, then puts `x` in, in one walk | at most 2 × log2(`n`) |
+
+A list of 1,000 items has log2 of about 10, so taking the smallest makes at most 20 comparisons where
+`the smallest taken from h` makes 1,000. What the steps promise:
+
+- **Items that are equal are all kept.** Two `3`s in, two `3`s out.
+- **Groups are compared part by part.** `(1, "a")` is below `(1, "z")`, which is below `(2, "b")`: a tie in the first part
+  is settled by the next. Items that cannot be put in order (a number and a text) stop the program at that step.
+- **An empty list stops** when the smallest is taken: `The list is empty, so there is no smallest item to take.`
+  Taking after adding never stops: with nothing in the list it gives `x` back.
+- **It is still a plain list.** `count of h`, `For each`, `h at index 2`, and `Say h` work as on any list, and show the
+  items in heap order. Nothing remembers that the list is a heap: the words `in heap order` say what this step does.
+  A step that changes the list another way (`Add x to h`, `Sort h`, `Set h at 1 to 9`) can break heap order, and
+  `Put h in heap order` puts it back. A sorted list is already in heap order.
+- **A list that is not in heap order is not checked** (checking would mean looking at every item). The step still
+  walks its one path, and the first item may then not be the smallest.
+- **The same list everywhere.** The items sit at the same indexes on the Thunder engine, in all six languages, and
+  in Python's `heapq`, whose steps these are.
+
+`the smallest taken from h` (without `in heap order`) still means what it always did: it looks at every item of any list.
+
+### A search by halving: `count below`, `count at most`
+
+In a list that is already sorted, smallest first, the items below `x` all come before the others. So the question
+"how many items are below `x`?" does not need a walk through the list. Look at the middle item: if it is below `x`,
+so is everything before it; if not, neither is anything after it. Either way half the list is settled, and the
+search goes on in the other half. This is a **binary search**.
+
+```thunder
+Set arrivals to [10, 20, 20, 20, 30]
+Say count below 20 in sorted arrivals
+Say count at most 20 in sorted arrivals
+Say (count at most 25 in sorted arrivals) - (count below 15 in sorted arrivals)
+Set place to count below 25 in sorted arrivals
+Say arrivals at index place
+Insert 25 at place + 1 in arrivals
+Say arrivals
+```
+
+This says `1`, `4`, `3`, `30`, and `[10, 20, 20, 20, 25, 30]`.
+
+| Write | Gives | Comparisons, in a list of `n` items |
+| --- | --- | --- |
+| `count below x in sorted xs` | how many items are below `x` | at most log2(`n`) rounded up, plus 1 |
+| `count at most x in sorted xs` | how many items are `x` or below | the same |
+
+- **The count is also a place.** `count below x` items come before the first item that is `x` or more, so that item is
+  at index `count below x in sorted xs` (counted from 0, as `at index` counts) and at position one more (counted from 1,
+  as `at` and `Insert … at` count). When the count is `count of xs`, every item is below `x` and there is no such item.
+- **Items equal to `x`** are not counted by `count below` and are counted by `count at most`. Their difference is how
+  many times `x` is there.
+- **The word `sorted` is a promise you make, not a step.** Nothing is sorted and nothing is checked (checking would
+  cost the walk the search avoids). On a list that is not in order the answer is whatever the halving finds, the same
+  answer Python's `bisect` gives for that list.
+- **1,000 items take at most 11 comparisons**, a million take at most 21. `count of (x for each x in xs where x is below 20)`
+  gives the same number on a sorted list by comparing every item.
+- It searches a list (or a group), not a text, and `x` must be a value the items can be compared with.
+
+### Counting every item in one pass: `count of each item in`
+
+```thunder
+Set words to ["tea", "eat", "tea", "ate", "eat", "tea"]
+Set counts to count of each item in words
+Say counts
+Say counts at "tea"
+Say counts at "pie" otherwise 0
+Say counts sorted by value descending
+Say count of each item in "banana"
+```
+
+This says `{tea: 3, eat: 2, ate: 1}`, `3`, `0`, `[[tea, 3], [eat, 2], [ate, 1]]`, and `{b: 1, a: 3, n: 2}`.
+
+- **It gives a map** from each different item to how many times it is there. A text is counted letter by letter.
+- **One pass.** Each item is looked at once, so 1,000 words take 1,000 steps. Asking `count of word in words` for
+  every word looks at the whole list each time: 1,000,000 steps for the same map.
+- **The order is the order first seen.** `tea` comes first because it was met first, not because it is the most common.
+- **An item that was never seen has no entry.** `counts at "pie"` stops, as for any map. `counts at "pie" otherwise 0`
+  gives `0` and adds nothing to the map.
+- **Most common first:** `counts sorted by value descending`. Items with the same count stay in the order first seen.
+  `the first 2 of (counts sorted by value descending)` gives the two most common, each as its item and its count.
+
+## A queue: quick at both ends
+
+A list is quick at its end: `Add x to xs` and `the last taken from xs` touch one item. Its front is slow. When the
+first item leaves, every other item moves one place forward, so taking the first of 1,000 items moves 999 of them.
+A line of people served in turn takes from the front every time: 1,000 people cost about 500,000 moves.
+
+A **queue** holds items in a row, like a list, and is quick at both ends. Picture a ring of slots. The queue remembers
+which slot holds its first item, so the first item can leave, or a new one can go in front, without anything else moving:
+
+```
+a list                                   a queue: a ring of slots
+[ Ann, Ben, Cy ]                         slot   0    1    2    3    4    5    6    7
+take the first:                               [ Ann, Ben, Cy,  . ,  . ,  . ,  . ,  .  ]
+[ Ben, Cy ]      Ben and Cy each moved          ^ the first is here
+                                         take the first:
+                                              [  . , Ben, Cy,  . ,  . ,  . ,  . ,  .  ]
+                                                     ^ the first is here now: nothing moved
+                                         add Di to the front:
+                                              [ Di,  Ben, Cy,  . ,  . ,  . ,  . ,  .  ]
+                                                ^ one slot back (from slot 0 it goes round to slot 7)
+```
+
+```thunder
+Set waiting to a queue of ["Ann", "Ben"]
+Add "Cy" to waiting
+Add "Di" to the front of waiting
+Say waiting
+Set next one to the first taken from waiting
+Say "{next one}, then {waiting}"
+Say the last taken from waiting
+Say "{count of waiting} left: {first of waiting} to {last of waiting}"
+```
+
+This says `[Di, Ann, Ben, Cy]`, `Di, then [Ann, Ben, Cy]`, `Cy`, and `2 left: Ann to Ben`.
+
+| Write | What happens | Items moved, in a queue of `n` items |
+| --- | --- | --- |
+| `an empty queue` · `a queue of xs` | a new queue: empty, or holding the items of `xs`, the first one at the front | each item of `xs` once |
+| `Add x to q` | `x` goes to the back | none |
+| `Add x to the front of q` | `x` goes to the front | none |
+| `the first taken from q` · `Remove the first from q` | gives the front item and takes it out | none |
+| `the last taken from q` · `Remove the last from q` | gives the back item and takes it out | none |
+| `first of q` · `last of q` · `q at 2` · `q at index 1` · `count of q` | reads, and changes nothing | none |
+
+"None" has one exception, which is why the cost is said as an average. The ring starts with 8 slots. When it is full
+it is copied into one twice as big, and when three quarters of it are empty into one half as big. Each copy moves
+every item once, and happens so rarely that a queue moves **fewer than two items for each add or take**, whether it
+holds 30 items or 60,000. What the steps promise:
+
+- **First in, first out; or last in, first out.** Add at the back and take from the front, and the items leave in the
+  order they came. Take from the same end you add to, and the newest leaves first.
+- **Items stay what they are.** A `7` and a `"7"` are two different items, and two equal items are both kept.
+  A queue made from a list of whole numbers holds whole numbers: adding a text to it is refused before the program runs.
+- **An empty queue stops** when an item is taken or read: `The queue is empty, so there is no first item to take.`,
+  `An empty queue has no last item.` Ask first: `While q is not empty:`.
+- **It reads like a list.** `count of q`, `q is empty`, `For each x in q` (front to back), `q contains x`, `q at 1`,
+  `q at index 0`, `the sum of q`, `q sorted`, and `x * 2 for each x in q` work as on a list. `Say q` says the items
+  front first, as a list would: `[Ann, Ben, Cy]`. `q as list` gives a new list with the same items.
+- **It changes only at its ends.** `Insert x at 2 in q`, `Sort q`, `Remove x from q`, and `Set q at 1 to x` are
+  refused. A queue has no longest length either: it holds whatever is added. For those, use a list (`q as list`).
+- **A queue equals a queue** with the same items in the same order. A queue and a list are different kinds, and
+  comparing them is refused before the program runs.
+- **Two names, one queue.** After `Set other to q`, both names are the same queue: an item added through one is seen
+  through the other. `a copy of q` is a new queue with the same items.
+- **A turn** moves one item from one end to the other: `Add the last taken from q to the front of q`.
+  `Add each of xs to q` adds every item at the back, in order. `Add each of xs to the front of q` puts each one in
+  front in turn, so the last item of `xs` ends up first.
+- **A list is still a list.** `the first taken from xs` on a list means what it always did, and costs what it always
+  did. Nothing turns a list into a queue except `a queue of xs`.
+- **The same everywhere.** A queue gives the same answers on the Thunder engine and in all six languages. It is
+  Python's `collections.deque`: a translation reads `deque()` as `an empty queue`, `appendleft` as
+  `Add … to the front of`, and `popleft()` as `the first taken from`. Python prints a deque as `deque([1, 2, 3])`, so
+  a translation of `print(q)` says `"deque({q})"`.
+- **As a kind**, write `queue` or `queue of whole numbers`: `waiting is queue of text`. (In a program with a record
+  called `Queue`, that word is the record.)
+
+## Use another file of your program
+
+Put rules in one file, and use them in every program that needs them:
+
+```thunder
+Use "rules.thunder"
+Use "shared/kinds.thunder"
+
+When grown with rex:
+  Say "{rex's name} is grown"
+```
+
+- The path is from the file that says it. `Use "rules.thunder"` is a file next to it.
+- The file's records, data types, `To` blocks, and `Keep` values can be used here, and so can those of the files it uses. Its stored
+  lists, screens, and endpoints can't yet.
+- Using a file never runs it: what it says at the left edge, and its tests, are its own.
+- Two files can't use each other, and a name can't come from two of the files you use (TC414).
+- It works in all six languages, in React, and on the Thunder engine. `thunder run src/server.thunder` builds that file and the
+  files it uses, so one project can hold a server and its screens.
+
 ## Open a file: a block that always closes it
 
 Think of a library book: you take it out, you use it, and it always goes back. `Open file` takes the file out; the end
@@ -793,6 +1240,25 @@ answers one request at a time until you press Ctrl+C, and logs each one (`POST /
   endpoints fit a request, literal parts win over `{parts}` (`/habits/new` before `/habits/{wanted}`), then the first one written; tests choose the same one. Every other input comes from the query
   (`?name=walk`) or the JSON body (`{"name": "walk"}`). Each input is read by its kind, and an input with no kind is
   text. An input that is missing, or of the wrong kind, answers 400 and names it: `POST /habits needs name (text).`
+- **Who is asking:** a cookie is a small note the browser keeps and sends back with each request.
+
+  ```thunder
+  When someone calls POST /sign-in:
+    Receive name as text
+    Set the cookie "session" to start session with name
+    Give "Welcome"
+
+  When someone calls GET /notes:
+    Receive session as optional text from the cookie "session"
+    When session is nothing:
+      Stop with "Sign in first." and status 401
+    Give saved notes with session
+  ```
+
+  An input `from the cookie "…"` is read from that cookie and nowhere else, because anyone can write an address or a body.
+  `Remove the cookie "session"` ends it. Page scripts can't read the cookie (HttpOnly), other sites can't send it
+  (SameSite=Strict), and away from this machine it travels only over https (Secure). A request that fails sets no cookie. Keep a
+  random token in it, never a name: a person can change their own cookies. Checking the token is the program's own work.
 - **The answer** is what it gives, as JSON written by kind, the same as a stored list: whole numbers as numbers,
   numbers and money as exact text (`"1.50"`), dates as `"2026-11-28"`, records as objects. `Give … with status 201`
   sets the status (200 to 299; 200 when not said).
@@ -815,7 +1281,7 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
 
 - `as Rate` reads the answer as a record (or `as list of Rate`), each field by its kind, exactly as a stored list's
   file is read. A field of the wrong kind says where: `The answer from GET …, "rate" should be a number, but it has
-  "lots".` Without `as`, the answer is its text.
+  "lots".` A field can also be another record, or a list (`Tags is a list of text`, `Drills is a list of Drills`). Without `as`, the answer is its text.
 - `with <value>` sends the value as JSON, written by kind (not with GET, TC112). A record written in place needs parentheses around it:
   `with (a Charge with amount $5) as Receipt`.
 - The program waits for the answer, up to 30 seconds. A service that can't be reached, or that answers with a status
@@ -825,7 +1291,7 @@ Set page to the answer from GET "https://example.com/status"        # no "as": t
 - **Targets:** Python, compiled TypeScript, and the Thunder engine answer and call the same way, with the same
   statuses and the same bytes. Other targets refuse it for now (TC411). Only the standard library is used (Python's
   `http.server` and `urllib`, Node's `http` and `fetch`). Calls can sign in to the service (see Secrets below). Not
-  yet: checking who calls an endpoint, answering over HTTPS (put a proxy in front), and streaming.
+  yet: answering over HTTPS (put a proxy in front), and streaming.
 
 ## Secrets
 
@@ -956,7 +1422,7 @@ To charge with order as Order:
 ```
 
 Without the first `Give`, the last line is refused (TC305) and says what to do. What counts as asking: `is nothing` and
-`is not nothing` in `When`, `Give … when`, `Stop … when`, `Repeat while`, and on the left of `and` / `or`; comparing with
+`is not nothing` (or `exists`) in `When`, `Give … when`, `Stop … when`, `While`, and on the left of `and` / `or`; comparing with
 `is` a value that is there (`d is $5`); and setting it (`Set d to $0`).
 
 Thunder forgets what it knew when that could have changed: the name is set again, a loop may have set it, or, for a
@@ -980,6 +1446,63 @@ checks it again with the kinds each call gives, so one `larger` serves them all 
 Three different things can go wrong, and Thunder keeps them apart: a value that is **missing** (`nothing`), a request
 your own rules **refuse** (an alternative such as `Declined with reason as text`, or `Stop with`), and a step that
 **fails** while running (TC5xx). Strict mode sees what is written in the program. It does not know what library code does.
+
+## Dates and the calendar
+
+```thunder
+Set start to date "2027-01-31"
+Say 3 days after start                 # 2027-02-03
+Say 1 month after start                # 2027-02-28
+Say 2 weeks before start               # 2027-01-17
+Say days from start to date "2027-03-01"   # 29
+Say start's weekday                    # Sunday
+```
+
+Steps are days, weeks, months, or years, `after` or `before` a date. A date's parts are its `day`, `month`, `year`, and `weekday`.
+
+**A month later is the same day of the month**, or the last day when the month is shorter. That makes one thing easy to get
+wrong. Follow a bill that is due on the 31st:
+
+```text
+ from the answer before:   Jan 31 ─▶ Feb 28 ─▶ Mar 28 ─▶ Apr 28      the 31st is lost for good
+ from the first date:      Jan 31 ─▶ Feb 28
+                           Jan 31 ────────────▶ Mar 31
+                           Jan 31 ───────────────────────▶ Apr 30     right every time
+```
+
+So keep the first date, and count from it: `n months after start`, with n = 1, 2, 3.
+
+- `days from start to due` is below 0 when `due` is earlier.
+- A date has no time and no time zone. `today` is the day where the program runs.
+- The years go from 1 to 9999. A step outside them stops the program (TC505).
+
+## Open what a library opens: closed for you
+
+A database connection is like the library book, too: someone has to give it back. `Open … as` works with anything a library
+opens, and the end of the block closes it:
+
+```thunder
+Use sqlite3 as sqlite
+
+To paid so far with path as text:
+  Open sqlite.connect(path) as shop:
+    Set row to shop.execute("select sum(amount) from payments").fetchone()
+    Give row at 1
+```
+
+It is closed at the end of the block, after `Give`, after `Leave the loop`, and when a line fails. You are told the first
+problem, even if closing fails as well.
+
+- **Inside the block**, use it with a dot, or give it to another call of its library. It can't be kept, given back, or given to a
+  Thunder function (TC221), and you don't close it yourself (TC220).
+- **What it answers** is yours to keep. Some answers only work while the connection is open, such as a cursor you have not
+  read yet. Thunder can't see that, so read them inside the block.
+- **It has to have something that closes it**: `close()` in Python, JavaScript, and Java (`AutoCloseable`), `Dispose` in C#, `Close` in
+  Go. A Python block (what Python opens with `with`), such as a transaction, works too: it is told whether the steps worked, so it can
+  save or undo. Otherwise the program stops at that line and says so. Saving is still yours to do: closing a Python database connection without
+  `commit()` drops what was not saved, as in Python.
+- **Not in Rust**, where a library gives only plain values. A JavaScript package that closes later (with a promise) is told to close,
+  and the program does not wait for it.
 
 ## Problems and failures
 
@@ -1009,15 +1532,20 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC410 | a stored list (`Store … as a list of …`) in a program compiled to a language other than Python, TypeScript, or Go (the Thunder engine runs it too) |
 | TC218 | `with status` / `and status` outside an endpoint |
 | TC411 | an endpoint, a call to another service, or a secret in a program compiled to a language other than Python or TypeScript (the Thunder engine runs it too) |
+| TC412 | A library needs its own compilation target |
+| TC413 | Two versions of one library in the same program |
 | TC307 | a secret where it could show or leave the program: said, put in text, converted, sent as data, given back by an endpoint |
 | TC120 | a hole (`?`, `?number`) in a draft: the program does not run until it is filled in (see *Drafts with holes*) |
 | TC118, TC119 | a line in a `Screen` that a screen can't show, or `Receive` / `Remember` below what it shows |
 | TC215 | `Depending on` leaves out an alternative of the data type, and has no `Otherwise` |
-| TC220–TC223 | an open file: used after it was closed, kept somewhere, used in a way it was not lent for, or open twice |
+| TC220–TC223 | an open file, or what a library opened: used after it was closed, kept somewhere, used in a way it was not lent for, closed or open twice |
 | TC601–TC604 | only with `--strict`: where the program can stop and nothing says what to do then |
 | TC216 | a field only some alternatives have, read where the alternative is not known |
 | TC217 | an alternative the data type does not have, or a value built without saying which alternative it is |
 | TC212–TC214 | screens: an unknown screen, an input changed by the screen that receives it, an input missing or unknown |
+| TC412 | a Java, Go, or Rust library in a program compiled to another language |
+| TC413 | one program asks for two versions of one package |
+| TC414 | a file that another one uses (`Use "rules.thunder"`) was not found, has problems, or uses that one back |
 | TC406, TC407 | screens built for a target other than React (or React with no screen), and a step that can't run on a press |
 | TC501 | divided by zero |
 | TC502 | nothing used where a value was needed |
@@ -1028,6 +1556,30 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC510 | a call to another service failed: it could not be reached, or it answered with a status that isn't 2xx |
 | TC511 | a secret the program reads (`the secret "PAYMENT_KEY"`) is not set where it runs |
 | TC512 | a function called itself more than 997 calls deep: it has no step that answers without calling itself, its calls never get closer to that step, or a long count is better written as a loop |
+
+### A crash in your own app
+
+Your app calls the code Thunder built, something fails, and the log is in Python's, JavaScript's, C#'s, Java's, Go's, or Rust's
+words. Save it, and ask where that is in your Thunder file:
+
+```sh
+thunder where crash.txt            # or: my-app 2>&1 | thunder where -
+```
+
+```text
+You divided by zero.
+  at          Shop.thunder, line 7   Give total / length of order's prices
+  called from Shop.thunder, line 10  Give average with order
+  called from app.py, line 3 (your code)
+```
+
+Run it in the folder that has `generated/`, or name the folder with `--built`. Nothing is run, and the log stays on your computer.
+
+A log from a server works when the same build is on your computer. When something doesn't fit, it says `Not certain` and why, and
+ends with exit code 1: the Thunder file has changed since it was built, the crash came from another build, or two builds could be
+the one. It never guesses a line. `--json` gives the same as data.
+
+In C#, Java, and Rust, an error nobody caught starts with its Thunder line already.
 
 ## Libraries
 
@@ -1040,10 +1592,21 @@ for another: a program that uses a library is built only for the language that l
 | npm package | `Use "date-fns" from npm as dates` | TypeScript, `--target typescript` (TC408 elsewhere) |
 | .NET type | `Use "System.IO.Path" from .NET as paths` | C#, `--target csharp` (TC409 elsewhere) |
 | NuGet package | `Use "<type>" from NuGet "<package>" version "<v>" as <name>` | C#, `--target csharp` (TC409 elsewhere) |
+| Java class | `Use "java.util.UUID" from Java as ids` | Java, `--target java` (TC412 elsewhere) |
+| Maven package | `Use "<class>" from Maven "<group>:<package>" version "<v>" as <name>` | Java, `--target java` (TC412 elsewhere) |
+| Go package | `Use "strings" from Go as texts` | Go, `--target go` (TC412 elsewhere) |
+| Go module | `Use "github.com/google/uuid" from Go version "v1.6.0" as uuids` | Go, `--target go` (TC412 elsewhere) |
+| Part of Rust | `Use "f64" from Rust as floats` | Rust, `--target rust` (TC412 elsewhere) |
+| Rust crate | `Use "strsim" from Cargo version "0.11.1" as similar` (or `from crates`, as 2.6.2 wrote it) | Rust, `--target rust` (TC412 elsewhere) |
 
-Maven, Go modules, and crates are not available from Thunder yet.
+What a library gives back that has no Thunder kind (a Python `timedelta`, a Java `UUID`) stays a library value. Call its
+own methods with a dot, in the task that got it: `Set id to ids.randomUUID()`, then `id.version()`. Rust is the
+exception: there, only plain values cross.
 
 ### Python libraries
+
+Your own Python file works too, next to the Thunder file or in the project's folder: `Use prices as prices` reads `prices.py`. A module that
+comes with Python wins over a file of yours with the same name.
 
 `Use <module> as <name>` gives a program the Python ecosystem. Thunder uses those libraries. It does not
 rebuild them.
@@ -1122,6 +1685,74 @@ added to the generated project, and `dotnet` downloads it on the first build.
 - **Failures** inside .NET are reported against the Thunder line that called it, with the real cause:
   `.NET code used by this line failed: …` (TC508). Every other target refuses a .NET library (TC409).
 
+### Java classes and Maven packages
+
+A class that comes with Java needs nothing installed. A class from a Maven package names the package and its exact version:
+
+```thunder
+Use "java.lang.Math" from Java as math
+Use "org.apache.commons.codec.digest.DigestUtils" from Maven "commons-codec:commons-codec" version "1.19.0" as digests
+
+Say math.max(3, 7)               # 7
+Say digests.sha256Hex("a")       # ca978112ca1b…
+```
+
+- **What you call.** A public static method or constant of the class, by its Java name; `new` makes one
+  (`builder.new("ab")`). A class inside a class is written with a dot. The overload whose parameters every value fits best
+  is called; no fit is TC508, listing what the method takes.
+- **What crosses the boundary.** Whole numbers fit any number type that holds them exactly; decimals fit `double`,
+  `float`, and `BigDecimal`; money is its amount; lists, maps, sets, dates (`LocalDate`), and `nothing` (`null`) cross both
+  ways. An `Optional` is its value or `nothing`. A `double` comes back as the decimal it prints as.
+- **The same everywhere.** A program that uses a Java library runs with the US locale on every machine.
+
+### Go packages and modules
+
+```thunder
+Use "strings" from Go as texts
+Use "github.com/mattn/go-shellwords" from Go version "v1.0.12" as words
+
+Say texts.ToUpper("ça va")           # ÇA VA
+Say words.Parse("a \"b c\" d")       # [a, b c, d]
+```
+
+- **What you call.** A function, constant, or variable the package exports, by its Go name. A name it does not have, a
+  type, and a function that works for any type (a generic one) are refused at the Thunder line when the Go is built.
+- **What crosses the boundary.** As for Java. A function that also gives back an `error` stops the line with its words
+  (TC508) when there is one; several answers come back as a list. Go gives a map's keys in no order, so they are put in order.
+
+### Rust crates
+
+```thunder
+Use "strsim" from Cargo version "0.11.1" as similar
+
+Say similar.levenshtein("kitten", "sitting")    # 3
+```
+
+`from crates` means the same as `from Cargo`. When the crate and its Rust name differ, write both: `Use "percent_encoding" from Cargo "percent-encoding" version "2.3.2" as …`.
+
+Rust cannot look at a function while a program runs, so this is narrower than the others: a function can be called when
+it takes and gives plain numbers, yes/no, text, lists, maps, and `Option` or `Result` of those (up to six inputs). A function
+with a trait, a struct, or a type to fill in is refused at the Thunder line when the Rust is built. `Err` stops the line
+with its words (TC508), and so does a panic.
+
+### Getting packages, and keeping them the same
+
+When a Java, Go, or Rust package is not on the computer yet, `thunder run` and `thunder test` get it with that language's
+own tool (Maven, Go, or Cargo). That downloads and runs code from the internet, so choose libraries you trust. With
+`THUNDER_OFFLINE=1`, nothing is downloaded: the run stops, says which package is missing, and prints the command that
+gets it (`mvn … dependency:copy-dependencies`, `go mod tidy`, or `cargo fetch`). After the first run, runs need no network.
+
+The first run that works writes a lock file next to your program. Keep it with your code:
+
+| File | What it holds | What it stops |
+| --- | --- | --- |
+| `thunder-java.lock.json` | the SHA-256 of every jar | a jar whose contents are different is refused |
+| `thunder-go.lock.json` | `go.mod` and `go.sum` | another version, or a different download of the same one |
+| `thunder-rust.lock.json` | `Cargo.lock` | another version, or a different download of the same one |
+
+With the lock file and the packages already on the computer, the build folder can be deleted and built again offline.
+Two versions of one package in one program are refused (TC413).
+
 ## Step through a run: the Time Machine
 
 Record a run, then step forward and back through it, one statement at a time, with the real values:
@@ -1146,9 +1777,61 @@ thunder replay run.json --json         # the whole recording, as data
 
 Each step shows the line, which values changed (before → after, as the program would print them), what it printed,
 what a function gave back, and for a choice which way it went ("yes", or "no, so the Otherwise steps"). A recording is
-made on the Thunder engine, so programs that use a Python module (`Use`) cannot be recorded. It replays what happened:
+made on the Thunder engine, so programs that call external libraries (`Use`) cannot be recorded. It replays what happened:
 going back shows an earlier moment and never undoes anything the program did. A recording stops growing after 20,000
 steps (and says so); the program still runs to the end. The format is `thunder-time-machine-v1`.
+
+## Step through a program: thunder debug
+
+`thunder debug` runs a program once, then lets you move through what it did, forward and back. Think of a video: the
+game was played once, and you can pause, rewind, and look closely as often as you like.
+
+```sh
+thunder debug Ship.thunder                                  # the whole program
+thunder debug Ship.thunder --with "delivery fee with $25"   # one rule, with your inputs, and nothing else
+thunder debug Ship.thunder --target python                  # the compiled Python as it really ran (or typescript)
+```
+
+```text
+Step 3 of 8 · Ship.thunder, line 9 · in the program
+     7  Set total to $12.50
+     8  For each extra in [$1, $2]:
+  ▶  9    Increase total by extra
+    10  Set fee to delivery fee with total
+    11  say "Delivery: {fee}"
+
+    total = $12.50
+    extra = $1.00
+
+  This line:
+    total: $12.50 → $13.50
+```
+
+The values are the ones just before the line runs; "This line" is what it then does.
+
+| Type | What happens |
+| --- | --- |
+| Enter | the next line; a function this line calls runs without stopping |
+| `in`, `out` | into the function this line calls; on to the end of this one |
+| `b` | back one line |
+| `stop 9`, `stop 9 when extra is 2` | stop when line 9 is about to run (only when a name holds a value) |
+| `go`, `bg` | on, or back, to a line you chose to stop at |
+| `w`, `t` | which functions are open; the whole run on one screen |
+
+**Going back repeats nothing.** Moving only looks at the recording: no request, payment, or file is touched again. The
+first run is real, though: a whole program does what it normally does, once. With `--with`, only that rule runs, and a
+rule that could reach a file, a service, a secret, or a library is refused with the line that would do it.
+
+**The compiled code.** With `--target`, Thunder compiles the program, runs the Python or TypeScript itself, and shows it
+as Thunder lines. The program is compiled fresh each time, so an old build is never shown as a new one. In Python and
+TypeScript the steps and values are the same as on the Thunder engine; Thunder's tests compare them.
+
+**Keeping a run.** `--save run.json` keeps which lines ran, without the values, so that it is safe to pass on.
+`--show-values` keeps the values too. `thunder debug run.json` opens a saved run again. A recording stops growing after
+20,000 steps and says so.
+
+**In VS Code**, press F5 in a `.thunder` file, or choose *Thunder: Step Through One Rule…*. Other editors can start
+`thunder debug --adapter`, which speaks the Debug Adapter Protocol.
 
 ## Run without Python: the Thunder engine
 
@@ -1163,7 +1846,7 @@ program in Thunder's Core tests runs on both engines, and the results must match
 
 - **Python stays the default** and the production backend: `thunder run` and `thunder build` still compile to
   Python, and the generated Python runs without Thunder.
-- **A program that uses a Python module is refused** on the Thunder engine, with the module and the line, before
+- **A program that uses an external library is refused** on the Thunder engine, with the module and the line, before
   anything runs. Thunder never imitates a library: `Use csv as csv` means Python's `csv`, so that program runs with
   Python.
 - Calls can go as deep as on Python (about a thousand), and a program that goes deeper stops at the same call with
@@ -1245,15 +1928,14 @@ generated/rust/Cargo.toml` runs it without Thunder (`-- --tests` runs the tests)
   same, or the tests fail. `thunder_runtime.rs` is a line-by-line port of the Thunder engine's value code: exact
   decimals of any size, money rounded half away from zero, positions from 1, strict yes/no, the same text for every value and
   every error.
-- **No dependencies.** The runtime uses only Rust's standard library (its exact numbers are written in it), so the
-  program builds offline. Calls can go as deep as on Python (about a thousand): the program runs on a thread with a
+- **Offline builds.** The runtime uses the Rust standard library. A program with no external crates builds offline. Calls can go as deep as on Python (about a thousand): the program runs on a thread with a
   deep stack and stops at the same call, with the same message, when it goes deeper.
 - **Readable.** Plain functions that take and give `Value`s, records with their Never rules, kept values, and tests;
   every line ends with `// thunder:N`. An error is carried up to the nearest Thunder call, which notes the line.
 - **How it runs.** `thunder run` and `thunder test` need the Rust toolchain (`rustc` and `cargo`, from
   https://rustup.rs); without it Thunder says what to install. `thunder build` needs neither.
 - **No Python modules.** A program that uses `Use csv as csv` is refused for this target before anything is written
-  (TC405). Crates are not available from Thunder yet.
+  (TC405). Rust crates are used as [Libraries](#rust-crates) says.
 
 
 ## Compile to Go
@@ -1275,13 +1957,13 @@ Thunder, and `go run -tags thundertests .` runs its tests.
   exit status must be the same, or the tests fail. The runtime (`thunder/thunder_runtime.go`) is a port of the Thunder
   engine's value code: exact decimals (`math/big`), money rounded half away from zero, positions from 1, strict yes/no, and the
   same messages.
-- **Readable Go, standard library only.** Plain functions in one `main` package, records, and kept values; every
+- **Readable Go.** Plain functions in one `main` package, records, and kept values; every
   statement ends with `// thunder:N`. Values whose kind Thunder checks while running have the type `T.V`. A Thunder
   error is a Go panic that each function's frame annotates on the way out, so the error names the Thunder line and
-  the calls that reached it. Nothing is downloaded: the module has no dependencies.
+  the calls that reached it. Only programs with external packages need Go to resolve module dependencies.
 - **How it runs.** Go 1.21 or newer (`go` on the PATH, or `THUNDER_GO`). `thunder build --target go` works without it.
 - **No Python modules.** A program that uses `Use csv as csv` is refused for this target before anything is written
-  (TC405). Go packages are not available from Thunder yet.
+  (TC405). Go packages are used as [Libraries](#go-packages-and-modules) says.
 
 
 ## Compile to Java
@@ -1307,8 +1989,8 @@ Or set it for the project in `thunder.toml`: `target = "java"` under `[build]`.
 - **How it runs.** Thunder finds the JDK through `THUNDER_JAVA_HOME`, `JAVA_HOME`, or the PATH; without one it says what
   to install. `thunder build` needs no JDK. The built program runs without Thunder: `javac` the files in `app/` and
   `thunder/`, then `java -cp classes app.Main`.
-- **No Python modules.** A program that uses `Use csv as csv` is refused for this target too (TC405). Maven libraries
-  are not available from Thunder yet; Thunder never swaps in a different library.
+- **No Python modules.** A program that uses `Use csv as csv` is refused for this target too (TC405). Java
+  classes and Maven packages are used as [Libraries](#java-classes-and-maven-packages) says.
 
 
 ## What the generated Python looks like
@@ -1352,7 +2034,13 @@ To with_tax:
 ```
 
 A function with such a line is **not safe to edit**. `--as-core` says so on stderr, and `--json` gives
-`exact: false` with each line and its reason. Today it refuses these, among others:
+`exact: false` with each line and its reason.
+
+A file is more than its functions: the lines at its top level (the ones that call them) are steps of the Core too.
+`--json` gives `complete: true` only when every function is exact **and** no line outside the functions was left
+out; when one was, the command says "The file is not complete", even if every function is exact.
+
+Today it refuses these, among others:
 - `split(sep, maxsplit)`, `replace(a, b, count)`, `startswith((…))` with a tuple, and `max(…, key=…)`.
 - `round()`: it rounds halves to even.
 - `//` on a value that is not a whole number (it gives a decimal in Python).
@@ -1363,7 +2051,13 @@ A function with such a line is **not safe to edit**. `--as-core` says so on stde
 - Decorators.
 - A function passed as a value when it has an input with a default, `*args`, or a method of an object (`self.visit`).
 - One value taken out of a list by its place (`a, = xs`).
-- Special methods (`__len__`, `__eq__`, `__repr__`, …) and methods of nested classes.
+- Special methods (`__eq__`, `__repr__`, `__iter__`, …) and methods of nested classes. `__len__` is translated (below).
+- A generator that is kept to take values from later (`g = walk(root)`, `next(g)`), or that never ends.
+- A generator whose values are taken one at a time, when working them all out first is not shown to be the same
+  (see [Generators](#generators-a-list-only-where-that-is-the-same) below).
+- A class nothing in the Core can make: one without an `__init__` of its own, or one that builds on another class.
+  Its methods are still printed, as functions that receive the object; the class is named as not translated, so
+  the file is not called complete.
 
 **Little functions get a name.** Core has no lambda. Each one becomes a small `To` block just before the line that
 uses it, named after the input it fills, and the line gives `the function <name>`:
@@ -1393,9 +2087,125 @@ picks the method when it runs, so a subclass could replace it. A static method i
 `__init__` is printed as `<Class> set up`. A `self.other()` that this class does not define (it may come from a
 parent class) is not translated.
 
+**Your names stay.** A name is changed only where Core would read two of them as one: names that differ only in
+capitals (`W` and `w`: the second is `w2`), a value that a function inside would change, a function with the name of a
+value (`total function`), and a name that is a Thunder word (`at` is `at_`). A value with the name of its class keeps
+it: `node = Node(3)` is `Set node to a Node with val 3`, because Core tells a record from a value by where it stands
+(see [Records and rules](#records-and-rules)). Thunder checks what it printed: if a line would be read as the record where the value was
+meant, the value is renamed (`node2`) in that file. A method the class keeps to itself reads without its underscore:
+`self._grow()` is `DynArray grow with self`; it keeps the older `DynArray_grow` only when another function already has
+those words. A name Thunder makes up for the items of a list it builds in one value (`item for each item in xs where …`)
+is used again in the next such list, not numbered.
+
+**`Set` for a first value, `becomes` for a change.** A name's first value is `Set total to 0`, and a later one is
+`total becomes total + 1`. An entry follows the same rule. A position in a list is there already, so `xs[i] = v` is
+`xs at index i becomes v`. A map entry may be new, so `counts[word] = counts.get(word, 0) + 1` is
+`Set counts at word to (counts at word otherwise 0) + 1`. It reads `becomes` only where the translation knows the entry
+is there: the line above asked (`When word is in seen:`), or the line reads the entry before it changes it
+(`seen at word becomes (seen at word) * 2`). Where Thunder is not sure, it prints `Set`. The two spellings run the same.
+
+**The algorithm stays the algorithm.** Python's `heapq`, `bisect`, and `collections.Counter` are read as the Core
+operations that do the same work, not as a walk through the list that happens to give the same answer:
+
+| Python | Core |
+| --- | --- |
+| `heapq.heappush(h, x)` | `Add x to h in heap order` |
+| `heapq.heappop(h)`, `h[0]` | `the smallest taken from h in heap order`, `first of h` |
+| `heapq.heapify(h)` | `Put h in heap order` |
+| `heapq.heappushpop(h, x)`, `heapq.heapreplace(h, x)` | `the smallest taken from h after adding x in heap order`, `… before adding x in heap order` |
+| `heapq.nlargest(n, xs)`, `heapq.nsmallest(n, xs)` | `the first n of (xs sorted descending)`, `the first n of (xs sorted)`: the sort Python's documentation says they equal |
+| `bisect.bisect_left(xs, x)`, `bisect.bisect_right(xs, x)` (also `bisect.bisect`) | `count below x in sorted xs`, `count at most x in sorted xs` |
+| `bisect.insort(xs, x)`, `bisect.insort_left(xs, x)` | `Insert x at (count at most x in sorted xs) + 1 in xs`, `… (count below x in sorted xs) + 1 …` |
+| `Counter(words)`, `counts[w]`, `counts.update(more)` | `count of each item in words`, `counts at w otherwise 0`, a `For each` that adds one for each item |
+| `counts.most_common()`, `counts.most_common(n)` | `counts sorted by value descending`, `the first n of (…)` |
+
+The list of a heap holds its items where Python's holds them, so reading `h[1]`, going through `h`, or printing it
+gives what Python gives. A search with a start or an end (`bisect_left(xs, x, lo, hi)`), a `key=`, `heapq.merge`,
+and a `Counter` of anything but a list or text are not translated. A priority queue read from Java or C# is a list in
+heap order too; those languages keep its items in places of their own, so going through one or reading inside it stays
+untranslated.
+
+### Generators: a list only where that is the same
+
+Python works out each value of a generator when it is asked for. Core works a list out at once. They are the same
+program only in two cases, and Thunder checks which one a file is in:
+
+```text
+  every value is taken at once            list(g()), sorted(g()), sum(g()), ", ".join(g()), xs.extend(g())
+                                          Python works them all out there too. Nothing more has to hold.
+
+  the values are taken one at a time      for x in g(): …,  [f(x) for x in g()],  any(g()),  x in g()
+                                          After its first value the generator cannot stop with an error, cannot
+                                          run forever, and changes nothing; and the loop changes nothing the
+                                          generator still reads.
+```
+
+```python
+def values(n):
+    yield n
+    yield 10 // n          # after the first value, this can fail
+
+def first(n):
+    for x in values(n):    # takes one value and leaves
+        return x
+```
+
+`first(0)` is `0` in Python: the division never runs. Gathered in a list it would divide by zero first, so `values`
+stays refused, and the reason says what could not be shown: `the loop at line 6 takes its values one at a time, and
+after its first value, values divides by a value that may be 0`. What runs before the first value is not held against
+a generator: Python runs it when the loop asks for that value, at the same moment Core does. A generator nothing in
+the file calls is written as a list, and says what that assumes of its callers.
+
+**What a function assumes reaches its callers.** A Python function that calls a conditional one is exact only while
+that one's assumptions hold, so it is conditional too. `--json` lists the reason with the function it comes from:
+`"it calls pick, which is exact only while what pick assumes holds (list positions are 0 or more)"`, with
+`"inherited": "pick"`. The lines at the top of the file are a caller as well (`module.assumptions`).
+
+**`if xs` asks what Python asks.** A list, a map, a set or a text is `xs is not empty`; a number is `n is not 0`; a
+value that may be `None` is `node exists`; a yes/no stays as it is. This holds in a statement and in a value
+(`a if xs else b`), for a field (`node.children`), and for a call, which is worked out once. A value that starts as
+`None` and is set later (`self.root = None`) is read as what the file later shows it to be. A value whose kind the file
+does not show is read as a yes/no, and that is written down as what the function assumes: a list is never passed off
+as a yes/no in an exact translation. `x is not None` stays `x exists`: 0, `False` and an empty list are all there.
+
+**More of Python that has a Core form** (since 2.7.0):
+
+| Python | Core | What is written down as assumed |
+| --- | --- | --- |
+| `def walk(xs): … yield x` used as `list(walk(xs))`, `sum(walk(xs))`, or a `for v in walk(xs)` that cannot tell the difference | a function that gathers its values in a list: `Set out to []`, `Add x to out`, `Give out` | nothing, where the file shows it is the same (see [Generators](#generators-a-list-only-where-that-is-the-same)); for a generator nothing in the file calls: its callers take every value |
+| `TOMB = object()`, then `s is TOMB` | `Keep TOMB at a Marker with name "TOMB"` (a record of its own kind) and `s is the same one as TOMB` | |
+| `@dataclass` with fields `id: str`, `total: int = 0` | `An Order has:` with those fields; `Order("a")` is `an Order with id "a" and total 0`; `a == b` is `a is b` (the fields are compared, as a dataclass does) | |
+| `MAX_LEVEL = 8` in a class body, read as `self.MAX_LEVEL` | `Keep MAX_LEVEL at 8` and `MAX_LEVEL` | `self.MAX_LEVEL` is the class's own (a subclass could give another) |
+| `def __len__(self)`, `len(stack)`, `if stack:` | a function `Stack len`, `Stack len with stack`, `When (Stack len with stack) is not 0:` | |
+| `slow is fast`, `if node:` where `node.next` is read (an object of a class from another file) | `slow is the same one as fast`, `When node exists:` | `node` is nothing or an object that counts as true |
+| `if winner(board):` where the function gives text or `None` | `When (winner with board) is not in [nothing, ""]:` (asked once) | |
+| `bin(mask).count("1")`, `n.bit_length()` | `the count of "1" in the binary text of mask`, `the count of the binary text of n` | for `bit_length()`: `n` is above 0 |
+| `gcd(a, b)` from `math` | `the greatest common divisor of [a, b]` | |
+| `max((len(p) for p in parts), default=0)` | `largest of (count of p for each p in parts) when parts is not empty otherwise 0` | |
+
 **Assumptions are written down, never hidden.** Python `if member:` is printed as `When member`, and `is_member` as
 `member`. The compiled Core checks that `member` really is yes/no when it runs (rule 8 above). `xs[0]` is printed as `xs at 1`, and the
 output notes that it reads `xs` as a list.
+
+Python `print(a, b)` where a value is, or may be, `None` prints `None`; Core says `nothing`. The value is the same
+and the word is not, so the translation says `# assumes: a value that is nothing is printed as "nothing"`. What the
+file's own lines (outside any function) assume is written above them, the way a function's is written under its first line.
+
+The same holds for every value Python and Core write differently when they print it. Each difference a `print` can
+show is written down, for what a list holds too:
+
+| Python prints | Core says | The translation assumes |
+|---|---|---|
+| `True`, `False` | `yes`, `no` | yes and no are printed where Python prints True and False |
+| `2.0`, `0.30000000000000004` | `2`, `0.3` | a decimal number is printed as Core writes it |
+| `(1, 2)` | `[1, 2]` | a tuple is printed in square brackets, like a list |
+| `['a']`, `{'k': 2}` | `[a]`, `{k: 2}` | text inside a list, set or map is printed without quotes |
+| `{1, 5}`, `set()` | `{5, 1}`, `{}` | a set is printed in the order its items were added, and an empty set as {} |
+| `<__main__.Box object at 0x…>` | the object with its fields | an object is printed as Core writes it |
+
+A printed value whose kind the file does not show is assumed to be text or a whole number, by name
+(`x is text or a whole number where it is printed`). A print of text and whole numbers is the same in both and assumes
+nothing. A function with one of these assumptions is conditional, and so is each function that calls it.
 
 **The output always compiles.** A function whose printed Core would not compile is shown as comments under one
 `Stop with` line, and it is reported as not translated.
@@ -1420,6 +2230,10 @@ classes, and constants the code needs from there, and prints them first, so the 
 `--as-core` reads Python, Java, JavaScript, TypeScript, C#, Go, Rust, Ruby, and Swift. The reader gives the same meaning tree
 for each, so the printer is shared. What differs between languages is meaning, and the same rule holds: never a
 guess.
+
+**Go and Rust as sources are not ready.** Thunder writes Go and Rust, and the result is checked against the Thunder
+engine. Reading them is at an early stage: some single functions translate, and a whole Go or Rust program does not
+yet. The rest is refused with the reason, as everywhere.
 
 **Whole programs in Java, C#, TypeScript, and JavaScript.** Lists, maps, sets, queues, priority queues, classes, orders, and
 the lines a file runs when it starts are translated too. Thunder first writes the program with its types spelled out,
@@ -1685,6 +2499,48 @@ examplesOf('Test "members get 20% off":\n  Expect calculate discount with 150 an
 
 `fromText: true` means the line was read from its text: here the function is not in the file, as in a project's
 `tests/` files, which call functions from `src/`. The shape is `thunder-examples-v1`. The example syntax it reads stays stable; a change to it is announced first.
+
+### For graders: why a run ended
+
+A grader has to tell a program that refused its input on purpose from one that broke. The sentence a run prints is
+for a person; the same facts come as data, with words that do not change (`thunder-stop-v1`):
+
+```text
+  category        what happened                                      kind
+  refusal         the program's own words stopped it                 Stop, RuleBroken, ExpectationFailed
+  runtime-error   the engine stopped a step that cannot be done      DividedByZero, MissingValue, NothingUsed,
+                                                                     KindMismatch, ConversionFailed, CallFailed, …
+  compile-error   nothing ran: the program has problems              Problems, CannotRunHere
+  limit           it was cut short; its answer is unknown            StepLimit, CallDepth, StackDepth
+  runner-error    the harness or the engine failed                   RunnerFailed
+```
+
+```js
+import { compileCore, runInProcess, stopFromText, isOwnStop } from "@skillstech/thunderlang/program";
+
+const r = runInProcess({ entry: compileCore(source, { file: "main.thunder" }), cwd: ".", steps: 3_000_000 });
+r.stop;
+// { schema: "thunder-stop-v1", category: "refusal", kind: "Stop", code: "TC507", operation: "stop with",
+//   message: "the position must be at least 1", file: "main.thunder", line: 2, reachedFrom: [21] }
+isOwnStop(r.stop); // true only for the program's own Stop with: the way Thunder refuses an input on purpose
+```
+
+- `stop` is on a result only when the run did not finish. `status`, `stdout` and `stderr` are what they were.
+- `operation` says what the program was doing: `stop with`, `never rule`, `expect`, `divide`, `item at`, `entry at`,
+  `take entry`, `field of`, `read name`, `item of empty list`, `take from empty list`, `remove`, `position of`,
+  `insert at`, `take apart`, `use nothing`, `mix kinds`, `convert`, `call service`, `read secret`, `library call`,
+  `open file`, `call`, `compile`. It is `null` when it is not known.
+- `handled` lists, in order, each stop an `If this fails:` took over. The program still sees only the message
+  (`error`); the harness sees whether each one was a refusal.
+- `testInProcess` adds `tests`: `{ title, file, line, passed, stop }` for each test that ran.
+- `engineForCalls({ results }).tryCall(mod, f, args)` calls one function and gives `{ ok, value }` or `{ ok, stop }`.
+- `stopFromText(stderr)` reads the same shape from the sentence a compiled program prints, so Python, TypeScript,
+  C#, Java, Go and Rust runs are judged like the engine's. Text that is no stop gives `null`.
+- A harness failure is never evidence about the program: wrap it with `runnerStop(error)`.
+
+Judge by `category` and `kind`, never by the message: a learner can write `Stop with` any text, and an engine stop
+can quote any text. An expected refusal is `isOwnStop(stop)`. A `limit` or a `runner-error` is not a wrong answer and
+not a right one. New kinds and operations may be added; the ones listed are not renamed.
 
 ## Examples
 

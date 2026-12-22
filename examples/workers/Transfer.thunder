@@ -1,0 +1,46 @@
+# Two workers take transfers from a queue. A queue may deliver one twice, and a worker may crash.
+A Bank has:
+  Sender is money
+  Recipient is money
+  Finished is list of text
+
+A Transfer has:
+  Key is text
+  Amount is money
+
+To opening bank:
+  Give a new Bank with Sender $25 and Recipient $5 and Finished an empty list
+
+To waiting transfers:
+  Give [a new Transfer with Key "rent" and Amount $10]
+
+# One step: the money and the key are written together, so nothing can come between them.
+To pay with bank as Bank and transfer as Transfer:
+  If transfer's Key is in bank's Finished:
+    Give "done"
+  If transfer's Amount is more than bank's Sender:
+    Stop "there is not enough money"
+  Decrease bank's Sender by transfer's Amount
+  Increase bank's Recipient by transfer's Amount
+  Add transfer's Key to bank's Finished
+  Give "done"
+
+# The same work in three steps. A crash, or the other worker, can come between them.
+To look up with bank as Bank and transfer as Transfer:
+  Give "done" when transfer's Key is in bank's Finished
+
+To move with bank as Bank and transfer as Transfer:
+  Decrease bank's Sender by transfer's Amount
+  Increase bank's Recipient by transfer's Amount
+
+To remember with bank as Bank and transfer as Transfer:
+  Add transfer's Key to bank's Finished
+
+To money kept with bank as Bank:
+  Give bank's Sender + bank's Recipient is $30
+
+To paid once with bank as Bank:
+  Give bank's Sender is at least $15
+
+To paid with bank as Bank:
+  Give bank's Sender is $15 and bank's Recipient is $15

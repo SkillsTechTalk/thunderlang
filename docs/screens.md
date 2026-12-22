@@ -5,13 +5,14 @@ that shape, how the two implementations stay the same, and what is not built yet
 
 ## The model
 
-A screen is a description, read from top to bottom, of what a person sees. Only the steps under `When pressed:` run,
+A screen is a description, read from top to bottom, of what a person sees. Only the steps under `When pressed:` and `When opened:` run,
 one press at a time. In one sentence: **a screen shows its values; a press changes them, all or nothing.**
 
 ```text
 Receive …      inputs, given by the screen that shows it        (React: props)
 Remember …     values the screen keeps while it is shown         (React: useState)
 Show …         what it shows, top to bottom                      (React: the returned markup)
+When opened:   steps, once, when the screen is first shown      (React: an effect)
 When pressed:  steps, on copies; kept only if every step works   (React: an event handler)
 ```
 

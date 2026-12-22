@@ -329,12 +329,12 @@ class Gen {
       case 'leave': this.line(L, 'break;'); return;
       case 'skip': this.line(L, 'continue;'); return;
       case 'scoped': {
-        const file = this.x(s.e);
+        const file = this.x(s.e), close = s.lib ? 'Dotnet.closeLibrary' : 'T.closeAfter';
         this.emit('try {', L);
         this.ind++; this.block(s.body, isVoid); this.ind--;
         this.emit(`} catch (System.Exception) {`, L);
-        this.emit(`  T.closeAfter(${file}, true); throw;`);
-        this.emit(`} finally { T.closeAfter(${file}, false); }`, L);
+        this.emit(`  ${close}(${file}, true); throw;`);
+        this.emit(`} finally { ${close}(${file}, false); }`, L);
         return;
       }
       case 'tryFail': {
@@ -452,7 +452,7 @@ class Gen {
         const name = r.kind === 'const' ? this.global(py) : id(py);
         return e.maybeUnset ? `T.wasSet(${name}, ${cs(r.py)})` : name;
       }
-      case 'fn': return `T.${e.fn}(${e.args.map(sub).join(', ')})`;
+      case 'fn': return `${e.fn === 'openLibrary' ? 'Dotnet' : 'T'}.${e.fn}(${e.args.map(sub).join(', ')})`;
       case 'when': return `(${this.yn(e.cond, ctx)} ? (object)(${sub(e.a)}) : ${sub(e.b)})`;
       case 'funcValue': return `T.makeFunction(${cs(e.id)}, ${cs(e.text)}, ${e.n}, new object[] { ${(e.caps ?? []).map(sub).join(', ')} }, a => ${this.global(e.py)}(${Array.from({ length: (e.caps ?? []).length + e.n }, (_, i) => `a[${i}]`).join(', ')}))`;
       case 'call': return `${this.global(e.py)}(${e.args.map(sub).join(', ')})`;

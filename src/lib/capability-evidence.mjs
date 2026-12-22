@@ -37,9 +37,9 @@ export const CAPABILITY_EVIDENCE = {
   languageSpec: T('spec-2', 'core-meaning'),
   coreTypeScript: T('core-typescript', 'core-npm'),
   coreCsharp: T('core-csharp', 'core-dotnet'),
-  coreRust: T('core-rust'),
-  coreGo: T('core-go'),
-  coreJava: T('core-java'),
+  coreRust: T('core-rust', 'core-native-libraries'),
+  coreGo: T('core-go', 'core-native-libraries'),
+  coreJava: T('core-java', 'core-native-libraries'),
   coreStore: T('core-store'),
   coreHttp: T('core-http'),
 };

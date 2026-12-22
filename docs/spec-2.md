@@ -45,14 +45,18 @@ better from release to release ([Specification V1](./spec.md) describes it). The
   further and starts with `and` or `or`.
 - `#` starts a comment that runs to the end of the line, outside text.
 - **Tokens**: words (letters, digits, `_`; `yes/no` is one word), the possessive `'s`, whole numbers (`42`,
-  `1_000`), decimals (`3.5`), money (`$1.50`), percents (`7%`), text in double quotes, and the symbols
+  `1_000`), decimals (`3.5`, and `1e-9` or `2.5e3`, which mean exactly 0.000000001 and 2500.0), money (`$1.50`), percents (`7%`), text in double quotes, and the symbols
   `+ - * / ( ) [ ] , : . = == != <> < <= > >= ?`.
 - **Text** is written in double quotes (or “curly quotes”). `{…}` inside text puts a value in; `{{` and `}}` are a
   brace. `\n`, `\t`, `\r`, `\\`, and `\"` are escapes.
 - **Keywords are not case-sensitive** (`Set` and `set` are the same). **Names are not case-sensitive either**, and a
   name can be several words: `tax rate`, `decide refund`. In an expression, a run of words is matched against the
   names the program knows, longest first.
-- `a`, `an`, and `the` at the start of a name are skipped (`the total` is `total`). These words belong to Thunder and
+- **A value and a record may share a name** (`node` beside `A Node has:`). The record is the one named after `a`,
+  `an`, or `new`, in a kind (`as a Node`, `a Node or nothing`, `list of Nodes`), or right before `with`
+  (`a Node with val 3`); everywhere else the name is the value (`node's val`, `Give node`, `For each node in nodes:`).
+  A function cannot share a record's name: `node with 3` would make a Node.
+- `a`, `an`, and `the` at the start of a name are skipped (`the total` is `total`), but `a` on its own is a name (`a at 1`, `Set a to 3`), as in code that names lists `a` and `b`. These words belong to Thunder and
   cannot be part of a name: `is are and or not to at of with from where by in as than the a an plus minus times
   divided mod true false yes no nothing otherwise sorted descending ascending equals contains between joined split
   replacing starts ends`.
@@ -89,8 +93,13 @@ alternative  = name [ "with" name "as" kind { ( "," | "and" ) name "as" kind } ]
 
 rule         = "Never allow" condition
 use          = "Use" module-name [ "as" name ]
+             | "Use" text                               (another file: Use "rules.thunder")
              | "Use" text "from" ( "npm" | ".NET" ) "as" name
              | "Use" text "from NuGet" text "version" text "as" name
+             | "Use" text "from" ( "Java" | "Rust" ) "as" name
+             | "Use" text "from Go" [ [ text ] "version" text ] "as" name
+             | "Use" text "from Maven" text "version" text "as" name
+             | "Use" text "from" ( "Cargo" | "crates" ) [ text ] "version" text "as" name
 keep         = "Keep" name "at" expr
 store        = "Store" name "as a list of" name
 test         = "Test" text ":" INDENT { expect | statement } DEDENT
@@ -107,14 +116,19 @@ optional, the names of kinds of value (TC203). A default (`(… if not given)`) 
 ```text
 statement    = "say" expr | "print" expr
              | "Set" target "to" expr [ ":" INDENT { name ":" expr } DEDENT ]
+             | target "becomes" expr               (the same as "Set" target "to" expr)
              | "Increase" target "by" expr | "Decrease" target "by" expr
-             | "Add" expr "to" target | "Remove" expr "from" target
+             | "Add" expr "to" target [ "in heap order" ] | "Remove" expr "from" target
+             | "Remove the smallest from" target "in heap order" | "Put" target "in heap order"
+             | "Add" expr "to the front of" target  (a queue)
              | "Sort" target [ "by" name [ "descending" | "ascending" ] ] | "Reverse" target
-             | "Give" [ "back" ] expr [ "with status" expr ]
+             | "Swap" target "with" target         (the same as "Set" a "," b "to" b "," a)
+             | "Give" [ "back" ] ( expr | expr "," expr { "," expr } ) [ "with status" expr ]
              | "Stop with" expr [ "and status" expr ]
              | choice | depending | for-each | repeat
              | one-line "when" condition | one-line "otherwise"                            (experimental)
              | "Open file" expr "to" ( "read" | "write" ) "as" name ":" INDENT block-lines DEDENT
+             | "Open" library-call "as" name ":" INDENT block-lines DEDENT       (closed when the block ends)
              | "Write" expr "to" name | "Close" name            (an open file)
 one-line     = a "say", "print", "Set", "Increase", "Decrease", "Add", "Remove", "Give", or "Stop with" statement
              | statement NEWLINE "If this fails:" INDENT block-lines DEDENT
@@ -125,9 +139,12 @@ choice       = ( "When" | "If" ) condition ":" INDENT block-lines DEDENT
                [ "Otherwise:" INDENT block-lines DEDENT ]
 depending    = "Depending on" expr ":" INDENT { name ":" INDENT block-lines DEDENT }
                [ "Otherwise:" INDENT block-lines DEDENT ] DEDENT
-for-each     = "For each" name [ "and" name ] "in" expr ":" INDENT block-lines DEDENT
+for-each     = "For each" name [ "and" name ] "in" ( expr | expr "," expr { "," expr } ) ":" INDENT block-lines DEDENT
              | "For each" name "from" expr "to" expr ":" INDENT block-lines DEDENT
+             | "For each" name [ "from" expr ] "below" expr [ "by" expr ] ":" INDENT block-lines DEDENT
+               ("below n" is "to n - 1"; without "from" it counts from 0)
 repeat       = "Repeat" ( "while" condition | "until" condition | expr "times" ) ":" INDENT block-lines DEDENT
+             | "While" condition ":" INDENT block-lines DEDENT   (the same as "Repeat while")
 ```
 
 **One-line forms (experimental).** `Give "A" when score is at least 90` means the same as a `When` block holding
@@ -135,6 +152,30 @@ that one line; `Give "F" otherwise` is the `Otherwise` of the line or block just
 names the inputs on the `To` line, the way a call gives them (`grade with 95`); it has no `Receive` line (TC111).
 A line is read as a one-line form only when it does not read as written, so every program that ran before means the
 same. `×` and `÷` are `*` and `/`.
+
+**Several values.** `Give a, b` gives the group `(a, b)`, and `For each x in 1, 2, 3:` goes through the group
+`(1, 2, 3)`. A line is read this way only when it does not read as written and is not a one-line form, so every
+program that ran before means the same: `Give larger with a, b` is a call with two values. Nothing may follow the
+last comma, and every other statement needs the brackets of a group (TC112).
+
+**Shorter loops.** `For each i below n:` counts 0, 1, … n - 1, and `from a below n` starts at `a`: `below n` is
+`to n - 1`. The same words count in a list made from a list (`i * i for each i below 4`), in its last `for each`.
+`n separate lists` is a list of `n` new empty lists, and `Swap a with b` is `Set a, b to b, a`. Each is read only
+where the line did not read before, so a name that holds `below` or `separate`, or a function called `swap`, keeps
+its meaning.
+
+**Heap order, a search by halving, counts in one pass.** `Add x to h in heap order`,
+`the smallest taken from h in heap order`, and `Put h in heap order` keep a list as a heap: the smallest item first,
+and each step walks one path of the list. `count below x in sorted xs` and `count at most x in sorted xs` halve a
+sorted list. `count of each item in xs` is a map from each different item to how many times it is there, in the order
+first seen. A list of yours called `heap order` keeps its meaning. See [core.md](./core.md).
+
+**A queue.** `an empty queue` and `a queue of xs` make a row of items that is quick at both ends: `Add x to q` (the
+back), `Add x to the front of q`, `the first taken from q`, and `the last taken from q` move no other item. It is
+read like a list (`count of`, `For each`, `contains`, `at`, `first of`, `last of`) and changed only at its ends. A
+queue and a list are different kinds: `queue of T` is the kind's name, where no record is called `Queue`. A name of
+yours called `queue`, `front`, or `empty queue` keeps its meaning; on a list, `the first taken from` means and costs
+what it did. See [core.md](./core.md).
 
 `Give … with status` is only for endpoints (TC218). `Stop … and status` may be anywhere; the status counts when the
 program is answering a request. An open file is closed once, however its block ends. It can be read, written to, closed, and given to a function that
@@ -156,20 +197,24 @@ and-expr     = not-expr { "and" not-expr }
 not-expr     = [ "not" ] compare
 compare      = sum [ comparison ]
 comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is more than" sum | "is less than" sum
+             | "is" [ "not" ] ( "before" | "after" ) sum
              | "is" bound sum "and" bound sum { "and" bound sum }    (bound: "at least", "at most", "more than", "less than")
              | "is between" sum "and" sum | "is in" sum | "contains" sum | "does not contain" sum
              | "is" ( "empty" | "positive" | "negative" | "zero" | "nothing" ) | "is" [ "not" ] alternative-name
+             | "exists"                               (the same as "is not nothing")
              | ( "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" ) sum
 sum          = product { ( "+" | "-" | "plus" | "minus" ) product }
 product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) unary [ "without the remainder" | "rounded down" | "rounded up" ]
              | "rounded" ( "down" | "up" )                 (the whole number below or above what is before it)
+             | "rounded" "to" ( NUMBER [ "decimal" ] ( "place" | "places" ) | "cents" )   (as "round … to 2 places")
              | "**" unary | "bits" ( "and" | "or" | "xor" ) unary | "shifted" ( "left" | "right" ) "by" unary }
 unary        = [ "-" ] postfix
 postfix      = primary { "with" expr { "and" expr }    (calls the function the value before it is)
              | "'s" name | "at" expr [ "otherwise" expr ] | "as" plain-kind
              | "where" condition | "sorted" [ "by" name ] [ "descending" | "ascending" ]
              | "joined with" expr | "split at" expr | "replacing" expr "with" expr
-             | "starts with" expr | "ends with" expr }
+             | "starts with" expr | "ends with" expr | "does not start with" expr | "does not end with" expr
+             | "separate" ( "lists" | "sets" | "maps" | unary ) }   (a list: that many new empty ones, or the value made that many times)
 primary      = number | money | percent [ "of" unary ] | text | "true" | "false" | "yes" | "no" | "nothing"
              | "[" [ expr { "," expr } ] "]" | ( "an empty list" | "an empty map" )
              | "date" text | "today"
@@ -183,13 +228,18 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | "the" "remainder" "of" unary "/" unary
              | "the" ( "first" | "last" ) unary "of" unary | "items" unary "to" ( unary | "the end" ) "of" unary
              | ( "the" ( "first" | "last" | "smallest" | "largest" ) | "item" unary ) "taken from" name
+             | "the smallest taken from" name [ ( "after" | "before" ) "adding" expr ] "in heap order"
+             | [ "the" ] "count" ( "below" | "at most" ) expr "in sorted" unary     (found by halving)
+             | [ "the" ] "count of each item in" unary                              (a map: each item, and how many)
              | "the position of" expr "in" unary | "the count of" expr "in" unary
-             | ( "a set of" | "a map of" ) unary | "an empty set" | "infinity"
+             | ( "a set of" | "a map of" | "a queue of" ) unary | "an empty set" | "an empty queue" | "infinity"
              | "(" expr "," expr { "," expr } ")"          (a group)
              | expr "for" ( "each" | "any" | "every" ) names ( "in" expr | "from" expr [ "down" ] "to" expr ) [ "where" condition ]
              | name "from" unary                        (a field of each item)
              | "round" unary [ "to" unary "places" ]
              | "read file" unary
+             | expr step ( "after" | "before" ) expr                 (another date; step = day(s), week(s), month(s), or year(s))
+             | "days from" expr "to" expr                           (a whole number, below 0 when the second is earlier)
              | "next line of" name                     (an open file: text, or nothing after the last line)
              | "the answer from" method text [ "with" expr ] [ "using" primary [ "in header" text ] ] [ "as" kind ]
              | "the secret" text                        (an environment variable: letters, digits, and _)
@@ -197,6 +247,8 @@ primary      = number | money | percent [ "of" unary ] | text | "true" | "false"
              | "(" expr ")"
 op           = "sum" | "total" | "average" | "count" | "smallest" | "largest" | "length" | "first" | "last" | "words"
              | "lines" | "parts" | "lowercase" | "uppercase" | "trimmed" | "keys" | "values" | "absolute value"
+             | "binary text"                 (a whole number written with only 0 and 1, as text: "101")
+             | "greatest common divisor"     (of a list of whole numbers: the largest that divides them all)
              | "JSON data in" | "JSON text"
 plain-kind   = "number" | "whole number" | "money" | "text" | "yes/no" | "yes or no" | "date" | "list" [ "of" kind ]
 (an input may also be "file to read" or "file to write", with "and close" when the function is the one that closes it)
@@ -214,11 +266,21 @@ The name of a program's own value wins: after `Set function double to 5`, `the f
 `'s` follows a name (`order's total`, `order's customer's name`), not a value in parentheses or an entry: give
 `customers at 1` a name first. `at` takes the value right before it.
 
+**Brackets a line does not need.** The grammar above already groups a line the way it is read aloud, so these pairs
+are the same expression: `(count of xs) - 1` and `count of xs - 1` (`the` *op* `of` takes one `unary`),
+`(xs at i) is below t` and `xs at i is below t`, `(2 * n) + 1` and `2 * n + 1`, `(a is 1) and (b is 2)` and
+`a is 1 and b is 2`. `at` takes one `unary`, so `xs at i + 1` is `(xs at i) + 1` and the next entry is written
+`xs at (i + 1)`. An entry of an entry, `grid at r at c`, is `(grid at r) at c` when `r` is not known to hold
+entries (a list, a map, or a text); the checker decides, by the kinds it knows. A translation is printed without
+the brackets of the first kind, and keeps a bracket wherever a reader could split the line another way
+(`(prices at 1) * 2`, `(a mod n) + 1`, a call next to arithmetic).
+
 ### 3.5 Kinds of value
 
 ```text
 kind         = "number" | "whole number" | "text" | "yes/no" | "yes or no" | "money" | "date"
              | "list" [ "of" kind ] | "map" [ "of" kind "to" kind ] | "optional" kind | "function" | name
+             | "queue" [ "of" kind ]               (where no record is called Queue)
 ```
 
 A `name` kind is a record or data type the program defines. A plural (`list of Orders`) names the same kind.
@@ -226,24 +288,27 @@ A `name` kind is a record or data type the program defines. A plural (`list of O
 ### 3.6 Screens and endpoints
 
 ```text
-screen       = "Screen" name ":" INDENT { screen-input | remember } { show | choice } DEDENT
+screen       = "Screen" name ":" INDENT { screen-input | remember } [ opened ] { show | choice } DEDENT
+opened       = "When opened:" INDENT block-lines DEDENT
 screen-input = "Receive" input { ( "," | "and" ) input }
 remember     = "Remember" name [ "as" kind ] ( "," | "" ) "starting at" expr
 show         = "Show" expr
              | "Show a heading" ( text | ":" expr )
              | "Show a list with each" name "in" expr ":" INDENT { show | choice } DEDENT
              | "Show a row:" INDENT { show | choice } DEDENT
-             | "Show a" ( "text box" | "number box" ) text "for" name
+             | "Show a" ( "text box" | "number box" | "date box" | "password box" ) text "for" name
+             | "Show a choice" text "for" name "from" expr
              | "Show a button" text [ "(off when" condition ")" ] ":" INDENT "When pressed:" INDENT block-lines DEDENT DEDENT
              | "Show a button" text "that opens" name
              | "Show" name ":" INDENT { name ":" expr } DEDENT
 
-endpoint     = "When someone calls" method path ":" INDENT { receive } block-lines DEDENT
+endpoint     = "When someone calls" method path ":" INDENT { receive [ "from the cookie" text ] } { block-line | cookie } DEDENT
+cookie       = "Set the cookie" text "to" expr | "Remove the cookie" text
 path         = "/" { path-part | "{" name "}" }        (the name between { } is one word)
 ```
 
 A program with screens is built for React (TC406). Endpoints and calls to other services run on Python, the Thunder
-engine, and TypeScript (TC411 elsewhere). A path has each `{name}`
+engine, and TypeScript (TC411 elsewhere); a screen can call, but not answer. A path has each `{name}`
 once (TC203). A request is answered by the endpoint whose path fits; literal parts win
 over `{parts}`, then the first one written. Stored lists run on those and Go (TC410 elsewhere).
 
@@ -423,8 +488,8 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC217 | An alternative a data type does not have, or a value built without saying which alternative it is |
 | TC218 | An HTTP status (Give … with status, Stop … and status) outside an endpoint |
 | TC219 | Inside where or sorted by, a name that is both a field of each item and a value of yours (the field wins, so your value is hidden) |
-| TC220 | An open file is used after it was closed or handed over, or closed twice |
-| TC221 | An open file is kept, given back, or used somewhere that could outlive its block |
+| TC220 | An open file is used after it was closed or handed over, or closed twice; or what a library opened is closed inside its block |
+| TC221 | An open file, or what a library opened, is kept, given back, or used somewhere that could outlive its block |
 | TC222 | An open file is used in a way that was not lent: written when opened to read, or closed by a function it was only lent to |
 | TC223 | One file is open twice, or given twice to one function, while it is written |
 | TC301 | Money and a plain number are mixed |
@@ -445,8 +510,9 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC409 | A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C# |
 | TC410 | A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now |
 | TC411 | An endpoint, a call to another service, or a secret in a program compiled to a target without them yet |
-| TC412 | A library needs its own compilation target |
-| TC413 | Two versions of one library in the same program |
+| TC412 | A Java, Go, or Rust library can be used only when compiling to its own language |
+| TC413 | Two versions of one package in one program |
+| TC414 | A file that another one uses (`Use "rules.thunder"`) was not found, has problems, or uses that one back |
 | TC501 | Divided by zero (runtime) |
 | TC502 | Nothing used where a value was needed (runtime) |
 | TC503 | A field or entry is missing (runtime) |

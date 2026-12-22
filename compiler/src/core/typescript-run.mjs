@@ -3,7 +3,6 @@
 // Running: Node strips the types itself from version 23.6 (22.6 with --experimental-strip-types). On an older Node,
 // Thunder uses the `typescript` package when it can find it (in the project, or next to Thunder) to remove the types
 // first. Otherwise it says plainly what is needed. The generated code uses only types Node can strip.
-import { nativeRefusals } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync, readFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -13,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { toTypeScript, pythonOnlyUses, npmUses, dotnetRefusals } from './target-typescript.mjs';
 import { TS_RUNTIME, TS_RUNTIME_DTS } from './runtime-typescript.mjs';
 import { diag } from './diagnostics.mjs';
+import { libraryRefusals } from './libraries.mjs';
 
 /** The names a src file gives a test file (its records, functions, and kept values). */
-const exportedNames = (r) => [...r.info.records, ...r.info.funcs, ...r.info.consts, ...(r.info.stores ?? []), ...(r.info.modules ?? []).filter((m) => m.ecosystem === 'npm')].filter((s) => !r.info.imported?.has(s)).map((s) => s.py);
+export const exportedNames = (r) => [...r.info.records, ...r.info.funcs, ...r.info.consts, ...(r.info.stores ?? []), ...(r.info.modules ?? []).filter((m) => m.ecosystem === 'npm')].filter((s) => !r.info.imported?.has(s)).map((s) => s.py);
 
 /** Imports without repeats: a name two src files have means the last one's, as Python's `from … import *` gives it. */
 export function lastOf(imports) {
@@ -25,7 +25,7 @@ export function lastOf(imports) {
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function typescriptDiagnostics(result) {
-  return [...nativeRefusals(result.info, 'typescript'), ...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...libraryRefusals(result.info, 'typescript', 'TypeScript'), ...dotnetRefusals(result.info, 'TypeScript', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to TypeScript, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -38,7 +38,7 @@ export function compileTypeScript(results) {
   const src = results.filter((r) => r.kind !== 'test');
   const out = {};
   for (const r of results) {
-    const imports = r.kind === 'test' ? lastOf(src.map((s) => ({ module: s.module, names: exportedNames(s) }))) : [];
+    const imports = lastOf((r.kind === 'test' ? src : r.uses ?? []).map((s) => ({ module: s.module, names: exportedNames(s) })));
     out[r.module] = toTypeScript(r.program, r.info, { source: r.file, imports });
   }
   return out;

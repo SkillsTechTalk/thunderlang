@@ -130,14 +130,14 @@ export function CorePlayground({ examples }: { examples: PlaygroundExample[] }) 
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       {/* The program */}
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
           <label htmlFor="pg-source" className="text-sm font-medium text-white">Your program</label>
-          <div className="flex items-center gap-2">
-            <label htmlFor="pg-example" className="text-xs text-haze-400">Start from</label>
-            <select id="pg-example" value={exampleId} onChange={(e) => chooseExample(e.target.value)} className="rounded-lg border border-white/12 bg-ink-900 px-2 py-1 text-sm text-haze-100">
+          <div className="flex min-w-0 items-center gap-2">
+            <label htmlFor="pg-example" className="shrink-0 text-xs text-haze-400">Start from</label>
+            <select id="pg-example" value={exampleId} onChange={(e) => chooseExample(e.target.value)} className="min-w-0 rounded-lg border border-white/12 bg-ink-900 px-2 py-1 text-sm text-haze-100">
               {exampleId === "" && <option value="">your own program</option>}
               {examples.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>

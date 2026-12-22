@@ -11,7 +11,9 @@ The rules implemented here are the Thunder semantics that must be the same in ev
 exact decimals, money, division, rounding, positions that start at 1, "nothing", and errors that name
 the Thunder line (read from the "# thunder:N" comments in the generated files).
 """
+import bisect
 import functools
+import heapq
 import json
 import linecache
 import re
@@ -19,8 +21,10 @@ import sys
 import traceback
 from contextlib import contextmanager
 from dataclasses import fields, is_dataclass
+import copy as _copy
+from collections import deque as _deque
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation, localcontext
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, DivisionByZero, InvalidOperation, localcontext
 
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)  # whole numbers have no limit
@@ -323,7 +327,7 @@ def show(v):
         text = format(v, "f")
         text = text.rstrip("0").rstrip(".") if "." in text else text
         return "0" if text == "-0" else text  # zero has no sign
-    if isinstance(v, (list, tuple)):
+    if isinstance(v, (list, tuple, _deque)):  # (a queue says its items front first, as a list of them would)
         return "[" + ", ".join(show(x) for x in v) + "]"
     if isinstance(v, ThunderSet):
         return "{" + ", ".join(show(x) for x in v) + "}"
@@ -388,6 +392,8 @@ def _describe(v):
         return str(v)
     if isinstance(v, function):
         return "the function %s" % v.text
+    if isinstance(v, _deque):
+        return "a queue"
     return "a value (%s)" % ("set" if isinstance(v, ThunderSet) else "list" if isinstance(v, list) else type(v).__name__)
 
 
@@ -639,6 +645,10 @@ def largest_of(items):
 
 
 def first_of(items):
+    if isinstance(items, _deque):
+        if not items:
+            raise MissingValue("An empty queue has no first item.")
+        return items[0]
     items = list(items)
     if not items:
         raise MissingValue("An empty list has no first item.")
@@ -646,6 +656,10 @@ def first_of(items):
 
 
 def last_of(items):
+    if isinstance(items, _deque):
+        if not items:
+            raise MissingValue("An empty queue has no last item.")
+        return items[-1]
     items = list(items)
     if not items:
         raise MissingValue("An empty list has no last item.")
@@ -665,7 +679,20 @@ def item_at(items, position, *default):
 
 def _size(items):
     n = len(items)
-    return "%s has %d %s%s" % (("text", n, "letter", "" if n == 1 else "s") if isinstance(items, str) else ("list", n, "item", "" if n == 1 else "s"))
+    return "%s has %d %s%s" % (("text", n, "letter", "" if n == 1 else "s") if isinstance(items, str) else ("queue" if isinstance(items, _deque) else "list", n, "item", "" if n == 1 else "s"))
+
+
+def index_in(c, i):
+    """xs at index i: i counted from 0, checked against xs, then the position (i + 1) the lookup takes."""
+    if not isinstance(i, int) or isinstance(i, bool):
+        raise KindMismatch("An index is a whole number, not %s." % _describe(i))
+    if not isinstance(c, (list, tuple, str, _deque)) or 0 <= i < len(c):
+        return i + 1
+    what = ("text", "letter") if isinstance(c, str) else ("queue" if isinstance(c, _deque) else "list", "item")
+    n = len(c)
+    if n == 0:
+        raise MissingValue("There is no index %d: the %s is empty." % (i, what[0]))
+    raise MissingValue("There is no index %d: the %s has %d %s%s (indexes 0 to %d)." % (i, what[0], n, what[1], "" if n == 1 else "s", n - 1))
 
 
 def set_item(items, position, value):
@@ -686,7 +713,7 @@ def set_entry(container, key, value):
 
 
 def entry(container, key, *default):
-    if isinstance(container, (list, tuple, str)):
+    if isinstance(container, (list, tuple, str, _deque)):
         return item_at(container, key, *default)
     if isinstance(container, dict):
         key = keyed(key)
@@ -709,8 +736,39 @@ def _field_names(key):
     yield key.lower().replace(" ", "_") + "_"
 
 
+def _date_for(v, what):
+    if not isinstance(v, date):
+        raise KindMismatch("%s, but this is %s." % (what, _describe(v)))
+    return v
+
+
+def moved_date(n, step, way, start):
+    """3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter."""
+    what = '"%ss %s"' % (step, way)
+    _whole_for(n, what + " moves by")
+    _date_for(start, what + " needs a date")
+    by = -n if way == "before" else n
+    try:
+        if step in ("day", "week"):
+            return date.fromordinal(start.toordinal() + by * (7 if step == "week" else 1))
+        year, month = divmod(start.year * 12 + start.month - 1 + by * (12 if step == "year" else 1), 12)
+        leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+        last = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month]
+        return date(year, month + 1, min(start.day, last))
+    except (ValueError, OverflowError):
+        raise ConversionFailed("%s %s %s %s is outside the calendar (the years 1 to 9999)." % (n, step if n == 1 else step + "s", way, start.isoformat())) from None
+
+
+def days_from(start, end):
+    """days from start to due: below 0 when due is earlier."""
+    what = '"days from \u2026 to \u2026" needs two dates'
+    return _date_for(end, what).toordinal() - _date_for(start, what).toordinal()
+
+
 def get_field(obj, key):
     """A field read from a value whose kind is not known in advance (a CSV row, a value from Python)."""
+    if isinstance(obj, date) and key.lower() in ("day", "month", "year", "weekday"):
+        return ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")[obj.weekday()] if key.lower() == "weekday" else getattr(obj, key.lower())
     if obj is None:
         raise MissingValue("This value is nothing, so it has no %s." % key)
     if isinstance(obj, dict):
@@ -741,7 +799,7 @@ def set_field(obj, key, value):
 
 
 def add_to(target, value):
-    if isinstance(target, list):
+    if isinstance(target, (list, _deque)):
         target.append(value)
         return target
     if isinstance(target, ThunderSet):
@@ -827,6 +885,18 @@ def close_file(f):
     file.close()
 
 
+def open_library(v):
+    """Open sqlite.connect("shop.db") as shop: what a library opened. It has to have a way to close, or be
+    a Python block ("with"), like a transaction: saved at the end, undone when a line fails."""
+    if not callable(getattr(v, "close", None)) and not _is_block(v):
+        raise ThunderError("This can't be opened for a block: %s has nothing that closes it. Use Set instead." % ("nothing" if v is None else "a " + type(v).__name__))
+    return v
+
+
+def _is_block(v):
+    return not callable(getattr(v, "close", None)) and hasattr(type(v), "__enter__") and hasattr(type(v), "__exit__")
+
+
 class closed_after:
     """with closed_after(f): the file is closed once, however the block ends. A problem inside is the one told."""
 
@@ -834,12 +904,18 @@ class closed_after:
         self.file = file
 
     def __enter__(self):
-        return self.file
+        return self.file.__enter__() if _is_block(self.file) else self.file
 
     def __exit__(self, kind, problem, trace):
-        if self.file.open:
+        if _is_block(self.file):
+            self.file.__exit__(kind, problem, trace)
+            return False
+        if not isinstance(self.file, OpenFile) or self.file.open:
             try:
-                close_file(self.file)
+                if isinstance(self.file, OpenFile):
+                    close_file(self.file)
+                else:
+                    self.file.close()
             except Exception:
                 if kind is None:
                     raise
@@ -878,6 +954,8 @@ def same_as(a, b):
         return a == b
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
         return isinstance(a, tuple) == isinstance(b, tuple) and len(a) == len(b) and all(x is y or same_as(x, y) for x, y in zip(a, b))
+    if isinstance(a, _deque) or isinstance(b, _deque):
+        return isinstance(a, _deque) and isinstance(b, _deque) and len(a) == len(b) and all(x is y or same_as(x, y) for x, y in zip(a, b))
     if isinstance(a, dict) and isinstance(b, dict):
         return isinstance(a, ThunderSet) == isinstance(b, ThunderSet) and len(a) == len(b) and all(_key_found(b, k) is not _NO_KEY and same_as(v, b[k]) for k, v in a.items())
     if is_dataclass(a) and not isinstance(a, type) and type(a) is type(b):
@@ -889,7 +967,7 @@ def is_in(x, container):
     """x is in a list, a set, a map (as a key), or text."""
     if isinstance(container, dict):
         return _key_found(container, keyed(x)) is not _NO_KEY
-    if isinstance(container, (list, tuple)):
+    if isinstance(container, (list, tuple, _deque)):
         return any(y is x or same_as(y, x) for y in container)
     return x in container
 
@@ -1042,6 +1120,12 @@ def whole_numbers(start, end, step, down):
 
 
 def _taking(v, which):
+    if isinstance(v, _deque):
+        if which not in ("first", "last"):
+            raise KindMismatch("A queue gives its first or its last item, not its %s: take it from a list (\u2026 as a list)." % which)
+        if not v:
+            raise MissingValue("The queue is empty, so there is no %s item to take." % which)
+        return v
     if not isinstance(v, ThunderSet):
         _changeable(v, "Items are taken from")
     if not v:
@@ -1056,7 +1140,7 @@ def _take(v, x):
 
 def take_first(v):
     _taking(v, "first")
-    return _take(v, next(iter(v))) if isinstance(v, dict) else v.pop(0)
+    return v.popleft() if isinstance(v, _deque) else _take(v, next(iter(v))) if isinstance(v, dict) else v.pop(0)
 
 
 def take_last(v):
@@ -1065,12 +1149,14 @@ def take_last(v):
 
 
 def take_smallest(v):
-    best = min(_taking(v, "smallest"))
+    _taking(v, "smallest")
+    best = min(v)
     return _take(v, best) if isinstance(v, dict) else v.pop(v.index(best))
 
 
 def take_largest(v):
-    best = max(_taking(v, "largest"))
+    _taking(v, "largest")
+    best = max(v)
     return _take(v, best) if isinstance(v, dict) else v.pop(v.index(best))
 
 
@@ -1105,6 +1191,76 @@ def position_of(x, v):
 
 def count_in(x, v):
     return v.count(_text(x, '"the count of \u2026 in" a text')) if isinstance(v, str) else sum(1 for y in v if y is x or same_as(y, x))
+
+
+# A list in heap order, the binary search, and counting every item in one pass. Heap order is Python's own heapq, so
+# the list holds its items in the places every other target puts them; the search is Python's bisect.
+
+
+def _heap_list(v):
+    return _changeable(v, "Heap order is kept in")
+
+
+def heap_add(v, x):
+    heapq.heappush(_heap_list(v), x)
+
+
+def take_heap(v):
+    if not _heap_list(v):
+        raise MissingValue("The list is empty, so there is no smallest item to take.")
+    return heapq.heappop(v)
+
+
+def heap_order(v):
+    heapq.heapify(_heap_list(v))
+
+
+def take_heap_after(v, x):
+    return heapq.heappushpop(_heap_list(v), x)
+
+
+def take_heap_before(v, x):
+    if not _heap_list(v):
+        raise MissingValue("The list is empty, so there is no smallest item to take.")
+    return heapq.heapreplace(v, x)
+
+
+def _searched(v):
+    if not isinstance(v, (list, tuple)):
+        raise KindMismatch("A sorted list is searched, but this is %s." % _describe(v))
+    return v
+
+
+def count_below(x, v):
+    return bisect.bisect_left(_searched(v), x)
+
+
+def count_at_most(x, v):
+    return bisect.bisect_right(_searched(v), x)
+
+
+def count_each(v):
+    if not isinstance(v, (list, tuple, str)):
+        raise KindMismatch('"the count of each item in" counts in a list or text, but this is %s.' % _describe(v))
+    out = {}
+    for x in v:
+        key = _key_to_keep(out, x)
+        out[key] = out.get(key, 0) + 1
+    return out
+
+
+def queue_of(items):
+    """a queue of xs: the items of a list (or a set, the keys of a map, the letters of a text, another queue), first one at the front."""
+    if not isinstance(items, (list, tuple, str, dict, _deque)):
+        raise TypeError("'%s' object is not iterable" % type(items).__name__)
+    return _deque(items)
+
+
+def add_front(v, x):
+    """Add x to the front of q."""
+    if not isinstance(v, _deque):
+        raise KindMismatch("Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs a queue, but it is %s." % _describe(v))
+    v.appendleft(x)
 
 
 def set_of(items):
@@ -1191,9 +1347,100 @@ def shifted_right(a, n):
     return _whole_for(a, _BITS) >> _places_moved(n)
 
 
+def _copyable(v):
+    return isinstance(v, (list, dict, _deque)) or (is_dataclass(v) and not isinstance(v, type))
+
+
+def _copy_shell(v):
+    """A new list, map, set, or record of v's own kind, emptied (a record keeps its fields until they are filled)."""
+    c = _copy.copy(v)
+    if isinstance(c, list):
+        del c[:]
+    elif isinstance(c, (dict, _deque)):
+        c.clear()
+    return c
+
+
+_LN10_120 = 2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633
+
+
+def _tdiv(a, b):
+    """Whole-number division toward zero, as the other languages divide."""
+    q = abs(a) // abs(b)
+    return -q if (a < 0) != (b < 0) else q
+
+
+def exp(v):
+    """e to the power of x, as Decimal(x).exp() gives it (28 digits), in the same whole-number steps as every runtime.
+    Below -1000000 the answer is 0 (math.exp gives 0.0 already below -745); above 1000000 it stops."""
+    x = _decimal(v)
+    if x.is_infinite():
+        raise KindMismatch("Infinity has no power of e.")
+    if x == 0:
+        return Decimal(1)
+    sign, digits, e = x.as_tuple()
+    c = int("".join(map(str, digits)))
+    big_x = (c * 10 ** (e + 120) if e >= -120 else c // 10 ** (-e - 120)) * (-1 if sign else 1)
+    limit = 1000000 * 10 ** 120
+    if big_x < -limit:
+        return Decimal(0)
+    if big_x > limit:
+        raise KindMismatch("e to the power of a number above 1000000 is too large to work out.")
+    twice = 2 * big_x
+    q = _tdiv(twice + _LN10_120 if twice >= 0 else twice - _LN10_120, 2 * _LN10_120)
+    s = 10 ** 80
+    r = _tdiv(big_x - q * _LN10_120, 10 ** 40)
+    total, term, i = s, s, 1
+    while term != 0:
+        term = _tdiv(term * r, i * s)
+        total += term
+        i += 1
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.rounding = ROUND_HALF_EVEN
+        ctx.Emin, ctx.Emax = -999999999, 999999999
+        return +Decimal((0, tuple(int(d) for d in str(total)), q - 80))
+
+
+def copy_of(v):
+    """a copy of x: a new list, map, set, or record holding the same items (a list inside it is still shared)."""
+    return _copy.copy(v) if _copyable(v) else v
+
+
+def full_copy_of(v):
+    """a full copy of x: every list, map, set, and record inside copied too, one table per copy (a row in the grid
+    twice is one new row twice; a list that holds itself becomes a new one that holds itself). No deep calls."""
+    if not _copyable(v):
+        return v
+    made, todo = {}, []
+
+    def copied(x):
+        if not _copyable(x):
+            return x
+        c = made.get(id(x))
+        if c is None:
+            c = _copy_shell(x)
+            made[id(x)] = c
+            todo.append((x, c))
+        return c
+
+    top = copied(v)
+    while todo:
+        a, b = todo.pop()
+        if isinstance(a, (list, _deque)):
+            b.extend(copied(x) for x in a)
+        elif isinstance(a, dict):
+            for k, x in a.items():
+                dict.__setitem__(b, k, copied(x))
+        else:
+            for f in fields(a):
+                object.__setattr__(b, f.name, copied(getattr(a, f.name)))
+    return top
+
+
 def same_one(a, b):
     """The very same record, list, or map; for other values (numbers, text), the same value."""
-    return a is b or (not isinstance(a, (list, dict)) and not is_dataclass(a) and same_as(a, b))
+    return a is b or (not isinstance(a, (list, dict, _deque)) and not is_dataclass(a) and same_as(a, b))
 
 
 def is_digit(text):
@@ -1214,6 +1461,23 @@ def character_of(code):
     if not isinstance(code, int) or isinstance(code, bool) or not 0 <= code <= 1114111 or 55296 <= code <= 57343:
         raise KindMismatch("\"the character of\" needs a letter's number, but it is %s." % _describe(code))
     return chr(code)
+
+
+def binary_text(n):
+    if not isinstance(n, int) or isinstance(n, bool):
+        raise KindMismatch('"the binary text of" needs a whole number, but it is %s.' % _describe(n))
+    return format(n, "b")
+
+
+def gcd_of(items):
+    result = 0
+    for x in list(items):
+        if not isinstance(x, int) or isinstance(x, bool):
+            raise KindMismatch('"the greatest common divisor of" needs whole numbers, but one is %s.' % _describe(x))
+        x = abs(x)
+        while x:
+            result, x = x, result % x
+    return result
 
 
 # ---------------------------------------------------------------- rules and tests
@@ -1557,8 +1821,20 @@ def _store_encode(v, kind, where):
 
 
 def _store_decode(x, kind, where, has="the file has"):
+    if isinstance(kind, tuple):  # in an answer: a record inside it, or a list of them, or one that may be missing
+        if kind[0] == "?":
+            return None if x is None else _store_decode(x, kind[1], where, has)
+        if kind[0] != "[":
+            return _record_from(x, kind[0], kind[1], where, has)
+        if not isinstance(x, list):
+            raise ConversionFailed("%s should be a list, written [ … ], but %s %s." % (where, has, _shown_json(x)))
+        return [_store_decode(y, kind[1], "%s, item %d" % (where, i + 1), has) for i, y in enumerate(x)]
     if kind.startswith("?"):
         return None if x is None else _store_decode(x, kind[1:], where, has)
+    if kind.startswith("["):  # only in what another program sent: a stored record's fields are plain values
+        if not isinstance(x, list):
+            raise ConversionFailed("%s should be a list, written [ … ], but %s %s." % (where, has, _shown_json(x)))
+        return [_store_decode(y, kind[1:], "%s, item %d" % (where, i + 1), has) for i, y in enumerate(x)]
 
     def bad():
         return ConversionFailed("%s should be %s, but %s %s." % (where, _STORE_KINDS.get(kind, "a value"), has, _shown_json(x)))
@@ -1644,18 +1920,24 @@ def _read_store(path, cls, kinds):
     return items
 
 
+def _sent_name(name):
+    """A field's name as it is sent: id, type, filter. (In code it ends with "_", id_, where Python has that word already.)"""
+    return name.rstrip("_") or name
+
+
 def _record_from(row, cls, kinds, where, has="the file has"):
     """A record from a JSON object, each field read by its kind; a problem names where it is and the field."""
     if not isinstance(row, dict):
         raise ConversionFailed("%s should be a record, written { … }." % where)
     given = {}
     for field_name, kind in kinds.items():
-        if field_name not in row:
-            if kind.startswith("?"):
+        key = field_name if field_name in row or has == "the file has" else _sent_name(field_name)
+        if key not in row:
+            if kind[0] == "?":
                 given[field_name] = None
                 continue
-            raise ConversionFailed('%s has no "%s".' % (where, field_name))
-        given[field_name] = _store_decode(row[field_name], kind, '%s, "%s"' % (where, field_name), has)
+            raise ConversionFailed('%s has no "%s".' % (where, key))
+        given[field_name] = _store_decode(row[key], kind, '%s, "%s"' % (where, key), has)
     # Which alternative it is, and the fields that alternative has.
     alts = getattr(cls, "__thunder_needs__", None)
     if alts is not None:
@@ -1824,6 +2106,35 @@ def answer_status(status):
     _ANSWER_STATUS[0] = status
 
 
+_ANSWER_COOKIES = []
+
+
+def answer_cookie(name, text):
+    """Set the cookie "session" to token (None: Remove the cookie): sent with this request's answer."""
+    _ANSWER_COOKIES.append((name, text))
+
+
+def _cookie_value(header, name):
+    """A cookie's text from a request's Cookie header, or None."""
+    for part in (header or "").split(";"):
+        key, equals, value = part.partition("=")
+        if equals and key.strip() == name:
+            try:
+                return _decoded_part(value.strip())
+            except ValueError:
+                return None
+    return None
+
+
+def _cookie_header(name, text, host):
+    """The Set-Cookie header. Page scripts can't read such a cookie (HttpOnly), other sites can't send it
+    (SameSite=Strict), and away from this machine it travels only over https (Secure)."""
+    import urllib.parse
+    here = re.match(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?\Z", host or "", re.I)
+    kept = "" if text is None else urllib.parse.quote(text, safe="!'()*")
+    return "%s=%s; Path=/; HttpOnly; SameSite=Strict%s%s" % (name, kept, "" if here else "; Secure", "; Max-Age=0" if text is None else "")
+
+
 def stop_with(message, status):
     """Stop with "…" and status 404: a Stop that an endpoint answers with that status."""
     error = Stop(message)
@@ -1861,7 +2172,7 @@ def data_json(v):
         alts = getattr(type(v), "__thunder_alts__", None)
         # An alternative of a data type: "which" and the fields it has.
         names = [f.name for f in fields(v)] if alts is None else ["which", *alts.get(v.which, ())]
-        return "{%s}" % ",".join(["%s:%s" % (_json_string(n), data_json(getattr(v, n))) for n in names])
+        return "{%s}" % ",".join(["%s:%s" % (_json_string(_sent_name(n)), data_json(getattr(v, n))) for n in names])
     raise KindMismatch("%s can't be sent as JSON." % show(v))
 
 
@@ -2079,11 +2390,13 @@ def _serve(routes):
         server_version = "Thunder"
         timeout = 30  # a connection that sends nothing is closed
 
-        def send_json(self, status, text):
+        def send_json(self, status, text, cookies=()):
             data = text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            for name, kept in cookies:
+                self.send_header("Set-Cookie", _cookie_header(name, kept, self.headers.get("Host")))
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(data)
@@ -2137,7 +2450,16 @@ def _serve(routes):
             try:
                 for text, py_name, kind, source, has_default in inputs:
                     key = text.lower()
-                    if source == "path":
+                    if source.startswith("cookie "):
+                        # Never taken from the address or the body: anyone can write those.
+                        kept = _cookie_value(self.headers.get("Cookie"), source[7:])
+                        if kept is not None:
+                            args[py_name] = _input_value(kept, kind, '"%s"' % text, True)
+                        elif not has_default:
+                            if not kind.startswith("?"):
+                                return self.answer(400, {"problem": "%s %s needs the cookie \"%s\"." % (method, path, source[7:])})
+                            args[py_name] = None
+                    elif source == "path":
                         args[py_name] = _input_value(found[key], kind, '"%s"' % text, True)
                     elif key in query:
                         args[py_name] = _input_value(query[key], kind, '"%s"' % text, True)
@@ -2154,6 +2476,7 @@ def _serve(routes):
             except ThunderError as error:
                 return self.answer(400, {"problem": explain(error)})
             _ANSWER_STATUS[0] = None
+            _ANSWER_COOKIES.clear()
             # A request that does not finish well changes nothing: stored lists are put back, and nothing is saved.
             back = _stores_now()
             try:
@@ -2166,7 +2489,7 @@ def _serve(routes):
                 if isinstance(error, RuleBroken):
                     return self.answer(422, {"problem": explain(error)})
                 return self.failed(error)
-            self.send_json(_ANSWER_STATUS[0] or 200, data)
+            self.send_json(_ANSWER_STATUS[0] or 200, data, list(_ANSWER_COOKIES))
 
         def failed(self, error):
             print(describe_error(error), file=sys.stderr, flush=True)

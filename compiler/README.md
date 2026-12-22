@@ -8,6 +8,25 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
+**New in 2.7.0.** The full list, and what callers must know, is in the [changelog](https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md).
+
+- **Shorter spellings:** `total becomes total + 1` changes a value (`Set … to` gives a first one), `While …:`,
+  `For each i below n:`, `Swap xs at i with xs at j`, `n separate lists`, a blank name `_`, and
+  `Skip to the next one when …` on one line. The old spellings keep working.
+- **A queue, heap order, a search by halving, and counts in one pass:** `an empty queue`,
+  `Add x to h in heap order`, `count below x in sorted xs`, `count of each item in words`. The same on the Thunder
+  engine and in Python, TypeScript, C#, Java, Go, and Rust ([reference](https://thunderlang.dev/docs/core)).
+- **Other languages read as Thunder:** Thunder reads Python, Java, C#, and TypeScript into Thunder, and the same
+  Thunder gives the same answers on the Thunder engine and in Python, TypeScript, C#, Java, Go, and Rust, with 0 wrong
+  answers on every case that ran. Go and Rust are targets; as sources they are not ready. Translation is beta: a line
+  with no exact Thunder form is refused with the reason.
+- **`thunder security shell deploy.sh`** reports what a Bash or POSIX shell script changes, without running it
+  ([what it lists](https://thunderlang.dev/docs/shell-effects)).
+- **`thunder debug Ship.thunder`** steps through a run, forward and back, in the terminal and in VS Code.
+- **Rattle (experimental):** Thunder writes Rattle back from Thunder, and turns a Rattle contract into claims that Z3
+  checks. Nothing is checked by Rattle's own compiler.
+- **For graders:** a run that does not finish says why as data (`stop`, `thunder-stop-v1`).
+
 **Call libraries in all six ecosystems.** Use Python modules, npm packages, .NET and NuGet libraries, Maven
 libraries, Go modules or Rust crates. Select the target that owns the library. [See the examples, required tools
 and supported values](https://thunderlang.dev/docs/core#libraries).
@@ -21,11 +40,12 @@ diagnostic codes, and a compatibility promise. `thunder --version` prints the la
 says each meaning when one text has two ([how](https://thunderlang.dev/docs/language-versions)). What it writes runs on the
 oldest version it names and on the newest release.
 
-**Learn ThunderLang:** [six beginner lessons](https://thunderlang.dev/learn/start), the
+**Learn ThunderLang:** the [Learn Thunder tutorial](https://thunderlang.dev/docs/learn) in fourteen chapters,
+[six beginner lessons](https://thunderlang.dev/learn/start), the
 [reading lessons](https://thunderlang.dev/learn/read), then
 [practice on SkillsTech](https://app.skillstechtalk.com/learn/technology/t/thunderlang).
 The tutorial also ships in this package as data (`@skillstech/thunderlang/learn`): 12 lessons on reading code, and
-7 on writing and running Thunder programs, each naming the programming concept it teaches. Every quiz answer is
+10 on writing and running Thunder programs, each naming the programming concept it teaches. Every quiz answer is
 worked out by the compiler, and for the writing lessons by running the program.
 
 **Prove a rule, and the code made from it.** `thunder prove Refund.claims.json --solver z3` settles what must always be true of a

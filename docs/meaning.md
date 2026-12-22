@@ -196,7 +196,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   the same answers on each; the other targets refuse it (TC411). When two endpoints fit a request, literal parts win
   over `{parts}` (the first part where they differ decides), then the first one written, in tests and servers.
 - Python modules (`Use`) run only on Python, and npm packages only on TypeScript; every other engine refuses them
-  (TC405, TC408). These are the only intended differences between targets.
+  (TC405, TC408, TC409, TC412). These are the only intended differences between targets.
 
 | Checked by | |
 |---|---|

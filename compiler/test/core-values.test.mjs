@@ -255,6 +255,13 @@ say round (1 / 3 * 3) to 10 places is 1
     '0.9999999999999999999999999999', '$0.9999999999999999999999999999', 'no', 'yes'].join('\n'));
 });
 
+test('Python folds signed number literals in nothing checks but still evaluates calculations', () => {
+  const result = compileCore('Say (-1) is nothing\nSay -(2) is not nothing\nSay -(1 / 0) is nothing\n', { file: 'main.thunder' });
+  assert.deepEqual(result.diagnostics, []);
+  assert.doesNotMatch(result.python, /-\d+ is (?:not )?None/);
+  assert.match(result.python, /-divide\(1, 0\) is None/);
+});
+
 test('"is nothing" next to a number or text written out: the same answers, and nothing on the error stream (no SyntaxWarning from Python)', { skip }, () => {
   const r = runBoth(`say 1 is nothing
 say "a" is nothing

@@ -1,0 +1,10 @@
+{
+  "schema": "thunder-workers-v1",
+  "program": "Transfer.thunder",
+  "start": "opening bank",
+  "messages": "waiting transfers",
+  "steps": ["pay"],
+  "always": ["money kept", "paid once"],
+  "finished": ["paid"],
+  "needs": { "pay": "the bank" }
+}

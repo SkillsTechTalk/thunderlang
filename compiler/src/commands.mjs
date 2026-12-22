@@ -264,12 +264,75 @@ function helm(args, v) {
   }
 }
 
+/**
+ * git push. Force (--force, -f, +branch), force with lease, and deleting a branch (--delete, :branch) change what the
+ * push does, so each is said. A form Thunder does not read (a:b, --mirror, an option it does not know) gives null:
+ * the command is then shown as its code.
+ */
+function gitPush(rest, pos, v) {
+  const flags = rest.filter((a) => /^-/.test(a));
+  const KNOWN = /^(-u|--set-upstream|--tags|--follow-tags|-f|--force|--force-with-lease(=.*)?|--force-if-includes|-d|--delete|-q|--quiet|-v|--verbose|--no-verify|--progress|--atomic|--all)$/;
+  if (flags.some((f) => !KNOWN.test(f)) || pos.some((x) => /[$`]/.test(x) ? false : /.:./.test(x))) return null;
+  const lease = flags.some((f) => /^--force-with-lease/.test(f));
+  const force = flags.includes('-f') || flags.includes('--force') || pos.slice(1).some((x) => x.startsWith('+'));
+  const forced = force ? ', replacing the history there (forced)' : lease ? ', replacing the history there unless someone else has pushed since (force with lease)' : '';
+  const [remote, ...refs] = pos;
+  if (flags.includes('-d') || flags.includes('--delete') || refs.some((x) => x.startsWith(':'))) {
+    if (!remote || !refs.length || (refs.some((x) => x.startsWith(':')) && !refs.every((x) => x.startsWith(':')))) return null;
+    const names = refs.map((x) => v(x.replace(/^:/, '')));
+    return `Deletes the branch${names.length > 1 ? 'es' : ''} ${list(names)} on ${v(remote)}`;
+  }
+  if (flags.includes('--tags')) return `Uploads the version tags${forced}`;
+  if (flags.includes('--all')) return `Uploads every branch${remote ? ` to ${v(remote)}` : ''}${forced}`;
+  if (refs.length > 1) return `Uploads ${list(refs.map((x) => v(x.replace(/^\+/, ''))))} to ${v(remote)}${forced}`;
+  return `${refs.length ? `Uploads ${v(refs[0].replace(/^\+/, ''))} to ${v(remote)}` : remote ? `Uploads the commits to ${v(remote)}` : 'Uploads the commits'}${forced}`;
+}
+
+/** What a three-digit chmod number lets the owner, the group, and everyone else do. Null for anything else. */
+function chmodWords(mode, many) {
+  if (!/^0?[0-7]{3}$/.test(mode)) return null;
+  const it = many ? 'them' : 'it';
+  const may = (d) => { const n = Number(d); const xs = [n & 4 ? 'read' : '', n & 2 ? 'change' : '', n & 1 ? 'run' : ''].filter(Boolean); return xs.length ? `may ${list(xs)} ${it}` : null; };
+  const [o, g, e] = mode.slice(-3);
+  if (o === g && g === e) return may(o) ? `everyone ${may(o)}` : `nobody may use ${it}`;
+  const owner = may(o) ? `the owner ${may(o)}` : `the owner may not use ${it}`;
+  if (g === e) return `${owner}; ${may(g) ? `everyone else ${may(g)}` : `nobody else may use ${it}`}`;
+  return `${owner}; ${may(g) ? `the group ${may(g)}` : `the group may not use ${it}`}; ${may(e) ? `everyone else ${may(e)}` : `everyone else may not use ${it}`}`;
+}
+
+/**
+ * kill, pkill, killall. The signal (-9, -KILL, -s HUP) is not a process: it says how. Signal 0 only checks. An option
+ * Thunder does not read gives null, so the command is shown as its code.
+ */
+function killWords(name, args, v) {
+  let signal = null;
+  const targets = [];
+  let byCommandLine = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '-s' || a === '--signal') { signal = args[++i] ?? null; if (signal == null) return null; continue; }
+    if (/^-(\d+|[A-Z][A-Z0-9]+)$/.test(a) && signal == null && !targets.length) { signal = a.slice(1); continue; }
+    if (name === 'pkill' && a === '-f') { byCommandLine = true; continue; }
+    if (name === 'pkill' && a === '-x') continue;
+    if (/^-/.test(a)) return null;
+    targets.push(a);
+  }
+  if (!targets.length || (signal != null && /[$`]/.test(signal))) return null;
+  const sig = signal == null ? 'TERM' : signal.replace(/^SIG/, '').replace(/^15$/, 'TERM').replace(/^9$/, 'KILL');
+  const many = name !== 'kill' || targets.length > 1;
+  const who = name === 'kill' ? `the process${targets.length > 1 ? 'es' : ''} ${list(targets.map(v))}` : byCommandLine ? `the processes with ${list(targets.map(v))} in their command line` : `the processes named ${list(targets.map(v))}`;
+  if (sig === '0') return `Checks that ${who} ${many ? 'are' : 'is'} running (${many ? 'they are' : 'it is'} not stopped)`;
+  if (sig === 'TERM') return `Stops ${who}`;
+  if (sig === 'KILL') return `Stops ${who} at once, without letting ${many ? 'them' : 'it'} finish (signal ${signal})`;
+  return `Sends the signal ${sig} to ${who}`;
+}
+
 function git(args, v) {
   const [verb, ...rest] = args.filter((a, i) => !(i === 0 && a === '-C'));
   const pos = positional(rest, ['-m', '--message', '-b', '-B', '--branch', '--depth', '-o', '--format', '-c']);
   switch (verb) {
     case 'clone': return `Copies the Git repository ${v(pos[0] ?? '?')}${pos[1] ? ` into ${v(pos[1])}` : ''}`;
-    case 'push': return has(rest, '--tags') ? 'Uploads the version tags' : pos.length >= 2 ? `Uploads ${v(pos[1])} to ${v(pos[0])}` : pos[0] ? `Uploads the commits to ${v(pos[0])}` : 'Uploads the commits';
+    case 'push': return gitPush(rest, pos, v);
     case 'pull': return 'Downloads and merges the latest changes';
     case 'fetch': return 'Downloads the latest changes, without merging them';
     case 'tag': return pos[0] ? (has(rest, '-d', '--delete') ? `Removes the version tag ${v(pos[0])}` : `Tags this version as ${v(pos[0])}`) : 'Lists the version tags';
@@ -398,7 +461,16 @@ export function sayCommand(name, args, v) {
     case 'mv': return `Moves ${list(p().slice(0, -1).map(v))} to ${v(p().at(-1) ?? '?')}`;
     case 'ln': return has(args, '-s', '--symbolic') ? `Makes ${v(p()[1] ?? '?')} a link to ${v(p()[0] ?? '?')}` : `Makes ${v(p()[1] ?? '?')} another name for ${v(p()[0] ?? '?')}`;
     case 'touch': return `Makes the file ${list(p().map(v))} (or updates its time)`;
-    case 'chmod': return /\+x|^[0-7]*[157]$/.test(p()[0] ?? '') ? `Lets ${list(p().slice(1).map(v))} run as a program` : `Changes who may use ${list(p().slice(1).map(v))}`;
+    case 'chmod': {
+      // (-x, -w, -r as a mode start with a dash, so the mode is the first word that is not a known option.)
+      const rest = args.filter((a) => !/^(-[RvcfhHLP]+|--recursive|--verbose|--changes|--silent|--quiet|--)$/.test(a));
+      if (args.some((a) => /^--reference/.test(a)) || rest.length < 2) return null;
+      const [mode, ...files] = rest;
+      const what = `${list(files.map(v))}${has(args, '-R', '--recursive') ? ' and everything in it' : ''}`;
+      if (/^[ugoa]*\+x$/.test(mode)) return `Lets ${what} run as a program`;
+      const rights = chmodWords(mode, files.length > 1);
+      return rights ? `Sets who may use ${what} to ${mode}: ${rights}` : `Changes who may use ${what} (${mode})`;
+    }
     case 'chown': return `Changes the owner of ${list(p().slice(1).map(v))} to ${v(p()[0] ?? '?')}`;
     case 'cat': return p().length ? `Shows ${list(p().map(v))}` : null;
     case 'ls': return `Lists the files in ${v(p()[0] ?? '.')}`;
@@ -436,8 +508,7 @@ export function sayCommand(name, args, v) {
     case 'date': return 'Gets the date and time';
     case 'sleep': return `Waits ${v(p()[0] ?? '?')} second${p()[0] === '1' ? '' : 's'}`;
     case 'wait': return 'Waits for the background commands to finish';
-    case 'kill': return `Stops the process ${v(p()[0] ?? '?')}`;
-    case 'pkill': case 'killall': return `Stops the processes named ${v(p()[0] ?? '?')}`;
+    case 'kill': case 'pkill': case 'killall': return killWords(n, args, v);
     case 'systemctl': return p()[0] && p()[1] ? `${{ __proto__: null, start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', enable: 'Turns on', disable: 'Turns off', status: 'Shows the state of' }[p()[0]] ?? cap(words(p()[0]))} the service ${v(p()[1])}` : null;
     case 'service': return p()[1] ? `${{ __proto__: null, start: 'Starts', stop: 'Stops', restart: 'Restarts', reload: 'Reloads', status: 'Shows the state of' }[p()[1]] ?? cap(words(p()[1]))} the service ${v(p()[0])}` : null;
     case 'apt-get': case 'apt': case 'yum': case 'dnf': case 'apk': case 'brew': case 'choco': case 'winget': case 'snap': {

@@ -25,9 +25,11 @@ import { movedMarks, withComments } from './comments.mjs';
 import { assumesLine, withConditions } from './assume-words.mjs';
 import { readCode } from '../read.mjs';
 import { parseExpr } from '../meaning.mjs';
-import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore } from './from-python.mjs';
+import { FunctionPrinter, NotTranslated, nt, paren, lit, isName, calleePath, finishCore, coreText, coreName, methodName, pythonToCore, wholeFile } from './from-python.mjs';
+import { noteEntry, forgetEntries } from './core-printer.mjs';
 import { cToPython } from './c-python.mjs';
-import { rattleParts, contractsByLine, contractText } from '../rattle.mjs';
+import { rattleParts, contractsByLine, contractText, clauseCondition } from '../rattle.mjs';
+import { compileCore } from './index.mjs';
 
 /** The languages Thunder prints as Core, by the reader's language id. */
 export const CORE_LANGUAGES = ['python', 'java', 'javascript', 'typescript', 'csharp', 'go', 'rust', 'rattle', 'ruby', 'swift'];
@@ -532,37 +534,84 @@ const MODULE_CONST = {
  */
 export function codeToCore(source, language, options = {}) {
   const r = asCore(source, language, options);
-  return { ...r, functions: withConditions(r.functions), ...(r.needs ? { needs: { ...r.needs, functions: withConditions(r.needs.functions) } } : {}) };
+  const functions = withConditions(r.functions);
+  // (complete: every function exact and no line of the file's own, outside its functions, left out.)
+  return { ...r, core: assumesWritten(r.core, functions), functions, complete: wholeFile({ functions, module: r.module }), ...(r.needs ? { needs: { ...r.needs, functions: withConditions(r.needs.functions) } } : {}) };
 }
-function asCore(source, language, { earlier = [] } = {}) {
+/**
+ * A function printed exactly only while something is assumed carries that in the Core itself, as its first line
+ * (`# assumes: ...`), whichever language it came from: saving the printed program must keep the condition.
+ */
+function assumesWritten(core, functions) {
+  const lines = core.split('\n');
+  for (const f of functions) {
+    if (!f.conditional || !f.coreName) continue;
+    const head = lines.findIndex((l) => l.trimStart().startsWith(`To ${f.coreName}`) && /^(?: with\b|:| \()/.test(l.trimStart().slice(3 + f.coreName.length)));
+    if (head < 0) continue;
+    const indent = `${/^\s*/.exec(lines[head])[0]}  `;
+    let at = head + 1;
+    if (lines[at]?.trimStart().startsWith('Receive ')) at += 1;
+    if (lines[at]?.trimStart().startsWith('# assumes:')) continue;
+    lines.splice(at, 0, ...assumesLine(f.assumptions, indent));
+  }
+  return lines.join('\n');
+}
+function asCore(source, language, options = {}) {
+  const { earlier = [] } = options;
   const lang = langName(language), needs = earlier.length && (lang === 'python' || C_LIKE.has(lang)) ? neededFrom(source, lang, earlier) : [];
   if (needs.length) {
     const above = `${needs.map((n) => n.text).join('\n\n')}\n\n`.replace(/\n$/, '');
     const r = ownPart(translated(`${above}\n${source}`, lang), above, needs);
     return { ...r, core: withComments(r.core, source, r.language), needs: { ...r.needs, core: withComments(r.needs.core, above, r.language) } };
   }
-  if (lang === 'rattle') return rattleToCore(source);
+  if (lang === 'rattle') return rattleToCore(source, options);
   const r = translated(source, language);
   return { ...r, core: withComments(r.core, source, r.language) };
 }
 /**
  * Rattle: its code is Rust's, and each function's contract is kept above it as comments. What was promised about the
  * Rattle code is not proved about the Thunder program, so it is never written as a Thunder rule or check.
+ *
+ * With `contracts: 'checks'`, each `requires` that has an exact Thunder condition is also checked when the program
+ * runs: its first lines stop with "Needs: …" when a caller did not meet it. (Rattle makes each caller prove it and
+ * checks nothing at run time; Thunder's callers are not proved, so here it is checked.) The same check is then in
+ * every language Thunder writes. What a function promises (`ensures`) stays a comment: `claimsFromRattle` makes it a
+ * claim for `thunder prove`.
  */
-function rattleToCore(source) {
+function rattleToCore(source, { contracts: how = 'comments' } = {}) {
   const parts = rattleParts(source), r = translated(parts.code, 'rust'), say = (t) => String(t).replace(/\bRust\b/g, 'Rattle');
   const contracts = contractsByLine(parts, r.functions.map((f) => f.line)), above = new Map();
   for (const f of r.functions) {
     const of = (contracts.get(f.line) ?? []).filter((c) => c.kind !== 'prove');
     if (of.length) { f.contract = of; above.set(f.coreName, [...(above.get(f.coreName) ?? []), ...of]); }
   }
-  const core = r.core.split('\n').flatMap((l) => {
-    const name = /^To (\w+)/.exec(l)?.[1], of = above.get(name);
-    if (of) above.delete(name);
-    return [...(of ? ['# What the Rattle code claims (Thunder has not proved it here):', ...of.map((c) => `#   ${contractText(c)}`)] : []), say(l)];
-  }).join('\n');
+  // A need that Thunder can say exactly, as a first line of the function that stops when it is not met.
+  const check = (c) => { if (how !== 'checks' || c.kind !== 'requires' || c.about || !c.inWords || /["{}\\]/.test(c.says)) return null; const x = clauseCondition(c.code); return x && !x.when && !x.usesAnswer ? `Stop with "Needs: ${c.says}" when not (${x.then})` : null; };
+  const build = (skip) => {
+    const todo = new Map(above), lines = [], ours = new Map(); let pending = null;
+    for (const l of r.core.split('\n')) {
+      const name = /^To (\w+)/.exec(l)?.[1], of = todo.get(name);
+      if (pending && !/^\s*(?:Receive |# assumes:)/.test(l)) { for (const c of pending.of) { ours.set(lines.length, c); lines.push(`${pending.indent}  ${check(c)}`); } pending = null; }
+      if (of) {
+        todo.delete(name);
+        const checked = of.filter((c) => !skip.has(c) && check(c));
+        lines.push(checked.length ? '# What the Rattle code claims. A need marked "checked" stops the program when it is not met; nothing else is proved here:' : '# What the Rattle code claims (Thunder has not proved it here):', ...of.map((c) => `#   ${checked.includes(c) ? contractText(c).replace(/^Needs:/, 'Needs (checked when this runs):') : contractText(c)}`));
+        if (checked.length) pending = { of: checked, indent: /^\s*/.exec(l)[0] };
+      }
+      lines.push(say(l));
+    }
+    return { core: lines.join('\n'), ours };
+  };
+  // A check Thunder's own checker does not accept (a name it reads another way) is taken out again, and stays a comment.
+  const skip = new Set(); let built = build(skip);
+  for (let round = 0; how === 'checks' && built.ours.size && round < 50; round++) {
+    const bad = compileCore(built.core).diagnostics.find((d) => d.severity === 'error' && built.ours.has(d.line - 1));
+    if (!bad) break;
+    skip.add(built.ours.get(bad.line - 1)); built = build(skip);
+  }
+  if (how === 'checks') for (const [, c] of built.ours) c.checked = 'when it runs';
   const told = (xs) => xs.map((x) => ({ ...x, ...(x.why ? { why: say(x.why) } : {}), ...(x.says ? { says: say(x.says) } : {}) }));
-  return { ...r, language: 'rattle', core: withComments(core, parts.code, 'rust'), module: { ...r.module, notTranslated: told(r.module.notTranslated) },
+  return { ...r, language: 'rattle', core: withComments(built.core, parts.code, 'rust'), module: { ...r.module, notTranslated: told(r.module.notTranslated) },
     functions: r.functions.map((f) => ({ ...f, notTranslated: told(f.notTranslated), assumptions: told(f.assumptions) })) };
 }
 const langName = (language) => String(language || '').toLowerCase().replace(/^js$/, 'javascript').replace(/^ts$/, 'typescript').replace(/^(c#|cs)$/, 'csharp').replace(/^rt$/, 'rattle');
@@ -605,7 +654,9 @@ export function throughPython(source, lang) {
   const core = r.core.split('\n').map((l) => (/^\s*(?:#\s*)?Stop with "Line \d+ of the /.test(l) ? l.replace(/^(\s*)((?:#\s*)?)Stop with "Line (\d+) of the .*$/, refused)
     : /^\s*(?:#|Stop with "(?:[^"\\]|\\.)* was not translated)/.test(l) ? say(l.replace(/\(line (\d+)\)/g, (_, n) => `(line ${at(Number(n))})`)) : l)).join('\n');
   const miss = (m) => { const line = at(m.line); return { ...m, line, code: line ? (src[line - 1] ?? '').trim() : m.code, why: say(m.why) }; };
-  const functions = r.functions.map((f) => {
+  // The small helpers written for the source language's own rules (a JavaScript number, a place counted in UTF-16)
+  // are in the Core but are not the source's functions, so they are not reported as its functions.
+  const functions = r.functions.filter((f) => w.functions.has(f.line) || !w.helpers?.has(f.name)).map((f) => {
     const known = w.functions.get(f.line), seen = new Set();
     const assumptions = [...f.assumptions.filter((a) => !/^list positions are 0 or more|^slice positions are 0 or more/.test(a.says)).map((a) => ({ ...a, line: at(a.line), says: say(a.says) })), ...(w.assumes.get(f.line) ?? []).map((says) => ({ line: at(f.line), says }))]
       .filter((a) => !seen.has(`${a.line} ${a.says}`) && seen.add(`${a.line} ${a.says}`));
@@ -685,6 +736,7 @@ function readAsWritten(source, language) {
       catch (e) { if (!(e instanceof Rename) || renames.has(e.name)) throw e; renames.set(e.name, e.to); }
     }
   };
+  forgetEntries();
   const printed = fns.map(printOne);
   // The limits the checks name ("largest int"), kept once at the top so each check reads as a sentence.
   if (limits.size) {
@@ -950,7 +1002,7 @@ class CPrinter extends FunctionPrinter {
       const ownObject = isName(root) && this.method && root.name === this.selfName && !this.aliases().has(root.name);
       if (!ownObject && (!isName(root) || !this.madeHere.has(root.name) || this.aliases().has(root.name))) nt(`changes ${isName(root) ? root.name : 'a value'}, which in Swift is a copy (arrays and structs are values) and in Core would be shared with ${isName(root) && (this.madeHere.has(root.name) || root.name === this.selfName) ? 'the other name that holds it' : 'where it came from'}`);
     }
-    if (t.kind === 'index') return this.value(t);
+    if (t.kind === 'index') return noteEntry(this.value(t), this.kindOf(t.object) === 'list' && lit(t.index ?? t.key)?.type !== 'text'); // (a list position is there; a map entry may be new)
     if (t.kind === 'member') {
       const own = this.fields && isName(t.object, this.selfName);
       if (own && !this.fields.has(t.property)) nt(`sets ${t.property}, which is not a field written in ${this.method.cls} here`);

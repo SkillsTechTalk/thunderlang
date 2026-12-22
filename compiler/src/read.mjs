@@ -11,6 +11,7 @@
 //   Rust/Go tail forms: if cond { X } else { Y }, if cond { return X }
 // Conditions may use comparisons, &&/||/!, and/or/not, parentheses, literals, and inputs or fields.
 import { applyVersion } from './language-versions.mjs';
+import { jsNumber } from './js-number.mjs';
 import { sayLess, certainlyYesNo } from './say-less.mjs';
 import { splitLogic, templateEnd } from './faithful.mjs';
 import { sqlItems, sqlTemplateReason } from './sql.mjs';
@@ -26,6 +27,7 @@ import { compileExpr, simplifyExpr } from './expr.mjs';
 import { extractFacts, languageForFile } from './lift.mjs';
 import { shellReading, shellShebang, SHELL_TRIVIA } from './shell.mjs';
 import { powershellReading } from './powershell.mjs';
+import { notReadReason, notReadText } from './not-read.mjs';
 import { rReading } from './rlang.mjs';
 import { rattleParts, contractsByLine, looksLikeRattle, RATTLE_NOTE } from './rattle.mjs';
 import { maskLiterals, unmask, isStandIn } from './literals.mjs';
@@ -2318,6 +2320,8 @@ export function toThunderOutcome(text) {
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(v) && !NOT_A_NAME.test(v) ? v : JSON.stringify(v);
   }
   if (/^-?\d+(\.\d+)?(f64|f32|[fFdDmMlL])?$/.test(s)) return s.replace(/(f64|f32|[fFdDmMlL])$/, '');
+  // A number with an exponent (1e3, 2.5E-1) is a fixed number too, kept as written (JavaScript's is read as its value).
+  if (/^-?\d+(\.\d+)?[eE][+-]?\d+$/.test(s)) return s;
   if (/^(true|false|True|False)$/.test(s)) return s.toLowerCase();
   if ((m = s.match(/^(?:[A-Za-z_][\w]*(?:\.|::))+([A-Z][A-Za-z0-9_]*)$/))) return m[1];
   if (/^[A-Z][A-Za-z0-9_]*$/.test(s)) return s;
@@ -3724,6 +3728,9 @@ export function readCode(source, opts = {}) {
   // What the code means in the version it is written in is settled last, on the code itself.
   const read = applyVersion(held === src ? reading : unmask(reading), source, opts);
   if (windows) placeInWindowsText(read, windows);
+  // A JavaScript number is one double however it is spelled: an answer written 1.00 is the number 1, as JavaScript
+  // gives and prints it, so it reads (and compares in a review) as 1. (Text, such as "1.00", stays as written.)
+  if (lang === 'javascript' || lang === 'typescript') for (const it of read?.items ?? []) if (it.kind === 'decision') for (const r of [...(it.rules ?? []), it.otherwise]) if (r && typeof r.result === 'string') r.result = jsNumber(r.result);
   return read;
 }
 
@@ -3772,10 +3779,19 @@ function readingLang(src, { language, file = '' } = {}) {
     .replace(/^(sh|bash|zsh|ksh|dash|posix)$/, 'shell').replace(/^(ps1|psm1|pwsh|ps)$/, 'powershell').replace(/^(rlang|rscript)$/, 'r');
 }
 
+/**
+ * A YAML file that is a GitHub Actions workflow by what it holds (top-level `on:` and `jobs:`), for a caller that
+ * gives only the file's name and not its `.github/workflows/` folder. No other reader claims it.
+ */
+const WORKFLOW_BY_CONTENT = (file, src) => /\.ya?ml$/i.test(file) && !readableFormat(String(file).replace(/\\/g, '/'), src.slice(0, 2048)) && /^(?:on|"on"|'on'):/m.test(src) && /^jobs:\s*$/m.test(src);
+
 function readCodeAsIs(source, { language, file = '', allSteps = false } = {}) {
   const src = String(source ?? '');
   if (src.length > 400000) throw new Error('Source is larger than 400 KB. Read one file or module at a time.');
-  const lang = readingLang(src, { language, file });
+  // A file Thunder has no reader for says so; it is never read as another language (src/not-read.mjs).
+  const notRead = language ? null : file ? (WORKFLOW_BY_CONTENT(file, src) ? null : notReadReason(file, src)) : notReadText(src);
+  if (notRead) return { schema: READ_SCHEMA, language: 'not-read', detected: false, items: [], counts: { decision: 0, function: 0, error: 0, test: 0, partial: 0, guarded: 0, route: 0 }, notRead, limitations: [notRead] };
+  const lang = !language && file && WORKFLOW_BY_CONTENT(file, src) ? 'github-actions' : readingLang(src, { language, file });
   if (!READ_LANGUAGES.includes(lang)) throw new Error(`Reading rules supports ${READ_LANGUAGES.join(', ')}. Got "${lang}".`);
   READING_RUST = lang === 'rust';
   READING_PHP = lang === 'php';

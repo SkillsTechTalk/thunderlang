@@ -114,7 +114,7 @@ export function rattleParts(source) {
 
 // ── A clause in words ────────────────────────────────────────────────────────────────────────────────────────
 
-const SIGNS = ['<ℤ', '≤ℤ', '+ℤ', '-ℤ', '*ℤ', '++', '≡', '≢', '≤', '≥', '<', '>', '×', '⊎', '→', '¬', '^', '+', '-', '∸', '*', '/', '%', '(', ')', '[', ']', ',', '«', '»'];
+const SIGNS = ['<ℤ', '≤ℤ', '>ℤ', '≥ℤ', '+ℤ', '-ℤ', '*ℤ', '++', '≡', '≢', '≤', '≥', '<', '>', '×', '⊎', '→', '¬', '^', '+', '-', '∸', '*', '/', '%', '(', ')', '[', ']', ',', '«', '»'];
 function tokens(text) {
   const out = [];
   for (let i = 0; i < text.length;) {
@@ -192,7 +192,7 @@ export function clauseWords(text) {
   const times = two(power, { '*': (a, b) => `${a} times ${b}`, '*ℤ': (a, b) => `${a} times ${b}`, '/': (a, b) => `${a} divided by ${b}, rounded down`, '%': (a, b) => `the remainder of ${a} divided by ${b}` }, 7);
   const plus = two(times, { '+': (a, b) => `${a} plus ${b}`, '+ℤ': (a, b) => `${a} plus ${b}`, '-ℤ': (a, b) => `${a} minus ${b}`, '-': (a, b) => `${a} minus ${b} (never below 0)`, '∸': (a, b) => `${a} minus ${b} (never below 0)` }, 6);
   const joined = two(plus, { '++': (a, b, x) => (x.one != null ? `${a} with ${x.one} added at the end` : `${a} followed by ${b}`) }, 5);
-  const IS = { '≡': 'is', '≢': 'is not', '<': 'is less than', '≤': 'is at most', '>': 'is more than', '≥': 'is at least', '<ℤ': 'is less than', '≤ℤ': 'is at most' };
+  const IS = { '≡': 'is', '≢': 'is not', '<': 'is less than', '≤': 'is at most', '>': 'is more than', '≥': 'is at least', '<ℤ': 'is less than', '≤ℤ': 'is at most', '>ℤ': 'is more than', '≥ℤ': 'is at least' };
   const FLIP = { '<': '>', '≤': '≥', '>': '<', '≥': '≤' };
   const fact = () => {
     if (op('¬')) { const x = fact(); if (x.kind !== 'fact') fail(); return { says: `it is not so that ${x.says}`, kind: 'fact', level: 4 }; }
@@ -258,3 +258,55 @@ export const invariantsOf = (parts) => parts.ghosts.filter((g) => g.form === ':'
 
 /** Does this look like Rattle rather than Rust? Only what Rust never writes counts. */
 export const looksLikeRattle = (s) => /^\s*(?:requires|ensures|canceled|spec)\*?\s*(?:\w+\s*)?\{/m.test(s) && /\bfn\s+\w+/.test(s) || /^\s*ghost\s+(?:\w+\s*[:=]\s*)?\{/m.test(s) || /^#!?\[(?:dialect\(Rust\)|total|never_panics|unconfined)\]/m.test(s) || /\bprove!\s*\{/.test(s);
+
+
+// ── A clause as a Thunder condition ──────────────────────────────────────────────────────────────────────────
+/**
+ * A clause as a condition Thunder's own checker reads, when that says exactly the same: { when, then, usesAnswer },
+ * with `when` null unless the clause is "if …, then …". Null when any part has no exact Thunder condition: a word from
+ * specs/, a value before or after the call, a subtraction of whole numbers (Rattle's stops at 0), a binder.
+ * `result` is `answer`, as in a claims file.
+ */
+export function clauseCondition(text) {
+  const toks = tokens(String(text ?? '')); if (!toks?.length) return null;
+  let i = 0, answer = false;
+  const fail = () => { throw fail; };
+  const op = (...ts) => (toks[i]?.k === 'op' && ts.includes(toks[i].t) ? toks[i++].t : null);
+  const lit = (x) => /^\d+$/.test(x.s);
+  const atom = () => {
+    const t = toks[i]; if (!t) fail();
+    if (op('(')) { const x = or(); if (!op(')')) fail(); return x.k === 'fact' ? x : { ...x, s: lit(x) || x.name ? x.s : `(${x.s})` }; }
+    i++;
+    if (t.k === 'num') return { k: 'val', s: t.t };
+    if (t.k !== 'name') fail();
+    if (t.t === 'true' || t.t === 'false') return { k: 'bool', s: t.t };
+    if (t.t === 'pos') { const n = toks[i++]; if (n?.k !== 'num') fail(); return { k: 'val', s: n.t }; }
+    if (t.t === 'length' || t.t === 'List.length') { const n = toks[i++], m = n?.k === 'name' && /^([A-Za-z_]\w*)\.now$/.exec(n.t); if (!m) fail(); return { k: 'val', s: `count of ${spaced(m[1])}` }; }
+    const m = /^([A-Za-z_]\w*)(\.now)?$/.exec(t.t); if (!m || PROOF_WORDS.has(m[1]) || ['self', 'specs', 'types', 'Some', 'None', 'Ok', 'Err', 'tt'].includes(m[1])) fail();
+    if (toks[i] && (toks[i].k !== 'op' || toks[i].t === '(' || toks[i].t === '[')) fail(); // (a word applied to something)
+    if (m[1] === 'result') { answer = true; return { k: 'val', s: 'answer', name: true }; }
+    if (m[1] === 'answer') fail();
+    return { k: 'val', s: spaced(m[1]), name: true };
+  };
+  const num = (x) => (x.k === 'val' ? x.s : fail());
+  const times = () => { let a = atom(); for (let o; (o = op('*', '*ℤ', '/', '%'));) { const b = atom(); if (o === '/' || o === '%') { if (!lit(b) || /^0+$/.test(b.s)) fail(); a = { k: 'val', s: o === '/' ? `(${num(a)} / ${b.s} without the remainder)` : `(the remainder of ${num(a)} / ${b.s})` }; } else a = { k: 'val', s: `${num(a)} * ${num(b)}` }; } return a; };
+  const plus = () => { let a = times(); for (let o; (o = op('+', '+ℤ', '-ℤ', '-', '∸'));) { if (o === '-' || o === '∸') fail(); const b = times(); a = { k: 'val', s: `${num(a)} ${o === '-ℤ' ? '-' : '+'} ${/[+-] /.test(b.s) && !b.s.startsWith('(') ? `(${num(b)})` : num(b)}` }; } return a; };
+  const IS = { '≡': 'is', '≢': 'is not', '<': 'is less than', '≤': 'is at most', '>': 'is more than', '≥': 'is at least', '<ℤ': 'is less than', '≤ℤ': 'is at most', '>ℤ': 'is more than', '≥ℤ': 'is at least' };
+  const fact = () => {
+    if (op('¬')) { const x = fact(); if (x.k !== 'fact') fail(); return { k: 'fact', s: `not (${x.s})` }; }
+    const a = plus(), o = op(...Object.keys(IS)); if (!o) return a;
+    const b = plus();
+    if (toks[i]?.k === 'op' && IS[toks[i].t]) fail();
+    if (a.k === 'fact' || b.k === 'fact') fail();
+    if (a.k === 'bool' || b.k === 'bool') { if (!['≡', '≢'].includes(o) || !(a.name || b.name)) fail(); return { k: 'fact', s: `${a.s} ${IS[o]} ${b.s}` }; }
+    return { k: 'fact', s: `${num(a)} ${IS[o]} ${num(b)}` };
+  };
+  const claim = (x) => (x.k === 'fact' ? x : fail());
+  const and = () => { let a = fact(); while (op('×')) { const b = fact(); claim(a); claim(b); a = { k: 'fact', s: `${a.or ? `(${a.s})` : a.s} and ${b.or ? `(${b.s})` : b.s}`, and: true }; } return a; };
+  const or = () => { let a = and(); while (op('⊎')) { const b = and(); claim(a); claim(b); a = { k: 'fact', s: `${a.and ? `(${a.s})` : a.s} or ${b.and ? `(${b.s})` : b.s}`, or: true }; } return a; };
+  try {
+    const a = claim(or());
+    if (op('→')) { const b = claim(or()); if (i !== toks.length) return null; return { when: a.s, then: b.s, usesAnswer: answer }; }
+    return i === toks.length ? { when: null, then: a.s, usesAnswer: answer } : null;
+  } catch (e) { if (e === fail) return null; throw e; }
+}

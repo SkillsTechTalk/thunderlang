@@ -2,7 +2,7 @@
   "name": "thunderlang",
   "displayName": "ThunderLang™",
   "description": "Thunder™, the human programming language, in VS Code. Read and check ThunderLang™ rules: highlighting, live errors, completion, and hover from the same compiler that checks AI changes against your rules. Runs locally, no AI involved.",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "publisher": "openthunder",
   "license": "Apache-2.0",
   "icon": "icon.png",
@@ -20,7 +20,8 @@
   },
   "categories": [
     "Programming Languages",
-    "Linters"
+    "Linters",
+    "Debuggers"
   ],
   "keywords": [
     "thunder",
@@ -35,7 +36,10 @@
     "ai code review"
   ],
   "activationEvents": [
-    "onLanguage:thunder"
+    "onLanguage:thunder",
+    "onDebugResolve:thunder",
+    "onCommand:thunderlang.debugProgram",
+    "onCommand:thunderlang.debugRule"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -70,6 +74,115 @@
           "markdownDescription": "Command or script that provides the ThunderLang language server. Leave empty to auto-detect: a workspace-local `thunder` binary or compiler checkout first, then `thunder` on your PATH. A value ending in `.js`, `.mjs`, or `.cjs` is launched as `node <path> lsp`; any other value is launched as `<command> lsp`."
         }
       }
+    },
+    "breakpoints": [
+      {
+        "language": "thunder"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "thunder",
+        "label": "Thunder",
+        "languages": [
+          "thunder"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The Thunder file to step through.",
+                "default": "${file}"
+              },
+              "with": {
+                "type": "string",
+                "description": "One call to step through, in Thunder words, for example: refund with $50 and 3. Only that rule runs. Leave it out to run the whole program."
+              },
+              "target": {
+                "type": "string",
+                "enum": [
+                  "python",
+                  "typescript"
+                ],
+                "description": "Step through the compiled Python or TypeScript as it really ran, shown as Thunder lines. Leave it out for the Thunder engine."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The folder the program runs in.",
+                "default": "${workspaceFolder}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Start at the first line. If false, go straight to a line you chose.",
+                "default": true
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "thunder",
+            "request": "launch",
+            "name": "Step through this program",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Thunder: step through one rule",
+            "description": "Run one rule with your inputs, and nothing else",
+            "body": {
+              "type": "thunder",
+              "request": "launch",
+              "name": "Step through one rule",
+              "program": "^\"\\${file}\"",
+              "with": "${1:refund with \\$50 and 3}"
+            }
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "thunderlang.debugProgram",
+        "title": "Step Through This Program",
+        "category": "Thunder",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "thunderlang.debugRule",
+        "title": "Step Through One Rule…",
+        "category": "Thunder",
+        "icon": "$(debug-alt)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "thunderlang.debugProgram",
+          "when": "resourceLangId == thunder",
+          "group": "1_run@1"
+        },
+        {
+          "command": "thunderlang.debugRule",
+          "when": "resourceLangId == thunder",
+          "group": "1_run@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "thunderlang.debugProgram",
+          "when": "editorLangId == thunder"
+        },
+        {
+          "command": "thunderlang.debugRule",
+          "when": "editorLangId == thunder"
+        }
+      ]
     }
   },
   "scripts": {

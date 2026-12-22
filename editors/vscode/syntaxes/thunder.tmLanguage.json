@@ -170,7 +170,7 @@
     },
     "core-keyword": {
       "comment": "Thunder Core statement words at the start of a line.",
-      "match": "^\\s*(Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|Insert|Open file|Write|Close|Leave the loop|Skip to the next one|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Depending on|Test|Expect|Use|Never allow|Mission:|Service:|Event:|API:|Experience:|Pattern:|Goal:|Why:|Needs|Owns|Consumes|Publishes|Published by|Consumed by|Payload:?|Database:|Owner:|Errors|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
+      "match": "^\\s*(While|Set|say|Say|print|Keep|Increase|Decrease|Add|Remove|Sort|Reverse|Swap|Insert|Put(?=.* in heap order\\s*(?:#.*)?$)|Open file|Open(?=.* as [^\"]+:\\s*$)|Write|Close|Leave the loop|Skip to the next one|When|If|Otherwise(?: when| if)?|For each|Repeat(?: while| until)?|Stop with|Give(?: back)?|Receive|Depending on|Test|Expect|Use|Never allow|Mission:|Service:|Event:|API:|Experience:|Pattern:|Goal:|Why:|Needs|Owns|Consumes|Publishes|Published by|Consumed by|Payload:?|Database:|Owner:|Errors|Guarantee|Never|Checked by|Checked:|because)(?=\\s|$)",
       "captures": {
         "1": {
           "name": "keyword.control.thunder"
@@ -179,7 +179,7 @@
     },
     "core-soft": {
       "comment": "Small words that join a statement's parts.",
-      "match": "\\b(without the remainder|the remainder of|the whole part of|rounded down|rounded up|taken from|paired with|numbered|reversed|the same one as|next line of|the function|shifted left|shifted right|bits and|bits or|bits xor|infinity|for any|for every|to|with|by|from|as|at least|at most|more than|less than|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
+      "match": "\\b(without the remainder|(?:days?|weeks?|months?|years?) (?:after|before)|days from|the remainder of|the whole part of|rounded down|rounded up|rounded to|taken from|in heap order|to the front of|an empty queue|a queue of|after adding|before adding|in sorted|of each item in|paired with|numbered|reversed|separate|the same one as|the same list as|e to the power of|a full copy of|a copy of|at index|next line of|the function|shifted left|shifted right|bits and|bits or|bits xor|infinity|for any|for every|to|with|by|from|as|at least|at most|more than|less than|below|above|exists|becomes|each|while|until|times|of|where|sorted|descending|be|fail|this fails|joined with|split at|replacing|starts with|ends with|contains)\\b",
       "name": "keyword.other.thunder"
     },
     "core-value": {

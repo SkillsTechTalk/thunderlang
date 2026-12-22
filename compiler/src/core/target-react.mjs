@@ -24,8 +24,8 @@ export const hasScreens = (info) => (info.screens ?? []).some((s) => !info.impor
  * Compile one checked file with screens to <module>.tsx. Its first screen is where the app starts; ThunderApp shows
  * it, and any screen a button opens.
  */
-export function toReact(program, info, { source = 'main.thunder' } = {}) {
-  return new ReactGen(program, info, source).app();
+export function toReact(program, info, { source = 'main.thunder', imports = [] } = {}) {
+  return new ReactGen(program, info, source).app(imports);
 }
 
 class ReactGen extends Gen {
@@ -35,7 +35,10 @@ class ReactGen extends Gen {
    */
   tag(text, line) { this.out.push(`${'  '.repeat(this.ind)}${text}${line ? `{/* thunder:${line} */}` : ''}`); }
 
-  app() {
+  /** Steps here can wait for an answer, and "If this fails" must not take that for a failure. */
+  get waits() { return this.info.usesHttp; }
+
+  app(imports) {
     const own = (s) => !this.info.imported?.has(s);
     const screens = this.info.screens.filter(own);
     const head = [
@@ -45,11 +48,12 @@ class ReactGen extends Gen {
       '',
       "import * as React from 'react';",
       "import * as T from './thunder_runtime.mjs';",
+      ...imports.filter((m) => m.names.length).map((m) => `import { ${m.names.map(id).join(', ')} } from './${m.module}.tsx';`),
       '',
       `const FILE = ${js(this.source)};`,
-      '',
+      ...(!screens.length ? [] : ['',
       '/** Opens another screen of the app (by its name). */',
-      'type Opens = (screen: string) => void;',
+      'type Opens = (screen: string) => void;']),
     ];
     for (const r of this.info.records.filter(own)) { this.blank(); this.record(r); }
     for (const f of this.info.funcs.filter(own)) { this.blank(); this.func(f); }
@@ -64,6 +68,8 @@ class ReactGen extends Gen {
       this.emit('});');
     }
     for (const s of screens) { this.blank(); this.screen(s); }
+    const done = () => `${head.join('\n')}\n${this.out.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
+    if (!screens.length) return done(); // a file the app's screens use
     // The app: the first screen, and the screens a button opens.
     const opened = new Set();
     const visit = (els) => {
@@ -73,7 +79,7 @@ class ReactGen extends Gen {
         visit(el.otherwise); visit(el.body);
       }
     };
-    for (const s of screens) visit(s.body);
+    for (const s of screens) { visit(s.body); if (s.opened) walkSteps(s.opened.body, (x) => { if (x.k === 'open' && x.py) opened.add(x.py); }); }
     const first = screens[0];
     const others = screens.filter((s) => s !== first && opened.has(s.py));
     this.blank();
@@ -93,7 +99,7 @@ class ReactGen extends Gen {
     this.emit(');');
     this.ind--;
     this.emit('}');
-    return `${head.join('\n')}\n${this.out.join('\n').replace(/\n{3,}/g, '\n\n')}\n`;
+    return done();
   }
 
   screen(s) {
@@ -115,7 +121,7 @@ class ReactGen extends Gen {
     // The buttons' steps, one function each.
     this.handlers = new Map();
     const used = new Set();
-    const buttons = [];
+    const buttons = s.opened ? [{ k: 'button', opened: true, label: { k: 'str', parts: ['the screen'] }, press: s.opened, line: s.opened.line }] : [];
     // A button inside a list is pressed for one item: the item (and any outer list's item) is given to its steps.
     const visit = (els, items) => {
       for (const el of els) {
@@ -126,19 +132,22 @@ class ReactGen extends Gen {
       }
     };
     visit(s.body, []);
+    if (this.info.usesHttp) this.emit('const waiting = T.useWaiting();');
     for (const el of buttons) {
       const words = el.label.k === 'str' && el.label.parts.every((p) => typeof p === 'string') ? el.label.parts.join('') : '';
-      let name = `press${pascal(words.toLowerCase().replace(/[^a-z0-9]+/g, '_')) || 'Button'}`;
-      if (used.has(name) || name === 'pressValue') name = `press${pascal(words.toLowerCase().replace(/[^a-z0-9]+/g, '_')) || 'Button'}${el.line}`;
+      let name = el.opened ? 'whenOpened' : `press${pascal(words.toLowerCase().replace(/[^a-z0-9]+/g, '_')) || 'Button'}`;
+      if (!el.opened && (used.has(name) || name === 'pressValue')) name = `press${pascal(words.toLowerCase().replace(/[^a-z0-9]+/g, '_')) || 'Button'}${el.line}`;
       used.add(name);
       this.handlers.set(el, name);
       this.pressHandler(el, name, s);
     }
+    if (s.opened) this.emit('React.useEffect(() => { whenOpened(); }, []);', s.opened.line);
     this.emit('return (');
     this.ind++;
-    this.tag(`<section className="thunder-screen" aria-label=${js(s.text)}>`, s.line);
+    this.tag(`<section className="thunder-screen" aria-label=${js(s.text)}${this.info.usesHttp ? ' aria-busy={waiting.now}' : ''}>`, s.line);
     this.ind++;
     this.elements(s.body);
+    if (this.info.usesHttp) this.tag('{waiting.now && <p role="status" className="thunder-waiting">Working…</p>}');
     this.tag('{screenProblem !== null && <p role="alert" className="thunder-problem">{screenProblem}</p>}');
     this.ind--;
     this.tag('</section>');
@@ -154,7 +163,7 @@ class ReactGen extends Gen {
   pressHandler(el, name, s) {
     const names = this.state.map((x) => x.name);
     const outer = new Set([...names, ...s.params.map((p) => id(p.py)), ...(el.press.items ?? [])]);
-    this.emit(`// When ${el.label.k === 'str' ? js(el.label.parts.filter((p) => typeof p === 'string').join('')) : 'the button'} is pressed: the steps change copies, kept only if every step works.`, el.press.line);
+    this.emit(`// When ${el.opened ? 'this screen opens' : el.label.k === 'str' ? js(el.label.parts.filter((p) => typeof p === 'string').join('')) : 'the button'}${el.opened ? '' : ' is pressed'}: the steps change copies, kept only if every step works.`, el.press.line);
     const items = el.press.items ?? [];
     this.emit(`const ${name} = (${items.map((v) => `${v}: any`).join(', ')}) => T.press(FILE, ${el.press.line}, setScreenProblem, props.open, [${names.join(', ')}], [${this.state.map((x) => x.set).join(', ')}],`);
     this.ind++;
@@ -167,7 +176,7 @@ class ReactGen extends Gen {
     if (el.opens?.py) this.line(el.line, `openScreen(${js(el.opens.py)});`);
     this.emit(`return [${names.join(', ')}];`);
     this.ind--;
-    this.emit('});');
+    this.emit(`}${this.info.usesHttp ? ', waiting' : ''});`);
     this.ind--;
   }
 
@@ -229,15 +238,24 @@ class ReactGen extends Gen {
           } else this.tag(') : null}');
           break;
         }
-        case 'textbox': case 'numberbox': {
+        case 'textbox': case 'numberbox': case 'datebox': case 'passwordbox': case 'choicebox': {
           const st = this.state.find((x) => x.name === id(el.target.ref.py));
-          const change = el.k === 'textbox'
+          const change = el.k === 'datebox'
+            ? `(event) => T.typeDate(event.target.value, ${el.boxKind === 'optional'}, ${st.set}, setScreenProblem)`
+            : el.k !== 'numberbox'
             ? `(event) => T.typeText(event.target.value, ${st.set}, setScreenProblem)`
             : `(event) => T.typeNumber(event.target.value, ${js(el.boxKind)}, ${st.set}, setScreenProblem)`;
           this.tag('<label className="thunder-box">', L);
           this.ind++;
           this.tag(`{${this.shown(el.label)}}`);
-          this.tag(`<input type="${el.k === 'textbox' ? 'text' : 'number'}" value={${el.k === 'textbox' ? `T.pyStr(${st.name})` : `T.show(${st.name})`}} onChange={${change}} />`);
+          if (el.options) {
+            this.tag(`<select value={T.pyStr(${st.name})} onChange={${change}}>`);
+            this.tag(`  {T.choicesOf((F.line = ${L}, ${this.x(el.options)}), ${st.name}).map((choice: string) => <option key={choice} value={choice}>{choice}</option>)}`);
+            this.tag('</select>');
+          } else {
+            const value = { numberbox: `T.show(${st.name})`, datebox: `T.boxText("datebox", ${st.name})` }[el.k] ?? `T.pyStr(${st.name})`;
+            this.tag(`<input type="${el.k.slice(0, -3)}" value={${value}} onChange={${change}} />`);
+          }
           this.ind--;
           this.tag('</label>');
           break;

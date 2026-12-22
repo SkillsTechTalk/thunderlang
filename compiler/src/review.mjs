@@ -543,9 +543,9 @@ function compareMember(o, n, items, { extracted = false, S = null } = {}) {
         return 'changed';
       }
       // The same names for the answers, written as another kind of value ("Active" became Status.Active): not the same.
-      if (o.m.language === n.m.language && o.m.item && n.m.item && answerForms(o.m.item, o.code.join('\n')) !== answerForms(n.m.item, n.code.join('\n'))) {
+      if (o.m.language === n.m.language && o.m.item && n.m.item && answerForms(o.m.item, o.code.join('\n'), o.m.language) !== answerForms(n.m.item, n.code.join('\n'), n.m.language)) {
         noteMove();
-        if (!answerChanges(o, n, items)) items.push(item('hidden', 'meaning', subject, whereOf(n), `Changed, check: the answers read the same, but the code writes them differently: ${answerForms(o.m.item, o.code.join('\n'))} became ${answerForms(n.m.item, n.code.join('\n'))}.`, lineChanges(o.code, n.code)));
+        if (!answerChanges(o, n, items)) items.push(item('hidden', 'meaning', subject, whereOf(n), `Changed, check: the answers read the same, but the code writes them differently: ${answerForms(o.m.item, o.code.join('\n'), o.m.language)} became ${answerForms(n.m.item, n.code.join('\n'), n.m.language)}.`, lineChanges(o.code, n.code)));
         return 'changed';
       }
       // Not "only the form": the code changed and the answers matched where they were tried. That is Tested evidence

@@ -150,3 +150,9 @@ test('holes work inside alternatives: a hole in a field knows the field\'s kind'
 test('formatting leaves a data type and Depending on as written', () => {
   assert.equal(formatCore(DESCRIBE), DESCRIBE);
 });
+
+test('the name of an alternative on its own: the message says how to make one, and what it says works', () => {
+  const src = (x) => `An Outcome is one of:\n  Planned\n  Attempted with tries as whole number\n\nSet one to ${x}\nSay one\n`, hint = (x) => compileCore(src(x), { file: 'm.thunder' }).diagnostics.find((d) => d.code === 'TC201')?.hint;
+  assert.match(hint('Planned'), /one of the kinds of Outcome\. To make one, write: a planned Outcome\.$/); assert.match(hint('Attempted'), /write: an attempted Outcome with …/);
+  for (const x of ['a planned Outcome', 'an attempted Outcome with tries 3']) assert.deepEqual(compileCore(src(x), { file: 'm.thunder' }).diagnostics, []);
+});

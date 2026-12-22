@@ -18,8 +18,8 @@ test('every .thunder file in the repository is read as the kind it is', () => {
   assert.ok(files.length > 40);
   for (const f of files) {
     const path = join(ROOT, f);
-    // The truth: a file in a Thunder Core project, or one that claims are about (examples/verification), is a program; every other .thunder file here is a mission.
-    const truth = findProjectRoot(path) || f.startsWith('examples/verification/') ? 'program' : 'mission';
+    // The truth: a file in a Thunder Core project, or one that claims or workers are about (examples/verification, examples/workers), or the one docs/move-a-rule.md moves, or an experiment uses, is a program; every other .thunder file here is a mission.
+    const truth = findProjectRoot(path) || /^examples\/(verification|workers|experiments|adoption\/move-a-rule)\//.test(f) ? 'program' : 'mission';
     assert.equal(fileKind(readFileSync(path, 'utf8')).kind, truth, `${f}: ${fileKind(readFileSync(path, 'utf8')).reason}`);
   }
 });

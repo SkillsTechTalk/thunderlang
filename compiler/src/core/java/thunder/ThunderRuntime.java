@@ -6,6 +6,7 @@
 //           money -> Money                  text -> String      yes/no -> Boolean      nothing -> null
 //           list -> ArrayList (a pair from a map is a Tuple)    map -> PyDict
 //           record -> RecordVal             date -> PyDate          set -> PySet (a PyDict whose keys are its items)
+//           queue -> Queue (a ring of slots, quick at both ends)
 package thunder;
 
 import java.io.ByteArrayOutputStream;
@@ -20,11 +21,13 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,9 +59,13 @@ public class ThunderRuntime {
     public final String pyType; public final String code; public final boolean thunder; public final List<Object> args;
     public List<Where> where;
     TErr(String code, String message, String pyType, boolean thunder, List<Object> args) {
-      super(message, null, false, false);
+      super(message, null, false, true);
       this.code = code; this.pyType = pyType; this.thunder = thunder; this.args = args;
     }
+    /** Raising one costs nothing; the stack is read once, when the error leaves Thunder for the app that called it (see fail). */
+    @Override public Throwable fillInStackTrace() { return this; }
+    /** In an app's own log: the Thunder line, then (from printStackTrace) the app's calls that led there. */
+    @Override public String toString() { return where == null ? super.toString() : getClass().getName() + ": " + describeError(this); }
   }
   static TErr thunderErr(String code, String m, String pyType) { return new TErr(code, m, pyType, true, null); }
   public static TErr Stop(Object m) { return thunderErr("TC507", (String) m, "Stop"); }
@@ -318,6 +325,32 @@ public class ThunderRuntime {
 
   public static final class Tuple { final List<Object> items; Tuple(List<Object> items) { this.items = items; } }
 
+  /**
+   * A queue: items in a row that is quick at both ends (Python's collections.deque). The items sit in a ring: a block
+   * of slots (a power of two of them), with `head` the slot of the first item, so the item at index i is in slot
+   * (head + i) mod slots. Adding or taking at either end moves no other item. The block is doubled when it is full and
+   * halved when three quarters of it are empty: only then are the items moved (each once), which is fewer than two
+   * moves for each add or take however many there are. A slot an item was taken from is emptied, so the queue does not
+   * keep that item alive. It is not a java.util.List: a queue is never a list (list-only work refuses it).
+   */
+  public static final class Queue {
+    Object[] buf = new Object[8]; int head = 0, size = 0;
+    static Queue of(List<Object> items) { Queue q = new Queue(); for (Object x : items) q.addLast(x); return q; }
+    Object at(int i) { return buf[(head + i) & (buf.length - 1)]; }
+    void resize(int slots) {
+      Object[] b = new Object[slots];
+      for (int i = 0; i < size; i++) b[i] = at(i);
+      buf = b; head = 0;
+    }
+    void addLast(Object x) { if (size == buf.length) resize(size * 2); buf[(head + size) & (buf.length - 1)] = x; size++; }
+    void addFirst(Object x) { if (size == buf.length) resize(size * 2); head = (head - 1) & (buf.length - 1); buf[head] = x; size++; }
+    Object takeFirst() { Object x = buf[head]; buf[head] = null; head = (head + 1) & (buf.length - 1); size--; fit(); return x; }
+    Object takeLast() { int at = (head + size - 1) & (buf.length - 1); Object x = buf[at]; buf[at] = null; size--; fit(); return x; }
+    void fit() { if (buf.length > 8 && size * 4 <= buf.length) resize(buf.length / 2); }
+    /** The items front first, as a new list. */
+    ArrayList<Object> items() { ArrayList<Object> out = new ArrayList<>(size); for (int i = 0; i < size; i++) out.add(at(i)); return out; }
+  }
+
   public static final class NotGiven { private NotGiven() {} }
   public static final Object NOT_GIVEN = new NotGiven();
   /** A name's value, or the error for a name no line has set yet. */
@@ -435,6 +468,7 @@ public class ThunderRuntime {
     if (v instanceof Money) return "Money";
     if (isList(v)) return "list";
     if (v instanceof Tuple) return "tuple";
+    if (v instanceof Queue) return "collections.deque";
     if (v instanceof PySet) return "set";
     if (v instanceof PyDict) return "dict";
     if (v instanceof PyDate) return "datetime.date";
@@ -452,6 +486,7 @@ public class ThunderRuntime {
     if (isNumber(v)) return "the number " + show(v);
     if (v instanceof Money) return v.toString();
     if (v instanceof FuncVal) return "the function " + ((FuncVal) v).text;
+    if (v instanceof Queue) return "a queue";
     return "a value (" + shortName(v) + ")";
   }
 
@@ -464,6 +499,7 @@ public class ThunderRuntime {
     if (v instanceof Dec) { String t = ((Dec) v).toFixed(); t = t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t; return t.equals("-0") ? "0" : t; } // zero has no sign
     if (isList(v)) return "[" + joinShow(asList(v)) + "]";
     if (v instanceof Tuple) return "[" + joinShow(((Tuple) v).items) + "]";
+    if (v instanceof Queue) return "[" + joinShow(((Queue) v).items()) + "]"; // front first, as a list of the same items
     if (v instanceof PySet) return "{" + joinShow(((PyDict) v).keys()) + "}";
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(show(e[0])).append(": ").append(show(e[1])); } return b.append('}').toString(); }
     if (v instanceof RecordVal) {
@@ -505,6 +541,7 @@ public class ThunderRuntime {
       if (xs.size() == 1) return "(" + pyRepr(xs.get(0)) + ",)";
       StringBuilder b = new StringBuilder("("); for (int i = 0; i < xs.size(); i++) { if (i > 0) b.append(", "); b.append(pyRepr(xs.get(i))); } return b.append(')').toString();
     }
+    if (v instanceof Queue) return "deque(" + pyRepr(((Queue) v).items()) + ")";
     if (v instanceof PySet) { String xs = pyRepr(((PyDict) v).keys()); return "{" + xs.substring(1, xs.length() - 1) + "}"; }
     if (v instanceof PyDict) { StringBuilder b = new StringBuilder("{"); boolean first = true; for (Object[] e : ((PyDict) v).m.values()) { if (!first) b.append(", "); first = false; b.append(pyRepr(e[0])).append(": ").append(pyRepr(e[1])); } return b.append('}').toString(); }
     if (v instanceof PyDate) { PyDate d = (PyDate) v; return "datetime.date(" + d.y + ", " + d.m + ", " + d.d + ")"; }
@@ -537,6 +574,7 @@ public class ThunderRuntime {
     if (isList(v)) return !asList(v).isEmpty();
     if (v instanceof Tuple) return !((Tuple) v).items.isEmpty();
     if (v instanceof PyDict) return ((PyDict) v).size() > 0;
+    if (v instanceof Queue) return ((Queue) v).size > 0;
     return true;
   }
 
@@ -565,6 +603,7 @@ public class ThunderRuntime {
     if (isList(v)) return BigInteger.valueOf(asList(v).size());
     if (v instanceof Tuple) return BigInteger.valueOf(((Tuple) v).items.size());
     if (v instanceof PyDict) return BigInteger.valueOf(((PyDict) v).size());
+    if (v instanceof Queue) return BigInteger.valueOf(((Queue) v).size);
     throw TypeErr("object of type '" + typeName(v) + "' has no len()");
   }
 
@@ -574,6 +613,7 @@ public class ThunderRuntime {
     if (v instanceof Tuple) return ((Tuple) v).items;
     if (v instanceof String) return codePointList((String) v);
     if (v instanceof PyDict) return ((PyDict) v).keys();
+    if (v instanceof Queue) return ((Queue) v).items(); // a copy, front first
     throw TypeErr("'" + typeName(v) + "' object is not iterable");
   }
   public static ArrayList<Object> pyList(Object v) { return new ArrayList<>(pyIter(v)); }
@@ -741,6 +781,12 @@ public class ThunderRuntime {
       for (int i = 0; i < x.size(); i++) if (!eq(x.get(i), y.get(i))) return false;
       return true;
     }
+    if (a instanceof Queue && b instanceof Queue) { // item by item, front first (a queue is never equal to a list)
+      Queue x = (Queue) a, y = (Queue) b;
+      if (x.size != y.size) return false;
+      for (int i = 0; i < x.size; i++) if (x.at(i) != y.at(i) && !eq(x.at(i), y.at(i))) return false;
+      return true;
+    }
     if (a instanceof PyDict && b instanceof PyDict) {
       PyDict x = (PyDict) a, y = (PyDict) b;
       if (a instanceof PySet != b instanceof PySet || x.size() != y.size()) return false;
@@ -807,6 +853,7 @@ public class ThunderRuntime {
     if (container instanceof PyDict) return ((PyDict) container).has(item);
     if (isList(container)) { for (Object x : asList(container)) if (x == item || eq(x, item)) return true; return false; }
     if (container instanceof Tuple) { for (Object x : ((Tuple) container).items) if (eq(x, item)) return true; return false; }
+    if (container instanceof Queue) { Queue q = (Queue) container; for (int i = 0; i < q.size; i++) { Object x = q.at(i); if (x == item || eq(x, item)) return true; } return false; }
     throw TypeErr("argument of type '" + typeName(container) + "' is not iterable");
   }
 
@@ -1028,10 +1075,27 @@ public class ThunderRuntime {
   public static List<Object> mapItems(Object m) { if (!(m instanceof PyDict) || m instanceof PySet) throw attrErr(m, "items"); return ((PyDict) m).items(); }
   public static List<Object> pairsOf(Object c) { return c instanceof PyDict && !(c instanceof PySet) ? ((PyDict) c).items() : pyList(c); }
 
+  /** xs at index i: i counted from 0, checked against xs, then the position (i + 1) the lookup takes. */
+  public static Object indexIn(Object c, Object i) {
+    if (!(i instanceof BigInteger)) throw KindMismatch("An index is a whole number, not " + describe(i) + ".");
+    BigInteger p = (BigInteger) i;
+    int n = isList(c) ? asList(c).size() : c instanceof Tuple ? ((Tuple) c).items.size() : c instanceof Queue ? ((Queue) c).size : c instanceof String ? strLen((String) c) : -1;
+    if (n < 0 || (p.signum() >= 0 && p.compareTo(BigInteger.valueOf(n)) < 0)) return p.add(BigInteger.ONE);
+    String what = c instanceof String ? "text" : c instanceof Queue ? "queue" : "list", one = c instanceof String ? "letter" : "item";
+    if (n == 0) throw MissingValue("There is no index " + p + ": the " + what + " is empty.");
+    throw MissingValue("There is no index " + p + ": the " + what + " has " + n + " " + one + (n == 1 ? "" : "s") + " (indexes 0 to " + (n - 1) + ").");
+  }
   public static Object itemAt(Object items, Object position) { return itemAt(items, position, false, null); }
   public static Object itemAt(Object items, Object position, Object dflt) { return itemAt(items, position, true, dflt); }
   static Object itemAt(Object items, Object position, boolean hasDflt, Object dflt) {
     if (!(position instanceof BigInteger)) throw KindMismatch("A position in a list is a whole number, not " + describe(position) + ".");
+    if (items instanceof Queue) {
+      Queue q = (Queue) items;
+      BigInteger p = (BigInteger) position;
+      if (p.compareTo(BigInteger.ONE) >= 0 && p.compareTo(BigInteger.valueOf(q.size)) <= 0) return q.at(p.intValue() - 1);
+      if (hasDflt) return dflt;
+      throw MissingValue("There is no item " + p + ": the queue has " + q.size + " item" + (q.size == 1 ? "" : "s") + ".");
+    }
     List<Object> list = isList(items) ? asList(items) : items instanceof Tuple ? ((Tuple) items).items : null;
     if (list == null) throw TypeErr("object of type '" + (items == null ? "NoneType" : "object") + "' has no len()");
     BigInteger p = (BigInteger) position;
@@ -1070,7 +1134,7 @@ public class ThunderRuntime {
   public static Object entry(Object c, Object k) { return entry(c, k, false, null); }
   public static Object entry(Object c, Object k, Object dflt) { return entry(c, k, true, dflt); }
   static Object entry(Object c, Object k, boolean hasDflt, Object dflt) {
-    if (isList(c) || c instanceof Tuple) return itemAt(c, k, hasDflt, dflt);
+    if (isList(c) || c instanceof Tuple || c instanceof Queue) return itemAt(c, k, hasDflt, dflt);
     if (c instanceof String) return letterAt((String) c, k, hasDflt, dflt);
     if (c instanceof PyDict) { Object[] e = ((PyDict) c).find(k); if (e != null) return e[1]; if (hasDflt) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
     if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
@@ -1099,7 +1163,38 @@ public class ThunderRuntime {
 
   static String[] fieldNames(String key) { String low = key.toLowerCase(java.util.Locale.ROOT); return new String[] { key, key.replace(' ', '_'), low, low.replace(' ', '_'), low.replace(' ', '_') + "_" }; }
 
+  // The calendar: the same one before and after 1582, years 1 to 9999.
+  private static PyDate dateFor(Object v, String what) { if (!(v instanceof PyDate)) throw KindMismatch(what + ", but this is " + describe(v) + "."); return (PyDate) v; }
+  private static LocalDate dayOf(PyDate d) { return LocalDate.of(d.y, d.m, d.d); }
+  /** 3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter. */
+  public static Object movedDate(Object n, Object step, Object way, Object date) {
+    String unit = (String) step, what = "\"" + unit + "s " + way + "\"";
+    BigInteger count = wholeFor(n, what + " moves by");
+    PyDate d = dateFor(date, what + " needs a date");
+    if (count.abs().compareTo(BigInteger.valueOf(4000000)) <= 0) {
+      long by = way.equals("before") ? -count.longValue() : count.longValue();
+      LocalDate from = dayOf(d), to = unit.equals("day") ? from.plusDays(by) : unit.equals("week") ? from.plusWeeks(by) : unit.equals("month") ? from.plusMonths(by) : from.plusYears(by);
+      if (to.getYear() >= 1 && to.getYear() <= 9999) return new PyDate(to.getYear(), to.getMonthValue(), to.getDayOfMonth());
+    }
+    throw ConversionFailed(count + " " + unit + (count.equals(BigInteger.ONE) ? "" : "s") + " " + way + " " + d.iso() + " is outside the calendar (the years 1 to 9999).");
+  }
+  /** days from start to due: below 0 when due is earlier. */
+  public static Object daysFrom(Object a, Object b) {
+    String what = "\"days from … to …\" needs two dates";
+    PyDate from = dateFor(a, what);
+    return BigInteger.valueOf(dayOf(dateFor(b, what)).toEpochDay() - dayOf(from).toEpochDay());
+  }
   public static Object getField(Object obj, String key) {
+    if (obj instanceof PyDate) {
+      PyDate at = (PyDate) obj;
+      switch (key.toLowerCase(java.util.Locale.ROOT)) {
+        case "day": return BigInteger.valueOf(at.d);
+        case "month": return BigInteger.valueOf(at.m);
+        case "year": return BigInteger.valueOf(at.y);
+        case "weekday": { String w = dayOf(at).getDayOfWeek().name(); return w.charAt(0) + w.substring(1).toLowerCase(java.util.Locale.ROOT); }
+        default: break;
+      }
+    }
     if (obj == null) throw MissingValue("This value is nothing, so it has no " + key + ".");
     String[] names = fieldNames(key);
     if (obj instanceof PyDict) {
@@ -1118,7 +1213,7 @@ public class ThunderRuntime {
     throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
   }
 
-  public static Object addTo(Object target, Object value) { if (isList(target)) { asList(target).add(value); return target; } if (target instanceof PySet) { ((PyDict) target).set(value, true); return target; } return add(target, value); }
+  public static Object addTo(Object target, Object value) { if (isList(target)) { asList(target).add(value); return target; } if (target instanceof Queue) { ((Queue) target).addLast(value); return target; } if (target instanceof PySet) { ((PyDict) target).set(value, true); return target; } return add(target, value); }
   public static Object copyList(Object target) { if (!isList(target)) throw attrErr(target, "append"); return new java.util.ArrayList<Object>(asList(target)); }
   public static void appendTo(Object target, Object value) { if (!isList(target)) throw attrErr(target, "append"); asList(target).add(value); }
   public static void removeFrom(Object target, Object value) {
@@ -1149,8 +1244,8 @@ public class ThunderRuntime {
       case "count": case "length": return pyLen(a);
       case "min": { List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no smallest item."); Object best = items.get(0); for (int i = 1; i < items.size(); i++) if (compare("<", items.get(i), best)) best = items.get(i); return best; }
       case "max": { List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no largest item."); Object best = items.get(0); for (int i = 1; i < items.size(); i++) if (compare(">", items.get(i), best)) best = items.get(i); return best; }
-      case "first": { List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no first item."); return items.get(0); }
-      case "last": { List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no last item."); return items.get(items.size() - 1); }
+      case "first": { if (a instanceof Queue) { Queue q = (Queue) a; if (q.size == 0) throw MissingValue("An empty queue has no first item."); return q.at(0); } List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no first item."); return items.get(0); }
+      case "last": { if (a instanceof Queue) { Queue q = (Queue) a; if (q.size == 0) throw MissingValue("An empty queue has no last item."); return q.at(q.size - 1); } List<Object> items = pyList(a); if (items.isEmpty()) throw MissingValue("An empty list has no last item."); return items.get(items.size() - 1); }
       case "words": { ArrayList<Object> out = new ArrayList<>(); for (Object p : pySplit(pyStr(a))) { String w = stripPunct((String) p); if (!w.isEmpty()) out.add(w); } return out; }
       case "lines": return splitLines(strMethod(a, "splitlines"));
       case "lowercase": return strMethod(a, "lower").toLowerCase(java.util.Locale.ROOT);
@@ -1172,6 +1267,12 @@ public class ThunderRuntime {
         if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + ".");
         return new String(Character.toChars(cp));
       }
+      case "gcd": {
+        BigInteger g = BigInteger.ZERO;
+        for (Object x : pyList(a)) { if (!(x instanceof BigInteger)) throw KindMismatch("\"the greatest common divisor of\" needs whole numbers, but one is " + describe(x) + "."); g = g.gcd((BigInteger) x); }
+        return g;
+      }
+      case "binaryText": { if (!(a instanceof BigInteger)) throw KindMismatch("\"the binary text of\" needs a whole number, but it is " + describe(a) + "."); return ((BigInteger) a).toString(2); }
       default: throw PyErr("NameError", "name '" + op + "' is not defined");
     }
   }
@@ -1409,6 +1510,7 @@ public class ThunderRuntime {
     return out;
   }
   static void taking(Object v, String which) {
+    if (v instanceof Queue) { if (((Queue) v).size == 0) throw MissingValue("The queue is empty, so there is no " + which + " item to take."); return; }
     if (!(v instanceof PySet)) changeable(v, "Items are taken from");
     if (pyLen(v).signum() == 0) throw MissingValue("The list is empty, so there is no " + which + " item to take.");
   }
@@ -1423,6 +1525,7 @@ public class ThunderRuntime {
   }
   public static Object takeFirst(Object v) {
     taking(v, "first");
+    if (v instanceof Queue) return ((Queue) v).takeFirst();
     if (!(v instanceof PySet)) return asList(v).remove(0);
     Iterator<Object[]> it = ((PySet) v).m.values().iterator();
     Object k = it.next()[0];
@@ -1431,14 +1534,17 @@ public class ThunderRuntime {
   }
   public static Object takeLast(Object v) {
     taking(v, "last");
+    if (v instanceof Queue) return ((Queue) v).takeLast();
     if (!(v instanceof PySet)) return asList(v).remove(asList(v).size() - 1);
     List<Object> ks = ((PySet) v).keys();
     Object k = ks.get(ks.size() - 1);
     ((PySet) v).delete(k);
     return k;
   }
-  public static Object takeSmallest(Object v) { taking(v, "smallest"); return takeBest(v, "<"); }
-  public static Object takeLargest(Object v) { taking(v, "largest"); return takeBest(v, ">"); }
+  /** A queue gives only its first or its last item. */
+  static void notInQueue(Object v, String which) { if (v instanceof Queue) throw KindMismatch("A queue gives its first or its last item, not its " + which + ": take it from a list (… as a list)."); }
+  public static Object takeSmallest(Object v) { notInQueue(v, "smallest"); taking(v, "smallest"); return takeBest(v, "<"); }
+  public static Object takeLargest(Object v) { notInQueue(v, "largest"); taking(v, "largest"); return takeBest(v, ">"); }
   public static Object takeAt(Object k, Object v) {
     if (v instanceof PyDict) { Object[] e = ((PyDict) v).find(k); if (e == null) throw MissingValue("There is no entry for " + show(k) + " to take."); ((PyDict) v).delete(k); return e[1]; }
     itemAt(changeable(v, "Items are taken from"), k);
@@ -1469,6 +1575,87 @@ public class ThunderRuntime {
       for (int at = s.indexOf(t); at >= 0; at = s.indexOf(t, at + t.length())) n++;
     } else for (Object y : pyIter(v)) if (eq(y, x)) n++;
     return BigInteger.valueOf(n);
+  }
+  // A list in heap order, the binary search, and counting every item in one pass. Heap order: no item is smaller than
+  // the one it hangs under (the item at index i hangs under the one at index (i - 1) / 2), so the smallest is first.
+  // These are Python's heapq steps, move for move, so the list holds its items in the places Python's would.
+  static void heapUp(ArrayList<Object> v, int start, int pos) {
+    while (pos > start) {
+      int above = (pos - 1) >> 1;
+      if (!compare("<", v.get(pos), v.get(above))) break;
+      Collections.swap(v, pos, above);
+      pos = above;
+    }
+  }
+  static void heapDown(ArrayList<Object> v, int pos) {
+    int end = v.size(), start = pos;
+    while (pos < end >> 1) {
+      int below = 2 * pos + 1;
+      if (below + 1 < end && !compare("<", v.get(below), v.get(below + 1))) below++;
+      Collections.swap(v, pos, below);
+      pos = below;
+    }
+    heapUp(v, start, pos);
+  }
+  public static Object heapAdd(Object v, Object x) { ArrayList<Object> h = changeable(v, "Heap order is kept in"); h.add(x); heapUp(h, 0, h.size() - 1); return null; }
+  public static Object takeHeap(Object v) {
+    ArrayList<Object> h = changeable(v, "Heap order is kept in");
+    if (h.isEmpty()) throw MissingValue("The list is empty, so there is no smallest item to take.");
+    Object last = h.remove(h.size() - 1);
+    if (h.isEmpty()) return last;
+    Object first = h.get(0);
+    h.set(0, last);
+    heapDown(h, 0);
+    return first;
+  }
+  public static Object heapOrder(Object v) { ArrayList<Object> h = changeable(v, "Heap order is kept in"); for (int i = h.size() / 2 - 1; i >= 0; i--) heapDown(h, i); return null; }
+  public static Object takeHeapAfter(Object v, Object x) {
+    ArrayList<Object> h = changeable(v, "Heap order is kept in");
+    if (h.isEmpty() || !compare("<", h.get(0), x)) return x;
+    Object first = h.get(0);
+    h.set(0, x);
+    heapDown(h, 0);
+    return first;
+  }
+  public static Object takeHeapBefore(Object v, Object x) {
+    ArrayList<Object> h = changeable(v, "Heap order is kept in");
+    if (h.isEmpty()) throw MissingValue("The list is empty, so there is no smallest item to take.");
+    Object first = h.get(0);
+    h.set(0, x);
+    heapDown(h, 0);
+    return first;
+  }
+  static List<Object> searched(Object v) {
+    if (isList(v)) return asList(v);
+    if (v instanceof Tuple) return ((Tuple) v).items;
+    throw KindMismatch("A sorted list is searched, but this is " + describe(v) + ".");
+  }
+  public static Object countBelow(Object x, Object v) {
+    List<Object> items = searched(v);
+    int lo = 0, hi = items.size();
+    while (lo < hi) { int mid = (lo + hi) >>> 1; if (compare("<", items.get(mid), x)) lo = mid + 1; else hi = mid; }
+    return BigInteger.valueOf(lo);
+  }
+  public static Object countAtMost(Object x, Object v) {
+    List<Object> items = searched(v);
+    int lo = 0, hi = items.size();
+    while (lo < hi) { int mid = (lo + hi) >>> 1; if (compare("<", x, items.get(mid))) hi = mid; else lo = mid + 1; }
+    return BigInteger.valueOf(lo);
+  }
+  public static Object countEach(Object v) {
+    if (!(isList(v) || v instanceof Tuple || v instanceof String)) throw KindMismatch("\"the count of each item in\" counts in a list or text, but this is " + describe(v) + ".");
+    PyDict out = new PyDict();
+    for (Object x : pyIter(v)) { Object n = out.has(x) ? out.get(x) : null; out.set(x, n == null ? BigInteger.ONE : ((BigInteger) n).add(BigInteger.ONE)); }
+    return out;
+  }
+  // A queue: made from any items, and given an item at its front.
+  /** a queue of xs: the items of a list (or a set, the keys of a map, the letters of a text, another queue), first one at the front. */
+  public static Object queueOf(Object v) { return Queue.of(pyIter(v)); }
+  /** Add x to the front of q. */
+  public static Object addFront(Object v, Object x) {
+    if (!(v instanceof Queue)) throw KindMismatch("Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs a queue, but it is " + describe(v) + ".");
+    ((Queue) v).addFirst(x);
+    return null;
   }
   public static Object setOf(Object v) { PySet out = new PySet(); for (Object x : pyIter(v)) out.set(x, true); return out; }
   public static Object mapFrom(Object v) { PyDict out = new PyDict(); for (Object p : pairsOf(v)) { List<Object> kv = unpack2(p); out.set(kv.get(0), kv.get(1)); } return out; }
@@ -1530,7 +1717,73 @@ public class ThunderRuntime {
     return ((Dec) v).toBigInt();
   }
   /** The very same record, list, or map; for other values (numbers, text), the same value. */
-  public static boolean sameOne(Object a, Object b) { return a == b || (!isList(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && eq(a, b)); }
+  /** a copy of x: a new list, map, set, or record holding the same items (a list inside it is still shared). */
+  static final BigInteger LN10_120 = new BigInteger("2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633");
+  /** e to the power of x, as Python's Decimal(x).exp() gives it (28 digits), in the same whole-number steps as every runtime.
+   *  Below -1000000 the answer is 0 (Python's math.exp gives 0.0 already below -745); above 1000000 it stops. */
+  public static Object exp(Object v) {
+    Dec x = toDec(v);
+    if (x.inf) throw KindMismatch("Infinity has no power of e.");
+    if (x.c.signum() == 0) return Dec.integer(BigInteger.ONE);
+    BigInteger X = x.e >= -120 ? x.c.multiply(BigInteger.TEN.pow(x.e + 120)) : x.c.divide(BigInteger.TEN.pow(-x.e - 120));
+    if (x.s == 1) X = X.negate();
+    BigInteger limit = BigInteger.valueOf(1000000).multiply(BigInteger.TEN.pow(120));
+    if (X.compareTo(limit.negate()) < 0) return Dec.integer(BigInteger.ZERO);
+    if (X.compareTo(limit) > 0) throw KindMismatch("e to the power of a number above 1000000 is too large to work out.");
+    BigInteger twice = X.shiftLeft(1);
+    BigInteger q = (twice.signum() >= 0 ? twice.add(LN10_120) : twice.subtract(LN10_120)).divide(LN10_120.shiftLeft(1));
+    BigInteger S = BigInteger.TEN.pow(80), R = X.subtract(q.multiply(LN10_120)).divide(BigInteger.TEN.pow(40)), sum = S, term = S;
+    for (long i = 1; term.signum() != 0; i++) { term = term.multiply(R).divide(BigInteger.valueOf(i).multiply(S)); sum = sum.add(term); }
+    return new Dec(0, sum, q.intValueExact() - 80).fix();
+  }
+  public static Object copyOf(Object v) { return copyShell(v, true, null); }
+  /**
+   * a full copy of x: every list, map, set, and record inside is copied too. One table per copy (by identity): a row
+   * in the grid twice is one new row twice; a list that holds itself becomes a new one that holds itself. Worked
+   * through with a list of what is left to fill, so deep nesting makes no deep calls.
+   */
+  public static Object fullCopyOf(Object v) {
+    if (!copyable(v)) return v;
+    IdentityHashMap<Object, Object> made = new IdentityHashMap<>();
+    ArrayDeque<Object[]> todo = new ArrayDeque<>();
+    Function<Object, Object> copied = (x) -> {
+      if (!copyable(x)) return x;
+      Object c = made.get(x);
+      if (c == null) { c = copyShell(x, false, null); made.put(x, c); todo.push(new Object[] { x, c }); }
+      return c;
+    };
+    Object top = copied.apply(v);
+    while (!todo.isEmpty()) {
+      Object[] j = todo.pop();
+      fillCopy(j[0], j[1], copied);
+    }
+    return top;
+  }
+  static boolean copyable(Object v) { return isList(v) || v instanceof PyDict || v instanceof RecordVal || v instanceof Queue; }
+  @SuppressWarnings("unchecked")
+  static Object copyShell(Object v, boolean filled, Function<Object, Object> part) {
+    if (isList(v)) return filled ? new ArrayList<Object>((ArrayList<Object>) v) : new ArrayList<Object>();
+    if (v instanceof Queue) return filled ? Queue.of(((Queue) v).items()) : new Queue();
+    if (v instanceof PyDict) {
+      PyDict d = v instanceof PySet ? new PySet() : new PyDict();
+      if (filled) for (Map.Entry<String, Object[]> e : ((PyDict) v).m.entrySet()) d.m.put(e.getKey(), new Object[] { e.getValue()[0], e.getValue()[1] });
+      return d;
+    }
+    if (v instanceof RecordVal) {
+      RecordVal r = new RecordVal(((RecordVal) v).cls);
+      if (filled) r.f.putAll(((RecordVal) v).f);
+      return r;
+    }
+    return v;
+  }
+  @SuppressWarnings("unchecked")
+  static void fillCopy(Object from, Object to, Function<Object, Object> part) {
+    if (isList(from)) { for (Object x : (ArrayList<Object>) from) ((ArrayList<Object>) to).add(part.apply(x)); return; }
+    if (from instanceof Queue) { for (Object x : ((Queue) from).items()) ((Queue) to).addLast(part.apply(x)); return; }
+    if (from instanceof PyDict) { for (Map.Entry<String, Object[]> e : ((PyDict) from).m.entrySet()) ((PyDict) to).m.put(e.getKey(), new Object[] { e.getValue()[0], part.apply(e.getValue()[1]) }); return; }
+    for (Map.Entry<String, Object> e : ((RecordVal) from).f.entrySet()) ((RecordVal) to).f.put(e.getKey(), part.apply(e.getValue()));
+  }
+  public static boolean sameOne(Object a, Object b) { return a == b || (!isList(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && !(a instanceof Queue) && eq(a, b)); }
 
   // ── Running compiled Java: frames (for error lines), output, files, and the program or its tests ───────────────
 
@@ -1568,7 +1821,12 @@ public class ThunderRuntime {
   /** The innermost frame (a record's Never rule runs in its caller's frame). */
   public static Frame topFrame() { return frames.get(frames.size() - 1); }
   /** An error on its way out of a frame: remember where it happened (the innermost frames first seen). */
-  public static TErr fail(Throwable e) { TErr t = asPyErr(e); if (t.where == null) t.where = snapshot(); return t; }
+  public static TErr fail(Throwable e) { TErr t = asPyErr(e); if (t.where == null) t.where = snapshot();
+    if (frames.size() == 1 && t.getStackTrace().length == 0) {
+      StackTraceElement[] s = new Throwable().getStackTrace(); t.setStackTrace(Arrays.copyOfRange(s, Math.min(1, s.length), s.length)); // (without this line)
+    }
+    return t;
+  }
   static Object withFrame(Frame frame, Supplier<Object> fn) {
     if (frames.size() >= MAX_FRAMES) throw PyErr("RecursionError", "maximum recursion depth exceeded");
     frames.add(frame);
@@ -1748,60 +2006,4 @@ public class ThunderRuntime {
   }
   /** The exit code (for an embedding process), and a fresh start for the next program. */
   public static int takeExitCode() { int c = exitCode; exitCode = 0; aborted = false; frames.clear(); return c; }
-
-  // Call only public static methods. Match by exact value, without rounding
-  // numbers or guessing between overloads whose scores tie.
-  public static Object callJava(Class<?> type, String name, Object[] inputs) {
-    String label = type.getName() + "." + name;
-    java.lang.reflect.Method best = null;
-    Object[] chosen = null;
-    int lowest = Integer.MAX_VALUE;
-    boolean ambiguous = false;
-    for (var method : type.getMethods()) {
-      if (!method.getName().equals(name) || !java.lang.reflect.Modifier.isStatic(method.getModifiers())
-          || method.getParameterCount() != inputs.length || method.isVarArgs()) continue;
-      Object[] values = inputs.clone();
-      Class<?>[] types = method.getParameterTypes();
-      int score = 0;
-      boolean fits = true;
-      for (int i = 0; i < values.length; i++) {
-        Object v = values[i];
-        Class<?> t = types[i];
-        if (v instanceof String && t == String.class || v instanceof Boolean && t == boolean.class
-            || v instanceof BigInteger && t == BigInteger.class) continue;
-        if (v instanceof String && t == CharSequence.class || v instanceof Boolean && t == Boolean.class) {
-          score++;
-        } else if (v instanceof BigInteger n && (t == int.class || t == Integer.class) && n.bitLength() < 32) {
-          values[i] = n.intValueExact();
-          score += t == int.class ? 1 : 2;
-        } else if (v instanceof BigInteger n && (t == long.class || t == Long.class) && n.bitLength() < 64) {
-          values[i] = n.longValueExact();
-          score += t == long.class ? 3 : 4;
-        } else {
-          fits = false;
-          break;
-        }
-      }
-      if (!fits) continue;
-      if (score == lowest) ambiguous = true;
-      if (score < lowest) {
-        best = method;
-        chosen = values;
-        lowest = score;
-        ambiguous = false;
-      }
-    }
-    if (best == null || ambiguous) throw KindMismatch(label + (ambiguous
-        ? " matches multiple methods. Choose a method with one matching signature."
-        : " has no matching public static method. Check the name and the inputs. Use text, yes/no or a whole number in range."));
-    try {
-      Object result = best.invoke(null, chosen);
-      if (result == null || result instanceof String || result instanceof Boolean || result instanceof BigInteger) return result;
-      if (result instanceof Integer || result instanceof Long || result instanceof Short || result instanceof Byte)
-        return BigInteger.valueOf(((Number) result).longValue());
-      throw KindMismatch(label + " returns " + result.getClass().getTypeName() + ". Choose a method returning text, yes/no or a whole number.");
-    } catch (ReflectiveOperationException e) {
-      throw KindMismatch(label + " failed: " + (e.getCause() == null ? e : e.getCause()));
-    }
-  }
 }

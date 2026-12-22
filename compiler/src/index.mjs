@@ -99,6 +99,7 @@ export { runTests, TEST_SCHEMA } from './testing.mjs';
 export { evaluateOutcomeContract, evaluateOutcomes, outcomeDiagnostics, parseValue, OUTCOME_SCHEMA } from './outcome.mjs';
 // Security + type semantic pass , secrets on the bus, unauthenticated sensitive output, typos
 export { securityDiagnostics, SECURITY_SCHEMA } from './security.mjs';
+export { shellEffects, renderShellEffects, SHELL_EFFECTS_SCHEMA } from './shell-effects.mjs';
 // SARIF 2.1.0 output , ThunderLang diagnostics in GitHub/GitLab code scanning + IDEs
 export { toSarif, sarifLevel, SARIF_SCHEMA } from './sarif.mjs';
 // Human <-> Structured <-> ThunderLang sync , Studio edits structured, IL stays source of truth

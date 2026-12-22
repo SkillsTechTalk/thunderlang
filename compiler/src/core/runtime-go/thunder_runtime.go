@@ -20,7 +20,6 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -683,6 +682,90 @@ type Tuple struct{ Items []V }
 // List is a Thunder list (it changes in place, as Python's does).
 type List struct{ Items []V }
 
+// Queue is a queue: items in a row that is quick at both ends (Python's collections.deque). The items sit in a ring:
+// a block of slots (a power of two of them), with head the slot of the first item, so the item at index i is in slot
+// (head + i) mod slots. Adding or taking at either end moves no other item. The block is doubled when it is full and
+// halved when three quarters of it are empty: only then are the items moved (each once), which is fewer than two
+// moves for each add or take however many there are.
+type Queue struct {
+	buf  []V
+	head int
+	size int
+}
+
+func newQueue() *Queue { return &Queue{buf: make([]V, 8)} }
+
+func queueFrom(items []V) *Queue {
+	q := newQueue()
+	for _, x := range items {
+		q.addLast(x)
+	}
+	return q
+}
+
+// at is the item at index i (from 0).
+func (q *Queue) at(i int) V { return q.buf[(q.head+i)&(len(q.buf)-1)] }
+
+func (q *Queue) resize(slots int) {
+	b := make([]V, slots)
+	for i := 0; i < q.size; i++ {
+		b[i] = q.at(i)
+	}
+	q.buf, q.head = b, 0
+}
+
+func (q *Queue) addLast(x V) {
+	if q.size == len(q.buf) {
+		q.resize(q.size * 2)
+	}
+	q.buf[(q.head+q.size)&(len(q.buf)-1)] = x
+	q.size++
+}
+
+func (q *Queue) addFirst(x V) {
+	if q.size == len(q.buf) {
+		q.resize(q.size * 2)
+	}
+	q.head = (q.head - 1) & (len(q.buf) - 1)
+	q.buf[q.head] = x
+	q.size++
+}
+
+// takeFirst and takeLast clear the slot they empty, so the queue does not hold on to the item.
+func (q *Queue) takeFirst() V {
+	x := q.buf[q.head]
+	q.buf[q.head] = nil
+	q.head = (q.head + 1) & (len(q.buf) - 1)
+	q.size--
+	q.fit()
+	return x
+}
+
+func (q *Queue) takeLast() V {
+	at := (q.head + q.size - 1) & (len(q.buf) - 1)
+	x := q.buf[at]
+	q.buf[at] = nil
+	q.size--
+	q.fit()
+	return x
+}
+
+// fit halves the block when three quarters of it are empty (never below 8 slots).
+func (q *Queue) fit() {
+	if len(q.buf) > 8 && q.size*4 <= len(q.buf) {
+		q.resize(len(q.buf) / 2)
+	}
+}
+
+// items is a new slice of the items, front first.
+func (q *Queue) items() []V {
+	out := make([]V, q.size)
+	for i := range out {
+		out[i] = q.at(i)
+	}
+	return out
+}
+
 type notGiven struct{}
 
 // NotGiven stands for an input a call left out.
@@ -1018,6 +1101,8 @@ func typeName(v V) string {
 		return "list"
 	case *Tuple:
 		return "tuple"
+	case *Queue:
+		return "collections.deque"
 	case *Dict:
 		if x.IsSet {
 			return "set"
@@ -1056,6 +1141,8 @@ func describe(v V) string {
 		return "the text \"" + x + "\""
 	case *Money:
 		return x.String()
+	case *Queue:
+		return "a queue"
 	}
 	if isNumber(v) {
 		return "the number " + Show(v)
@@ -1092,6 +1179,8 @@ func Show(v V) string {
 		return "[" + joinShow(x.Items, Show) + "]"
 	case *Tuple:
 		return "[" + joinShow(x.Items, Show) + "]"
+	case *Queue: // front first, as a list of the same items
+		return "[" + joinShow(x.items(), Show) + "]"
 	case *Dict:
 		if x.IsSet {
 			return "{" + joinShow(x.keys(), Show) + "}"
@@ -1168,6 +1257,8 @@ func pyRepr(v V) string {
 			return "(" + pyRepr(x.Items[0]) + ",)"
 		}
 		return "(" + joinShow(x.Items, pyRepr) + ")"
+	case *Queue:
+		return "deque([" + joinShow(x.items(), pyRepr) + "])"
 	case *Dict:
 		if x.IsSet {
 			return "{" + joinShow(x.keys(), pyRepr) + "}"
@@ -1224,6 +1315,8 @@ func Truthy(v V) bool {
 		return len(x.Items) > 0
 	case *Tuple:
 		return len(x.Items) > 0
+	case *Queue:
+		return x.size > 0
 	case *Dict:
 		return x.size() > 0
 	}
@@ -1270,6 +1363,8 @@ func PyLen(v V) V {
 		return big.NewInt(int64(len(x.Items)))
 	case *Tuple:
 		return big.NewInt(int64(len(x.Items)))
+	case *Queue:
+		return big.NewInt(int64(x.size))
 	case *Dict:
 		return big.NewInt(int64(x.size()))
 	}
@@ -1297,6 +1392,8 @@ func PyIter(v V) *Iter {
 		return &Iter{items: items}
 	case *Dict:
 		return &Iter{items: x.keys()}
+	case *Queue: // its items when the loop starts, front first
+		return &Iter{items: x.items()}
 	}
 	panic(TypeErr("'" + typeName(v) + "' object is not iterable"))
 }
@@ -1711,6 +1808,17 @@ func Eq(a, b V) bool {
 			}
 		}
 		return true
+	case *Queue: // item by item; a queue is never equal to a list
+		y, ok := b.(*Queue)
+		if !ok || x.size != y.size {
+			return false
+		}
+		for i := 0; i < x.size; i++ {
+			if p, q := x.at(i), y.at(i); !(sameRef(p, q) || Eq(p, q)) {
+				return false
+			}
+		}
+		return true
 	case *Dict:
 		y, ok := b.(*Dict)
 		if !ok || x.IsSet != y.IsSet || x.size() != y.size() {
@@ -1755,7 +1863,7 @@ func sameRef(a, b V) bool {
 	case *big.Int:
 		y, ok := b.(*big.Int)
 		return ok && x.Cmp(y) == 0
-	case *Dec, *Money, *List, *Tuple, *Dict, *Record, *Date:
+	case *Dec, *Money, *List, *Tuple, *Queue, *Dict, *Record, *Date:
 		return a == b
 	}
 	return a == b
@@ -1899,6 +2007,13 @@ func contains(container, item V) bool {
 	case *Tuple:
 		for _, x := range c.Items {
 			if Eq(x, item) {
+				return true
+			}
+		}
+		return false
+	case *Queue:
+		for i := 0; i < c.size; i++ {
+			if x := c.at(i); sameRef(x, item) || Eq(x, item) {
 				return true
 			}
 		}
@@ -2553,11 +2668,46 @@ func plural(n int) string {
 	return "s"
 }
 
+// IndexIn is "xs at index i": i counted from 0, checked against xs, then the position (i + 1) the lookup takes.
+func IndexIn(c V, i V) V {
+	p, ok := i.(*big.Int)
+	if !ok {
+		panic(KindMismatch("An index is a whole number, not " + describe(i) + "."))
+	}
+	n, what, one := -1, "list", "item"
+	switch x := c.(type) {
+	case *List:
+		n = len(x.Items)
+	case *Tuple:
+		n = len(x.Items)
+	case *Queue:
+		n, what = x.size, "queue"
+	case string:
+		n, what, one = utf8.RuneCountInString(x), "text", "letter"
+	}
+	if n < 0 || (p.Sign() >= 0 && p.Cmp(big.NewInt(int64(n))) < 0) {
+		return new(big.Int).Add(p, bigOne)
+	}
+	if n == 0 {
+		panic(MissingValue(fmt.Sprintf("There is no index %s: the %s is empty.", p.String(), what)))
+	}
+	panic(MissingValue(fmt.Sprintf("There is no index %s: the %s has %d %s%s (indexes 0 to %d).", p.String(), what, n, one, plural(n), n-1)))
+}
+
 // ItemAt is "list at position": positions start at 1. dflt (optional) is given back when there is no such item.
 func ItemAt(items V, position V, dflt ...V) V {
 	p, ok := position.(*big.Int)
 	if !ok {
 		panic(KindMismatch("A position in a list is a whole number, not " + describe(position) + "."))
+	}
+	if q, ok := items.(*Queue); ok {
+		if p.Cmp(bigOne) >= 0 && p.Cmp(big.NewInt(int64(q.size))) <= 0 {
+			return q.at(int(p.Int64()) - 1)
+		}
+		if len(dflt) > 0 {
+			return dflt[0]
+		}
+		panic(MissingValue(fmt.Sprintf("There is no item %s: the queue has %d item%s.", p.String(), q.size, plural(q.size))))
 	}
 	var list []V
 	switch x := items.(type) {
@@ -2638,7 +2788,7 @@ func letterAt(t string, position V, dflt ...V) V {
 
 func Entry(c, k V, dflt ...V) V {
 	switch x := c.(type) {
-	case *List, *Tuple:
+	case *List, *Tuple, *Queue:
 		return ItemAt(c, k, dflt...)
 	case string:
 		return letterAt(x, k, dflt...)
@@ -2713,7 +2863,75 @@ func fieldNames(key string) []string {
 	return []string{key, strings.ReplaceAll(key, " ", "_"), lower, plain, plain + "_"}
 }
 
+// The calendar: the same one before and after 1582, years 1 to 9999.
+func dateFor(v V, what string) *Date {
+	d, ok := v.(*Date)
+	if !ok {
+		panic(KindMismatch(what + ", but this is " + describe(v) + "."))
+	}
+	return d
+}
+
+func dayOf(d *Date) time.Time { return time.Date(d.Y, time.Month(d.M), d.D, 0, 0, 0, 0, time.UTC) }
+
+// MovedDate is 3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter.
+func MovedDate(n, step, way, date V) V {
+	unit, where := step.(string), way.(string)
+	what := "\"" + unit + "s " + where + "\""
+	count := wholeFor(n, what+" moves by")
+	d := dateFor(date, what+" needs a date")
+	if new(big.Int).Abs(count).Cmp(big.NewInt(4000000)) <= 0 {
+		by := int(count.Int64())
+		if where == "before" {
+			by = -by
+		}
+		var to time.Time
+		if unit == "day" || unit == "week" {
+			if unit == "week" {
+				by *= 7
+			}
+			to = dayOf(d).AddDate(0, 0, by)
+		} else {
+			if unit == "year" {
+				by *= 12
+			}
+			first := time.Date(d.Y, time.Month(d.M), 1, 0, 0, 0, 0, time.UTC).AddDate(0, by, 0)
+			day, last := d.D, first.AddDate(0, 1, -1).Day()
+			if day > last {
+				day = last
+			}
+			to = first.AddDate(0, 0, day-1)
+		}
+		if to.Year() >= 1 && to.Year() <= 9999 {
+			return &Date{to.Year(), int(to.Month()), to.Day()}
+		}
+	}
+	if count.Cmp(bigOne) != 0 {
+		unit += "s"
+	}
+	panic(ConversionFailed(count.String() + " " + unit + " " + where + " " + d.iso() + " is outside the calendar (the years 1 to 9999)."))
+}
+
+// DaysFrom counts the days from start to due: below 0 when due is earlier.
+func DaysFrom(a, b V) V {
+	what := "\"days from … to …\" needs two dates"
+	from := dateFor(a, what)
+	return big.NewInt((dayOf(dateFor(b, what)).Unix() - dayOf(from).Unix()) / 86400)
+}
+
 func GetField(obj V, key string) V {
+	if at, ok := obj.(*Date); ok {
+		switch strings.ToLower(key) {
+		case "day":
+			return big.NewInt(int64(at.D))
+		case "month":
+			return big.NewInt(int64(at.M))
+		case "year":
+			return big.NewInt(int64(at.Y))
+		case "weekday":
+			return dayOf(at).Weekday().String()
+		}
+	}
 	if obj == nil {
 		panic(MissingValue("This value is nothing, so it has no " + key + "."))
 	}
@@ -2786,6 +3004,10 @@ func AddTo(target, value V) V {
 	if l, ok := target.(*List); ok {
 		l.Items = append(l.Items, value)
 		return l
+	}
+	if q, ok := target.(*Queue); ok {
+		q.addLast(value)
+		return q
 	}
 	if d, ok := target.(*Dict); ok && d.IsSet {
 		d.set(value, true)
@@ -2949,6 +3171,15 @@ func ApplyOp(op string, a V) V {
 		}
 		return best
 	case "first", "last":
+		if q, ok := a.(*Queue); ok {
+			if q.size == 0 {
+				panic(MissingValue("An empty queue has no " + op + " item."))
+			}
+			if op == "first" {
+				return q.at(0)
+			}
+			return q.at(q.size - 1)
+		}
 		items := readItems(a)
 		if len(items) == 0 {
 			panic(MissingValue("An empty list has no " + op + " item."))
@@ -3015,6 +3246,25 @@ func ApplyOp(op string, a V) V {
 			panic(KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + "."))
 		}
 		return string(rune(n.Int64()))
+	case "gcd":
+		g := new(big.Int)
+		for _, x := range readItems(a) {
+			n, ok := x.(*big.Int)
+			if !ok {
+				panic(KindMismatch("\"the greatest common divisor of\" needs whole numbers, but one is " + describe(x) + "."))
+			}
+			y := new(big.Int).Abs(n)
+			for y.Sign() != 0 {
+				g, y = y, new(big.Int).Mod(g, y)
+			}
+		}
+		return g
+	case "binaryText":
+		n, ok := a.(*big.Int)
+		if !ok {
+			panic(KindMismatch("\"the binary text of\" needs a whole number, but it is " + describe(a) + "."))
+		}
+		return n.Text(2)
 	}
 	panic(PyErr("NameError", "name '"+op+"' is not defined"))
 }
@@ -3754,6 +4004,12 @@ func (l *List) take(i int) V {
 
 // taking checks that there is an item to take from a list or set.
 func taking(v V, which string) {
+	if q, ok := v.(*Queue); ok {
+		if q.size == 0 {
+			panic(MissingValue("The queue is empty, so there is no " + which + " item to take."))
+		}
+		return
+	}
 	n := 0
 	if d, ok := v.(*Dict); ok && d.IsSet {
 		n = d.size()
@@ -3784,6 +4040,9 @@ func takeBest(v V, op string) V {
 
 func TakeFirst(v V) V {
 	taking(v, "first")
+	if q, ok := v.(*Queue); ok {
+		return q.takeFirst()
+	}
 	if d, ok := v.(*Dict); ok {
 		k := d.order[d.first].k
 		d.del(k)
@@ -3794,6 +4053,9 @@ func TakeFirst(v V) V {
 
 func TakeLast(v V) V {
 	taking(v, "last")
+	if q, ok := v.(*Queue); ok {
+		return q.takeLast()
+	}
 	if d, ok := v.(*Dict); ok {
 		for d.order[len(d.order)-1].gone {
 			d.order = d.order[:len(d.order)-1]
@@ -3806,12 +4068,21 @@ func TakeLast(v V) V {
 	return l.take(len(l.Items) - 1)
 }
 
+// notInQueue refuses to take the smallest or largest item from a queue: it gives only its first or its last.
+func notInQueue(v V, which string) {
+	if _, ok := v.(*Queue); ok {
+		panic(KindMismatch("A queue gives its first or its last item, not its " + which + ": take it from a list (… as a list)."))
+	}
+}
+
 func TakeSmallest(v V) V {
+	notInQueue(v, "smallest")
 	taking(v, "smallest")
 	return takeBest(v, "<")
 }
 
 func TakeLargest(v V) V {
+	notInQueue(v, "largest")
 	taking(v, "largest")
 	return takeBest(v, ">")
 }
@@ -3876,6 +4147,169 @@ func CountIn(x, v V) V {
 		}
 	}
 	return big.NewInt(n)
+}
+
+// A list in heap order, the binary search, and counting every item in one pass. Heap order: no item is smaller than
+// the one it hangs under (the item at index i hangs under the one at index (i-1)/2), so the smallest is first. These
+// are Python's heapq steps, move for move, so the list holds its items in the places Python's would.
+
+func heapUp(v []V, start, pos int) {
+	for pos > start {
+		above := (pos - 1) >> 1
+		if !Compare("<", v[pos], v[above]) {
+			break
+		}
+		v[pos], v[above] = v[above], v[pos]
+		pos = above
+	}
+}
+
+func heapDown(v []V, pos int) {
+	end, start := len(v), pos
+	for pos < end>>1 {
+		below := 2*pos + 1
+		if below+1 < end && !Compare("<", v[below], v[below+1]) {
+			below++
+		}
+		v[pos], v[below] = v[below], v[pos]
+		pos = below
+	}
+	heapUp(v, start, pos)
+}
+
+// HeapAdd is: Add x to h in heap order.
+func HeapAdd(v, x V) V {
+	l := changeable(v, "Heap order is kept in")
+	l.Items = append(l.Items, x)
+	heapUp(l.Items, 0, len(l.Items)-1)
+	return nil
+}
+
+// TakeHeap is: the smallest taken from h in heap order.
+func TakeHeap(v V) V {
+	l := changeable(v, "Heap order is kept in")
+	n := len(l.Items)
+	if n == 0 {
+		panic(MissingValue("The list is empty, so there is no smallest item to take."))
+	}
+	last := l.Items[n-1]
+	l.Items[n-1] = nil
+	l.Items = l.Items[:n-1]
+	if n == 1 {
+		return last
+	}
+	first := l.Items[0]
+	l.Items[0] = last
+	heapDown(l.Items, 0)
+	return first
+}
+
+// HeapOrder is: Put h in heap order.
+func HeapOrder(v V) V {
+	l := changeable(v, "Heap order is kept in")
+	for i := len(l.Items)/2 - 1; i >= 0; i-- {
+		heapDown(l.Items, i)
+	}
+	return nil
+}
+
+// TakeHeapAfter is: the smallest taken from h after adding x in heap order (x itself when nothing in h is smaller).
+func TakeHeapAfter(v, x V) V {
+	l := changeable(v, "Heap order is kept in")
+	if len(l.Items) == 0 || !Compare("<", l.Items[0], x) {
+		return x
+	}
+	first := l.Items[0]
+	l.Items[0] = x
+	heapDown(l.Items, 0)
+	return first
+}
+
+// TakeHeapBefore is: the smallest taken from h before adding x in heap order.
+func TakeHeapBefore(v, x V) V {
+	l := changeable(v, "Heap order is kept in")
+	if len(l.Items) == 0 {
+		panic(MissingValue("The list is empty, so there is no smallest item to take."))
+	}
+	first := l.Items[0]
+	l.Items[0] = x
+	heapDown(l.Items, 0)
+	return first
+}
+
+func searched(v V) []V {
+	switch l := v.(type) {
+	case *List:
+		return l.Items
+	case *Tuple:
+		return l.Items
+	}
+	panic(KindMismatch("A sorted list is searched, but this is " + describe(v) + "."))
+}
+
+// CountBelow is: count below x in sorted xs, found by halving.
+func CountBelow(x, v V) V {
+	items := searched(v)
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi) >> 1
+		if Compare("<", items[mid], x) {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return big.NewInt(int64(lo))
+}
+
+// CountAtMost is: count at most x in sorted xs, found by halving.
+func CountAtMost(x, v V) V {
+	items := searched(v)
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi) >> 1
+		if Compare("<", x, items[mid]) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return big.NewInt(int64(lo))
+}
+
+// CountEach is: count of each item in xs, a map from each different item to how many times it is there.
+func CountEach(v V) V {
+	switch v.(type) {
+	case *List, *Tuple, string:
+	default:
+		panic(KindMismatch("\"the count of each item in\" counts in a list or text, but this is " + describe(v) + "."))
+	}
+	out := newDict()
+	one := big.NewInt(1)
+	for _, x := range readItems(v) {
+		if n, has := out.get(x); has {
+			out.set(x, new(big.Int).Add(n.(*big.Int), one))
+		} else {
+			out.set(x, big.NewInt(1))
+		}
+	}
+	return out
+}
+
+// ── A queue ──
+
+// QueueOf is "a queue of xs": the items of a list (or a set, the keys of a map, the letters of a text, another
+// queue), first one at the front.
+func QueueOf(v V) V { return queueFrom(iterItems(v)) }
+
+// AddFront is: Add x to the front of q.
+func AddFront(v, x V) V {
+	q, ok := v.(*Queue)
+	if !ok {
+		panic(KindMismatch("Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs a queue, but it is " + describe(v) + "."))
+	}
+	q.addFirst(x)
+	return nil
 }
 
 // SetOf is a set of the items of a list.
@@ -4021,13 +4455,164 @@ func WholePart(v V) V {
 	return d.toBigInt()
 }
 
+// CopyOf is "a copy of x": a new list, map, set, or record holding the same items (a list inside it is still shared).
+var ln10x120, _ = new(big.Int).SetString("2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633", 10)
+
+// Exp is e to the power of x, as Python's Decimal(x).exp() gives it (28 digits), in the same whole-number steps as
+// every runtime: x = q·ln 10 + r, e^r from its series at 80 digits, times 10^q, rounded once. Below -1000000 the
+// answer is 0 (Python's math.exp gives 0.0 already below -745); above 1000000 it stops.
+func Exp(v V) V {
+	x := toDec(v)
+	if x.inf() {
+		panic(KindMismatch("Infinity has no power of e."))
+	}
+	if x.C.Sign() == 0 {
+		return decInt(big.NewInt(1))
+	}
+	X := new(big.Int)
+	if x.E >= -120 {
+		X.Mul(x.C, pow10(x.E+120))
+	} else {
+		X.Quo(x.C, pow10(-x.E-120))
+	}
+	if x.S == 1 {
+		X.Neg(X)
+	}
+	limit := new(big.Int).Mul(big.NewInt(1000000), pow10(120))
+	if X.Cmp(new(big.Int).Neg(limit)) < 0 {
+		return decInt(big.NewInt(0))
+	}
+	if X.Cmp(limit) > 0 {
+		panic(KindMismatch("e to the power of a number above 1000000 is too large to work out."))
+	}
+	twice := new(big.Int).Lsh(X, 1)
+	if twice.Sign() >= 0 {
+		twice.Add(twice, ln10x120)
+	} else {
+		twice.Sub(twice, ln10x120)
+	}
+	q := new(big.Int).Quo(twice, new(big.Int).Lsh(ln10x120, 1))
+	S := pow10(80)
+	R := new(big.Int).Sub(X, new(big.Int).Mul(q, ln10x120))
+	R.Quo(R, pow10(40))
+	sum, term := new(big.Int).Set(S), new(big.Int).Set(S)
+	for i := int64(1); term.Sign() != 0; i++ {
+		term.Mul(term, R)
+		term.Quo(term, new(big.Int).Mul(big.NewInt(i), S))
+		sum.Add(sum, term)
+	}
+	return (&Dec{0, sum, int(q.Int64()) - 80}).fix()
+}
+
+func CopyOf(v V) V { return copyShell(v, func(x V) V { return x }) }
+
+// FullCopyOf is "a full copy of x": every list, map, set, and record inside is copied too. One table per copy: a row
+// that is in the grid twice is one new row twice, and a list that holds itself becomes a new one that holds itself.
+// Worked through with a list of what is left to fill, so deep nesting makes no deep calls.
+func FullCopyOf(v V) V {
+	if !copyable(v) {
+		return v
+	}
+	made := map[V]V{}
+	type job struct{ from, to V }
+	todo := []job{}
+	copied := func(x V) V {
+		if !copyable(x) {
+			return x
+		}
+		if c, ok := made[x]; ok {
+			return c
+		}
+		c := copyShell(x, nil)
+		made[x] = c
+		todo = append(todo, job{x, c})
+		return c
+	}
+	top := copied(v)
+	for len(todo) > 0 {
+		j := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		switch a := j.from.(type) {
+		case *List:
+			b := j.to.(*List)
+			for _, x := range a.Items {
+				b.Items = append(b.Items, copied(x))
+			}
+		case *Queue:
+			b := j.to.(*Queue)
+			for i := 0; i < a.size; i++ {
+				b.addLast(copied(a.at(i)))
+			}
+		case *Dict:
+			b := j.to.(*Dict)
+			for _, e := range a.entries() {
+				b.set(e.k, copied(e.v))
+			}
+		case *Record:
+			b := j.to.(*Record)
+			for k, x := range a.F {
+				b.F[k] = copied(x)
+			}
+		}
+	}
+	return top
+}
+
+func copyable(v V) bool {
+	switch v.(type) {
+	case *List, *Queue, *Dict, *Record:
+		return true
+	}
+	return false
+}
+
+// copyShell is a new container of v's kind, each part as part gives it, or empty (part nil) to be filled later.
+func copyShell(v V, part func(V) V) V {
+	switch a := v.(type) {
+	case *List:
+		b := &List{Items: make([]V, 0, len(a.Items))}
+		if part != nil {
+			for _, x := range a.Items {
+				b.Items = append(b.Items, part(x))
+			}
+		}
+		return b
+	case *Queue:
+		b := newQueue()
+		if part != nil {
+			for i := 0; i < a.size; i++ {
+				b.addLast(part(a.at(i)))
+			}
+		}
+		return b
+	case *Dict:
+		b := newDict()
+		b.IsSet = a.IsSet
+		if part != nil {
+			for _, e := range a.entries() {
+				b.set(e.k, part(e.v))
+			}
+		}
+		return b
+	case *Record:
+		b := &Record{Cls: a.Cls, F: map[string]V{}, extra: append([]Pair(nil), a.extra...)}
+		if part != nil {
+			for k, x := range a.F {
+				b.F[k] = part(x)
+			}
+		}
+		return b
+	}
+	return v
+}
+
 // SameOne is the very same record, list, or map; for other values (numbers, text), the same value.
 func SameOne(a, b V) bool {
 	if sameRef(a, b) {
 		return true
 	}
 	switch a.(type) {
-	case *List, *Dict, *Record:
+	case *List, *Queue, *Dict, *Record:
 		return false
 	}
 	return Eq(a, b)
@@ -4691,83 +5276,3 @@ func RunTests(suites []Suite) {
 // Str / Shown: the text of a value inside {holes} and in say.
 func Str(v V) string   { return PyStr(v) }
 func Shown(v V) string { return Show(v) }
-
-// CallGo receives the actual exported function, not a string to look up.
-// A library failure goes through the current Thunder frame and "If this fails".
-func CallGo(name string, function V, args ...V) (answer V) {
-	defer func() {
-		if failure := recover(); failure != nil {
-			if _, ok := failure.(*Err); ok {
-				panic(failure)
-			}
-			panic(KindMismatch(fmt.Sprintf("%s failed: %v", name, failure)))
-		}
-	}()
-	fn := reflect.ValueOf(function)
-	sig := fn.Type()
-	if sig.Kind() != reflect.Func || sig.IsVariadic() || sig.NumIn() != len(args) {
-		panic(KindMismatch(name + " needs a public function with this many inputs and a fixed argument list."))
-	}
-	hasError := sig.NumOut() > 0 && sig.Out(sig.NumOut()-1) == reflect.TypeOf((*error)(nil)).Elem()
-	count := sig.NumOut()
-	if hasError {
-		count--
-	}
-	if count > 1 {
-		panic(KindMismatch(name + " returns several values. Choose a function returning one value and an optional error."))
-	}
-	inputs := make([]reflect.Value, len(args))
-	for i, v := range args {
-		t := sig.In(i)
-		x := reflect.New(t).Elem()
-		ok := false
-		switch a := v.(type) {
-		case string:
-			if t.Kind() == reflect.String {
-				x.SetString(a)
-				ok = true
-			}
-		case bool:
-			if t.Kind() == reflect.Bool {
-				x.SetBool(a)
-				ok = true
-			}
-		case *big.Int:
-			switch t.Kind() {
-			case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-				if a.IsInt64() && !x.OverflowInt(a.Int64()) {
-					x.SetInt(a.Int64())
-					ok = true
-				}
-			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-				if a.IsUint64() && !x.OverflowUint(a.Uint64()) {
-					x.SetUint(a.Uint64())
-					ok = true
-				}
-			}
-		}
-		if !ok {
-			panic(KindMismatch(fmt.Sprintf("%s needs a value that fits Go %s for input %d. Use text, yes/no or a whole number.", name, t, i+1)))
-		}
-		inputs[i] = x
-	}
-	out := fn.Call(inputs)
-	if hasError && !out[count].IsNil() {
-		panic(KindMismatch(fmt.Sprintf("%s failed: %v", name, out[count].Interface())))
-	}
-	if count == 0 {
-		return nil
-	}
-	v := out[0]
-	switch v.Kind() {
-	case reflect.String:
-		return v.String()
-	case reflect.Bool:
-		return v.Bool()
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return big.NewInt(v.Int())
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return new(big.Int).SetUint64(v.Uint())
-	}
-	panic(KindMismatch(name + " returns " + v.Type().String() + ". Choose a function returning text, yes/no or a whole number."))
-}

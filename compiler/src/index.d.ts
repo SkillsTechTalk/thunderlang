@@ -327,6 +327,15 @@ export function typeToJsonSchema(type: string): Record<string, unknown>;
 export function isRecognizedType(type: string): boolean;
 export const SECURITY_SCHEMA: string;
 export function securityDiagnostics(ast: IntentAst): Array<{ code: string; severity: string; message: string; where: string; line: number | null }>;
+/** What a shell script changes, what in it can surprise its reader, and what Thunder does not understand (docs/shell-effects.md). The script is read as text and never run. */
+export const SHELL_EFFECTS_SCHEMA: string;
+export interface ShellEffect { kind: 'delete' | 'write' | 'permission' | 'network' | 'remote' | 'install' | 'process' | 'privilege' | 'environment' | 'exit'; says: string; line: number; code: string; conditional: boolean; in?: string; via?: string; target?: string; neverCalledHere?: boolean }
+export interface ShellSurprise { rule: string; severity: 'high' | 'medium' | 'low'; says: string; fix?: string; line: number; code: string; in?: string }
+export interface ShellNotUnderstood { reason: string; says: string; line: number; code: string; conditional: boolean; in?: string; via?: string; neverCalledHere?: boolean }
+export interface ShellSetting { state: 'on' | 'off' | 'part'; line: number | null; where?: 'shebang' }
+export interface ShellEffects { schema: string; file: string; dialect: string; settings: { errexit: ShellSetting; nounset: ShellSetting; pipefail: ShellSetting }; effects: ShellEffect[]; surprises: ShellSurprise[]; notUnderstood: ShellNotUnderstood[]; counts: { effects: number; surprises: number; notUnderstood: number; high: number; medium: number; low: number } }
+export function shellEffects(src: string, options?: { file?: string }): ShellEffects;
+export function renderShellEffects(result: ShellEffects, options?: { color?: { bold(s: string): string; dim(s: string): string; red(s: string): string; yellow(s: string): string; green(s: string): string } }): string;
 export const SARIF_SCHEMA: string;
 export function sarifLevel(diag: { level?: string; severity?: string }): "error" | "warning" | "note";
 export function toSarif(reports: Array<{ file: string; diagnostics: Array<Record<string, unknown>> }>, opts?: { version?: string; toolName?: string }): Record<string, unknown>;

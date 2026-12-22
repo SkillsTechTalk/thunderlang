@@ -5,6 +5,7 @@
 import { codeTokens, sameTokens, headValues, bodyEnd, IMPORT_LINE, FRAME_LINE } from './code-tokens.mjs';
 import { combineEvidence, evidenceWord } from './evidence-words.mjs';
 import { readCode } from './read.mjs';
+import { jsNumber } from './js-number.mjs';
 import { readableLanguage, readingOf } from './read-repo.mjs';
 import { plainFromReading } from './plain-contract.mjs';
 import { visualFor } from './visual.mjs';
@@ -28,18 +29,20 @@ const NOT_CODE = /\.(md|mdx|markdown|txt|rst|adoc|png|jpe?g|gif|svg|ico|webp|avi
 function compact(it, key, file, language, tokens, code) {
   const base = { key, file, language, name: it.name, kind: it.kind, line: it.line, route: it.route, element: visualFor(it).element, tokens,
     inputNames: (it.inputs || []).filter((p) => !p.plumbing && !/^(self|this|cls)$/.test(p.name)).map((p) => p.name) };
-  if (it.kind === 'decision') return { ...it, ...base, answers: answerForms(it, code) };
+  if (it.kind === 'decision') return { ...it, ...base, answers: answerForms(it, code, language) };
   return { ...base, flat: flatSteps(it.steps, language), covered: !it.anchor || it.anchor.coverage >= 1 };
 }
 
 // How a rule's answers are written: the text "Active", Status.Active, and Other.Active are different values that
 // read as one answer.
-export function answerForms(it, code) {
+export function answerForms(it, code, language = it.language) {
   const forms = new Set();
   for (const r of [...(it.rules || []), it.otherwise]) {
     const name = String(r?.result ?? '').replace(/^"|"$/g, '');
     const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     for (const m of code.matchAll(new RegExp(`["'\`]${esc}["'\`]|(?<![\\w"'\`.:])(?:[A-Za-z_]\\w*(?:\\.|::))*${esc}(?![\\w"'\`])`, 'g'))) forms.add(m[0].replace(/["'`]/g, '"'));
+    // A number read as JavaScript gives it (1.50 is the answer 1.5): the literals in the code that are that number.
+    if (language === 'javascript' || language === 'typescript') for (const m of code.matchAll(/(?<![\w."'`])-?(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?![\w"'`])/g)) if (/[.eE_]/.test(m[0]) && jsNumber(m[0]) === name) forms.add(name);
   }
   return [...forms].sort().join(' ');
 }

@@ -1,0 +1,7 @@
+[project]
+name = "java-library"
+
+[build]
+target = "java"
+source = "."
+entry = "main.thunder"

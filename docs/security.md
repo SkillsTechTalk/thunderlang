@@ -8,6 +8,9 @@ certificates use cryptography. For each one it says:
 - **what it means**: weak today, breakable by a future quantum computer, worth a look, not known, or fine;
 - **why**, in plain words, and **what to move to**, always a standard and a maintained library.
 
+(For shell scripts there is a second command: [`thunder security shell`](/docs/shell-effects) lists what a script
+deletes, writes, and downloads, and what to check before you run it.)
+
 It works offline. Nothing in your code is run, no AI is used, and no code is sent anywhere. The report never contains
 a line of code or a key, only the file and the line, so a key written in the code can't leak through the report.
 

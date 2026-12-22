@@ -40,8 +40,8 @@ Each method is run next to the original, and the object afterwards is compared t
 
 | Class | Methods printed exactly | Same results as the original (object afterwards included) |
 | --- | --- | --- |
-| `Account` | 6 of 6 | <!-- round trip: run by the script when Python 3.10+ is installed --> 6 of 6 methods, 12 of 12 inputs (1 within 1e-9: Python float, Core exact) <!-- /round trip --> |
-| `Cart` | 4 of 5 (not: `__len__`) | <!-- round trip: run by the script when Python 3.10+ is installed --> 3 of 3 methods, 6 of 6 inputs <!-- /round trip --> |
+| `Account` | 6 of 6 | <!-- round trip: run by the script when Python 3.10+ is installed --> 5 of 5 methods, 11 of 11 inputs (1 within 1e-9: Python float, Core exact) <!-- /round trip --> |
+| `Cart` | 5 of 5 | <!-- round trip: run by the script when Python 3.10+ is installed --> 3 of 3 methods, 6 of 6 inputs <!-- /round trip --> |
 
 ### `Account`
 
@@ -78,11 +78,11 @@ class Account:
 Printed as Core:
 
 ```thunder
-# Not translated (line 2): a value in the body of the class Account, which all its objects share, has no Core form
+Keep rate at 0.02
 
-To Account set up with self, owner and balance:
-  Set self's owner to owner
-  Set self's balance to balance
+An Account has:
+  owner is anything
+  balance is whole number
 
 To Account deposit with self and amount:
   Stop with "amount must be positive" when amount is at most 0
@@ -93,18 +93,19 @@ To Account can withdraw with self and amount:
   Give amount is at most self's balance
 
 To Account withdraw with self and amount:
-  Stop with "insufficient" when not ((Account can withdraw with self and amount) is true)
+  Stop with "insufficient" when (Account can withdraw with self and amount) is not true
   Decrease self's balance by amount
 
 To Account interest with self:
-  Give self's balance * self's rate
+  Give self's balance * rate
 
 To Account fee with amount:
   Give amount * 0.01
 ```
 
 - `withdraw` assumes: self.can_withdraw() is read as Account's own can_withdraw; a subclass that replaces it would run its own version.
-- `withdraw` assumes: Account can withdraw with self and amount is read as yes/no (Python would also accept other values here); Core stops with an error if it is not yes/no.
+- `interest` assumes: decimal numbers are exact here (28 digits), so a long decimal can differ from Python's in its last digits, and a test like 0.1 + 0.2 == 0.3 can come out the other way.
+- `interest` assumes: self.rate is Account's own rate (a subclass, or a line that sets rate on one object, would give its own).
 - `fee` assumes: decimal numbers are exact here (28 digits), so a long decimal can differ from Python's in its last digits, and a test like 0.1 + 0.2 == 0.3 can come out the other way.
 
 ### `Cart`
@@ -146,14 +147,12 @@ To Cart total with self:
   Give total
 
 To Cart_is_empty with self:
-  Give (the count of self's items) is 0
+  Give (count of self's items) is 0
 
-To Cart_len with self:
-  # Not translated (line 17): __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say
-  Stop with "__len__ was not translated from Python (line 17)"
+To Cart len with self:
+  Give count of self's items
 ```
 
-- `__len__` not translated: __len__ is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say.
 
 A function that assumes something is exact only while that is true. The assumption is not checked when the program
 runs, so for an input outside it the Core can give another answer than the Python. `thunder read --as-core` says how
@@ -521,11 +520,11 @@ Printed as Core by `thunder read --as-core` (exact):
 ```thunder
 To fizzbuzz with n:
   For each i from 1 to n:
-    When (i mod 15) is 0:
+    When i mod 15 is 0:
       say "FizzBuzz"
-    Otherwise when (i mod 3) is 0:
+    Otherwise when i mod 3 is 0:
       say "Fizz"
-    Otherwise when (i mod 5) is 0:
+    Otherwise when i mod 5 is 0:
       say "Buzz"
     Otherwise:
       say i
@@ -566,7 +565,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To average with numbers:
-  Give (the sum of numbers) / (the count of numbers)
+  Give sum of numbers / count of numbers
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->
@@ -615,7 +614,7 @@ Printed as Core by `thunder read --as-core` (exact):
 ```thunder
 To count words with text:
   Set counts to an empty map
-  For each word in the parts of (the lowercase of text):
+  For each word in the parts of the lowercase of text:
     Set counts at word to (counts at word otherwise 0) + 1
   Give counts
 ```
@@ -717,8 +716,8 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To shipping cost with weight:
-  Give 15 when weight is more than 10
-  Give 10 when weight is more than 5
+  Give 15 when weight is above 10
+  Give 10 when weight is above 5
   Give 5
 ```
 
@@ -808,7 +807,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To withdraw with balance and amount:
-  Stop with "Insufficient funds" when amount is more than balance
+  Stop with "Insufficient funds" when amount is above balance
   Give balance - amount
 ```
 
@@ -854,7 +853,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To countdown with n:
-  Repeat while n is more than 0:
+  While n is above 0:
     say n
     Decrease n by 1
 ```
@@ -1124,7 +1123,7 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To is_empty_cart with cart:
-  Give (the count of cart) is 0
+  Give count of cart is 0
 ```
 
 <!-- round trip: run by the script when Python 3.10+ is installed -->
@@ -1178,8 +1177,8 @@ Printed as Core by `thunder read --as-core` (exact):
 
 ```thunder
 To clamp with value, low and high:
-  Give low when value is less than low
-  Give high when value is more than high
+  Give low when value is below low
+  Give high when value is above high
   Give value
 ```
 

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { reactDiagnostics } from '../src/core/react-run.mjs';
 import { compileCore } from '../src/core/index.mjs';
 import { screenApp, screenOutline } from '../src/core/engine-core.mjs';
 import { toReact } from '../src/core/target-react.mjs';
@@ -66,7 +67,13 @@ function toTree(n) {
     case 'div': return { k: 'row', children: kids() };
     case 'ul': return { k: 'list', items: (n.children ?? []).filter((c) => typeof c !== 'string').map((li) => (li.children ?? []).map(toTree).filter(Boolean)) };
     case 'label': {
-      const input = (n.children ?? []).find((c) => typeof c !== 'string' && c.type === 'input');
+      const input = (n.children ?? []).find((c) => typeof c !== 'string' && (c.type === 'input' || c.type === 'select'));
+      const label = textOf((n.children ?? []).filter((c) => typeof c === 'string')), kind = input.props.type;
+      if (input.type === 'select') {
+        const choices = input.children.map((o) => textOf(o.children));
+        return { k: 'choicebox', label, value: String(input.props.value ?? input.children.find((o) => o.props.selected != null)?.props.value ?? ''), choices };
+      }
+      if (kind === 'date' || kind === 'password') return { k: `${kind}box`, label, value: kind === 'date' ? String(input.props.value) : '•'.repeat(String(input.props.value).length) };
       return { k: input.props.type === 'number' ? 'numberbox' : 'textbox', label: textOf((n.children ?? []).filter((c) => typeof c === 'string')), value: String(input.props.value) };
     }
     case 'button': return { k: 'button', label: textOf(n.children), off: n.props.disabled != null && n.props.disabled !== false };
@@ -165,7 +172,7 @@ for (const p of PROGRAMS) {
           if (!e.off) quietly(() => act(() => { b.props.onClick(); }));
         } else {
           const labels = all.filter((n) => n.type === 'label' && textOf((n.children ?? []).filter((c) => typeof c === 'string')) === step.label);
-          const input = labels[step.nth - 1]?.children.find((c) => typeof c !== 'string' && c.type === 'input');
+          const input = labels[step.nth - 1]?.children.find((c) => typeof c !== 'string' && (c.type === 'input' || c.type === 'select'));
           assert.ok(input, `${where}: React has the box`);
           engine.type(step.label, step.text, step.nth);
           quietly(() => act(() => { input.props.onChange({ target: { value: step.text } }); }));
@@ -211,7 +218,7 @@ test('one meaning: the React runtime is the engine\'s value code and screen code
   assert.ok(REACT_RUNTIME.includes(values), 'thunder_runtime.mjs must contain engine-values.mjs unchanged');
   assert.ok(REACT_RUNTIME.includes(screen), 'thunder_runtime.mjs must contain screen-values.mjs unchanged');
   assert.doesNotMatch(REACT_RUNTIME, /from 'node:/, 'the runtime runs in a browser');
-  assert.match(REACT_RUNTIME, /export function press\(file, line, setProblem, open, values, setters, steps\)/);
+  assert.match(REACT_RUNTIME, /export function press\(file, line, setProblem, open, values, setters, steps, waiting = null\)/);
   assert.match(REACT_RUNTIME_DTS, /export declare function copyValue\(\.\.\.args: any\[\]\): any;/);
   assert.match(REACT_RUNTIME_DTS, /export declare const ShowsProblems: any;/);
 });
@@ -280,4 +287,96 @@ test('screen mistakes are reported with a code, plain words, and the name you pr
   one('Screen Home:\n  Show a button "Hi"\n', 'TC118', /does nothing when it is pressed/);
   one('Screen Home:\n  Remember items starting at ["a"]\n  Show a list with each item in items:\n    Show a button "Rename":\n      When pressed:\n        Set item to "b"\n', 'TC213', /"item" is an item of the list/);
   one('Show "hi"\n', 'TC118', /"Show" is used inside a "Screen"/);
+});
+
+// ── a screen that asks its server ───────────────────────────────────────────────────────────────────────────────
+const ASKS = `A Note has:
+  Words is text
+
+Screen Home:
+  Remember notes as a list of Note, starting at []
+  Remember words as text, starting at ""
+  Remember presses as whole number, starting at 0
+  When opened:
+    Set notes to the answer from GET "/api/notes" as list of Note
+  Show a text box "Note" for words
+  Show a button "Add":
+    When pressed:
+      Increase presses by 1
+      Set added to the answer from POST "/api/notes" with (a Note with words words) as Note
+      If this fails:
+        Stop with "Not saved: {error}"
+      Set notes to the answer from GET "/api/notes" as list of Note
+  Show a list with each note in notes:
+    Show note's words
+  Show "{presses}"
+`;
+test('a screen asks its server: each call once, all or nothing, and one press at a time', { skip }, async () => {
+  const r = compileCore(ASKS, { file: 'asks.thunder' });
+  assert.deepEqual(r.diagnostics, []);
+  assert.deepEqual(reactDiagnostics(r, { entry: true }), []);
+  const { mod, work } = await loadApp(r, 'asks.thunder');
+  const real = globalThis.fetch, sent = [], notes = ['one'];
+  let answer = () => null;
+  globalThis.fetch = async (url, o) => {
+    sent.push(`${o.method} ${url}${o.body ? ` ${o.body}` : ''} ${o.credentials}`);
+    const said = answer(o); if (said) { if (said instanceof Error) throw said; return { status: said[0], text: async () => said[1] }; }
+    if (o.method === 'POST') { notes.push(JSON.parse(o.body).words); return { status: 201, text: async () => o.body }; }
+    return { status: 200, text: async () => JSON.stringify(notes.map((words) => ({ words }))) };
+  };
+  try {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const { act, create } = libs.renderer;
+    const settle = () => act(async () => { for (let i = 0; i < 20; i++) await null; await new Promise((ok) => { setTimeout(ok, 5); }); });
+    let app;
+    await act(async () => { app = create(libs.React.createElement(mod.ThunderApp)); });
+    await settle();
+    const shown = () => ({ list: nodes(app.toJSON()).filter((n) => n.type === 'li').map((n) => textOf(n.children)), presses: textOf(nodes(app.toJSON()).filter((n) => n.type === 'p' && !n.props.role).at(-1).children), problem: nodes(app.toJSON()).filter((n) => n.props.role === 'alert').map((n) => textOf(n.children)).join('') });
+    const button = () => nodes(app.toJSON()).find((n) => n.type === 'button');
+    const type = (text) => act(() => { nodes(app.toJSON()).find((n) => n.type === 'input').props.onChange({ target: { value: text } }); });
+    assert.deepEqual(shown(), { list: ['one'], presses: '0', problem: '' });
+    assert.deepEqual(sent.splice(0), ['GET /api/notes same-origin']);
+
+    // Two quick presses: the second does nothing while the first waits. What is typed meanwhile stays.
+    type('two');
+    act(() => { button().props.onClick(); button().props.onClick(); });
+    assert.equal(nodes(app.toJSON())[0].props['aria-busy'], true);
+    assert.deepEqual(shown().list, ['one'], 'nothing is seen halfway');
+    type('three');
+    await settle();
+    assert.deepEqual(shown(), { list: ['one', 'two'], presses: '1', problem: '' });
+    assert.equal(nodes(app.toJSON()).find((n) => n.type === 'input').props.value, 'three');
+    assert.deepEqual(sent.splice(0), ['POST /api/notes {"words":"two"} same-origin', 'GET /api/notes same-origin']);
+
+    // The server says no: its own sentence is shown, and nothing is kept.
+    answer = (o) => (o.method === 'POST' ? [400, '{"problem":"You have that one."}'] : null);
+    act(() => { button().props.onClick(); }); await settle();
+    assert.deepEqual(shown(), { list: ['one', 'two'], presses: '1', problem: 'Not saved: You have that one.' });
+    // The second call fails after the first worked: the screen keeps nothing, and says why.
+    answer = (o) => (o.method === 'GET' ? new TypeError('down') : null);
+    act(() => { button().props.onClick(); }); await settle();
+    assert.deepEqual(shown(), { list: ['one', 'two'], presses: '1', problem: 'The server could not be reached (check the connection, and try again).' });
+    quietly(() => act(() => app.unmount()));
+  } finally { globalThis.fetch = real; rmSync(work, { recursive: true, force: true }); }
+});
+test('a screen can\'t hold a secret or answer requests', () => {
+  const said = (src) => reactDiagnostics(compileCore(`${src}\nScreen Home:\n  Show "x"\n`, { file: 'm.thunder' })).map((d) => d.code);
+  assert.deepEqual(said('To x:\n  Give (the secret "K") is "a"\n'), ['TC411']);
+  assert.deepEqual(said('When someone calls GET /x:\n  Give 1\n'), ['TC411']);
+});
+test('When opened: runs when the screen first shows, also on the engine, and can open another screen', () => {
+  const r = compileCore('Screen Home:\n  Remember n starting at 0\n  When opened:\n    Set n to 5\n    When n is 5:\n      Open Next\n  Show "{n}"\n\nScreen Next:\n  Remember m starting at 1\n  When opened:\n    Increase m by 1\n  Show "{m}"\n  Show a button "More":\n    When pressed:\n      Increase m by 1\n', { file: 'm.thunder' });
+  assert.deepEqual(r.diagnostics, []);
+  const app = screenApp({ entry: r });
+  assert.deepEqual(app.render().children[0], { k: 'text', text: '2' });
+  assert.deepEqual(app.press('More').tree.children[0], { k: 'text', text: '3' });
+});
+
+test('the boxes say what they can hold, in words', () => {
+  const said = (kind, start, box) => compileCore(`Screen Home:\n  Remember it as ${kind}, starting at ${start}\n  Remember sizes as a list of whole number, starting at [1]\n  ${box}\n`.replace(/\bit\b/g, 'picked'), { file: 'm.thunder' }).diagnostics.map((d) => `${d.code} ${d.message}`);
+  assert.match(said('text', '""', 'Show a date box "D" for it')[0], /^TC305 A date box holds a date, but "picked" is text\./);
+  assert.match(said('whole number', '1', 'Show a password box "D" for it')[0], /^TC305 A password box holds text/);
+  assert.match(said('text', '""', 'Show a choice "D" for it from sizes')[0], /^TC305 A choice is made from a list of text, but this is a list/);
+  assert.match(said('text', '""', 'Show a choice "D" for it')[0], /^TC108 A choice says which remembered value it changes, and what there is to choose/);
+  assert.deepEqual(compileCore('Set a choice to 5\nSay a choice\n', { file: 'm.thunder' }).diagnostics.map((d) => d.code), []);
 });

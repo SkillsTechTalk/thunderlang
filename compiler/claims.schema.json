@@ -122,6 +122,33 @@
         }
       }
     },
+    "loops": {
+      "type": "array",
+      "description": "How each loop of the rule is understood, in order. Used only by a proof: each one is checked, never taken as true.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keeps": {
+            "type": "array",
+            "description": "What is true before the first round and after every round: paid + left is debt",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000,
+              "pattern": "^[^\\n\\r]*$"
+            }
+          },
+          "shrinks": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "pattern": "^[^\\n\\r]*$",
+            "description": "A number that gets smaller every round and is never below 0: left. Not needed for a loop that counts."
+          }
+        }
+      }
+    },
     "claims": {
       "type": "array",
       "minItems": 1,

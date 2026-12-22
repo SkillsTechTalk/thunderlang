@@ -1,0 +1,6 @@
+Use "org.apache.commons.lang3.StringUtils" from Maven "org.apache.commons:commons-lang3" version "3.20.0" as words
+Say words.reverse("stressed")
+
+Test "reverse a word":
+  Expect words.reverse("stressed") to be "desserts"
+  Expect words.repeat("Hi", 3) to be "HiHiHi"

@@ -249,3 +249,50 @@ test('calling something that is not a function, with too few values, or as a key
 test('a value the program itself named "function double" keeps its meaning', () => {
   assert.deepEqual(lines('To double with x:\n  Give x * 2\nSet function double to 5\nsay the function double'), ['5']);
 });
+
+test('inside "where" and "sorted by", a field named like a record is the field', () => {
+  const program = `A Technique has:
+  Id is text
+
+A Link has:
+  Technique is text
+  Needs is whole number
+
+To links for with wanted as text, links as list of Links:
+  Give links where technique is wanted
+
+Test "a field named like a record":
+  Set one to a Link with technique "a" and needs 2
+  Set two to a Link with technique "b" and needs 1
+  Expect links for with "a", [one, two] to be [one]
+  Expect [one, two] sorted by technique descending to be [two, one]
+`;
+  const c = compileCore(program, { file: 'm.thunder' });
+  assert.deepEqual(c.diagnostics, []);
+  assert.equal(compileCore('A Technique has:\n  Id is text\n\nGive nothing\nSay Technique\n', { file: 'm.thunder' }).diagnostics.some((d) => d.code === 'TC210'), true, 'elsewhere it still makes a record');
+});
+
+test('"is before" and "is after" compare two dates, and nothing else', async () => {
+  const program = `To late with due as date, paid on as optional date, now as date:
+  When paid on is nothing:
+    Give due is before now
+  Give paid on is after due
+
+Set due to date "2026-12-19"
+say late with due, nothing, date "2026-12-20"
+say late with due, nothing, due
+say late with due, date "2026-12-20", due
+say due is not before date "2026-12-19"
+say due is after 1 day before due and due is before date "2027-01-01"
+`;
+  const outputs = lines(program);
+  assert.deepEqual(outputs, ['yes', 'no', 'yes', 'yes', 'yes']);
+  assert.deepEqual(compileCore('Set x to 3\nsay x is before 4\n', { file: 'm.thunder' }).diagnostics.map((d) => `${d.code} ${d.message} ${d.hint}`), ['TC305 "is before" compares two dates, but this is a whole number. For numbers and money, write "is less than".']);
+  assert.deepEqual(compileCore('Set before tax to 3\nsay 3 is before tax\n', { file: 'm.thunder' }).diagnostics, [], 'a name of yours keeps its meaning');
+});
+
+test('names of yours next to Thunder\'s words: a value "new day" with a Day record, and a function "open shop" with "Open … as"', () => {
+  assert.deepEqual(lines('A Day has:\n  Name is text\n\nSet new day to "Monday"\nsay new day\nsay (a Day with name new day)\'s name\nSet other to a new Day with name "Friday"\nsay other\'s name\n'), ['Monday', 'Monday', 'Friday']);
+  const codes = (src) => compileCore(src, { file: 'm.thunder' }).diagnostics.map((d) => d.code);
+  assert.deepEqual(codes('Use sqlite3 from Python as sqlite\n\nTo open shop with name as text:\n  say name\n\nOpen sqlite.connect(":memory:") as db:\n  say "in"\nopen shop with "a"\n'), []);
+});

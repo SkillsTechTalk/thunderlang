@@ -42,7 +42,7 @@ export function readClaims(source) {
   if (!plain(d)) return { ok: false, problems: ['A claims file is one JSON object.'], claims: null };
   const known = (o, names, where) => { for (const k of Object.keys(o)) if (!names.includes(k)) bad(`${where} has "${k}", which Thunder does not know. It knows: ${names.join(', ')}.`); };
   const line = (v, where, { empty = false } = {}) => { if (typeof v !== 'string' || (!empty && !v.trim())) { bad(`${where} must be text.`); return null; } if (/[\n\r\u2028\u2029]/.test(v) || v.length > 2000) { bad(`${where} must be one line of at most 2,000 characters.`); return null; } return v.trim(); };
-  known(d, ['schema', 'rule', 'inputs', 'given', 'assumes', 'claims', 'enforce', 'owner', '$schema'], 'The file');
+  known(d, ['schema', 'rule', 'inputs', 'given', 'assumes', 'loops', 'claims', 'enforce', 'owner', '$schema'], 'The file');
   if (d.schema !== CLAIMS_SCHEMA) bad(`"schema" must be "${CLAIMS_SCHEMA}".`);
   const rule = plain(d.rule) ? d.rule : (bad('"rule" names the file and the rule: { "file": "Refund.thunder", "name": "refund" }.'), {});
   known(rule, ['file', 'name', 'version'], '"rule"');
@@ -73,6 +73,15 @@ export function readClaims(source) {
     if (call && assumes.some((x) => key(x.call) === key(call))) bad(`"${call}" is assumed twice.`);
     if (call) assumes.push({ call, gives: { ...g }, source: from });
   }
+  // How a loop is understood, for a proof: what is true before the first round and after every one, and what gets smaller.
+  const loops = [];
+  if (d.loops != null && !Array.isArray(d.loops)) bad('"loops" is a list, one for each loop in the rule, in order: [{ "keeps": ["paid + left is debt"], "shrinks": "left" }].');
+  for (const [i, l] of (Array.isArray(d.loops) ? d.loops : []).entries()) {
+    if (!plain(l)) { bad(`"loops" ${i + 1} must be an object.`); continue; }
+    known(l, ['keeps', 'shrinks'], `"loops" ${i + 1}`);
+    if (l.keeps != null && !Array.isArray(l.keeps)) bad(`"keeps" of loop ${i + 1} is a list of conditions.`);
+    loops.push({ keeps: (Array.isArray(l.keeps) ? l.keeps : []).map((k) => line(k, `"keeps" of loop ${i + 1}`)).filter(Boolean), shrinks: l.shrinks == null ? null : line(l.shrinks, `"shrinks" of loop ${i + 1}`) });
+  }
   const enforce = d.enforce ?? 'report';
   if (!['block', 'report'].includes(enforce)) bad('"enforce" is "block" or "report".');
   const claims = [], ids = new Set();
@@ -89,7 +98,7 @@ export function readClaims(source) {
     if (!['block', 'report'].includes(own)) bad(`"enforce" of claim ${id ?? i + 1} is "block" or "report".`);
     claims.push({ id, says, when: c.when == null ? null : line(c.when, `"when" of claim ${id}`), ...(c.then != null ? { then: line(c.then, `"then" of claim ${id}`) } : { never: line(c.never ?? '', `"never" of claim ${id}`) }), enforce: own, ...(c.fix == null ? {} : { fix: line(c.fix, `"fix" of claim ${id}`) }) });
   }
-  return { ok: !problems.length, problems, claims: { schema: CLAIMS_SCHEMA, rule: { file, name, version: rule.version == null ? null : String(rule.version) }, inputs, given, ...(assumes.length ? { assumes } : {}), claims } };
+  return { ok: !problems.length, problems, claims: { schema: CLAIMS_SCHEMA, rule: { file, name, version: rule.version == null ? null : String(rule.version) }, inputs, given, ...(assumes.length ? { assumes } : {}), ...(loops.length ? { loops } : {}), claims } };
 }
 
 /** A claim in words: "When answer is "approve": amount is between $0 and $100." */
@@ -102,10 +111,13 @@ export const claimHash = (set, c) => sha256(stable({ rule: { name: key(set.rule.
 // ── 2. Joining claims to a rule ─────────────────────────────────────────────────────────────────────────────────
 
 // What each language keeps exactly. Whole numbers past `whole` are not modeled; without `decimals`, sums of decimals are not.
-const LIMITS = { __proto__: null, thunder: {}, python: { decimals: false }, typescript: { whole: 2n ** 53n - 1n, decimals: false }, javascript: { whole: 2n ** 53n - 1n, decimals: false } };
-const LANGUAGE_NAME = { __proto__: null, python: 'Python', typescript: 'TypeScript', javascript: 'JavaScript', java: 'Java', csharp: 'C#', go: 'Go', rust: 'Rust' };
+const LIMITS = { __proto__: null, thunder: {}, python: { decimals: false }, typescript: { whole: 2n ** 53n - 1n, decimals: false }, javascript: { whole: 2n ** 53n - 1n, decimals: false },
+  // (Rattle: the translation itself stops, or says what it assumes, where a fixed-size number would overflow.)
+  rattle: { decimals: false } };
+const LANGUAGE_NAME = { __proto__: null, python: 'Python', typescript: 'TypeScript', javascript: 'JavaScript', java: 'Java', csharp: 'C#', go: 'Go', rust: 'Rust', rattle: 'Rattle' };
 const OTHER = { whole: 2n ** 31n - 1n, decimals: false };
-const NOTE = { python: 'Amounts are whole numbers or exact decimals, not binary floats.', typescript: 'Whole numbers are within 9,007,199,254,740,991 either way, where JavaScript keeps them exactly.', javascript: 'Whole numbers are within 9,007,199,254,740,991 either way, where JavaScript keeps them exactly.' };
+const NOTE = { python: 'Amounts are whole numbers or exact decimals, not binary floats.', typescript: 'Whole numbers are within 9,007,199,254,740,991 either way, where JavaScript keeps them exactly.', javascript: 'Whole numbers are within 9,007,199,254,740,991 either way, where JavaScript keeps them exactly.',
+  rattle: 'A whole number has the size Rattle gives it (u64, i32) only where the claims file says so with "from" and "to".' };
 
 /**
  * The rule a claims file is about, in Thunder Core: its own text, or (for code in another language) Thunder's exact
@@ -211,15 +223,13 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       domain.push(or(...pathsOf([result], fieldsIn, [x.value], opts).filter((o) => o.stops == null).map((o) => o.when)));
       break; // (building it once checks every rule)
     }
-    const paths = pathsOf([result], f, inputs.map((x) => x.value), opts);
-
     // Conditions are read by Thunder's own checker, as a small function after the program.
     const ret = result.program.body.includes(f) && f.ret && kindText(f.ret) ? kindText(f.ret) : null;
     // An input may be written as the code writes it (amount_cents) or as Thunder does (amount cents).
     const inThunder = (text) => text.replace(/"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*/g, (w) => (w.includes('_') && f.params.find((p) => key(p.name) === key(w))?.text) || w);
-    const read = (said, withAnswer) => {
+    const read = (said, withAnswer, more = []) => {
       const text = inThunder(said);
-      const head = [...f.params.filter((p) => !p.outside).map((p, i) => `${p.text} as ${kindText(kinds[i])}`), ...(withAnswer ? [`answer${ret ? ` as ${ret}` : ''}`] : [])];
+      const head = [...f.params.filter((p) => !p.outside).map((p, i) => `${p.text} as ${kindText(kinds[i])}`), ...(withAnswer ? [`answer${ret ? ` as ${ret}` : ''}`] : []), ...more.map((m) => `${m.text}${kindText(m.type) ? ` as ${kindText(m.type)}` : ''}`)];
       const src = `${at.source.replace(/\s+$/, '')}\n\nTo claim condition:\n${head.length ? `  Receive ${head.join(', ')}\n` : ''}  Give ${text}\n`;
       const r = compileCore(src, { file: at.file });
       const g = r.program?.body.filter((b) => b.k === 'func' && b.name === 'claim condition') ?? [];
@@ -232,12 +242,25 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
     };
     const usesAnswer = (e) => JSON.stringify(e, (k, v) => (['type', 'ref', 'record'].includes(k) ? undefined : v)).includes('"name":"answer"');
     // Whether a condition is true at the end of one path. One about `answer` is false where there is no answer.
-    const truth = (c, path) => {
+    const truth = (c, path, more = {}) => {
       if (c.answers && (path.stops != null)) return FALSE;
-      const ways = pathsOf([c.result], c.func, [...(path.inputs ?? own.map((x) => x.value)), ...(c.answers ? [path.gives] : c.func.params.length > own.length ? [{ k: 'nothing' }] : [])], { ...opts, start: path.when });
+      const ways = pathsOf([c.result], c.func, [...(path.inputs ?? own.map((x) => x.value)), ...(c.answers ? [path.gives] : c.func.params.length > own.length ? [{ k: 'nothing' }] : [])], { ...opts, ...more, start: path.when });
       if (ways.some((w) => w.stops != null)) throw new NotModeled(`The condition "${c.text}" can stop (a value may be nothing). Check for that first.`);
       return or(...ways.map((w) => { if (w.gives?.k !== 'yesno') throw new NotModeled(`"${c.text}" is not a yes or no condition.`); return and(w.when, w.gives.t); }));
     };
+    // What the claims file says about the rule's loops, in order.
+    const loops = [], asks = [], every = []; let ways = 0;
+    if (set.loops?.length) {
+      const locals = new Map(), go = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) { x.forEach(go); return; } if (['while', 'times', 'range', 'each'].includes(x.k)) every.push(x); for (const t of [x.target, x.v]) if (['set', 'increase', 'decrease', 'range'].includes(x.k) && (t?.k === 'name' || (x.k === 'range' && t?.name)) && !f.params.some((p) => p.name === t.name)) locals.set(t.name, { text: t.text, type: x.k === 'range' ? { k: 'whole' } : t.type }); for (const k of ['body', 'branches', 'otherwise']) go(x[k]); };
+      go(f.body); if (!locals.has('rounds') && !f.params.some((p) => p.name === 'rounds')) locals.set('rounds', { text: 'rounds', type: { k: 'whole' } });
+      if (set.loops.length > every.length) return fail(`The claims describe ${set.loops.length} loop${set.loops.length === 1 ? '' : 's'}, and ${f.text} has ${every.length}.`, at.line);
+      const more = [...locals.values()], args = (g, vals) => g.params.map((p) => vals.get(p.name) ?? { k: 'nothing' });
+      for (const l of set.loops) loops.push({
+        keeps: l.keeps.map((text) => { const c = read(text, false, more); return { text, term: (vals, when) => truth({ ...c, answers: false }, { when, stops: null, inputs: args(c.func, vals) }, { onPaper: true, decimals: true }) }; }),
+        shrinks: l.shrinks == null ? null : (() => { const c = read(l.shrinks, false, more); return { text: l.shrinks, value: (vals, when) => { const w = pathsOf([c.result], c.func, args(c.func, vals), { ...opts, start: when, onPaper: true, decimals: true }); if (w.length !== 1 || !['whole', 'number', 'money'].includes(w[0].gives?.k)) throw new NotModeled(`"shrinks" is a number that gets smaller every round, and "${l.shrinks}" is not one.`); return w[0].gives; } }; })(),
+      });
+    }
+    const paths = pathsOf([result], f, inputs.map((x) => x.value), { ...opts, ...(loops.length ? { loops: { of: (s) => loops[every.indexOf(s)] ?? null, next: () => ++ways, ask: (a) => asks.push(a) } } : {}) });
     const given = set.given.map((text) => { const c = read(text, false); return { text, term: truth(c, { when: TRUE, stops: null }), check: c }; });
     // What callers promise: what is given, and the limits the claims file puts on an input. (Read only when asked for.)
     const promised = () => [...given, ...inputs.filter((x) => !x.outside).flatMap((x) => {
@@ -265,7 +288,7 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       const w = when ? truth(when, p) : p.when, t = truth(want, { ...p, when: w });
       return c.then != null ? and(w, not(t)) : t;
     }
-    return { ok: true, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
+    return { ok: true, loops: asks, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
   } catch (e) {
     if (e instanceof NotModeled) return fail(e.message, at.language === 'thunder' ? e.line : at.line);
     throw e;
@@ -409,16 +432,17 @@ export function claimRunner(model) {
   return (vars) => {
     if (main.failed) return { failed: main.failed };
     const answer = { ok: true, value: null };
-    try { answer.value = main.call(model.func, main.args(vars, model.inputs)); } catch (e) { if (e instanceof OutOfSteps || !(e instanceof PyErr || e?.name === 'ThunderErr' || e?.kind || e?.type)) { if (!(e instanceof Error) && !e?.message) throw e; } answer.ok = false; answer.stops = String(e.message ?? e); }
-    const path = model.paths.filter((p) => valueOf(p.when, vars));
-    const agrees = path.length === 1 && (path[0].stops != null) === !answer.ok && (!answer.ok || sameValue(answer.value, main.one(path[0].gives, vars)));
+    try { answer.value = main.call(model.func, main.args(vars, model.inputs)); } catch (e) { answer.long = e instanceof OutOfSteps; if (e instanceof OutOfSteps || !(e instanceof PyErr || e?.name === 'ThunderErr' || e?.kind || e?.type)) { if (!(e instanceof Error) && !e?.message) throw e; } answer.ok = false; answer.stops = String(e.message ?? e); }
+    // (With a loop, the model knows only what the loop keeps. Thunder's engine, which ran every round, is what counts.)
+    const path = model.loops?.length ? [] : model.paths.filter((p) => valueOf(p.when, vars));
+    const agrees = model.loops?.length ? !answer.long : path.length === 1 && (path[0].stops != null) === !answer.ok && (!answer.ok || sameValue(answer.value, main.one(path[0].gives, vars)));
     const breaks = (c, a) => (!c.when_ || holds(c.when_, vars, a)) && (c.then != null ? !holds(c.want, vars, a) : holds(c.want, vars, a));
     return {
       // What some other run of the rule answered for these inputs, said as text (a record: each field's text). Gives the
       // same things about it, or null when the text is not a value of the kind the rule gives.
       other: (said) => { const gives = path.length === 1 && path[0].gives ? readValue(path[0].gives, said, model.texts) : null; if (!gives) return null; const a = { ok: true, value: main.one(gives, vars) }; return { answer: a.value === null ? 'nothing' : show(a.value), moves: movesOf(model, gives, vars), breaks: (c) => breaks(c, a) }; },
-      values: valuesFor(model, vars), answer: answer.ok ? (answer.value === null ? 'nothing' : show(answer.value)) : null, ...(answer.ok ? {} : { stops: answer.stops, own: path.length === 1 && path[0].stops === answer.stops }), raw: () => answer.value, moves: answer.ok && agrees ? movesOf(model, path[0].gives, vars) : null, line: path[0]?.line ?? null, agrees,
-      breaks: (c) => breaks(c, answer),
+      values: valuesFor(model, vars), answer: answer.ok ? (answer.value === null ? 'nothing' : show(answer.value)) : null, ...(answer.ok ? {} : { stops: answer.stops, own: path.length === 1 && path[0].stops === answer.stops }), raw: () => answer.value, moves: answer.ok && agrees && path.length ? movesOf(model, path[0].gives, vars) : null, line: path[0]?.line ?? null, agrees,
+      breaks: (c) => breaks(c, answer), reached: (c) => !c.when_ || holds(c.when_, vars, answer),
     };
   };
 }
@@ -536,15 +560,16 @@ export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
   const model = claimModel(files, set);
   const base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}) });
   if (!model.ok) return { ok: false, reason: model.reason, line: model.line, file: model.file, claims: set.claims.map((c) => ({ ...base(c), evidenceLevel: 'unverified', reason: model.reason, examples: [] })) };
-  const { cases, all } = edgeCases(model, { most }), run = claimRunner(model);
+  const { cases, all } = model.loops.length ? loopCases(model, most) : edgeCases(model, { most }), run = claimRunner(model);
   const inside = cases.filter((v) => model.domain.every((t) => valueOf(t, v)) && model.given.every((g) => valueOf(g.term, v)));
   const claims = model.claims.map((c) => {
     if (c.problem) return { ...base(c), evidenceLevel: 'unverified', reason: c.problem, examples: [] };
     const found = []; let reached = 0, broken = 0;
+    const ranAs = model.loops.length ? new Map(inside.map((v) => [v, run(v)])) : null, gets = (v) => (ranAs ? ranAs.get(v).agrees && ranAs.get(v).reached(c) : valueOf(c.reached, v)), fails = (v) => (ranAs ? ranAs.get(v).breaks(c) : valueOf(c.breaks, v));
     for (const v of inside) {
-      if (!valueOf(c.reached, v)) continue;
+      if (!gets(v)) continue;
       reached++;
-      if (!valueOf(c.breaks, v)) continue;
+      if (!fails(v)) continue;
       broken++;
       if (found.length >= examples) continue;
       const r = run(v);
@@ -552,7 +577,7 @@ export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
       found.push(shownExample(model, r));
     }
     // Cents say less than dollars: when an amount people use breaks the same claim, that case is the one told first.
-    if (found.length && hasCents(model, found[0].values)) {
+    if (found.length && !ranAs && hasCents(model, found[0].values)) {
       const v = everyday(model).find((x) => model.domain.every((t) => valueOf(t, x)) && model.given.every((g) => valueOf(g.term, x)) && valueOf(c.reached, x) && valueOf(c.breaks, x)), r = v && run(v);
       if (r && !r.failed && r.agrees && r.breaks(c)) { found.unshift(shownExample(model, r)); found.length = Math.min(found.length, examples); }
     }
@@ -574,6 +599,11 @@ export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
   return { ok: true, file: model.file, line: model.line, language: model.language, notes: model.notes, inputs: model.inputs.map((x) => x.says), checked: inside.length, all, identity: claimIdentity(files, set, model), claims };
 }
 
+/** For a rule with a loop: the edges, and everyday amounts and small counts, because what goes wrong may need a few rounds. */
+export function loopCases(model, most = 2000) {
+  const edges = edgeCases(model, { most }), leaves = model.inputs.flatMap((x) => x.leaves), one = leaves.length === 1 && leaves[0].k === 'whole' ? Array.from({ length: 40 }, (_, n) => new Map([[leaves[0].id, BigInt(n)]])) : [];
+  return { cases: [...everyday(model), ...one, ...edges.cases], all: false };
+}
 export const shownExample = (model, r) => ({ ...(model.language === 'thunder' && r.line ? { line: r.line } : {}), values: r.values, says: valuesText(model, r.values), answer: r.answer, ...(r.moves ? { moves: r.moves } : {}), ...(r.stops == null ? {} : { stops: r.stops }) });
 /** Does an example have an amount in it that is not whole dollars? */
 const hasCents = (model, values) => model.inputs.some((x) => baseKind(x) === 'money' && /\.\d*[1-9]/.test(String(values[x.name])));

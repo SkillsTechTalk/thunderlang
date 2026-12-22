@@ -18,18 +18,23 @@ const fact = (name) => { const m = new RegExp(`export const ${name} = "?([^";]+)
 test('the libraries the home page says a program can use are the ones the compiler takes', () => {
   assert.deepEqual(ECOSYSTEMS.map((e) => e.target).sort(), [...CORE_TARGETS].sort(), 'one card per language Thunder compiles to');
   for (const e of ECOSYSTEMS) {
-    if (e.available) {
-      const c = compileCore(`${e.example}\nsay 1\n`, { file: 'main.thunder' });
-      assert.ok(c.ok, `${e.name}: ${c.diagnostics?.map((d) => d.message).join('; ')}`);
-      assert.deepEqual(targetRefusals(c, e.target), [], `${e.name}: "${e.example}" is refused for ${e.target}`);
-    } else {
-      assert.equal(e.example, '', `${e.name} is not available, so it shows no line to write`);
-      const c = compileCore(`Use "a-library" from ${e.from} as library\nsay 1\n`, { file: 'main.thunder' });
-      assert.equal(c.ok, false, `${e.name}: the compiler now takes libraries from ${e.from}; mark the card available and give it an example`);
+    const source = [e.example, e.call].filter(Boolean).join('\n') + '\n';
+    const c = compileCore(source, { file: 'main.thunder' });
+    assert.ok(c.ok, `${e.name}: ${c.diagnostics?.map((d) => d.message).join('; ')}`);
+    assert.deepEqual(CORE_TARGETS.filter((t) => targetRefusals(c, t).length === 0), [e.target], e.name);
+    assert.ok(e.call && e.output && e.needs && e.setup);
+    if (["java", "go", "rust"].includes(e.target)) {
+      const example = read(`examples/libraries/${e.target}/main.thunder`);
+      assert.ok(example.startsWith(source));
+      const checked = compileCore(example, { file: 'main.thunder' });
+      assert.ok(checked.ok, JSON.stringify(checked.diagnostics));
+      const answer = /^(yes|no|\d+)$/.test(e.output) ? e.output : JSON.stringify(e.output);
+      assert.ok(example.includes(`Expect ${e.call.replace(/^Say /, '')} to be ${answer}`));
     }
   }
   const page = read('src/app/page.tsx');
-  assert.match(page, /e\.available/, 'the home page labels the cards that are not available yet');
+  assert.doesNotMatch(page, /Source preview|Not available yet/i);
+  assert.match(page, /thunder run main\.thunder --target \{e\.target\}/);
 });
 
 test('one Node.js version is required, and every page and doc says that one', () => {

@@ -11,8 +11,8 @@
 
 import { sha256, COMPILER_VERSION } from './emit.mjs';
 import { evidenceWord } from './evidence-words.mjs';
-import { callersOf, brokenCall, claimModel, claimRunner, claimIdentity, claimHash, claimText, differenceModel, valuesText } from './claims.mjs';
-import { ENCODING_VERSION, FALSE } from './verify-model.mjs';
+import { loopCases, callersOf, brokenCall, claimModel, claimRunner, claimIdentity, claimHash, claimText, differenceModel, valuesText } from './claims.mjs';
+import { ENCODING_VERSION, FALSE, decimalText, valueOf } from './verify-model.mjs';
 import { askZ3 } from './solver-z3.mjs';
 import { example, solver } from './ask-solver.mjs';
 
@@ -20,14 +20,42 @@ export const CLAIMS_PROOF_SCHEMA = 'thunder-claims-proof-v1';
 const TRUSTED = ['Thunder\'s reader and checker', `Thunder's model of a rule (${ENCODING_VERSION})`, 'Z3'];
 
 const limitsOf = (model) => [...model.domain, ...model.given.map((g) => g.term)];
+/** What a loop's names hold, for a person: "left is $5.00 and paid is $20.00". */
+const heldText = (show, vars, texts) => show.map(({ name, value: v }) => {
+  const x = valueOf(v.t, vars), size = x < 0n ? -x : x;
+  return `${name} is ${v.k === 'yesno' ? (x ? 'yes' : 'no') : v.k === 'text' ? `"${texts.textOf(x)}"` : v.k === 'money' ? `${x < 0n ? '-' : ''}$${decimalText(size, v.scale ?? 0, 2)}` : decimalText(x, v.scale ?? 0)}`;
+}).join(', ').replace(/, (?=[^,]*$)/, show.length > 2 ? ', and ' : ' and ');
+const LOOP_SAYS = {
+  starts: (a, held) => `"${a.text}" is not true before the first round, when ${held}.`,
+  keeps: (a, held, then) => `"${a.text}" is not kept by every round. Before a round, ${held}. After it, ${then}.`,
+  shrinks: (a, held, then) => (a.text ? `"${a.text}" does not get smaller in every round and stay at 0 or more. Before a round, ${held}. After it, ${then}.` : 'Nothing says why this loop ends. Add "shrinks": a number that gets smaller every round and is never below 0.'),
+  fits: (a, held, then) => `"${a.text}" could need more digits than Thunder keeps, because nothing under "keeps" limits it${then ? ` (${held}, then ${then})` : ''}.`,
+};
+/** Each question about the loops (verify-model.mjs, "loops"), asked. The first one that is not settled is the problem. */
+async function checkLoops(model, can, z, opts) {
+  const checks = [];
+  for (const a of model.loops) {
+    if (!a.terms) { checks.push({ line: a.line, what: a.what, text: a.text, result: 'missing', says: LOOP_SAYS[a.what](a) }); continue; }
+    const terms = [...can, ...a.terms], hit = await askZ3(z.path, terms, opts), base = { line: a.line, what: a.what, text: a.text, query: sha256(hit.query) };
+    opts.keep?.push({ name: `line ${a.line}: ${a.what}${a.text ? ` "${a.text}"` : ''}`, answer: hit.answer, text: hit.query, terms });
+    if (hit.answer === 'no') { checks.push({ ...base, result: 'proven' }); continue; }
+    if (hit.answer !== 'yes') { checks.push({ ...base, result: 'not settled', says: hit.reason }); continue; }
+    const shown = [...a.before, ...(a.after ?? [])], want = varsOf(shown.map((x) => x.value.t));
+    const small = await askZ3(z.path, terms, { ...opts, want, smallest: true, seconds: Math.min(opts.seconds ?? 10, 5) }), vars = new Map(small.answer === 'yes' ? small.vars : hit.vars);
+    for (const v of want) if (!vars.has(v.id)) vars.set(v.id, v.sort === 'Bool' ? false : 0n);
+    checks.push({ ...base, result: 'broken', says: LOOP_SAYS[a.what](a, heldText(a.before, vars, model.texts), a.after ? heldText(a.after, vars, model.texts) : null) });
+  }
+  return checks;
+}
+const varsOf = (terms) => { const out = new Map(), seen = new Set(), todo = [...terms]; while (todo.length) { const t = todo.pop(); if (seen.has(t)) continue; seen.add(t); if (t.op === 'var') out.set(t.id, t); else if (t.a) todo.push(...t.a); } return [...out.values()]; };
 const replayed = (r) => ({ values: r.values, answer: r.answer, ...(r.moves ? { moves: r.moves } : {}), ...(r.stops == null ? {} : { stops: r.stops }), line: r.line });
 
 /**
  * Prove a claims file's claims. files: [{ path, source }], set: readClaims(…).claims.
  * opts: { z3: full path, seconds (per question), signal, project }. Never throws for a problem in the rule or the solver.
  */
-export async function proveClaims(files, set, { z3 = null, seconds = 10, signal = null, project = null, env } = {}) {
-  const model = claimModel(files, set), opts = { seconds, signal };
+export async function proveClaims(files, set, { z3 = null, seconds = 10, signal = null, project = null, env, keep = null } = {}) {
+  const model = claimModel(files, set), opts = { seconds, signal, keep }; let loops = [];
   const base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}) });
   const verdict = (c, level, reason, more = {}) => ({ ...base(c), evidenceLevel: level, evidenceWord: evidenceWord(level), reason, example: null, ...more });
   const record = (claims, z) => {
@@ -37,7 +65,7 @@ export async function proveClaims(files, set, { z3 = null, seconds = 10, signal 
       status: count('violated') ? 'violated' : count('proven') === claims.length ? 'proven' : 'incomplete',
       solver: z?.version ? { name: 'z3', version: z.version } : null,
       inputs: model.ok ? model.inputs.map((x) => x.says) : [], given: set.given, notes: model.notes ?? [], trusted: TRUSTED,
-      scope: model.language && model.language !== 'thunder' ? 'translation' : 'thunder-rule',
+      ...(loops.length ? { loops } : {}), scope: model.language && model.language !== 'thunder' ? 'translation' : 'thunder-rule',
       identity: model.ok ? claimIdentity(files, set, model) : null,
       summary: { proven: count('proven'), violated: count('violated'), unverified: count('unverified') }, claims,
     };
@@ -46,20 +74,30 @@ export async function proveClaims(files, set, { z3 = null, seconds = 10, signal 
   const z = await solver({ path: z3, project, signal, ...(env ? { env } : {}) });
   if (z.reason) return { ...record(model.claims.map((c) => verdict(c, 'unverified', z.reason)), null), problem: { reason: z.reason, file: null, line: null } };
   const can = limitsOf(model), any = await askZ3(z.path, can, opts), run = claimRunner(model);
+  if (model.loops.length && any.answer === 'yes') loops = await checkLoops(model, can, z, opts);
+  const weak = loops.find((l) => l.result !== 'proven'), about = weak && `Line ${weak.line}, the loop: ${weak.says}`;
+  // A real run that breaks the claim, whatever the loop is said to keep.
+  let runs = null; const ran = (c) => { runs ??= loopCases(model).cases.filter((v) => can.every((t) => valueOf(t, v))).map((v) => run(v)); const x = runs.find((y) => !y.failed && y.agrees && y.breaks(c)); return x ? { ...replayed(x), says: valuesText(model, x.values), replayed: 'thunder' } : null; };
   const out = [];
   for (const c of model.claims) {
     if (c.problem) { out.push(verdict(c, 'unverified', c.problem)); continue; }
     if (any.answer === 'no') { out.push(verdict(c, 'unverified', 'No input fits the limits and what is given, so there is nothing to check. Look at "inputs" and "given".', { why: 'empty' })); continue; }
     if (any.answer !== 'yes') { out.push(verdict(c, 'unverified', any.reason)); continue; }
     const hit = await example(z, [...can, c.breaks], model, opts);
-    const query = { query: sha256(hit.query) };
+    const query = { query: sha256(hit.query) }; keep?.push({ name: `claim ${c.id}`, answer: hit.answer, text: hit.query, terms: [...can, c.breaks] });
     if (hit.answer === 'yes') {
       const r = run(hit.vars);
+      // With a loop, an example may only show that what the loop keeps says too little. Thunder ran every round, and decides.
+      if (model.loops.length && (r.failed || !r.agrees || !r.breaks(c))) {
+        const real = ran(c); if (real) { out.push(verdict(c, 'violated', null, { ...query, example: real })); continue; }
+        out.push(verdict(c, 'unverified', about ?? `Line ${model.loops[0].line}, the loop: what it "keeps" is true, but says too little to settle this claim. Add what else stays true in every round.`, { ...query, why: 'loop' })); continue;
+      }
       if (r.failed || !r.agrees || !r.breaks(c)) { out.push(verdict(c, 'unverified', 'Z3 found an example, but Thunder\'s engine does not agree with it. This is a problem in Thunder, not in your rule. Please report it.', { ...query, why: 'disagreement', disagreement: r.failed ?? r.values })); continue; }
       out.push(verdict(c, 'violated', null, { ...query, example: { ...replayed(r), says: valuesText(model, r.values), replayed: 'thunder' } }));
       continue;
     }
     if (hit.answer !== 'no') { out.push(verdict(c, 'unverified', hit.reason, query)); continue; }
+    if (about) { const real = ran(c); if (real) { out.push(verdict(c, 'violated', null, { ...query, example: real })); continue; } out.push(verdict(c, 'unverified', about, { ...query, why: 'loop' })); continue; }
     // Nothing breaks it. Before that counts, it must be a claim that could have been broken.
     const there = await askZ3(z.path, [...can, c.reached], opts);
     if (there.answer === 'no') { out.push(verdict(c, 'unverified', `No input gets as far as "${c.when}", so this claim checks nothing.`, { ...query, why: 'never-reached' })); continue; }

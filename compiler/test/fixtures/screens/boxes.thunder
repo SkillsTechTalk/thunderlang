@@ -1,0 +1,31 @@
+# Every kind of box: a choice from a list (a list that changes, and a value the list doesn't have), dates (one that
+# may be empty), and a password, whose letters are never shown.
+# do: type "Size" "Large"
+# do: type "Day" "2026-02-28"
+# do: type "Day" ""
+# do: type "Day" "2026-02-30"
+# do: type "Until" "2026-03-01"
+# do: type "Until" ""
+# do: type "Password" "open sesame"
+# do: press "Check"
+# do: press "Only small"
+# do: type "Size" "Small"
+
+Screen Order:
+  Remember sizes as a list of text, starting at ["Small", "Large", "Small"]
+  Remember size as text, starting at ""
+  Remember day as date, starting at "2026-12-19" as date
+  Remember until as optional date, starting at nothing
+  Remember password as text, starting at ""
+  Remember note as text, starting at ""
+  Show a choice "Size" for size from sizes
+  Show a date box "Day" for day
+  Show a date box "Until" for until
+  Show a password box "Password" for password
+  Show "{size}, the day after is {1 day after day}. {note}"
+  Show a button "Check":
+    When pressed:
+      Set note to "{the length of password} letters"
+  Show a button "Only small":
+    When pressed:
+      Set sizes to ["Small"]

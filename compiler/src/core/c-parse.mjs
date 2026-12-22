@@ -37,7 +37,11 @@ export function tokenize(src, lang) {
       // (1..3 in C#: the two dots belong to the range.)
       const suffix = /^(?:[uU]?[lL]{1,2}|[fFdDmMnuU])?/.exec(src.slice(i + m.length))[0];
       const hex = /^0[xXbB]/.test(m);
-      const text = m.replace(/_/g, '');
+      let text = m.replace(/_/g, '');
+      // A JavaScript number is one double, however it is spelled: 1.00 and 1 are the same number and print as 1,
+      // 1.50 prints as 1.5, 1e3 as 1000. So the literal is the number JavaScript gives (kept as written when that is
+      // not a plain decimal, such as 1e21).
+      if (js && !/^0[xXbB]/.test(text) && /[.eE]/.test(text) && !suffix) { const said = String(Number(text)); if (/^\d+(?:\.\d+)?$/.test(said)) text = said; }
       const use = hex && /^[fFdD]$/.test(suffix) ? '' : suffix;
       push('num', hex ? String(BigInt(text)) : text, { whole: hex || (!/[.eE]/.test(text) && !/[fFdDmM]/.test(use)), suffix: use.toLowerCase() });
       i += m.length + use.length; continue;

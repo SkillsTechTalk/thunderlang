@@ -1,0 +1,31 @@
+# Two lists can hold the same items and still be two lists.
+# equals asks about the items; "is the same list as" asks whether two names are one list.
+Set x to [1, 2, 3]
+Set y to [1, 2, 3]
+Set z to x
+Say x equals y
+Say x is the same list as y
+Say x is the same list as z
+
+# A copy is a new outer list that still shares its rows; a full copy shares nothing.
+Set grid to [[0, 0], [0, 0]]
+Set shallow to a copy of grid
+Set deep to a full copy of grid
+Set grid at 1 at 1 to 7
+Say "{shallow at 1 at 1} {deep at 1 at 1}"
+
+# Positions start at 1. A number that counts from 0 goes after "at index".
+Set scores to [40, 75, 94]
+Set i to 0
+Say scores at 1
+Say scores at index i
+Set scores at index i to 88
+Say scores at 1
+
+To first changed with rows as list of list of whole number:
+  Set mine to a full copy of rows
+  Set mine at index 0 at index 0 to 9
+  Give "{mine at 1 at 1} {rows at 1 at 1}"
+
+Test "a full copy can change without changing what it copied":
+  Expect first changed with [[1, 2], [3, 4]] to be "9 1"

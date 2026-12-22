@@ -53,7 +53,7 @@ export function library(ns, name) {
   const dflt = ns && ns.default;
   // "default" is the package itself when it exports one thing (module.exports = function …): Use "is-odd" from npm
   // as odd, then odd.default(3).
-  return { name, get(attr) { if (attr === 'default') return dflt ?? undefined; if (ns && attr in ns) return ns[attr]; if (dflt != null && attr in Object(dflt)) return dflt[attr]; return undefined; }, bind(attr) { return attr === 'default' || (ns && attr in ns) ? ns : dflt; } };
+  return { name, package: true, get(attr) { if (attr === 'default') return dflt ?? undefined; if (ns && attr in ns) return ns[attr]; if (dflt != null && attr in Object(dflt)) return dflt[attr]; return undefined; }, bind(attr) { return attr === 'default' || (ns && attr in ns) ? ns : dflt; } };
 }
 
 const describeJsError = (e) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
@@ -67,18 +67,43 @@ function inLibrary(run, reading = false) {
   }
 }
 
+/** What a dot reaches into: a package, or a value a package gave (a Date, a class instance). */
+function reached(on, attr) {
+  if (on?.package === true) return on;
+  const own = on == null || typeof on !== 'object' && typeof on !== 'function' || Array.isArray(on) || [Dec, Money, PyDate, Tuple, PyDict, RecordVal].some((c) => on instanceof c);
+  if (own) throw new ThunderErr('TC508', `"${attr}" with a dot reaches into a library, but this is ${on == null ? 'nothing' : 'a Thunder value'}.`, 'LibraryError');
+  return { name: on.constructor?.name ?? 'value', value: true, get: (a) => on[a], bind: () => on };
+}
+const missing = (lib, attr) => new ThunderErr('TC508', `${lib.value ? `The library value (${lib.name})` : `The npm package "${lib.name}"`} has nothing named "${attr}".`, 'LibraryError');
+
 /** <library>.<attr>(<args>): call the package with JavaScript values and take its answer as a Thunder value. */
-export function callLibrary(lib, attr, args) {
+export function callLibrary(on, attr, args) {
+  const lib = reached(on, attr);
   const what = `${lib.name}.${attr}`;
   const fn = inLibrary(() => lib.get(attr));
-  if (typeof fn !== 'function') throw new ThunderErr('TC508', fn === undefined ? `The npm package "${lib.name}" has nothing named "${attr}".` : `"${what}" is not something to call.`, 'LibraryError');
+  if (typeof fn !== 'function') throw fn === undefined ? missing(lib, attr) : new ThunderErr('TC508', `"${what}" is not something to call.`, 'LibraryError');
   const out = inLibrary(() => fn.apply(lib.bind(attr), args.map(toJs)));
   return inLibrary(() => fromJs(out, what), true);
 }
 
+/** Open db.open("shop.db") as shop: what a package opened. It closes with close(), or the way JavaScript's "using" does. */
+const closer = (v) => ['close', 'closeSync', Symbol.dispose].find((k) => k && v != null && typeof v[k] === 'function');
+export function openLibrary(v) {
+  if (typeof v?.then === 'function') throw new ThunderErr('TC508', 'This is opened later (the package gives a promise), so a block can\'t use it.', 'LibraryError');
+  if (!closer(v)) throw new ThunderErr('TC508', `This can't be opened for a block: ${v == null ? 'nothing' : v.constructor?.name ?? 'it'} has nothing that closes it. Use Set instead.`, 'LibraryError');
+  return v;
+}
+/** The end of the block. After a problem (failed), that problem is told, not one from closing; the block's own end comes right after and has nothing left to do. */
+const done = new Set();
+export function closeLibrary(v, failed) {
+  if (failed) done.add(v); else if (done.delete(v)) return;
+  try { const out = inLibrary(() => v[closer(v)]()); if (typeof out?.then === 'function') out.then(null, () => {}); } catch (e) { if (!failed) throw e; }
+}
+
 /** <library>.<attr> without a call: a value the package exports. */
-export function getLibrary(lib, attr) {
+export function getLibrary(on, attr) {
+  const lib = reached(on, attr);
   const v = inLibrary(() => lib.get(attr));
-  if (v === undefined) throw new ThunderErr('TC508', `The npm package "${lib.name}" has nothing named "${attr}".`, 'LibraryError');
+  if (v === undefined) throw missing(lib, attr);
   return inLibrary(() => fromJs(v, `${lib.name}.${attr}`), true);
 }

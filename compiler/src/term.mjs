@@ -89,10 +89,10 @@ export function paintHelp(text, on = useColor()) {
 }
 
 // ── Thunder Core in the terminal: the same roles as the editor and the site ─────────────────────────────────────
-const CORE_LEADS = new Set(['Set', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'Insert', 'Leave', 'Skip', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
+const CORE_LEADS = new Set(['Set', 'While', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'Swap', 'Insert', 'Open', 'Write', 'Close', 'Leave', 'Skip', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
 // Words that open a line of a rule or mission (decision, rule, when, return, ...): the set the editors color.
 const CONTRACT_LEADS = new Set(['mission', 'goal', 'why', 'because', 'decision', 'inputs', 'input', 'outputs', 'output', 'rule', 'when', 'return', 'default', 'otherwise', 'examples', 'case', 'scenario', 'given', 'expect', 'test', 'verify', 'guarantees', 'guarantee', 'never', 'requires', 'constraints', 'assumptions', 'risks', 'target', 'style', 'owner', 'ownership', 'contract', 'purpose', 'note', 'service', 'event', 'api', 'database', 'lifecycle', 'state', 'transition']);
-const CORE_JOIN = new Set(['any', 'every', 'down', 'up', 'taken', 'rounded', 'remainder', 'reversed', 'numbered', 'paired', 'shifted', 'bits', 'to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
+const CORE_JOIN = new Set(['any', 'every', 'down', 'up', 'taken', 'rounded', 'remainder', 'reversed', 'numbered', 'separate', 'paired', 'shifted', 'bits', 'to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
 const CORE_VALUES = new Set(['infinity', 'yes', 'no', 'nothing', 'true', 'false']);
 const CORE_KINDS = new Set(['text', 'money', 'number', 'whole', 'date', 'optional', 'list', 'map']);
 const TOKENS = /("(?:[^"\\]|\\.)*"?)|((?<=\s)#.*$)|(-?\$\d[\d,]*(?:\.\d+)?|\d+(?:\.\d+)?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
@@ -106,6 +106,10 @@ export function paintThunderLine(line, on = useColor()) {
   const recDef = /^\s*An? [A-Z]\w*(?: [A-Z]\w*)* has:/.test(line);
   const fieldLine = /^\s*[a-z][a-z0-9_]*(?: [a-z][a-z0-9_]*)*:\s+\S/.test(line);
   const kindLine = /^\s+[A-Z][\w ]* is (?:an? )?(?:optional )?(?:text|money|number|whole number|date|yes\/no|list|map)\b/.test(line);
+  // Put scores in heap order, after adding x, each item in: words that are Thunder's only in these phrases.
+  // (So are "queue" in an empty queue and a queue of xs, and "front" in to the front of q.)
+  const heapLine = /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line);
+  const phrase = (m) => { const b = line.slice(0, m.index), a = line.slice(m.index + m[0].length); return (m[0] === 'heap' && /\bin $/.test(b) && /^ order\b/.test(a)) || (m[0] === 'order' && /\bin heap $/.test(b)) || (m[0] === 'adding' && /\b(?:after|before) $/.test(b)) || (m[0] === 'item' && /\bof each $/.test(b) && /^ in\b/.test(a)) || ((m[0] === 'after' || m[0] === 'before') && /^ adding\b/.test(a)) || (m[0] === 'queue' && (/\ban empty $/.test(b) || (/\ba $/.test(b) && /^ of\b/.test(a)))) || (m[0] === 'front' && /\bto the $/.test(b) && /^ of\b/.test(a)); };
   let out = '', leading = true, inName = false, beforeColon = fieldLine, first = true;
   for (const m of line.matchAll(TOKENS)) {
     const [t, str, comment, num, word, space] = m;
@@ -120,10 +124,13 @@ export function paintThunderLine(line, on = useColor()) {
     else if (kindLine && first) code = '36';
     else if (kindLine && (CORE_KINDS.has(t) || CORE_VALUES.has(t))) code = '36;1';
     else if (leading && CONTRACT_LEADS.has(t)) code = '1;35';
-    else if (leading && CORE_LEADS.has(t)) { code = '1;35'; inName = fnDef && t === 'To'; }
+    else if (leading && (CORE_LEADS.has(t) || (heapLine && t === 'Put'))) { code = '1;35'; inName = fnDef && t === 'To'; }
+    else if (!inName && phrase(m)) code = '35';
     else if (inName) code = '34';
     else if (CORE_VALUES.has(t)) code = '33';
     else if (t === 'each' && /^\s*For each/.test(line)) code = '1;35';
+    else if (t === 'becomes') code = '1;35'; // low becomes middle + 1: the statement word
+    else if (t === 'below' || t === 'above' || t === 'exists') code = '35';
     else if (CORE_JOIN.has(t)) code = '35';
     else if (/^[A-Z]/.test(t) && (recDef || !first)) code = '36';
     out += code ? ansi(code, t, on) : t;

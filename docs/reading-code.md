@@ -86,6 +86,12 @@ the errors it can answer with and how many requests can, and what each file can 
 listed. `thunder read <folder> --list`, or any filter (`--search`, `--answer`, `--kind`, `--path`), gives the
 searchable list.
 
+**A file Thunder does not read says so.** A Makefile, a Nix file, a GitLab CI or Azure pipeline, an Ansible playbook, plain
+YAML or JSON, a batch file, or any extension Thunder does not know is not read as some other language. `thunder read
+Makefile` stops with "Thunder does not read Makefiles yet, so it says nothing about Makefile" (exit status 2), and
+`readCode` gives `language: 'not-read'`, no items, and the reason in `notRead`. If the file holds code in a language
+Thunder reads, name it: `thunder read build.inc --from python`.
+
 - `--list` gives the item list instead (each item, its rules in Thunder, and the lines Thunder did not read).
 - `--json` gives the same reading as data, for OpenThunder and other tools.
 - `--search` keeps items whose name, inputs, conditions, answers, or plain-English reading contain every word you give.
@@ -290,3 +296,106 @@ Promises: the answer is balance minus amount (never below 0)
 - **No guessing.** A clause that Thunder cannot say completely in words is shown as its own code, marked `?`. In 298 of Rattle's own test programs and examples, 1,120 of 1,712 contract lines came out in words (December 2026).
 - **Reviews compare contracts.** `thunder review` marks a removed or changed promise, or a new need, as a risk, because code that calls the function may rely on it. This holds even when the code inside did not change.
 - **Translating to Thunder is at an early stage.** `thunder read account.rt --as-core` prints functions that work on numbers, text, and yes/no values. Most real Rattle code uses methods, borrowed values, and generics, which are refused with the reason. In the same 298 files, 73 of 1,366 functions came out whole. The contract is kept as comments, because the proof was about the Rattle code and not about the translation.
+
+### Write it back as Rattle (experimental)
+
+Read a Rattle file as Thunder, change one function, and write it back. Thunder rewrites only the body of what you
+changed:
+
+```
+   account.rt ──▶ Thunder ──▶ you change `fee` ──▶ account.rt
+                                                    fee's marks, signature, and contract: the file's own text
+                                                    fee's body: new, written by Thunder
+                                                    every other function: byte for byte as it was
+```
+
+```js
+import { codeToCore, coreToRattle } from "@skillstech/thunderlang/program";
+
+const reading = codeToCore(source, "rattle");                 // Rattle as Thunder
+const edited = reading.core.replace("Give 5", "Give 3");      // your change
+const r = coreToRattle(edited, { original: source, reading });
+r.rattle;     // the file, with one body rewritten
+r.functions;  // for each function: kept (the file's own text) or written (by Thunder), and why not if neither
+r.checked;    // always false: Thunder does not run Rattle
+```
+
+- **Proofs you did not touch still fit.** A function you did not change is the same text, so its proof is about the
+  same code. A file with no change comes back identical.
+- **The contract is never rewritten.** `requires`, `ensures`, `#[total]`, and the signature stay as you wrote them. A
+  proof that names steps of the old body (a branch, a loop) has to be redone in Rattle, and Thunder says so.
+- **What Thunder will not do, it says.** It adds no function to a Rattle file and removes none. It leaves a body with
+  proof steps in it (`prove!`, `ghost`) alone. `r.ok` is then false, and the file keeps its own text there.
+- **Not checked by Rattle.** Thunder marks the file it changed with a first line that says so. Rattle's compiler
+  needs x86-64 Linux and several hours to build, and Thunder never runs it. Build the file with Rattle to check it.
+
+### A Thunder rule as Rattle (experimental)
+
+A rule and its [claims](./claims.md) become one Rattle function. What is given becomes `requires`; each claim becomes
+a named `ensures`:
+
+```thunder
+To shipping with total as money and member as yes/no:
+  Give $0 when member or total is at least $50
+  Give $5
+```
+
+```js
+const r = coreToRattle(rule, { claims, file: "Shipping.thunder" }); // claims: readClaims(text).claims
+```
+
+```rust
+// Written by Thunder from Shipping.thunder. Experimental: written by Thunder, not checked by Rattle. …
+// Whole numbers and money are u64 here, because the claims say they are never below 0. Money is whole cents.
+#[total]
+pub fn shipping(total: u64, member: bool) -> u64
+    ensures ship_1 { member ≡ true → result ≡ 0 }
+    ensures ship_2 { total ≥ 5000 → result ≡ 0 }
+{
+    if member || total >= 5000 {
+        return 0;
+    }
+    500
+}
+```
+
+Only what means exactly the same is written. Whole numbers, money (as whole cents), yes/no, fixed answers such as
+`"approve"` (an `enum`), and lists of numbers are. Text, decimals, records, and saved data are refused with the line
+and the reason. A claim Thunder cannot say exactly in Rattle is left out and listed in `left`, and `ok` is false: for
+example a subtraction, because Rattle's minus on whole numbers stops at 0 and Thunder's goes below. Thunder's whole
+numbers have no limit; Rattle makes you prove that none overflows, so the two can never quietly differ.
+
+### Check a Rattle contract without Rattle (on Thunder's translation)
+
+`claimsFromRattle` turns each contract into a claims file. `thunder prove` then checks it with Z3 and shows an input
+that breaks it:
+
+```js
+import { codeToCore, claimsFromRattle } from "@skillstech/thunderlang/program";
+const [first] = claimsFromRattle(codeToCore(source, "rattle"), { file: "approve.rt" });
+// first.claims: a claims file. first.left: the clauses with no exact Thunder condition, never dropped quietly.
+```
+
+```text
+  ✔ Proven      ONLY   Rattle: if the answer is yes, then amount is at most 10000, and days is at most 30
+  ✘ Violated    EVERY  Rattle: if amount is at most 10000, and days is at most 30, then the answer is yes
+      Broken when amount is 0 and days is 30: it gives no. Run again in Thunder: the same.
+```
+
+This is about **Thunder's translation** of the function, and the result says so. It is a fast first check with an
+example you can run. It is not Rattle's proof: that covers the real code, down to the machine. A Thunder claim is
+also a little stricter: it is broken when the function stops, where Rattle's `ensures` speaks only of calls that return.
+
+### A need, checked when it runs
+
+Rattle makes every caller prove a `requires`, and checks nothing when the program runs. Code translated to Thunder has
+callers nobody proved. With `codeToCore(source, "rattle", { contracts: "checks" })`, each need Thunder can say exactly
+becomes a first line of the function, in every language Thunder writes:
+
+```thunder
+#   Needs (checked when this runs): amount is at most balance
+To withdraw with balance as whole number and amount as whole number:
+  Stop with "Needs: amount is at most balance" when not (amount is at most balance)
+```
+
+Without the option nothing changes: a contract stays comments, as before.

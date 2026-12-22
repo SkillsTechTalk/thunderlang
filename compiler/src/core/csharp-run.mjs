@@ -4,13 +4,14 @@
 // Program.cs that runs the program (`dotnet ThunderProgram.dll`) or its tests (`dotnet ThunderProgram.dll test`).
 // Several programs can share one build (one namespace each, picked by number), which is how the conformance tests
 // keep .NET's build time down.
-import { nativeRefusals } from './native-libraries.mjs';
+import { programOf } from './files.mjs';
 import { writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { toCSharp, pythonOnlyUses, classOf, cs } from './target-csharp.mjs';
 import { npmRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
 import { diag } from './diagnostics.mjs';
+import { libraryRefusals } from './libraries.mjs';
 import { removeStale } from './stale-files.mjs';
 
 export const CS_RUNTIME = readFileSync(new URL('./ThunderRuntime.cs', import.meta.url), 'utf8');
@@ -18,7 +19,7 @@ export const ASSEMBLY = 'ThunderProgram';
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function csharpDiagnostics(result) {
-  return [...nativeRefusals(result.info, 'csharp'), ...npmRefusals(result.info, 'C#', diag), ...storeRefusals(result.info, 'C#', diag), ...httpRefusals(result.info, 'C#', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...libraryRefusals(result.info, 'csharp', 'C#'), ...npmRefusals(result.info, 'C#', diag), ...storeRefusals(result.info, 'C#', diag), ...httpRefusals(result.info, 'C#', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to C#, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -60,6 +61,10 @@ const csproj = (major, packages = [], invariant = true) => `<Project Sdk="Micros
     <TargetFramework>net${major}.0</TargetFramework>
     <AssemblyName>${ASSEMBLY}</AssemblyName>
     <RootNamespace>${ASSEMBLY}</RootNamespace>
+    <!-- No ThunderProgram.exe or separate .pdb: programs run with dotnet bin/….dll, and MSBuild cannot copy either one into a
+         folder with a ' in its name. The debug symbols go inside the .dll, so a crash still names its line. -->
+    <UseAppHost>false</UseAppHost>
+    <DebugType>embedded</DebugType>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <InvariantGlobalization>${invariant}</InvariantGlobalization>
@@ -82,7 +87,7 @@ export function compileCSharp(results, namespace = ASSEMBLY) {
   const src = results.filter((r) => r.kind !== 'test');
   const out = {};
   for (const r of results) {
-    const imports = r.kind === 'test' ? src.map((s) => ({ module: s.module, names: exportedNames(s) })) : [];
+    const imports = (r.kind === 'test' ? src : r.uses ?? []).map((s) => ({ module: s.module, names: exportedNames(s) }));
     out[r.module] = toCSharp(r.program, r.info, { source: r.file, module: r.module, namespace, imports });
   }
   return out;
@@ -96,7 +101,7 @@ function runCode(results, entry, namespace, indent) {
     ...results.map((r) => `${q(r.module)}.Init();`),
     `T.runTests(new (string, (string, System.Action, int)[])[] { ${results.map((r) => `(${cs(r.file)}, ${q(r.module)}.THUNDER_TESTS)`).join(', ')} });`,
   ];
-  const run = entry ? [`${q(entry.module)}.Init();`, `T.run(${q(entry.module)}.main);`] : [];
+  const run = entry ? [...programOf(entry).map((r) => `${q(r.module)}.Init();`), `T.run(${q(entry.module)}.main);`] : [];
   return { tests: tests.map((l) => pad + l).join('\n'), run: run.map((l) => pad + l).join('\n') };
 }
 
@@ -186,8 +191,9 @@ ${cases.join('\n')}
 /** dotnet build the project in `outDir` into outDir/bin. { ok, output } or { error } when there is no .NET SDK. */
 export function buildCSharp(outDir, { dotnet = findDotnet() } = {}) {
   if (dotnet.error) return { ok: false, error: dotnet.error };
-  const r = spawnSync(dotnet.cmd, ['build', join(outDir, `${ASSEMBLY}.csproj`), '-nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly', '-o', join(outDir, 'bin')], {
-    encoding: 'utf8', env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1' }, maxBuffer: 64 * 1024 * 1024,
+  // Paths relative to outDir: MSBuild reads a ' in a folder name as a quote, so a full path that has one breaks the build.
+  const r = spawnSync(dotnet.cmd, ['build', `${ASSEMBLY}.csproj`, '-nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly', '-o', 'bin'], {
+    cwd: outDir, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1' }, maxBuffer: 64 * 1024 * 1024,
   });
   return { ok: r.status === 0, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }

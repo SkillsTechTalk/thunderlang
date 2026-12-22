@@ -78,3 +78,8 @@ test('thunder build records what it was made from: the same twice, and different
   writeFileSync(file, `Use statistics as stats\n\n${RULE}`); const two = JSON.parse(build('python'));
   assert.notEqual(two.sources[0].sha256, j.sources[0].sha256); assert.deepEqual(two.libraries, [{ from: 'python', name: 'statistics' }]);
 }));
+
+test('a program only one language can run is "not compared", never "agrees"', () => inFolder(`Use statistics as stats\n\n${RULE}\nTest "a library":\n  Expect stats.mean([1, 3]) to be 2\n`, (file, dir) => {
+  const r = testEverywhere({ root: null, single: file, targets: ['python'], cwd: dir }); if (r.targets[0].state === 'not installed') return;
+  assert.equal(r.targets[0].state, 'not compared'); assert.equal(r.complete, false); assert.match(r.targets[0].why, /2 of 2|3 of 3|\d+ of \d+ tests pass here/); assert.match(renderEverywhere(r), /could not run this program/);
+}));

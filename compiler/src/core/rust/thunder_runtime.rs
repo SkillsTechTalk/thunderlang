@@ -15,7 +15,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::rc::Rc;
@@ -461,7 +461,22 @@ pub fn thunder_err(code: &'static str, m: String, py_type: &str) -> TErr { TErr 
 pub fn py_err(py_type: &str, m: String) -> TErr { TErr { code: None, py_type: py_type.to_string(), message: m, arg: None, at: None } }
 
 /// Raise an error: it unwinds to the nearest frame (or "If this fails", or an Expect that wants it).
-pub fn raise(e: TErr) -> ! { std::panic::panic_any(e) }
+pub fn raise(e: TErr) -> ! {
+    if !std::thread::panicking() { HOOK.call_once(say_where); }
+    std::panic::panic_any(e)
+}
+static HOOK: std::sync::Once = std::sync::Once::new();
+/// In an app of its own: say a Thunder error's line once, when it leaves Thunder, before what the app's own panic hook does.
+fn say_where() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(e) = info.payload().downcast_ref::<TErr>() {
+            if FRAMES.try_with(|f| f.try_borrow().map(|f| !f.is_empty()).unwrap_or(false)).unwrap_or(false) { return; }
+            eprintln!("{}", describe_error(e));
+        }
+        before(info);
+    }));
+}
 pub fn Stop(m: String) -> ! { raise(thunder_err("TC507", m, "Stop")) }
 fn rule_broken(m: String) -> ! { raise(thunder_err("TC504", m, "RuleBroken")) }
 fn expectation_failed(m: String) -> ! { raise(thunder_err("TC505", m, "ExpectationFailed")) }
@@ -636,6 +651,9 @@ pub enum Value {
     List(Rc<RefCell<Items>>),
     Tuple(Rc<Vec<Value>>),
     Map(Rc<RefCell<PyDict>>),
+    /// A queue: items in a row that is quick at both ends (Python's collections.deque). The items sit in a ring of
+    /// slots, so adding or taking at either end moves no other item. Held by reference, as a list is.
+    Queue(Rc<RefCell<VecDeque<Value>>>),
     Record(Rc<RefCell<Rec>>),
     Date(i64, i64, i64),
     Func(Rc<FuncVal>),
@@ -737,6 +755,7 @@ pub fn type_name(v: &Value) -> String {
         Money(_) => "Money".into(),
         List(_) => "list".into(),
         Tuple(_) => "tuple".into(),
+        Queue(_) => "collections.deque".into(),
         Map(_) => if is_set(v) { "set" } else { "dict" }.into(),
         Date(..) => "datetime.date".into(),
         Record(r) => r.borrow().kind.py.to_string(),
@@ -755,6 +774,7 @@ pub fn describe(v: &Value) -> String {
         Int(_) | Dec(_) => format!("the number {}", show_s(v)),
         Money(_) => money_str(v),
         Func(f) => format!("the function {}", f.text),
+        Queue(_) => "a queue".into(),
         _ => format!("a value ({})", short_name(v)),
     }
 }
@@ -778,7 +798,7 @@ impl Inside {
     }
 }
 impl Drop for Inside { fn drop(&mut self) { INSIDE.with(|d| d.set(d.get() - 1)); } }
-fn holds_others(v: &Value) -> bool { matches!(v, List(_) | Tuple(_) | Map(_) | Record(_)) }
+fn holds_others(v: &Value) -> bool { matches!(v, List(_) | Tuple(_) | Map(_) | Record(_) | Queue(_)) }
 fn each_s<'a>(items: impl Iterator<Item = &'a Value>, f: fn(&Value) -> String) -> String { items.map(f).collect::<Vec<_>>().join(", ") }
 
 /// show(v): a value the way Thunder says it.
@@ -791,6 +811,7 @@ pub fn show_s(v: &Value) -> String {
         Dec(d) => { let t = d.to_fixed(None, false); let t = if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t }; if t == "-0" { "0".to_string() } else { t } } // zero has no sign
         List(items) => format!("[{}]", each_s(items.borrow().iter(), show_s)),
         Tuple(items) => format!("[{}]", each_s(items.iter(), show_s)),
+        Queue(items) => format!("[{}]", each_s(items.borrow().iter(), show_s)), // front first, as a list of the same items
         Map(m) if m.borrow().set => format!("{{{}}}", each_s(m.borrow().iter().map(|(k, _)| k), show_s)),
         Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", show_s(k), show_s(x))).collect::<Vec<_>>().join(", ")),
         Record(r) => { let r = r.borrow(); format!("{}({})", r.kind.py.trim_end_matches('_'), r.kind.fields.iter().map(|(f, _)| format!("{}: {}", f.replace('_', " ").trim(), show_s(&r.get(f).unwrap_or(Nothing)))).collect::<Vec<_>>().join(", ")) }
@@ -825,6 +846,7 @@ pub fn py_repr(v: &Value) -> String {
         Dec(d) => format!("Decimal('{}')", d.to_sci()),
         Money(a) => format!("Money('{}')", a.to_fixed(None, false)),
         List(items) => format!("[{}]", each_s(items.borrow().iter(), py_repr)),
+        Queue(items) => format!("deque([{}])", each_s(items.borrow().iter(), py_repr)),
         Tuple(items) => if items.len() == 1 { format!("({},)", py_repr(&items[0])) } else { format!("({})", each_s(items.iter(), py_repr)) },
         Map(m) if m.borrow().set => format!("{{{}}}", each_s(m.borrow().iter().map(|(k, _)| k), py_repr)),
         Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, x)| format!("{}: {}", py_repr(k), py_repr(x))).collect::<Vec<_>>().join(", ")),
@@ -866,6 +888,7 @@ pub fn truthy(v: &Value) -> bool {
         List(l) => !l.borrow().is_empty(),
         Tuple(t) => !t.is_empty(),
         Map(m) => m.borrow().len() > 0,
+        Queue(q) => !q.borrow().is_empty(),
         _ => true,
     }
 }
@@ -945,6 +968,7 @@ pub fn py_len(v: &Value) -> Value {
         List(l) => int_n(l.borrow().len() as i64),
         Tuple(t) => int_n(t.len() as i64),
         Map(m) => int_n(m.borrow().len() as i64),
+        Queue(q) => int_n(q.borrow().len() as i64),
         _ => type_err(format!("object of type '{}' has no len()", type_name(v))),
     }
 }
@@ -956,6 +980,7 @@ pub fn py_iter(v: Value) -> Vec<Value> {
         Tuple(t) => t.as_ref().clone(),
         Text(s) => s.chars().map(|c| string(c.to_string())).collect(),
         Map(m) => m.borrow().keys(),
+        Queue(q) => q.borrow().iter().cloned().collect(),
         _ => type_err(format!("'{}' object is not iterable", type_name(&v))),
     }
 }
@@ -1122,6 +1147,7 @@ fn same(a: &Value, b: &Value) -> bool {
         (List(x), List(y)) => Rc::ptr_eq(x, y),
         (Tuple(x), Tuple(y)) => Rc::ptr_eq(x, y),
         (Map(x), Map(y)) => Rc::ptr_eq(x, y),
+        (Queue(x), Queue(y)) => Rc::ptr_eq(x, y),
         (Record(x), Record(y)) => Rc::ptr_eq(x, y),
         (Func(x), Func(y)) => x.id == y.id && x.caps.iter().zip(y.caps.iter()).all(|(p, q)| same(p, q)),
         _ => false,
@@ -1144,6 +1170,8 @@ pub fn eq_v(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (List(x), List(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| same(p, q) || eq_v(p, q)) }
         (Tuple(x), Tuple(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| eq_v(p, q)),
+        // A queue equals a queue with the same items in the same order (never a list).
+        (Queue(x), Queue(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| same(p, q) || eq_v(p, q)) }
         (Map(x), Map(y)) => { let (x, y) = (x.borrow(), y.borrow()); x.set == y.set && x.len() == y.len() && x.iter().all(|(k, v)| y.at(k).map_or(false, |(_, w)| eq_v(v, w))) }
         (Record(x), Record(y)) => { let (x, y) = (x.borrow(), y.borrow()); Rc::ptr_eq(&x.kind, &y.kind) && x.kind.fields.iter().all(|(f, _)| eq_v(&x.get(f).unwrap_or(Nothing), &y.get(f).unwrap_or(Nothing))) }
         (Date(a1, b1, c1), Date(a2, b2, c2)) => a1 == a2 && b1 == b2 && c1 == c2,
@@ -1199,6 +1227,7 @@ pub fn contains_v(container: &Value, item: &Value) -> bool {
         Map(m) => m.borrow().has(item),
         List(l) => l.borrow().iter().any(|x| same(x, item) || eq_v(x, item)),
         Tuple(t) => t.iter().any(|x| eq_v(x, item)),
+        Queue(q) => q.borrow().iter().any(|x| same(x, item) || eq_v(x, item)),
         _ => type_err(format!("argument of type '{}' is not iterable", type_name(container))),
     }
 }
@@ -1560,7 +1589,65 @@ pub fn set_attr(obj: Value, name: &str, value: Value) {
     }
 }
 fn field_names(key: &str) -> [String; 5] { let low = key.to_lowercase(); [key.to_string(), key.replace(' ', "_"), low.clone(), low.replace(' ', "_"), format!("{}_", low.replace(' ', "_"))] }
+// The calendar: the same one before and after 1582, years 1 to 9999. Day 0 is 1970-01-01.
+const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+fn day_number(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, doy) = (y.div_euclid(400), (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1);
+    let yoe = y - era * 400;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+fn date_of_day(n: i64) -> Value {
+    let z = n + 719468;
+    let (era, doe) = (z.div_euclid(146097), z.rem_euclid(146097));
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    Date(yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, doy - (153 * mp + 2) / 5 + 1)
+}
+fn date_for(v: &Value, what: &str) -> (i64, i64, i64) {
+    if let Date(y, m, d) = v { (*y, *m, *d) } else { kind_mismatch(format!("{}, but this is {}.", what, describe(v))) }
+}
+/// 3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter.
+pub fn moved_date(n: Value, step: Value, way: Value, date: Value) -> Value {
+    let (unit, way) = (py_str_s(&step), py_str_s(&way));
+    let what = format!("\"{}s {}\"", unit, way);
+    let count = whole_for(&n, &format!("{} moves by", what));
+    let (y, m, d) = date_for(&date, &format!("{} needs a date", what));
+    if let Some(steps) = count.to_i64().filter(|k| (-4000000..=4000000).contains(k)) {
+        let by = steps * if way == "before" { -1 } else { 1 };
+        if unit == "day" || unit == "week" {
+            let to = day_number(y, m, d) + by * if unit == "week" { 7 } else { 1 };
+            if (-719162..=2932896).contains(&to) { return date_of_day(to); }
+        } else {
+            let months = y * 12 + m - 1 + by * if unit == "year" { 12 } else { 1 };
+            let (year, month) = (months.div_euclid(12), months.rem_euclid(12) + 1);
+            if (1..=9999).contains(&year) {
+                let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+                let last = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(month - 1) as usize];
+                return Date(year, month, d.min(last));
+            }
+        }
+    }
+    conversion_failed(format!("{} {}{} {} {} is outside the calendar (the years 1 to 9999).", show_s(&n), unit, if *count == big(1) { "" } else { "s" }, way, iso(y, m, d)))
+}
+/// days from start to due: below 0 when due is earlier.
+pub fn days_from(a: Value, b: Value) -> Value {
+    let what = "\"days from … to …\" needs two dates";
+    let (from, to) = (date_for(&a, what), date_for(&b, what));
+    Int(big(day_number(to.0, to.1, to.2) - day_number(from.0, from.1, from.2)))
+}
 pub fn get_field(obj: Value, key: &str) -> Value {
+    if let Date(y, m, d) = &obj {
+        match key.to_lowercase().as_str() {
+            "day" => return Int(big(*d)),
+            "month" => return Int(big(*m)),
+            "year" => return Int(big(*y)),
+            "weekday" => return text(WEEKDAYS[(day_number(*y, *m, *d) + 719162).rem_euclid(7) as usize]),
+            _ => {}
+        }
+    }
     if matches!(obj, Nothing) { missing_value(format!("This value is nothing, so it has no {}.", key)) }
     let names = field_names(key);
     if let Map(m) = &obj {
@@ -1630,8 +1717,28 @@ fn position_of_item(position: &Value) -> &BigInt { if let Int(n) = position { n 
 /// The item at a position (they start at 1), or None past either end.
 fn pick(items: &[Value], position: &BigInt) -> Option<Value> { position.to_i64().filter(|&i| i >= 1 && i <= items.len() as i64).map(|i| items[i as usize - 1].clone()) }
 fn no_item(position: &BigInt, n: usize, what: &str, one: &str) -> ! { missing_value(format!("There is no item {}: the {} has {} {}{}.", position.to_string(), what, n, one, if n == 1 { "" } else { "s" })) }
+/// xs at index i: i counted from 0, checked against xs, then the position (i + 1) the lookup takes.
+pub fn index_in(c: Value, i: Value) -> Value {
+    let p = if let Int(n) = &i { n.clone() } else { kind_mismatch(format!("An index is a whole number, not {}.", describe(&i))) };
+    let (n, what, one) = match &c {
+        List(l) => (l.borrow().len() as i64, "list", "item"),
+        Tuple(t) => (t.len() as i64, "list", "item"),
+        Queue(q) => (q.borrow().len() as i64, "queue", "item"),
+        Text(t) => (t.chars().count() as i64, "text", "letter"),
+        _ => (-1, "list", "item"),
+    };
+    if n < 0 || (!p.is_neg() && p.cmp(&big(n)) == Ordering::Less) { return Int(p.add(&big(1))); }
+    if n == 0 { missing_value(format!("There is no index {}: the {} is empty.", p.to_string(), what)); }
+    missing_value(format!("There is no index {}: the {} has {} {}{} (indexes 0 to {}).", p.to_string(), what, n, one, if n == 1 { "" } else { "s" }, n - 1))
+}
 pub fn item_at(items: Value, position: Value, dflt: Option<Value>) -> Value {
     let pos = position_of_item(&position);
+    // q at 1: a queue's items have positions too, front first (the item there is found without moving any).
+    if let Queue(q) = &items {
+        let q = q.borrow();
+        let found = pos.to_i64().filter(|&i| i >= 1 && i <= q.len() as i64).map(|i| q[i as usize - 1].clone());
+        return match found.or(dflt) { Some(x) => x, None => no_item(pos, q.len(), "queue", "item") };
+    }
     let (found, n) = match &items {
         List(l) => { let l = l.borrow(); (pick(&l, pos), l.len()) }
         Tuple(t) => (pick(t, pos), t.len()),
@@ -1667,7 +1774,7 @@ pub fn set_entry(c: Value, k: Value, v: Value) {
 }
 pub fn entry(c: Value, k: Value, dflt: Option<Value>) -> Value {
     match &c {
-        List(_) | Tuple(_) => item_at(c, k, dflt),
+        List(_) | Tuple(_) | Queue(_) => item_at(c, k, dflt),
         Text(t) => letter_at(t, &k, dflt),
         Map(d) => { if let Some(x) = d.borrow().get(&k).or(dflt) { return x; } missing_value(format!("There is no entry for {}.", show_s(&k))) }
         Nothing => missing_value(format!("This value is nothing, so it has no entry for {}.", show_s(&k))),
@@ -1690,6 +1797,7 @@ pub fn map_get(m: Value, k: Value, dflt: Option<Value>) -> Value {
 
 pub fn add_to(target: Value, value: Value) -> Value {
     if let List(l) = &target { l.borrow_mut().push(value); return target; }
+    if let Queue(q) = &target { q.borrow_mut().push_back(value); return target; }
     if is_set(&target) { if let Map(d) = &target { d.borrow_mut().set(value, Bool(true)); } return target; }
     add(target, value)
 }
@@ -1728,8 +1836,8 @@ pub fn apply_op(op: &str, a: Value) -> Value {
         "count" | "length" => py_len(&a),
         "min" => { let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no smallest item.".into()) } let mut best = items[0].clone(); for x in items.into_iter().skip(1) { if compare_v("<", &x, &best) { best = x; } } best }
         "max" => { let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no largest item.".into()) } let mut best = items[0].clone(); for x in items.into_iter().skip(1) { if compare_v(">", &x, &best) { best = x; } } best }
-        "first" => { let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no first item.".into()) } items[0].clone() }
-        "last" => { let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no last item.".into()) } items[items.len() - 1].clone() }
+        "first" => { if let Queue(q) = &a { return match q.borrow().front() { Some(x) => x.clone(), None => missing_value("An empty queue has no first item.".into()) }; } let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no first item.".into()) } items[0].clone() }
+        "last" => { if let Queue(q) = &a { return match q.borrow().back() { Some(x) => x.clone(), None => missing_value("An empty queue has no last item.".into()) }; } let items = py_iter(a); if items.is_empty() { missing_value("An empty list has no last item.".into()) } items[items.len() - 1].clone() }
         "words" => list(py_split(&py_str_s(&a)).iter().map(|p| strip_punct(p)).filter(|p| !p.is_empty()).map(string).collect()),
         "lines" => list(split_lines(&str_method(&a, "splitlines"))),
         "lowercase" => string(str_method(&a, "lower").to_lowercase()),
@@ -1748,6 +1856,32 @@ pub fn apply_op(op: &str, a: Value) -> Value {
         "values" => if let Map(d) = &a { list(d.borrow().values()) } else { raise(attr_err(&a, "values")) },
         "code" => { let t = text_of(&a, "\"the code of\""); let mut cs = t.chars(); match (cs.next(), cs.next()) { (Some(c), None) => int_n(c as i64), _ => kind_mismatch(format!("\"the code of\" needs one letter, but it is {}.", describe(&a))) } }
         "character" => match if let Int(n) = &a { n.to_i64().and_then(|i| u32::try_from(i).ok()).and_then(char::from_u32) } else { None } { Some(c) => string(c.to_string()), None => kind_mismatch(format!("\"the character of\" needs a letter's number, but it is {}.", describe(&a))) },
+        "gcd" => {
+            let mut g = BigInt::zero();
+            for x in py_iter(a) {
+                match &x {
+                    Int(n) => { let mut y = n.abs(); while !y.is_zero() { let r = g.divrem(&y).1; g = y; y = r; } }
+                    _ => kind_mismatch(format!("\"the greatest common divisor of\" needs whole numbers, but one is {}.", describe(&x))),
+                }
+            }
+            Int(g)
+        }
+        "binaryText" => match &a {
+            Int(n) => {
+                // (Halved again and again: each remainder is the next digit, from the right.)
+                let mut m = n.mag.clone(); let mut bits: Vec<u8> = Vec::new();
+                while !mag_is_zero(&m) {
+                    let mut carry = 0u64;
+                    for i in (0..m.len()).rev() { let cur = carry * BASE + m[i] as u64; m[i] = (cur / 2) as u32; carry = cur % 2; }
+                    bits.push(b'0' + carry as u8);
+                    trim(&mut m);
+                }
+                if bits.is_empty() { bits.push(b'0'); }
+                bits.reverse();
+                string(format!("{}{}", if n.neg && !mag_is_zero(&n.mag) { "-" } else { "" }, String::from_utf8(bits).unwrap()))
+            }
+            _ => kind_mismatch(format!("\"the binary text of\" needs a whole number, but it is {}.", describe(&a))),
+        },
         _ => raise(py_err("NameError", format!("name '{}' is not defined", op))),
     }
 }
@@ -1916,6 +2050,7 @@ pub fn counted(lo: Value, hi: Value, by: Value, down: Value) -> Value {
 }
 /// Is there an item to take? Then how many there are.
 fn taking(v: &Value, which: &str) -> usize {
+    if let Queue(q) = v { let n = q.borrow().len(); if n == 0 { missing_value(format!("The queue is empty, so there is no {} item to take.", which)) } return n; }
     let n = match v { Map(d) if d.borrow().set => d.borrow().len(), _ => changeable(v, "Items are taken from").borrow().len() };
     if n == 0 { missing_value(format!("The list is empty, so there is no {} item to take.", which)) }
     n
@@ -1924,12 +2059,14 @@ fn take_key(v: &Value, k: Option<Value>) -> Value { if let (Map(d), Some(k)) = (
 pub fn take_first(v: Value) -> Value {
     taking(&v, "first");
     if let List(l) = &v { return l.borrow_mut().remove(0); }
+    if let Queue(q) = &v { return q.borrow_mut().pop_front().unwrap(); }
     let k = if let Map(d) = &v { d.borrow().iter().next().map(|(k, _)| k.clone()) } else { None };
     take_key(&v, k)
 }
 pub fn take_last(v: Value) -> Value {
     let n = taking(&v, "last");
     if let List(l) = &v { return l.borrow_mut().remove(n - 1); }
+    if let Queue(q) = &v { return q.borrow_mut().pop_back().unwrap(); }
     let k = if let Map(d) = &v { d.borrow().iter().next_back().map(|(k, _)| k.clone()) } else { None };
     take_key(&v, k)
 }
@@ -1940,8 +2077,10 @@ fn take_best(v: Value, op: &str) -> Value {
     let i = best(&keys, op);
     take_key(&v, Some(keys.swap_remove(i)))
 }
-pub fn take_smallest(v: Value) -> Value { taking(&v, "smallest"); take_best(v, "<") }
-pub fn take_largest(v: Value) -> Value { taking(&v, "largest"); take_best(v, ">") }
+/// A queue gives only its first or its last item.
+fn not_in_queue(v: &Value, which: &str) { if matches!(v, Queue(_)) { kind_mismatch(format!("A queue gives its first or its last item, not its {}: take it from a list (… as a list).", which)) } }
+pub fn take_smallest(v: Value) -> Value { not_in_queue(&v, "smallest"); taking(&v, "smallest"); take_best(v, "<") }
+pub fn take_largest(v: Value) -> Value { not_in_queue(&v, "largest"); taking(&v, "largest"); take_best(v, ">") }
 pub fn take_at(k: Value, v: Value) -> Value {
     if let Map(d) = &v {
         let x = match d.borrow().get(&k) { Some(x) => x, None => missing_value(format!("There is no entry for {} to take.", show_s(&k))) };
@@ -1979,6 +2118,97 @@ pub fn count_in(x: Value, v: Value) -> Value {
         List(l) => l.borrow().iter().filter(|y| is_item(y, &x)).count(),
         _ => py_iter(v).iter().filter(|y| is_item(y, &x)).count(),
     } as i64)
+}
+// A list in heap order, the binary search, and counting every item in one pass. Heap order: no item is smaller than
+// the one it hangs under (the item at index i hangs under the one at index (i - 1) / 2), so the smallest is first.
+// These are Python's heapq steps, move for move, so the list holds its items in the places Python's would.
+fn heap_up(v: &mut [Value], start: usize, mut pos: usize) {
+    while pos > start {
+        let above = (pos - 1) >> 1;
+        if !compare_v("<", &v[pos], &v[above]) { break; }
+        v.swap(pos, above);
+        pos = above;
+    }
+}
+fn heap_down(v: &mut [Value], mut pos: usize) {
+    let (end, start) = (v.len(), pos);
+    while pos < end >> 1 {
+        let mut below = 2 * pos + 1;
+        if below + 1 < end && !compare_v("<", &v[below], &v[below + 1]) { below += 1; }
+        v.swap(pos, below);
+        pos = below;
+    }
+    heap_up(v, start, pos);
+}
+pub fn heap_add(v: Value, x: Value) -> Value {
+    let mut h = changeable(&v, "Heap order is kept in").borrow_mut();
+    h.push(x);
+    let n = h.len();
+    heap_up(&mut h, 0, n - 1);
+    Nothing
+}
+pub fn take_heap(v: Value) -> Value {
+    let mut h = changeable(&v, "Heap order is kept in").borrow_mut();
+    let n = h.len();
+    if n == 0 { missing_value("The list is empty, so there is no smallest item to take.".to_string()) }
+    let last = h.remove(n - 1);
+    if n == 1 { return last; }
+    let first = std::mem::replace(&mut h[0], last);
+    heap_down(&mut h, 0);
+    first
+}
+pub fn heap_order(v: Value) -> Value {
+    let mut h = changeable(&v, "Heap order is kept in").borrow_mut();
+    for i in (0..h.len() / 2).rev() { heap_down(&mut h, i); }
+    Nothing
+}
+pub fn take_heap_after(v: Value, x: Value) -> Value {
+    let mut h = changeable(&v, "Heap order is kept in").borrow_mut();
+    if h.len() == 0 || !compare_v("<", &h[0], &x) { return x; }
+    let first = std::mem::replace(&mut h[0], x);
+    heap_down(&mut h, 0);
+    first
+}
+pub fn take_heap_before(v: Value, x: Value) -> Value {
+    let mut h = changeable(&v, "Heap order is kept in").borrow_mut();
+    if h.len() == 0 { missing_value("The list is empty, so there is no smallest item to take.".to_string()) }
+    let first = std::mem::replace(&mut h[0], x);
+    heap_down(&mut h, 0);
+    first
+}
+fn halved(x: &Value, v: &Value, most: bool) -> Value {
+    let find = |items: &[Value]| {
+        let (mut lo, mut hi) = (0, items.len());
+        while lo < hi {
+            let mid = (lo + hi) >> 1;
+            if most { if compare_v("<", x, &items[mid]) { hi = mid; } else { lo = mid + 1; } } else if compare_v("<", &items[mid], x) { lo = mid + 1; } else { hi = mid; }
+        }
+        int_n(lo as i64)
+    };
+    match v {
+        List(l) => find(&l.borrow()),
+        Tuple(t) => find(t),
+        _ => kind_mismatch(format!("A sorted list is searched, but this is {}.", describe(v))),
+    }
+}
+pub fn count_below(x: Value, v: Value) -> Value { halved(&x, &v, false) }
+pub fn count_at_most(x: Value, v: Value) -> Value { halved(&x, &v, true) }
+pub fn count_each(v: Value) -> Value {
+    if !matches!(v, List(_) | Tuple(_) | Text(_)) { kind_mismatch(format!("\"the count of each item in\" counts in a list or text, but this is {}.", describe(&v))) }
+    let mut out = PyDict::new();
+    for x in py_iter(v) {
+        let n = match out.get(&x) { Some(n) => add(n, int_n(1)), None => int_n(1) };
+        out.set(x, n);
+    }
+    map_v(out)
+}
+// A queue: quick at both ends.
+/// a queue of xs: the items of a list (or a set, the keys of a map, the letters of a text, another queue), first one at the front.
+pub fn queue_of(v: Value) -> Value { Queue(Rc::new(RefCell::new(py_iter(v).into()))) }
+/// Add x to the front of q.
+pub fn add_front(v: Value, x: Value) -> Value {
+    if let Queue(q) = &v { q.borrow_mut().push_front(x); return Nothing; }
+    kind_mismatch(format!("Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs a queue, but it is {}.", describe(&v)))
 }
 pub fn set_of(v: Value) -> Value { let mut out = PyDict::new(); out.set = true; for x in py_iter(v) { out.set(x, Bool(true)); } map_v(out) }
 pub fn map_from(v: Value) -> Value { let mut out = PyDict::new(); for p in pairs_of(v) { let (k, x) = unpack2(p); out.set(k, x); } map_v(out) }
@@ -2066,7 +2296,76 @@ pub fn whole_part(v: Value) -> Value {
     }
 }
 /// The very same record, list, or map; for other values (numbers, text), the same value.
-pub fn same_one(a: Value, b: Value) -> Value { Bool(same(&a, &b) || (!matches!(a, List(_) | Map(_) | Record(_)) && eq_v(&a, &b))) }
+/// a copy of x: a new list, map, set, or record holding the same items (a list inside it is still shared).
+/// e to the power of x, as Python's Decimal(x).exp() gives it (28 digits), in the same whole-number steps as every runtime.
+/// Below -1000000 the answer is 0 (Python's math.exp gives 0.0 already below -745); above 1000000 it stops.
+pub fn exp(v: Value) -> Value {
+    let x = to_dec(&v);
+    if x.inf() { kind_mismatch("Infinity has no power of e.".to_string()); }
+    if x.c.is_zero() { return Dec(Dec::int(&big(1))); }
+    let ln10 = BigInt::parse("2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633").unwrap();
+    let mut xx = if x.e >= -120 { x.c.mul(&p10(x.e + 120)) } else { x.c.divrem(&p10(-x.e - 120)).0 };
+    if x.s { xx = xx.negate(); }
+    let limit = big(1000000).mul(&p10(120));
+    if xx.cmp(&limit.negate()) == Ordering::Less { return Dec(Dec::int(&big(0))); }
+    if xx.cmp(&limit) == Ordering::Greater { kind_mismatch("e to the power of a number above 1000000 is too large to work out.".to_string()); }
+    let twice = xx.mul_small(2);
+    let q = (if !twice.is_neg() { twice.add(&ln10) } else { twice.sub(&ln10) }).divrem(&ln10.mul_small(2)).0;
+    let s = p10(80);
+    let r = xx.sub(&q.mul(&ln10)).divrem(&p10(40)).0;
+    let (mut sum, mut term, mut i) = (s.clone(), s.clone(), 1i64);
+    while !term.is_zero() { term = term.mul(&r).divrem(&big(i).mul(&s)).0; sum = sum.add(&term); i += 1; }
+    Dec(Dec::new(false, sum, q.to_i64().unwrap() - 80).fix())
+}
+
+pub fn copy_of(v: Value) -> Value {
+    match &v {
+        List(x) => List(Rc::new(RefCell::new(Items::from(x.borrow().to_vec())))),
+        Queue(q) => Queue(Rc::new(RefCell::new(q.borrow().clone()))),
+        Map(d) => { let d = d.borrow(); let mut c = PyDict { set: d.set, ..PyDict::default() }; for (k, x) in d.pairs() { c.set(k, x); } Map(Rc::new(RefCell::new(c))) }
+        Record(r) => { let r = r.borrow(); Record(Rc::new(RefCell::new(Rec { kind: r.kind.clone(), f: r.f.clone() }))) }
+        _ => v,
+    }
+}
+/// a full copy of x: every list, map, set, and record inside copied too. One table per copy (by identity): a row in
+/// the grid twice is one new row twice; a list that holds itself becomes a new one that holds itself. Worked through
+/// with a list of what is left to fill, so deep nesting makes no deep calls.
+pub fn full_copy_of(v: Value) -> Value {
+    fn id(v: &Value) -> Option<usize> {
+        match v { List(x) => Some(Rc::as_ptr(x) as *const () as usize), Queue(x) => Some(Rc::as_ptr(x) as *const () as usize), Map(x) => Some(Rc::as_ptr(x) as *const () as usize), Record(x) => Some(Rc::as_ptr(x) as *const () as usize), _ => None }
+    }
+    fn shell(v: &Value) -> Value {
+        match v {
+            List(_) => List(Rc::new(RefCell::new(Items::from(Vec::new())))),
+            Queue(_) => Queue(Rc::new(RefCell::new(VecDeque::new()))),
+            Map(d) => Map(Rc::new(RefCell::new(PyDict { set: d.borrow().set, ..PyDict::default() }))),
+            Record(r) => Record(Rc::new(RefCell::new(Rec { kind: r.borrow().kind.clone(), f: Vec::new() }))),
+            _ => v.clone(),
+        }
+    }
+    let mut made: HashMap<usize, Value> = HashMap::new();
+    let mut todo: Vec<(Value, Value)> = Vec::new();
+    let mut copied = |x: Value, made: &mut HashMap<usize, Value>, todo: &mut Vec<(Value, Value)>| -> Value {
+        let Some(k) = id(&x) else { return x };
+        if let Some(c) = made.get(&k) { return c.clone(); }
+        let c = shell(&x);
+        made.insert(k, c.clone());
+        todo.push((x, c.clone()));
+        c
+    };
+    let top = copied(v, &mut made, &mut todo);
+    while let Some((from, to)) = todo.pop() {
+        match (&from, &to) {
+            (List(a), List(b)) => { let xs: Vec<Value> = a.borrow().to_vec(); for x in xs { let c = copied(x, &mut made, &mut todo); b.borrow_mut().push(c); } }
+            (Queue(a), Queue(b)) => { let xs: Vec<Value> = a.borrow().iter().cloned().collect(); for x in xs { let c = copied(x, &mut made, &mut todo); b.borrow_mut().push_back(c); } }
+            (Map(a), Map(b)) => { let ps = a.borrow().pairs(); for (k, x) in ps { let c = copied(x, &mut made, &mut todo); b.borrow_mut().set(k, c); } }
+            (Record(a), Record(b)) => { let fs = a.borrow().f.clone(); for (k, x) in fs { let c = copied(x, &mut made, &mut todo); b.borrow_mut().f.push((k, c)); } }
+            _ => {}
+        }
+    }
+    top
+}
+pub fn same_one(a: Value, b: Value) -> Value { Bool(same(&a, &b) || (!matches!(a, List(_) | Map(_) | Record(_) | Queue(_)) && eq_v(&a, &b))) }
 
 /// How the step of "If this fails" ended, when it did not fail: go on, give a value, or leave or skip in a loop around it.
 pub enum Flow { Next, Give(Value), Leave, Skip }
@@ -2216,6 +2515,7 @@ pub fn run_tests(modules: Vec<(&'static str, Vec<(&'static str, fn(), i64)>)>) {
 /// panic messages silenced (a Thunder error is reported in Thunder words instead). `body(tests)` runs the program
 /// (tests = false) or its Test blocks (tests = true, from `--tests` on the command line).
 pub fn start(body: fn(bool)) {
+    HOOK.call_once(|| {});
     std::panic::set_hook(Box::new(|_| {}));
     let tests = std::env::args().any(|a| a == "--tests");
     let handle = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
@@ -2237,53 +2537,3 @@ impl Kept {
     pub fn get(&self) -> Value { self.0.borrow().clone() }
     pub fn set(&self, v: Value) { *self.0.borrow_mut() = v; }
 }
-
-// A crate's function signature selects the conversion at compile time. A borrowed
-// string lives as long as the input and a borrowed result is copied immediately.
-pub trait LibraryInput<'a>: Sized {
-    fn read(v: &'a Value) -> Option<Self>;
-}
-pub fn library_arg<'a, A: LibraryInput<'a>>(v: &'a Value, name: &str) -> A {
-    A::read(v).unwrap_or_else(|| kind_mismatch(format!("{} needs an input that fits Rust {}.", name, std::any::type_name::<A>())))
-}
-pub trait LibraryOutput {
-    fn into_value(self, name: &str) -> Value;
-}
-pub fn library_value<A: LibraryOutput>(v: A, name: &str) -> Value { v.into_value(name) }
-impl<'a> LibraryInput<'a> for &'a str {
-    fn read(v: &'a Value) -> Option<Self> { if let Text(s) = v { Some(s.as_str()) } else { None } }
-}
-impl<'a> LibraryInput<'a> for String {
-    fn read(v: &'a Value) -> Option<Self> { <&str>::read(v).map(str::to_owned) }
-}
-impl<'a> LibraryInput<'a> for bool {
-    fn read(v: &'a Value) -> Option<Self> { if let Bool(b) = v { Some(*b) } else { None } }
-}
-impl LibraryOutput for &str { fn into_value(self, _: &str) -> Value { text(self) } }
-impl LibraryOutput for String { fn into_value(self, _: &str) -> Value { string(self) } }
-impl LibraryOutput for bool { fn into_value(self, _: &str) -> Value { Bool(self) } }
-impl LibraryOutput for () { fn into_value(self, _: &str) -> Value { Nothing } }
-impl<A: LibraryOutput> LibraryOutput for Option<A> {
-    fn into_value(self, name: &str) -> Value { self.map_or(Nothing, |v| v.into_value(name)) }
-}
-impl<A: LibraryOutput, E: std::fmt::Display> LibraryOutput for Result<A, E> {
-    fn into_value(self, name: &str) -> Value {
-        match self {
-            Ok(v) => v.into_value(name),
-            Err(e) => kind_mismatch(format!("{} failed: {}", name, e)),
-        }
-    }
-}
-macro_rules! library_int {
-    ($($ty:ty),*) => { $(
-        impl<'a> LibraryInput<'a> for $ty {
-            fn read(v: &'a Value) -> Option<Self> {
-                if let Int(n) = v { n.to_string().parse().ok() } else { None }
-            }
-        }
-        impl LibraryOutput for $ty {
-            fn into_value(self, _: &str) -> Value { int(&self.to_string()) }
-        }
-    )* };
-}
-library_int!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);

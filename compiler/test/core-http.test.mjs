@@ -7,7 +7,7 @@ import { TS } from './core-engines.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { createServer as httpServer } from 'node:http';
+import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -245,4 +245,155 @@ test('the CLI refuses an option it does not know, instead of quietly running the
     assert.match(thunder(['run', 'm.thunder', '--enigne', 'thunder'], dir).stderr, /Did you mean --engine\?/);
     assert.match(thunder(['check', 'm.thunder', '--port', '8080'], dir).stderr, /--port is for thunder run/);
   });
+});
+
+// ── cookies: who is asking ──────────────────────────────────────────────────────────────────────────────────────
+const COOKIES = `When someone calls GET /me:
+  Receive session as optional text from the cookie "session"
+  When session is nothing:
+    Stop with "Sign in first" and status 401
+  Give session
+
+When someone calls POST /in:
+  Receive who as text
+  Set the cookie "session" to who
+  Give who with status 201
+
+When someone calls POST /out:
+  Remove the cookie "session"
+  Give "bye"
+
+When someone calls GET /must:
+  Receive session as text from the cookie "session"
+  Give session
+
+When someone calls POST /bad:
+  Set the cookie "session" to "x"
+  Stop with "no"
+
+Test "a cookie's input is given like any other":
+  Expect calling GET /me with session "abc" to be "abc"
+`;
+for (const way of WAYS) {
+  test(`cookies say who is asking, and nothing else can (${way.join(' ')})`, () => project2({ 'm.thunder': COOKIES }, async (dir) => {
+    const s = await serve(dir, 'm.thunder', way);
+    try {
+      const go = async (method, path, { cookie, body, host } = {}) => {
+        const r = await new Promise((ok, no) => {
+          const q = httpRequest({ host: '127.0.0.1', port: s.port, method, path, headers: { ...(cookie ? { cookie } : {}), ...(host ? { host } : {}), ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) } }, (a) => { let t = ''; a.on('data', (d) => { t += d; }); a.on('end', () => ok({ status: a.statusCode, text: t, set: a.headers['set-cookie'] ?? [] })); });
+          q.on('error', no); q.end(body);
+        });
+        return r;
+      };
+      const no = '{"problem":"Sign in first"}';
+      assert.equal((await go('GET', '/me')).text, no);
+      assert.equal((await go('GET', '/me?session=evil')).text, no, 'not from the address');
+      assert.equal((await go('GET', '/me', { body: '{"session":"evil"}' })).text, no, 'not from the body');
+      assert.equal((await go('GET', '/me', { cookie: 'session=%zz' })).text, no, 'a cookie that can\'t be read is none');
+      assert.equal((await go('GET', '/me', { cookie: 'xsession=a; session=caf%C3%A9%20x; session=b' })).text, '"café x"');
+      assert.deepEqual(await go('GET', '/must'), { status: 400, text: '{"problem":"GET /must needs the cookie \\"session\\"."}', set: [] });
+      assert.deepEqual((await go('POST', '/in', { body: '{"who":"é; a=b"}' })), { status: 201, text: '"é; a=b"', set: ['session=%C3%A9%3B%20a%3Db; Path=/; HttpOnly; SameSite=Strict'] });
+      assert.deepEqual((await go('POST', '/out', { host: 'app.example.com' })).set, ['session=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0']);
+      assert.deepEqual((await go('POST', '/bad')).set, [], 'a request that fails sets nothing');
+      assert.deepEqual((await go('POST', '/out')).set.length, 1, 'and leaves nothing for the next one');
+    } finally { await s.stop(); }
+  }));
+}
+test('cookies: what is refused, in words', () => {
+  assert.equal(problem('To x:\n  Set the cookie "a" to "b"\n', 'TC218')?.line, 2);
+  assert.deepEqual(codes('When someone calls POST /x:\n  Set key to the secret "K"\n  Set the cookie "a" to key\n'), ['TC307']);
+  assert.deepEqual(codes('When someone calls POST /x:\n  Set the cookie "a" to 5\n'), ['TC305']);
+  assert.deepEqual(codes('When someone calls POST /x:\n  Set the cookie "a b" to "c"\n'), ['TC105']);
+  assert.deepEqual(codes('When someone calls GET /x/{who}:\n  Receive who as text from the cookie "a"\n  Give who\n'), ['TC203']);
+  assert.deepEqual(codes('Set the cookie to 5\nSay the cookie\n'), codes('Set the jar to 5\nSay the jar\n'), 'a name can still be "cookie"');
+});
+test('cookies: thunder test calls the endpoint directly', () => project({ 'm.thunder': COOKIES }, (dir) => {
+  for (const way of WAYS) assert.match(thunder(['test', 'm.thunder', ...way], dir).stdout, /1 passed, 0 failed/);
+}));
+
+// ── a field called Id, Type, or Filter ────────────────────────────────────────────────────────────────────────────
+const IDS = `A Parcel has:
+  Id is text
+  Type is optional text
+  Filter is text
+
+When someone calls GET /parcel:
+  Give a Parcel with id "p1" and filter "Oslo"
+
+When someone calls GET /again:
+  Receive address as text
+  Set parcel to the answer from GET address as Parcel
+  Give parcel's id
+`;
+for (const way of WAYS) {
+  test(`a field is sent and read by its own name, also one a language has as a word (${way.join(' ')})`, () => project2({ 'm.thunder': IDS }, async (dir) => {
+    const s = await serve(dir, 'm.thunder', way);
+    const other = httpServer((q, a) => a.end(q.url === '/old' ? '{"id_":"p2","filter_":"Rome"}' : q.url === '/none' ? '{"filter":"Rome"}' : '{"id":"p3","type":"box","filter":"Rome"}'));
+    await new Promise((ok) => { other.listen(0, '127.0.0.1', ok); });
+    const at = (p) => `/again?address=http://127.0.0.1:${other.address().port}${p}`;
+    try {
+      assert.equal(await ask(s.port, 'GET', '/parcel'), '200 {"id":"p1","type":null,"filter":"Oslo"}');
+      assert.equal(await ask(s.port, 'GET', at('/new')), '200 "p3"');
+      assert.equal(await ask(s.port, 'GET', at('/old')), '200 "p2"', 'what an earlier Thunder sent is still read');
+      assert.match(await ask(s.port, 'GET', at('/none')), /has no \\"id\\"/);
+    } finally { other.close(); await s.stop(); }
+  }));
+}
+
+test('an answer\'s record can hold lists and other records, each read by its kind, the same on every engine', { skip: TS.error ?? false }, async () => {
+  const port = await freePort();
+  const svc = httpServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => { res.writeHead(200); res.end(req.url === '/echo' ? body : { '/word': '{"name":"a","tags":"gi","prices":[]}', '/item': '{"name":"a","tags":[],"prices":["1","lots"]}', '/deep': '{"day":"2026-12-19","moves":[{"name":"a","tags":[7],"prices":[]}]}' }[req.url]); });
+  });
+  await new Promise((ok) => svc.listen(port, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${port}`;
+  const source = `A Move has:
+  Name is text
+  Tags is a list of text
+  Prices is a list of money
+
+A Session has:
+  Day is date
+  Moves is a list of Moves
+  Best is Move
+  Next is optional Move
+
+Set sent to [a Move with name "a" and tags ["gi", "no-gi"] and prices [$1.50, $2], a Move with name "b" and tags [] and prices []]
+Set back to the answer from POST "${base}/echo" with sent as list of Move
+say back is sent
+Set day to a Session with day "2026-12-19" as date and moves sent and best (sent at 1) and next nothing
+say (the answer from POST "${base}/echo" with day as Session) is day
+say (the total of (back at 1)'s prices)
+Set odd to the answer from GET "${base}/word" as Move
+If this fails:
+  say error
+Set odd to the answer from GET "${base}/item" as Move
+If this fails:
+  say error
+Set other to the answer from GET "${base}/deep" as Session
+If this fails:
+  say error
+`;
+  try {
+    await project2({ 'client.thunder': source }, async (dir) => {
+      for (const way of WAYS) {
+        const child = spawn(process.execPath, [CLI, 'run', 'client.thunder', ...way], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } });
+        let out = '';
+        child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
+        await new Promise((r) => { child.on('exit', r); });
+        assert.deepEqual(out.trim().split('\n'), ['yes', 'yes', '$3.50',
+          `The answer from GET ${base}/word, "tags" should be a list, written [ … ], but it has "gi".`,
+          `The answer from GET ${base}/item, "prices", item 2 should be money, but it has "lots".`,
+          `The answer from GET ${base}/deep, "moves", item 1, "tags", item 1 should be text, but it has 7.`], way.join(' '));
+      }
+    });
+  } finally { svc.close(); }
+});
+
+test('an answer with no end, or with a field Thunder cannot read, is refused where it is asked for', () => {
+  const said = (fields) => compileCore(`A Tree has:\n  ${fields}\n\nSet t to the answer from GET "http://127.0.0.1:1" as Tree\n`, { file: 'm.thunder' }).diagnostics.map((d) => `${d.code} ${d.message}`);
+  assert.deepEqual(said('Below is a list of Trees'), ["TC306 An answer can't be read as Tree yet: a Tree can hold another Tree, with no end."]);
+  assert.match(said('Counts is a map of text to number')[0], /its field "Counts" is not a plain value, a record, or a list of them/);
 });

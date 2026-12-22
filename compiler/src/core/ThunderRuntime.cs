@@ -5,7 +5,7 @@
 // Values:   whole number -> BigInteger      decimal number -> Dec (exact, like Python's Decimal)
 //           money -> Money                  text -> string      yes/no -> bool      nothing -> null
 //           list -> List<object> (a pair from a map is a Tuple)      map -> PyDict      set -> PySet
-//           record -> RecordVal             date -> PyDate
+//           record -> RecordVal             date -> PyDate      queue -> Queue (a ring, quick at both ends)
 #nullable disable
 #pragma warning disable CS0162, CS0168, CS0219, CS8321
 using System;
@@ -28,6 +28,8 @@ namespace Thunder
         public string pyType;
         public bool thunder;
         protected TErr(string message) : base(message) { }
+        /** In an app's own log: the Thunder line first, then .NET's stack trace. */
+        public override string ToString() => where == null ? base.ToString() : T.describeError(this) + System.Environment.NewLine + base.ToString();
     }
     public sealed class ThunderErr : TErr
     {
@@ -242,6 +244,36 @@ namespace Thunder
     }
 
     public sealed class Tuple { public readonly List<object> items; public Tuple(List<object> items) { this.items = items; } }
+
+    /// <summary>
+    /// A queue: items in a row that is quick at both ends (Python's collections.deque). The items sit in a ring: a block
+    /// of slots (a power of two of them), with head the slot of the first item, so the item at index i is in slot
+    /// (head + i) mod slots. Adding or taking at either end moves no other item. The block is doubled when it is full and
+    /// halved when three quarters of it are empty: only then are the items moved (each once), which is fewer than two
+    /// moves for each add or take however many there are. A taken slot is cleared, so it does not keep its item alive.
+    /// Not a list: a queue never equals a list, and list-only steps refuse it.
+    /// </summary>
+    public sealed class Queue
+    {
+        object[] buf = new object[8];
+        int head;
+        public int Size { get; private set; }
+        public static Queue Of(IEnumerable<object> items) { var q = new Queue(); foreach (var x in items) q.AddLast(x); return q; }
+        public object At(int i) => buf[(head + i) & (buf.Length - 1)];
+        void Resize(int slots)
+        {
+            var b = new object[slots];
+            for (int i = 0; i < Size; i++) b[i] = At(i);
+            buf = b; head = 0;
+        }
+        public void AddLast(object x) { if (Size == buf.Length) Resize(Size * 2); buf[(head + Size) & (buf.Length - 1)] = x; Size++; }
+        public void AddFirst(object x) { if (Size == buf.Length) Resize(Size * 2); head = (head - 1) & (buf.Length - 1); buf[head] = x; Size++; }
+        public object TakeFirst() { var x = buf[head]; buf[head] = null; head = (head + 1) & (buf.Length - 1); Size--; Fit(); return x; }
+        public object TakeLast() { int at = (head + Size - 1) & (buf.Length - 1); var x = buf[at]; buf[at] = null; Size--; Fit(); return x; }
+        void Fit() { if (buf.Length > 8 && Size * 4 <= buf.Length) Resize(buf.Length / 2); }
+        /// <summary>The items front first, as a new list (changing the queue later does not change it).</summary>
+        public List<object> Items() { var out_ = new List<object>(Size); for (int i = 0; i < Size; i++) out_.Add(At(i)); return out_; }
+    }
 
     public sealed class NotGiven { }
 
@@ -626,6 +658,7 @@ namespace Thunder
             if (v is Money) return "Money";
             if (v is List<object>) return "list";
             if (v is Tuple) return "tuple";
+            if (v is Queue) return "collections.deque";
             if (v is PySet) return "set";
             if (v is PyDict) return "dict";
             if (v is PyDate) return "datetime.date";
@@ -643,6 +676,7 @@ namespace Thunder
             if (isNumber(v)) return "the number " + show(v);
             if (v is Money m) return m.ToString();
             if (v is FuncVal fv) return "the function " + fv.text;
+            if (v is Queue) return "a queue";
             return "a value (" + shortName(v) + ")";
         }
 
@@ -653,6 +687,7 @@ namespace Thunder
             if (v is Dec d) { var t = d.ToFixed(); t = t.Contains('.') ? t.TrimEnd('0').TrimEnd('.') : t; return t == "-0" ? "0" : t; } // zero has no sign
             if (v is List<object> l) return "[" + string.Join(", ", l.Select(show)) + "]";
             if (v is Tuple tu) return "[" + string.Join(", ", tu.items.Select(show)) + "]";
+            if (v is Queue qu) return "[" + string.Join(", ", qu.Items().Select(show)) + "]"; // front first, as a list of the same items
             if (v is PySet set) return "{" + string.Join(", ", set.Keys().Select(show)) + "}";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => show(e[0]) + ": " + show(e[1]))) + "}";
             if (v is RecordVal r) return r.cls.py.TrimEnd('_') + "(" + string.Join(", ", r.cls.fields.Select(f => f.py.Replace("_", " ").Trim() + ": " + show(r.f.TryGetValue(f.py, out var x) ? x : null))) + ")";
@@ -687,6 +722,7 @@ namespace Thunder
             if (v is Money mo) return "Money('" + mo.amount.ToFixed() + "')";
             if (v is List<object> l) return "[" + string.Join(", ", l.Select(pyRepr)) + "]";
             if (v is Tuple t) return t.items.Count == 1 ? "(" + pyRepr(t.items[0]) + ",)" : "(" + string.Join(", ", t.items.Select(pyRepr)) + ")";
+            if (v is Queue qu) return "deque([" + string.Join(", ", qu.Items().Select(pyRepr)) + "])";
             if (v is PySet set) return "{" + string.Join(", ", set.Keys().Select(pyRepr)) + "}";
             if (v is PyDict m) return "{" + string.Join(", ", m.Entries().Select(e => pyRepr(e[0]) + ": " + pyRepr(e[1]))) + "}";
             if (v is PyDate dt) return "datetime.date(" + dt.y + ", " + dt.m + ", " + dt.d + ")";
@@ -714,6 +750,7 @@ namespace Thunder
             if (v is List<object> l) return l.Count > 0;
             if (v is Tuple t) return t.items.Count > 0;
             if (v is PyDict m) return m.Size > 0;
+            if (v is Queue q) return q.Size > 0;
             return true;
         }
 
@@ -748,6 +785,7 @@ namespace Thunder
             if (v is List<object> l) return new BigInteger(l.Count);
             if (v is Tuple t) return new BigInteger(t.items.Count);
             if (v is PyDict m) return new BigInteger(m.Size);
+            if (v is Queue q) return new BigInteger(q.Size);
             throw TypeErr("object of type '" + typeName(v) + "' has no len()");
         }
 
@@ -758,6 +796,7 @@ namespace Thunder
             if (v is Tuple t) return ListIter(t.items);
             if (v is string s) return chars(s).Cast<object>().ToList();
             if (v is PyDict m) return m.Keys();
+            if (v is Queue q) return q.Items();
             throw TypeErr("'" + typeName(v) + "' object is not iterable");
         }
         static IEnumerable<object> ListIter(List<object> l) { for (int i = 0; i < l.Count; i++) yield return l[i]; }
@@ -899,6 +938,7 @@ namespace Thunder
             if (a is List<object> la && b is List<object> lb) { if (la.Count != lb.Count) return false; for (int i = 0; i < la.Count; i++) if (!(same(la[i], lb[i]) || eq(la[i], lb[i]))) return false; return true; }
             if (a is FuncVal fa && b is FuncVal fb) return fa.id == fb.id && fa.caps.Zip(fb.caps, sameOne).All(x => x);
             if (a is Tuple ta && b is Tuple tb) { if (ta.items.Count != tb.items.Count) return false; for (int i = 0; i < ta.items.Count; i++) if (!eq(ta.items[i], tb.items[i])) return false; return true; }
+            if (a is Queue qa && b is Queue qb) { if (qa.Size != qb.Size) return false; for (int i = 0; i < qa.Size; i++) { object x = qa.At(i), y = qb.At(i); if (!(same(x, y) || eq(x, y))) return false; } return true; }
             if (a is PyDict da && b is PyDict db) return da is PySet == db is PySet && da.Size == db.Size && da.Entries().All(e => db.TryGet(e[0], out var other) && eq(e[1], other));
             if (a is RecordVal ra && b is RecordVal rb) return ReferenceEquals(ra.cls, rb.cls) && ra.cls.fields.All(f => eq(ra.f.TryGetValue(f.py, out var x) ? x : null, rb.f.TryGetValue(f.py, out var y) ? y : null));
             if (a is PyDate pa && b is PyDate pb) return pa.Num() == pb.Num();
@@ -961,6 +1001,7 @@ namespace Thunder
             if (container is PyDict m) return m.Has(item);
             if (container is List<object> l) return l.Any(x => same(x, item) || eq(x, item));
             if (container is Tuple t) return t.items.Any(x => eq(x, item));
+            if (container is Queue q) { for (int i = 0; i < q.Size; i++) { var x = q.At(i); if (same(x, item) || eq(x, item)) return true; } return false; }
             throw TypeErr("argument of type '" + typeName(container) + "' is not iterable");
         }
 
@@ -1176,11 +1217,27 @@ namespace Thunder
         public static List<object> pairsOf(object c) => c is PyDict d && !(c is PySet) ? d.Items() : pyList(c);
         public static object tupleAt(object t, int i) => ((Tuple)t).items[i];
 
+        /// <summary>xs at index i: i counted from 0, checked against xs, then the position (i + 1) the lookup takes.</summary>
+        public static object indexIn(object c, object i)
+        {
+            if (!(i is BigInteger p)) throw KindMismatch("An index is a whole number, not " + describe(i) + ".");
+            int n = c is List<object> l ? l.Count : c is Tuple t ? t.items.Count : c is Queue q ? q.Size : c is string s ? strLen(s) : -1;
+            if (n < 0 || (p.Sign >= 0 && p < n)) return p + 1;
+            string what = c is string ? "text" : c is Queue ? "queue" : "list", one = c is string ? "letter" : "item";
+            if (n == 0) throw MissingValue("There is no index " + p + ": the " + what + " is empty.");
+            throw MissingValue("There is no index " + p + ": the " + what + " has " + n + " " + one + (n == 1 ? "" : "s") + " (indexes 0 to " + (n - 1) + ").");
+        }
         static readonly object NO_DEFAULT = new object();
         public static object itemAt(object items, object position) => itemAt(items, position, NO_DEFAULT);
         public static object itemAt(object items, object position, object dflt)
         {
             if (!(position is BigInteger pos)) throw KindMismatch("A position in a list is a whole number, not " + describe(position) + ".");
+            if (items is Queue q)
+            {
+                if (pos >= 1 && pos <= q.Size) return q.At((int)pos - 1);
+                if (!ReferenceEquals(dflt, NO_DEFAULT)) return dflt;
+                throw MissingValue("There is no item " + pos + ": the queue has " + q.Size + " item" + (q.Size == 1 ? "" : "s") + ".");
+            }
             var list_ = items is List<object> l ? l : items is Tuple t ? t.items : null;
             if (list_ == null) throw TypeErr("object of type '" + (items == null ? "NoneType" : "object") + "' has no len()");
             if (pos >= 1 && pos <= list_.Count) return list_[(int)pos - 1];
@@ -1214,7 +1271,7 @@ namespace Thunder
         public static object entry(object c, object k) => entry(c, k, NO_DEFAULT);
         public static object entry(object c, object k, object dflt)
         {
-            if (c is List<object> || c is Tuple) return itemAt(c, k, dflt);
+            if (c is List<object> || c is Tuple || c is Queue) return itemAt(c, k, dflt);
             if (c is string s) return letterAt(s, k, dflt);
             if (c is PyDict d) { if (d.TryGet(k, out var v)) return v; if (!ReferenceEquals(dflt, NO_DEFAULT)) return dflt; throw MissingValue("There is no entry for " + show(k) + "."); }
             if (c == null) throw MissingValue("This value is nothing, so it has no entry for " + show(k) + ".");
@@ -1252,8 +1309,45 @@ namespace Thunder
             throw attrErr(obj, name);
         }
         static string[] fieldNames(string key) => new[] { key, key.Replace(" ", "_"), key.ToLowerInvariant(), key.ToLowerInvariant().Replace(" ", "_"), key.ToLowerInvariant().Replace(" ", "_") + "_" };
+        // The calendar: the same one before and after 1582, years 1 to 9999.
+        static PyDate dateFor(object v, string what) => v as PyDate ?? throw KindMismatch(what + ", but this is " + describe(v) + ".");
+        static DateTime dayOf(PyDate d) => new DateTime(d.y, d.m, d.d);
+        /** 3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter. */
+        public static object movedDate(object n, object step, object way, object date)
+        {
+            string unit = (string)step, what = "\"" + unit + "s " + way + "\"";
+            BigInteger count = wholeFor(n, what + " moves by"); var d = dateFor(date, what + " needs a date");
+            var by = (string)way == "before" ? -count : count;
+            if (count <= 4000000 && count >= -4000000)
+            {
+                if (unit == "day" || unit == "week")
+                {
+                    long to = (long)(dayOf(d) - DateTime.MinValue).TotalDays + (long)by * (unit == "week" ? 7 : 1);
+                    if (to >= 0 && to <= 3652058) { var t = DateTime.MinValue.AddDays(to); return new PyDate(t.Year, t.Month, t.Day); }
+                }
+                else
+                {
+                    long months = d.y * 12L + d.m - 1 + (long)by * (unit == "year" ? 12 : 1);
+                    if (months >= 12 && months < 120000) { int y = (int)(months / 12), m = (int)(months % 12) + 1; return new PyDate(y, m, Math.Min(d.d, DateTime.DaysInMonth(y, m))); }
+                }
+            }
+            throw ConversionFailed(count + " " + unit + (count.IsOne ? "" : "s") + " " + way + " " + d.Iso() + " is outside the calendar (the years 1 to 9999).");
+        }
+        /** days from start to due: below 0 when due is earlier. */
+        public static object daysFrom(object a, object b)
+        {
+            const string WHAT = "\"days from … to …\" needs two dates";
+            var from = dateFor(a, WHAT); return new BigInteger((dayOf(dateFor(b, WHAT)) - dayOf(from)).TotalDays);
+        }
         public static object getField(object obj, string key)
         {
+            if (obj is PyDate at) switch (key.ToLowerInvariant())
+            {
+                case "day": return new BigInteger(at.d);
+                case "month": return new BigInteger(at.m);
+                case "year": return new BigInteger(at.y);
+                case "weekday": return dayOf(at).DayOfWeek.ToString();
+            }
             if (obj == null) throw MissingValue("This value is nothing, so it has no " + key + ".");
             var names = fieldNames(key);
             if (obj is PyDict d)
@@ -1281,7 +1375,7 @@ namespace Thunder
             throw MissingValue(describe(obj) + " has no field \"" + key + "\".");
         }
 
-        public static object addTo(object target, object value) { if (target is List<object> l) { l.Add(value); return l; } if (target is PySet s) { s.Set(value, true); return s; } return add(target, value); }
+        public static object addTo(object target, object value) { if (target is List<object> l) { l.Add(value); return l; } if (target is Queue q) { q.AddLast(value); return q; } if (target is PySet s) { s.Set(value, true); return s; } return add(target, value); }
         public static List<object> copyList(object target) { if (!(target is List<object> l)) throw attrErr(target, "append"); return new List<object>(l); }
         public static void appendTo(object target, object value) { if (!(target is List<object> l)) throw attrErr(target, "append"); l.Add(value); }
         public static void removeFrom(object target, object value)
@@ -1331,8 +1425,8 @@ namespace Thunder
                 case "count": case "length": return pyLen(a);
                 case "min": { var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no smallest item."); var best = items[0]; for (int i = 1; i < items.Count; i++) if (compare("<", items[i], best)) best = items[i]; return best; }
                 case "max": { var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no largest item."); var best = items[0]; for (int i = 1; i < items.Count; i++) if (compare(">", items[i], best)) best = items[i]; return best; }
-                case "first": { var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no first item."); return items[0]; }
-                case "last": { var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no last item."); return items[items.Count - 1]; }
+                case "first": { if (a is Queue q) { if (q.Size == 0) throw MissingValue("An empty queue has no first item."); return q.At(0); } var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no first item."); return items[0]; }
+                case "last": { if (a is Queue q) { if (q.Size == 0) throw MissingValue("An empty queue has no last item."); return q.At(q.Size - 1); } var items = pyList(a); if (items.Count == 0) throw MissingValue("An empty list has no last item."); return items[items.Count - 1]; }
                 case "words": return pySplit(pyStr(a)).Select(p => (object)stripPunct((string)p)).Where(p => (string)p != "").ToList();
                 case "lines": return splitLines(strMethod(a, "splitlines"));
                 case "lowercase": return jsLower(strMethod(a, "lower"));
@@ -1351,6 +1445,20 @@ namespace Thunder
                 case "values": if (!(a is PyDict dv)) throw attrErr(a, "values"); return dv.Values();
                 case "code": { var cs = chars(textOf(a, "\"the code of\"")); if (cs.Count != 1) throw KindMismatch("\"the code of\" needs one letter, but it is " + describe(a) + "."); return new BigInteger(cp(cs[0])); }
                 case "character": { if (!(a is BigInteger n) || n < 0 || n > 1114111 || (n >= 55296 && n <= 57343)) throw KindMismatch("\"the character of\" needs a letter's number, but it is " + describe(a) + "."); return char.ConvertFromUtf32((int)n); }
+                case "gcd":
+                    {
+                        var g = BigInteger.Zero;
+                        foreach (var x in pyList(a)) { if (!(x is BigInteger n)) throw KindMismatch("\"the greatest common divisor of\" needs whole numbers, but one is " + describe(x) + "."); g = BigInteger.GreatestCommonDivisor(g, n); }
+                        return g;
+                    }
+                case "binaryText":
+                    {
+                        if (!(a is BigInteger w)) throw KindMismatch("\"the binary text of\" needs a whole number, but it is " + describe(a) + ".");
+                        var m = BigInteger.Abs(w); var bits = new StringBuilder();
+                        if (m.IsZero) bits.Append('0');
+                        while (!m.IsZero) { bits.Insert(0, m.IsEven ? '0' : '1'); m >>= 1; }
+                        return (w.Sign < 0 ? "-" : "") + bits.ToString();
+                    }
                 default: throw new PyErr("NameError", "name '" + op + "' is not defined");
             }
         }
@@ -1621,6 +1729,7 @@ namespace Thunder
         /** The list or set an item is taken from, which must have one. */
         static object taking(object v, string which)
         {
+            if (v is Queue q) return q.Size > 0 ? v : throw MissingValue("The queue is empty, so there is no " + which + " item to take.");
             int n = v is PySet s ? s.Size : changeable(v, "Items are taken from").Count;
             return n > 0 ? v : throw MissingValue("The list is empty, so there is no " + which + " item to take.");
         }
@@ -1636,10 +1745,12 @@ namespace Thunder
             for (int i = 1; i < items.Count; i++) if (compare(op, items[i], items[best])) best = i;
             return takeFrom(v, best);
         }
-        public static object takeFirst(object v) => takeFrom(taking(v, "first"), 0);
-        public static object takeLast(object v) { taking(v, "last"); return takeFrom(v, (v is PySet s ? s.Size : ((List<object>)v).Count) - 1); }
-        public static object takeSmallest(object v) => takeBest(taking(v, "smallest"), "<");
-        public static object takeLargest(object v) => takeBest(taking(v, "largest"), ">");
+        public static object takeFirst(object v) { taking(v, "first"); return v is Queue q ? q.TakeFirst() : takeFrom(v, 0); }
+        public static object takeLast(object v) { taking(v, "last"); return v is Queue q ? q.TakeLast() : takeFrom(v, (v is PySet s ? s.Size : ((List<object>)v).Count) - 1); }
+        /** A queue is taken from at its ends only. */
+        static void notInQueue(object v, string which) { if (v is Queue) throw KindMismatch("A queue gives its first or its last item, not its " + which + ": take it from a list (… as a list)."); }
+        public static object takeSmallest(object v) { notInQueue(v, "smallest"); return takeBest(taking(v, "smallest"), "<"); }
+        public static object takeLargest(object v) { notInQueue(v, "largest"); return takeBest(taking(v, "largest"), ">"); }
         public static object takeAt(object k, object v)
         {
             if (v is PyDict m) { if (!m.TryGet(k, out var x)) throw MissingValue("There is no entry for " + show(k) + " to take."); m.Delete(k); return x; }
@@ -1666,6 +1777,91 @@ namespace Thunder
             if (v is string s) { var t = textOf(x, "\"the count of … in\" a text"); return new BigInteger(t == "" ? strLen(s) + 1 : s.Split(t).Length - 1); }
             return new BigInteger(pyIter(v).Count(y => same(y, x) || eq(y, x)));
         }
+        // A list in heap order, the binary search, and counting every item in one pass. Heap order: no item is smaller
+        // than the one it hangs under (the item at index i hangs under the one at index (i - 1) / 2), so the smallest is
+        // first. These are Python's heapq steps, move for move, so the list holds its items in the places Python's would.
+        static void heapUp(List<object> v, int start, int pos)
+        {
+            while (pos > start)
+            {
+                int above = (pos - 1) >> 1;
+                if (!compare("<", v[pos], v[above])) break;
+                (v[pos], v[above]) = (v[above], v[pos]);
+                pos = above;
+            }
+        }
+        static void heapDown(List<object> v, int pos)
+        {
+            int end = v.Count, start = pos;
+            while (pos < end >> 1)
+            {
+                int below = 2 * pos + 1;
+                if (below + 1 < end && !compare("<", v[below], v[below + 1])) below++;
+                (v[pos], v[below]) = (v[below], v[pos]);
+                pos = below;
+            }
+            heapUp(v, start, pos);
+        }
+        public static object heapAdd(object v, object x) { var h = changeable(v, "Heap order is kept in"); h.Add(x); heapUp(h, 0, h.Count - 1); return null; }
+        public static object takeHeap(object v)
+        {
+            var h = changeable(v, "Heap order is kept in");
+            if (h.Count == 0) throw MissingValue("The list is empty, so there is no smallest item to take.");
+            var last = h[h.Count - 1];
+            h.RemoveAt(h.Count - 1);
+            if (h.Count == 0) return last;
+            var first = h[0];
+            h[0] = last;
+            heapDown(h, 0);
+            return first;
+        }
+        public static object heapOrder(object v) { var h = changeable(v, "Heap order is kept in"); for (int i = h.Count / 2 - 1; i >= 0; i--) heapDown(h, i); return null; }
+        public static object takeHeapAfter(object v, object x)
+        {
+            var h = changeable(v, "Heap order is kept in");
+            if (h.Count == 0 || !compare("<", h[0], x)) return x;
+            var first = h[0];
+            h[0] = x;
+            heapDown(h, 0);
+            return first;
+        }
+        public static object takeHeapBefore(object v, object x)
+        {
+            var h = changeable(v, "Heap order is kept in");
+            if (h.Count == 0) throw MissingValue("The list is empty, so there is no smallest item to take.");
+            var first = h[0];
+            h[0] = x;
+            heapDown(h, 0);
+            return first;
+        }
+        static List<object> searched(object v) => v is List<object> l ? l : v is Tuple t ? t.items : throw KindMismatch("A sorted list is searched, but this is " + describe(v) + ".");
+        public static object countBelow(object x, object v)
+        {
+            var items = searched(v);
+            int lo = 0, hi = items.Count;
+            while (lo < hi) { int mid = (lo + hi) >> 1; if (compare("<", items[mid], x)) lo = mid + 1; else hi = mid; }
+            return new BigInteger(lo);
+        }
+        public static object countAtMost(object x, object v)
+        {
+            var items = searched(v);
+            int lo = 0, hi = items.Count;
+            while (lo < hi) { int mid = (lo + hi) >> 1; if (compare("<", x, items[mid])) hi = mid; else lo = mid + 1; }
+            return new BigInteger(lo);
+        }
+        public static object countEach(object v)
+        {
+            if (!(v is List<object> || v is Tuple || v is string)) throw KindMismatch("\"the count of each item in\" counts in a list or text, but this is " + describe(v) + ".");
+            var out_ = new PyDict();
+            foreach (var x in pyIter(v)) out_.Set(x, out_.Has(x) ? (BigInteger)out_.Get(x) + 1 : BigInteger.One);
+            return out_;
+        }
+        // ── a queue ────────────────────────────────────────────────────────────────────────────────────────────────
+        static Queue queueFor(object v, string what) => v as Queue ?? throw KindMismatch(what + " a queue, but it is " + describe(v) + ".");
+        /** a queue of xs: the items of a list (or a set, the keys of a map, the letters of a text, another queue), first one at the front. */
+        public static object queueOf(object v) => Queue.Of(pyIter(v));
+        /** Add x to the front of q. */
+        public static object addFront(object v, object x) { queueFor(v, "Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs").AddFirst(x); return null; }
         public static object setOf(object v) { var out_ = new PySet(); foreach (var x in pyIter(v)) out_.Set(x, true); return out_; }
         public static object mapFrom(object v) { var out_ = new PyDict(); foreach (var p in pairsOf(v)) { var kv = unpack2(p); out_.Set(kv[0], kv[1]); } return out_; }
         public static object mapOf(params object[] kv) { var out_ = new PyDict(); for (int i = 0; i < kv.Length; i += 2) out_.Set(kv[i], kv[i + 1]); return out_; }
@@ -1712,7 +1908,70 @@ namespace Thunder
             return d.ToBigInt();
         }
         /** The very same record, list, or map; for other values (numbers, text), the same value. */
-        public static bool sameOne(object a, object b) => same(a, b) || (!(a is List<object>) && !(a is PyDict) && !(a is RecordVal) && eq(a, b));
+        /// <summary>a copy of x: a new list, map, set, or record holding the same items (a list inside it is still shared).</summary>
+        static readonly BigInteger LN10_120 = BigInteger.Parse("2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633");
+        /// <summary>e to the power of x, as Python's Decimal(x).exp() gives it (28 digits), in the same whole-number steps as every
+        /// runtime. Below -1000000 the answer is 0 (Python's math.exp gives 0.0 already below -745); above 1000000 it stops.</summary>
+        public static object exp(object v)
+        {
+            var x = toDec(v);
+            if (x.inf) throw KindMismatch("Infinity has no power of e.");
+            if (x.c.IsZero) return Dec.Int(BigInteger.One);
+            var X = x.e >= -120 ? x.c * BigInteger.Pow(10, x.e + 120) : BigInteger.Divide(x.c, BigInteger.Pow(10, -x.e - 120));
+            if (x.s == 1) X = -X;
+            var limit = 1000000 * BigInteger.Pow(10, 120);
+            if (X < -limit) return Dec.Int(BigInteger.Zero);
+            if (X > limit) throw KindMismatch("e to the power of a number above 1000000 is too large to work out.");
+            var twice = X * 2;
+            var q = BigInteger.Divide(twice.Sign >= 0 ? twice + LN10_120 : twice - LN10_120, LN10_120 * 2);
+            BigInteger S = BigInteger.Pow(10, 80), R = BigInteger.Divide(X - q * LN10_120, BigInteger.Pow(10, 40)), sum = S, term = S;
+            for (long i = 1; !term.IsZero; i++) { term = BigInteger.Divide(term * R, i * S); sum += term; }
+            return new Dec(0, sum, (int)q - 80).Fix();
+        }
+        public static object copyOf(object v) => CopyShell(v, x => x);
+        /// <summary>
+        /// a full copy of x: every list, map, set, and record inside copied too. One table per copy (by identity): a row in
+        /// the grid twice is one new row twice; a list that holds itself becomes a new one that holds itself. Worked through
+        /// with a list of what is left to fill, so deep nesting makes no deep calls.
+        /// </summary>
+        public static object fullCopyOf(object v)
+        {
+            if (!Copyable(v)) return v;
+            var made = new Dictionary<object, object>(ReferenceEqualityComparer.Instance);
+            var todo = new Stack<(object from, object to)>();
+            object Copied(object x)
+            {
+                if (!Copyable(x)) return x;
+                if (made.TryGetValue(x, out var c)) return c;
+                c = CopyShell(x, null);
+                made[x] = c;
+                todo.Push((x, c));
+                return c;
+            }
+            var top = Copied(v);
+            while (todo.Count > 0)
+            {
+                var (from, to) = todo.Pop();
+                if (from is List<object> xs) { var ys = (List<object>)to; foreach (var x in xs) ys.Add(Copied(x)); }
+                else if (from is Queue fq) { var tq = (Queue)to; foreach (var x in fq.Items()) tq.AddLast(Copied(x)); }
+                else if (from is PyDict d) { var e2 = (PyDict)to; foreach (var e in d.Entries()) e2.Set(e[0], Copied(e[1])); }
+                else { var r = (RecordVal)from; var r2 = (RecordVal)to; foreach (var kv in r.f) r2.f[kv.Key] = Copied(kv.Value); }
+            }
+            return top;
+        }
+        static bool Copyable(object v) => v is List<object> || v is PyDict || v is RecordVal || v is Queue;
+        static object CopyShell(object v, Func<object, object> part)
+        {
+            switch (v)
+            {
+                case List<object> xs: return part == null ? new List<object>(xs.Count) : xs.Select(part).ToList();
+                case Queue q: return part == null ? new Queue() : Queue.Of(q.Items().Select(part));
+                case PyDict d: { var c = d is PySet ? new PySet() : new PyDict(); if (part != null) foreach (var e in d.Entries()) c.Set(e[0], part(e[1])); return c; }
+                case RecordVal r: { var c = new RecordVal(r.cls); if (part != null) foreach (var kv in r.f) c.f[kv.Key] = part(kv.Value); return c; }
+                default: return v;
+            }
+        }
+        public static bool sameOne(object a, object b) => same(a, b) || (!(a is List<object>) && !(a is PyDict) && !(a is RecordVal) && !(a is Queue) && eq(a, b));
         public static object infinity() => Dec.Infinite(0);
 
         // ── Running compiled C#: frames (for error lines), output, and the program or its tests ────────────────────

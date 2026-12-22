@@ -6,7 +6,6 @@ import { CodeLegend } from "@/components/CodeLegend";
 import { ECOSYSTEMS, READ_PROGRAMMING, TARGETS } from "@/lib/positioning";
 import { StarMark } from "@/components/StarMark";
 import { StatusBadge } from "@/components/StatusBadge";
-import { STATUS_STYLE } from "@/lib/capabilities";
 import { ThunderArchitecture } from "@/components/thunder/ThunderArchitecture";
 import { ThunderedTabs, type ThunderedSample } from "@/components/ThunderedTabs";
 import { THUNDERED_SAMPLES } from "@/lib/thundered-samples";
@@ -21,6 +20,7 @@ import { compileCore } from "../../compiler/src/core/index.mjs";
 import { runInProcess } from "../../compiler/src/core/engine-core.mjs";
 import { prefetchOf } from "@/lib/prefetch";
 import { OneAmount } from "@/components/one-amount/OneAmount";
+import transferExample from "@/lib/one-amount.json";
 import { readLanguageList } from "@/lib/read-languages.mjs";
 
 // The preview and its editable link use one source. A broken example fails the site build.
@@ -73,22 +73,68 @@ export default function HomePage() {
       <section className="relative overflow-hidden border-b border-white/8">
         <div className="pointer-events-none absolute inset-0 bg-grid-faint bg-[size:44px_44px] opacity-30" />
         <div className="pointer-events-none absolute left-1/2 top-[-10%] h-[420px] w-[720px] max-w-full -translate-x-1/2 rounded-full bg-gold-400/10 blur-[120px]" />
-        <div className="container-x relative grid items-center gap-10 py-14 sm:py-20 lg:grid-cols-[1.15fr_1fr] lg:gap-14">
-          <div className="animate-fade-up min-w-0">
-            <p className="flex items-center gap-3 text-base font-semibold tracking-tight text-haze-100 sm:text-lg">
+        <div className="container-x relative grid grid-cols-1 gap-4 py-5 sm:gap-6 sm:py-14 lg:grid-cols-[1.15fr_1fr] lg:gap-x-14 lg:gap-y-5 lg:py-20">
+          <div className="animate-fade-up min-w-0 lg:self-end">
+            <p className="hidden items-center gap-3 text-lg font-semibold tracking-tight text-haze-100 sm:flex">
               <StarMark className="h-8 w-8 animate-twinkle" />
               <span>
                 <span className="text-gradient-gold text-xl font-bold sm:text-2xl">Thunder<sup className="ml-0.5 align-super text-[0.5em] font-semibold">™</sup></span>
                 <span className="text-haze-300"> · also called ThunderLang™</span>
               </span>
             </p>
-            <h1 className="mt-5 text-balance text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-[3.4rem]">
+            <h1 className="text-balance text-4xl font-semibold leading-[1.08] tracking-tight text-white max-[375px]:text-3xl sm:mt-5 sm:text-5xl lg:text-[3.4rem]">
               The <span className="text-gradient-gold">Human</span> Programming Language.
             </h1>
-            <p className="mt-4 text-xl font-medium text-white sm:text-2xl">Read code in plain words. Change it. Run it.</p>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-haze-200">
-              Code you can read, and changes you can explain. Write in plain, precise words, run it as Python,
-              TypeScript, C#, Java, Go, or Rust, and read the code you already have in Thunder.
+            <p className="mt-4 text-balance text-xl font-medium text-white sm:text-2xl">Read code in plain words. Change it. Run it.</p>
+          </div>
+
+          <div id="write" className="animate-fade-up min-w-0 scroll-mt-24 [animation-delay:120ms] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-center">
+            <div className="rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
+              <div className="rounded-[1.3rem] bg-ink-900/95 p-4 sm:p-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">A Thunder program</p>
+                  <span className="font-mono text-xs text-haze-300">boxes.thunder</span>
+                </div>
+                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-950/80 p-3 font-mono text-sm leading-6 sm:p-4 sm:text-base">
+                  <code>
+                    <HighlightedSource source={SITE_STARTER.trimEnd()} />
+                  </code>
+                </pre>
+                <div className="mt-3 flex items-center justify-between gap-4">
+                  <p className="text-sm text-haze-200">Three boxes, four items each. It prints:</p>
+                  <output className="font-mono text-3xl text-white">{result.stdout?.trim()}</output>
+                </div>
+                <Link href={programLink} className="btn-ghost mt-4 min-h-11 w-full max-sm:px-3">
+                  Change and run this program →
+                </Link>
+                {STARTER_PYTHON && (
+                  <div className="mt-4">
+                    <p className="text-xs text-haze-300">The Thunder compiler writes this Python for it:</p>
+                    <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300">
+                      <code>
+                        <HighlightedCode source={STARTER_PYTHON} lang="python" />
+                      </code>
+                    </pre>
+                  </div>
+                )}
+                <p className="mt-5 text-sm font-medium text-haze-100">One program, compiled to the ecosystem you choose:</p>
+                <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {TARGETS.map((t) => (
+                    <li key={t.key} className="flex flex-col gap-1.5 rounded-xl border border-white/10 px-3 py-2">
+                      <span className="text-sm font-semibold text-white">{t.name}</span>
+                      <StatusBadge status={t.program} className="self-start" />
+                    </li>
+                  ))}
+                </ul>
+                <CodeLegend />
+              </div>
+            </div>
+          </div>
+
+          <div className="animate-fade-up min-w-0">
+            <p className="max-w-xl text-lg leading-relaxed text-haze-200">
+              Write one Thunder program and compile it to six languages.
+              You can also read your existing code in Thunder.
             </p>
             <div className="mt-8">
               <CTAButtons
@@ -114,8 +160,6 @@ export default function HomePage() {
               </li>
             </ul>
           </div>
-
-          <div className="animate-fade-up min-w-0 [animation-delay:120ms]"><OneAmount /></div>
         </div>
       </section>
 
@@ -146,55 +190,14 @@ export default function HomePage() {
         </div>
       </Section>
 
-      <Section id="write" className="border-t border-white/8">
-        <div className="grid items-start gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
+      <Section id="verify" className="border-t border-white/8">
+        <div className="grid items-start gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:gap-14">
           <SectionHeading
-            eyebrow="Write it once"
-            title="A program you can read aloud."
-            intro="You write this. Thunder writes the code in the language you choose, and it means the same in each one."
+            eyebrow="Check a rule"
+            title={`All ${transferExample.tests} tests pass. One amount is still wrong.`}
+            intro="When you send $10, your balance should drop by $10 and the recipient’s should rise by $10. One line of code breaks that rule for a single amount. Can you find it?"
           />
-          <div className="min-w-0">
-            <div className="rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
-              <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-gold-300">A Thunder program</p>
-                  <span className="font-mono text-xs text-haze-300">boxes.thunder</span>
-                </div>
-                <pre className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-ink-950/80 p-4 font-mono text-sm leading-8 sm:text-base">
-                  <code>
-                    <HighlightedSource source={SITE_STARTER.trimEnd()} />
-                  </code>
-                </pre>
-                <div className="mt-3 flex items-center justify-between gap-4">
-                  <p className="text-sm text-haze-200">Three boxes, four items each. It prints:</p>
-                  <output className="font-mono text-3xl text-white">{result.stdout?.trim()}</output>
-                </div>
-                {STARTER_PYTHON && (
-                  <div className="mt-4">
-                    <p className="text-xs text-haze-300">The Thunder compiler writes this Python for it:</p>
-                    <pre className="mt-1.5 overflow-x-auto rounded-lg border border-white/8 bg-ink-950/50 px-4 py-2 font-mono text-sm text-haze-300">
-                      <code>
-                        <HighlightedCode source={STARTER_PYTHON} lang="python" />
-                      </code>
-                    </pre>
-                  </div>
-                )}
-                <p className="mt-5 text-sm font-medium text-haze-100">One program, compiled to the ecosystem you choose:</p>
-                <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {TARGETS.map((t) => (
-                    <li key={t.key} className="flex flex-col gap-1.5 rounded-xl border border-white/10 px-3 py-2">
-                      <span className="text-sm font-semibold text-white">{t.name}</span>
-                      <StatusBadge status={t.program} className="self-start" />
-                    </li>
-                  ))}
-                </ul>
-                <CodeLegend />
-                <Link href={programLink} className="btn-ghost mt-5 w-full">
-                  Change and run this program →
-                </Link>
-              </div>
-            </div>
-          </div>
+          <OneAmount />
         </div>
       </Section>
 
@@ -283,19 +286,32 @@ export default function HomePage() {
 
       <Section id="ecosystems" className="border-t border-white/8">
         <SectionHeading
-          eyebrow="Every ecosystem"
-          title="Thunder uses each language's libraries rather than rebuilding them."
-          intro="A program compiles to Python, TypeScript, C#, Java, Go, or Rust. Today it can use libraries from the first three. One line names the library, and the program is then built for that language."
+          eyebrow="Six ecosystems"
+          title="Use the libraries you already know."
+          intro="Give a library a short name and run your program with its language. Choose an example to see the full program and the command to run it."
         />
-        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <p className="mt-4 text-sm text-haze-200">
+          <Link href="/install" className="text-gold-200 underline underline-offset-4">Install Thunder</Link> before running these examples. Some commands download third-party code.
+        </p>
+        <ul className="mt-8 grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {ECOSYSTEMS.map((e) => (
-            <li key={e.name} className="rounded-2xl border border-white/10 bg-ink-850/40 p-5">
+            <li key={e.name} className="min-w-0 rounded-2xl border border-white/10 bg-ink-850/40 p-5">
               <h3 className="flex flex-wrap items-center justify-between gap-2 text-lg font-semibold text-white">
                 {e.name}
-                {e.available ? <StatusBadge status="available" /> : <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[12px] font-medium sm:text-[11px] ${STATUS_STYLE.planned}`}>Not available yet</span>}
+                <StatusBadge status="available" />
               </h3>
-              <p className="mt-2 text-sm text-haze-200">{e.available ? `Use ${e.libraries}:` : `Programs compile to ${e.name}. ${e.libraries.replace(/^./, (c) => c.toUpperCase())} can't be used from Thunder yet.`}</p>
-              {e.available && <pre className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-ink-950/70 px-3 py-2 font-mono text-[13px] leading-6"><code><HighlightedSource source={e.example} /></code></pre>}
+              <p className="mt-2 text-sm text-haze-200">{e.libraries}</p>
+              <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-white/10 bg-ink-950/70 px-3 py-2 font-mono text-[13px] leading-6 [overflow-wrap:anywhere]"><code><HighlightedSource source={e.call} /></code></pre>
+              <p className="mt-2 text-sm text-haze-200">Prints <code className="text-white">{e.output}</code></p>
+              <details className="mt-1 text-sm">
+                <summary className="min-h-11 cursor-pointer rounded-md py-3 text-gold-200 underline underline-offset-4 focus-visible:outline focus-visible:outline-2">
+                  {e.setup} example and setup
+                </summary>
+                <p className="text-haze-200">You need {e.needs}. Save these lines as <code>main.thunder</code>.</p>
+                <pre className="my-3 whitespace-pre-wrap font-mono text-[13px] leading-6 [overflow-wrap:anywhere]"><code><HighlightedSource source={`${e.example}\n${e.call}`} /></code></pre>
+                <p className="text-haze-200">Run in the same folder</p>
+                <pre className="mt-1 whitespace-pre-wrap font-mono text-[13px] leading-6 [overflow-wrap:anywhere]"><code>{e.install && `${e.install}\n`}thunder run main.thunder --target {e.target}</code></pre>
+              </details>
             </li>
           ))}
         </ul>

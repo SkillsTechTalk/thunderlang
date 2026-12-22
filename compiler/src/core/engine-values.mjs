@@ -298,6 +298,31 @@ export class PyDate {
 
 export class Tuple { constructor(items) { this.items = items; } }
 
+/**
+ * A queue: items in a row that is quick at both ends (Python's collections.deque). The items sit in a ring: a block
+ * of slots (a power of two of them), with `head` the slot of the first item, so the item at index i is in slot
+ * (head + i) mod slots. Adding or taking at either end moves no other item. The block is doubled when it is full and
+ * halved when three quarters of it are empty: only then are the items moved (each once, counted in work.moves), which
+ * is fewer than two moves for each add or take however many there are.
+ */
+export class Queue {
+  constructor() { this.buf = new Array(8).fill(undefined); this.head = 0; this.size = 0; }
+  static of(items) { const q = new Queue(); for (const x of items) q.addLast(x); return q; }
+  at(i) { return this.buf[(this.head + i) & (this.buf.length - 1)]; }
+  resize(slots) {
+    const b = new Array(slots).fill(undefined);
+    for (let i = 0; i < this.size; i++) b[i] = this.at(i);
+    work.moves += this.size;
+    this.buf = b; this.head = 0;
+  }
+  addLast(x) { if (this.size === this.buf.length) this.resize(this.size * 2); this.buf[(this.head + this.size) & (this.buf.length - 1)] = x; this.size++; }
+  addFirst(x) { if (this.size === this.buf.length) this.resize(this.size * 2); this.head = (this.head - 1) & (this.buf.length - 1); this.buf[this.head] = x; this.size++; }
+  takeFirst() { const x = this.buf[this.head]; this.buf[this.head] = undefined; this.head = (this.head + 1) & (this.buf.length - 1); this.size--; this.fit(); return x; }
+  takeLast() { const at = (this.head + this.size - 1) & (this.buf.length - 1), x = this.buf[at]; this.buf[at] = undefined; this.size--; this.fit(); return x; }
+  fit() { if (this.buf.length > 8 && this.size * 4 <= this.buf.length) this.resize(this.buf.length / 2); }
+  items() { const out = new Array(this.size); for (let i = 0; i < this.size; i++) out[i] = this.at(i); return out; }
+}
+
 export const NOT_GIVEN = Object.freeze({ notGiven: true });
 /** A name's value, or the error for a name no line has set yet (undefined in compiled TypeScript). */
 export function wasSet(v, py) { if (v === undefined || v === NOT_GIVEN) throw UnsetName(py); return v; }
@@ -394,6 +419,7 @@ export function typeName(v) {
   if (v instanceof Money) return 'Money';
   if (Array.isArray(v)) return 'list';
   if (v instanceof Tuple) return 'tuple';
+  if (v instanceof Queue) return 'collections.deque';
   if (v instanceof PySet) return 'set';
   if (v instanceof PyDict) return 'dict';
   if (v instanceof PyDate) return 'datetime.date';
@@ -412,6 +438,7 @@ export function describe(v) {
   if (isNumber(v)) return `the number ${show(v)}`;
   if (v instanceof Money) return v.toString();
   if (v instanceof FuncVal) return `the function ${v.text}`;
+  if (v instanceof Queue) return 'a queue';
   return `a value (${shortName(v)})`;
 }
 
@@ -427,6 +454,7 @@ export function show(v) {
   if (v instanceof Dec) { const t = v.toFixed(), s = t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t; return s === '-0' ? '0' : s; } // zero has no sign
   if (Array.isArray(v)) return `[${v.map(show).join(', ')}]`;
   if (v instanceof Tuple) return `[${v.items.map(show).join(', ')}]`;
+  if (v instanceof Queue) return `[${v.items().map(show).join(', ')}]`; // front first, as a list of the same items
   if (v instanceof PySet) return `{${v.keys().map(show).join(', ')}}`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${show(k)}: ${show(x)}`).join(', ')}}`;
   if (v instanceof RecordVal) return `${v.cls.py.replace(/_+$/, '')}(${v.cls.fields.map((f) => `${writtenName(f.py)}: ${show(v.f.get(f.py))}`).join(', ')})`;
@@ -459,6 +487,7 @@ export function pyRepr(v) {
   if (v instanceof Money) return `Money('${v.amount.toFixed()}')`;
   if (Array.isArray(v)) return `[${v.map(pyRepr).join(', ')}]`;
   if (v instanceof Tuple) return v.items.length === 1 ? `(${pyRepr(v.items[0])},)` : `(${v.items.map(pyRepr).join(', ')})`;
+  if (v instanceof Queue) return `deque([${v.items().map(pyRepr).join(', ')}])`;
   if (v instanceof PySet) return `{${v.keys().map(pyRepr).join(', ')}}`;
   if (v instanceof PyDict) return `{${[...v.m.values()].map(([k, x]) => `${pyRepr(k)}: ${pyRepr(x)}`).join(', ')}}`;
   if (v instanceof PyDate) return `datetime.date(${v.y}, ${v.m}, ${v.d})`;
@@ -485,7 +514,7 @@ export function truthy(v) {
   if (typeof v === 'string') return v.length > 0;
   if (Array.isArray(v)) return v.length > 0;
   if (v instanceof Tuple) return v.items.length > 0;
-  if (v instanceof PyDict) return v.size > 0;
+  if (v instanceof PyDict || v instanceof Queue) return v.size > 0;
   return true;
 }
 
@@ -512,7 +541,7 @@ export function pyLen(v) {
   if (typeof v === 'string') return BigInt(strLen(v));
   if (Array.isArray(v)) return BigInt(v.length);
   if (v instanceof Tuple) return BigInt(v.items.length);
-  if (v instanceof PyDict) return BigInt(v.size);
+  if (v instanceof PyDict || v instanceof Queue) return BigInt(v.size);
   throw TypeErr(`object of type '${typeName(v)}' has no len()`);
 }
 
@@ -522,6 +551,7 @@ export function pyIter(v) {
   if (v instanceof Tuple) return v.items;
   if (typeof v === 'string') return Array.from(v);
   if (v instanceof PyDict) return v.keys();
+  if (v instanceof Queue) return v.items();
   throw TypeErr(`'${typeName(v)}' object is not iterable`);
 }
 export const pyList = (v) => [...pyIter(v)];
@@ -660,6 +690,7 @@ export function eq(a, b) {
   if (a instanceof FuncVal && b instanceof FuncVal) return sameFunc(a, b);
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => x === b[i] || eq(x, b[i]));
   if (a instanceof Tuple && b instanceof Tuple) return a.items.length === b.items.length && a.items.every((x, i) => eq(x, b.items[i]));
+  if (a instanceof Queue && b instanceof Queue) { if (a.size !== b.size) return false; for (let i = 0; i < a.size; i++) { const x = a.at(i), y = b.at(i); if (x !== y && !eq(x, y)) return false; } return true; }
   if (a instanceof PyDict && b instanceof PyDict) return a instanceof PySet === b instanceof PySet && a.size === b.size && [...a.m.entries()].every(([k, [key, v]]) => b.m.has(k) && alike(key, b.m.get(k)[0]) && eq(v, b.m.get(k)[1]));
   if (a instanceof RecordVal && b instanceof RecordVal) return a.cls === b.cls && a.cls.fields.every((f) => eq(a.f.get(f.py), b.f.get(f.py)));
   if (a instanceof PyDate && b instanceof PyDate) return a.num() === b.num();
@@ -669,8 +700,27 @@ export function eq(a, b) {
 const FLIP = { __proto__: null, '<': '>', '>': '<', '<=': '>=', '>=': '<=' };
 const holds = (op, c) => (op === '<' ? c < 0 : op === '>' ? c > 0 : op === '<=' ? c <= 0 : c >= 0);
 
-/** Python <, >, <=, >= (and == / != through eq). */
+/**
+ * Work that can be counted, so a test can check what an operation costs and not only what it answers:
+ *   asked     ordering comparisons a program's own lines ask for (x is below y, between, positive)
+ *   compares  ordering comparisons made inside a list operation (heap order, the binary search, the smallest of,
+ *             the smallest taken from); one for two values, however long the groups being compared are
+ *   checks    items looked at by "the count of … in" and "the count of each item in"
+ *   moves     items moved to another place to make or close a gap: taking or inserting in a list moves every item
+ *             after that place; a queue moves its items only when its block of slots is doubled or halved
+ * Nothing reads these numbers while a program runs.
+ */
+export const work = { asked: 0, compares: 0, checks: 0, moves: 0 };
+/** One comparison of a list operation, counted. */
+const ordered = (op, a, b) => { work.compares++; return cmp(op, a, b); };
+const less = (a, b) => ordered('<', a, b);
+
+/** Python <, >, <=, >= (and == / != through eq), as a line of the program asks it. */
 export function compare(op, a, b) {
+  if (op !== '==' && op !== '!=') work.asked++;
+  return cmp(op, a, b);
+}
+function cmp(op, a, b) {
   if (op === '==') return eq(a, b);
   if (op === '!=') return !eq(a, b);
   if (a instanceof Money || b instanceof Money) {
@@ -693,7 +743,7 @@ function order(a, b) {
   if (seqA && seqB && Array.isArray(a) === Array.isArray(b)) {
     for (let i = 0; i < Math.min(seqA.length, seqB.length); i++) {
       if (eq(seqA[i], seqB[i])) continue;
-      return compare('<', seqA[i], seqB[i]) ? -1 : 1;
+      return cmp('<', seqA[i], seqB[i]) ? -1 : 1;
     }
     return Math.sign(seqA.length - seqB.length);
   }
@@ -714,6 +764,7 @@ export function contains(container, item) {
   if (container instanceof PyDict) return container.has(item);
   if (Array.isArray(container)) return container.some((x) => x === item || eq(x, item));
   if (container instanceof Tuple) return container.items.some((x) => eq(x, item));
+  if (container instanceof Queue) { for (let i = 0; i < container.size; i++) { const x = container.at(i); if (x === item || eq(x, item)) return true; } return false; }
   throw TypeErr(`argument of type '${typeName(container)}' is not iterable`);
 }
 
@@ -721,8 +772,8 @@ export function contains(container, item) {
 export function pySort(items, key, reverse) {
   const keyed = items.map((v, i) => ({ v, k: key ? key(v) : v, i }));
   keyed.sort((x, y) => {
-    if (compare('<', reverse ? y.k : x.k, reverse ? x.k : y.k)) return -1;
-    if (compare('<', reverse ? x.k : y.k, reverse ? y.k : x.k)) return 1;
+    if (cmp('<', reverse ? y.k : x.k, reverse ? x.k : y.k)) return -1;
+    if (cmp('<', reverse ? x.k : y.k, reverse ? y.k : x.k)) return 1;
     return x.i - y.i;
   });
   return keyed.map((x) => x.v);
@@ -928,11 +979,24 @@ export function pairsOf(c) { return c instanceof PyDict && !(c instanceof PySet)
 
 export function itemAt(items, position, dflt) {
   if (typeof position !== 'bigint') throw KindMismatch(`A position in a list is a whole number, not ${describe(position)}.`);
+  if (items instanceof Queue) {
+    if (position >= 1n && position <= BigInt(items.size)) return items.at(Number(position) - 1);
+    if (dflt !== undefined) return dflt;
+    throw MissingValue(`There is no item ${position}: the queue has ${items.size} item${items.size === 1 ? '' : 's'}.`);
+  }
   const list = Array.isArray(items) ? items : items instanceof Tuple ? items.items : null;
   if (!list) throw TypeErr(`object of type '${items === null ? 'NoneType' : 'object'}' has no len()`);
   if (position >= 1n && position <= BigInt(list.length)) return list[Number(position) - 1];
   if (dflt !== undefined) return dflt;
   throw MissingValue(`There is no item ${position}: the list has ${list.length} item${list.length === 1 ? '' : 's'}.`);
+}
+/** xs at index i: i counted from 0, checked against xs, then the position (i + 1) the lookup takes. */
+export function indexIn(c, i) {
+  if (typeof i !== 'bigint') throw KindMismatch(`An index is a whole number, not ${describe(i)}.`);
+  const n = Array.isArray(c) ? c.length : c instanceof Tuple ? c.items.length : c instanceof Queue ? c.size : typeof c === 'string' ? Array.from(c).length : null;
+  if (n === null || (i >= 0n && i < BigInt(n))) return i + 1n;
+  const what = typeof c === 'string' ? ['text', 'letter'] : [c instanceof Queue ? 'queue' : 'list', 'item'];
+  throw MissingValue(n === 0 ? `There is no index ${i}: the ${what[0]} is empty.` : `There is no index ${i}: the ${what[0]} has ${n} ${what[1]}${n === 1 ? '' : 's'} (indexes 0 to ${n - 1}).`);
 }
 export function setItem(items, position, value) { itemAt(items, position); items[Number(position) - 1] = value; }
 export function mapSet(m, k, v) {
@@ -956,7 +1020,7 @@ function letterAt(t, position, dflt) {
   throw MissingValue(`There is no item ${position}: the text has ${all.length} letter${all.length === 1 ? '' : 's'}.`);
 }
 export function entry(c, k, dflt) {
-  if (Array.isArray(c) || c instanceof Tuple) return itemAt(c, k, dflt);
+  if (Array.isArray(c) || c instanceof Tuple || c instanceof Queue) return itemAt(c, k, dflt);
   if (typeof c === 'string') return letterAt(c, k, dflt);
   if (c instanceof PyDict) { if (c.has(k)) return c.get(k); if (dflt !== undefined) return dflt; throw MissingValue(`There is no entry for ${show(k)}.`); }
   if (c === null) throw MissingValue(`This value is nothing, so it has no entry for ${show(k)}.`);
@@ -984,7 +1048,29 @@ export function setAttrWith(checkRules, obj, name, value) {
   throw attrErr(obj, name);
 }
 
+/** The calendar: the same one before and after 1582, years 1 to 9999. Day 0 is 1970-01-01. */
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], FIRST_DAY = -719162, LAST_DAY = 2932896;
+function dayNumber({ y, m, d }) { if (m <= 2) y--; const era = Math.floor(y / 400), yoe = y - era * 400, doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1; return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468; }
+function dateOfDay(n) {
+  const z = n + 719468, era = Math.floor(z / 146097), doe = z - era * 146097, yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365), doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100)), mp = Math.floor((5 * doy + 2) / 153), m = mp < 10 ? mp + 3 : mp - 9;
+  return new PyDate(yoe + era * 400 + (m <= 2 ? 1 : 0), m, doy - Math.floor((153 * mp + 2) / 5) + 1);
+}
+function dateFor(v, what) { if (!(v instanceof PyDate)) throw KindMismatch(`${what}, but this is ${describe(v)}.`); return v; }
+/** 3 days after due. A month or a year later is the same day of the month, or the month's last day when it is shorter. */
+export function movedDate(n, step, way, date) {
+  const what = `"${step}s ${way}"`; wholeFor(n, `${what} moves by`); const { y, m, d } = dateFor(date, `${what} needs a date`);
+  const far = () => { throw ConversionFailed(`${pyStr(n)} ${n === 1n ? step : `${step}s`} ${way} ${date.iso()} is outside the calendar (the years 1 to 9999).`); };
+  if (n > 4000000n || n < -4000000n) far();
+  const by = Number(n) * (way === 'before' ? -1 : 1);
+  if (step === 'day' || step === 'week') { const to = dayNumber(date) + by * (step === 'week' ? 7 : 1); if (to < FIRST_DAY || to > LAST_DAY) far(); return dateOfDay(to); }
+  const months = y * 12 + m - 1 + by * (step === 'year' ? 12 : 1), year = Math.floor(months / 12), month = months - year * 12 + 1; if (year < 1 || year > 9999) far();
+  const last = [31, (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return new PyDate(year, month, Math.min(d, last));
+}
+/** days from start to due: below 0 when due is earlier. */
+export function daysFrom(a, b) { const what = '"days from … to …" needs two dates'; dateFor(a, what); dateFor(b, what); return BigInt(dayNumber(b) - dayNumber(a)); }
 export function getField(obj, key) {
+  if (obj instanceof PyDate) { const k = key.toLowerCase(); if (k === 'weekday') return WEEKDAYS[(dayNumber(obj) - FIRST_DAY) % 7]; if (k === 'day') return BigInt(obj.d); if (k === 'month') return BigInt(obj.m); if (k === 'year') return BigInt(obj.y); }
   if (obj === null) throw MissingValue(`This value is nothing, so it has no ${key}.`);
   const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_'), `${key.toLowerCase().replace(/ /g, '_')}_`];
   if (obj instanceof PyDict) {
@@ -1009,7 +1095,7 @@ export function setFieldWith(setAttr, obj, key, value) {
   throw MissingValue(`${describe(obj)} has no field "${key}".`);
 }
 
-export function addTo(target, value) { if (Array.isArray(target)) { target.push(value); return target; } if (target instanceof PySet) { target.set(value, true); return target; } return add(target, value); }
+export function addTo(target, value) { if (Array.isArray(target)) { target.push(value); return target; } if (target instanceof Queue) { target.addLast(value); return target; } if (target instanceof PySet) { target.set(value, true); return target; } return add(target, value); }
 /** A new list with the same items (a watched list is changed on a copy, so a refused change leaves it as it was). */
 export function copyList(target) { if (!Array.isArray(target)) throw attrErr(target, 'append'); return [...target]; }
 export function appendTo(target, value) { if (!Array.isArray(target)) throw attrErr(target, 'append'); target.push(value); }
@@ -1049,10 +1135,10 @@ export function applyOp(op, a) {
     case 'sum': return totalOf(pyList(a));
     case 'average': { const items = pyList(a); if (!items.length) throw MissingValue("I can't take the average of an empty list."); return divide(totalOf(items), BigInt(items.length)); }
     case 'count': case 'length': return pyLen(a);
-    case 'min': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no smallest item.'); return items.reduce((best, x) => (compare('<', x, best) ? x : best)); }
-    case 'max': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no largest item.'); return items.reduce((best, x) => (compare('>', x, best) ? x : best)); }
-    case 'first': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no first item.'); return items[0]; }
-    case 'last': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no last item.'); return items[items.length - 1]; }
+    case 'min': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no smallest item.'); return items.reduce((best, x) => (ordered('<', x, best) ? x : best)); }
+    case 'max': { const items = pyList(a); if (!items.length) throw MissingValue('An empty list has no largest item.'); return items.reduce((best, x) => (ordered('>', x, best) ? x : best)); }
+    case 'first': { if (a instanceof Queue) { if (!a.size) throw MissingValue('An empty queue has no first item.'); return a.at(0); } const items = pyIter(a); if (!items.length) throw MissingValue('An empty list has no first item.'); return items[0]; }
+    case 'last': { if (a instanceof Queue) { if (!a.size) throw MissingValue('An empty queue has no last item.'); return a.at(a.size - 1); } const items = pyIter(a); if (!items.length) throw MissingValue('An empty list has no last item.'); return items[items.length - 1]; }
     case 'words': return pySplit(pyStr(a)).map((p) => stripPunct(p)).filter(Boolean);
     case 'lines': return splitLines(strMethod(a, 'splitlines'));
     case 'lowercase': return strMethod(a, 'lower').toLowerCase();
@@ -1070,6 +1156,8 @@ export function applyOp(op, a) {
     case 'values': if (!(a instanceof PyDict)) throw attrErr(a, 'values'); return a.values();
     case 'code': { const t = textOf(a, '"the code of"'), cs = Array.from(t); if (cs.length !== 1) throw KindMismatch(`"the code of" needs one letter, but it is ${describe(a)}.`); return BigInt(cs[0].codePointAt(0)); }
     case 'character': { if (typeof a !== 'bigint' || a < 0n || a > 1114111n || (a >= 55296n && a <= 57343n)) throw KindMismatch(`"the character of" needs a letter's number, but it is ${describe(a)}.`); return String.fromCodePoint(Number(a)); }
+    case 'gcd': { let g = 0n; for (const x of pyList(a)) { if (typeof x !== 'bigint') throw KindMismatch(`"the greatest common divisor of" needs whole numbers, but one is ${describe(x)}.`); let y = x < 0n ? -x : x; while (y) [g, y] = [y, g % y]; } return g; }
+    case 'binaryText': { if (typeof a !== 'bigint') throw KindMismatch(`"the binary text of" needs a whole number, but it is ${describe(a)}.`); return a.toString(2); }
     default: throw new PyErr('NameError', `name '${op}' is not defined`);
   }
 }
@@ -1341,22 +1429,26 @@ export function counted(lo, hi, by, down) {
   if (down) for (let i = lo; i >= hi; i -= by) out.push(i); else for (let i = lo; i <= hi; i += by) out.push(i);
   return out;
 }
-const taking = (v, which) => { if (!(v instanceof PySet)) changeable(v, 'Items are taken from'); if (!(v instanceof PySet ? v.size : v.length)) throw MissingValue(`The list is empty, so there is no ${which} item to take.`); return v; };
-const best = (items, op) => items.reduce((b, x, i) => (compare(op, x, items[b]) ? i : b), 0);
-const takeFrom = (v, i) => { if (v instanceof PySet) { const k = i === 0 ? v.m.values().next().value[0] : v.keys()[i]; v.delete(k); return k; } return i === 0 ? v.shift() : v.splice(i, 1)[0]; };
-export function takeFirst(v) { return takeFrom(taking(v, 'first'), 0); }
-export function takeLast(v) { taking(v, 'last'); return v instanceof PySet ? takeFrom(v, v.size - 1) : v.pop(); }
-export function takeSmallest(v) { taking(v, 'smallest'); return takeFrom(v, best(pyIter(v), '<')); }
-export function takeLargest(v) { taking(v, 'largest'); return takeFrom(v, best(pyIter(v), '>')); }
+const taking = (v, which) => { if (v instanceof Queue) { if (!v.size) throw MissingValue(`The queue is empty, so there is no ${which} item to take.`); return v; } if (!(v instanceof PySet)) changeable(v, 'Items are taken from'); if (!(v instanceof PySet ? v.size : v.length)) throw MissingValue(`The list is empty, so there is no ${which} item to take.`); return v; };
+const best = (items, op) => items.reduce((b, x, i) => (ordered(op, x, items[b]) ? i : b), 0);
+// Taking an item out of a list moves every item after it one place forward (work.moves): the first of n items costs n - 1.
+const takeFrom = (v, i) => { if (v instanceof PySet) { const k = i === 0 ? v.m.values().next().value[0] : v.keys()[i]; v.delete(k); return k; } work.moves += v.length - 1 - i; return i === 0 ? v.shift() : v.splice(i, 1)[0]; };
+export function takeFirst(v) { taking(v, 'first'); return v instanceof Queue ? v.takeFirst() : takeFrom(v, 0); }
+export function takeLast(v) { taking(v, 'last'); return v instanceof Queue ? v.takeLast() : v instanceof PySet ? takeFrom(v, v.size - 1) : v.pop(); }
+const notInQueue = (v, which) => { if (v instanceof Queue) throw KindMismatch(`A queue gives its first or its last item, not its ${which}: take it from a list (… as a list).`); };
+export function takeSmallest(v) { notInQueue(v, 'smallest'); taking(v, 'smallest'); return takeFrom(v, best(pyIter(v), '<')); }
+export function takeLargest(v) { notInQueue(v, 'largest'); taking(v, 'largest'); return takeFrom(v, best(pyIter(v), '>')); }
 export function takeAt(k, v) {
   if (v instanceof PyDict) { if (!v.has(k)) throw MissingValue(`There is no entry for ${show(k)} to take.`); const x = v.get(k); v.delete(k); return x; }
   itemAt(changeable(v, 'Items are taken from'), k);
+  work.moves += v.length - Number(k);
   return v.splice(Number(k) - 1, 1)[0];
 }
 export function insertAt(v, position, x) {
   changeable(v, 'Items are inserted into');
   wholeFor(position, 'A position in a list is');
   if (position < 1n || position > BigInt(v.length) + 1n) throw MissingValue(`Nothing can be inserted at ${position}: the list has ${v.length} item${v.length === 1 ? '' : 's'}.`);
+  work.moves += v.length - Number(position) + 1;
   v.splice(Number(position) - 1, 0, x);
   return null;
 }
@@ -1367,8 +1459,96 @@ export function positionOf(x, v) {
 }
 export function countIn(x, v) {
   if (typeof v === 'string') { const t = textOf(x, '"the count of … in" a text'); return t === '' ? BigInt(strLen(v)) + 1n : BigInt(v.split(t).length - 1); }
-  return BigInt(pyIter(v).filter((y) => y === x || eq(y, x)).length);
+  const items = pyIter(v);
+  work.checks += items.length;
+  return BigInt(items.filter((y) => y === x || eq(y, x)).length);
 }
+
+// ── a list in heap order, the binary search, and counting every item in one pass ─────────────────────────────────
+// Heap order: no item is smaller than the one it hangs under (the item at index i hangs under the one at index
+// (i - 1) / 2 rounded down), so the smallest is first. These are Python's heapq steps, move for move, so the list
+// holds its items in the places Python's would. Adding or taking one item compares along one path from the first
+// item to the end of the list: about log2(count) comparisons, never a walk through the whole list.
+
+/** Move the item at pos up, changing places with the one above it while it is the smaller (never past start). */
+function heapUp(v, start, pos) {
+  while (pos > start) {
+    const above = (pos - 1) >> 1;
+    if (!less(v[pos], v[above])) break;
+    [v[pos], v[above]] = [v[above], v[pos]];
+    pos = above;
+  }
+}
+/** Move the item at pos down to the end, changing places with the smaller of the two below it, then back up to its place. */
+function heapDown(v, pos) {
+  const end = v.length, start = pos;
+  while (pos < end >> 1) {
+    let below = 2 * pos + 1;
+    if (below + 1 < end && !less(v[below], v[below + 1])) below++;
+    [v[pos], v[below]] = [v[below], v[pos]];
+    pos = below;
+  }
+  heapUp(v, start, pos);
+}
+const heapList = (v) => changeable(v, 'Heap order is kept in');
+/** Add x to h in heap order. */
+export function heapAdd(v, x) { heapList(v).push(x); heapUp(v, 0, v.length - 1); return null; }
+/** the smallest taken from h in heap order. */
+export function takeHeap(v) {
+  if (!heapList(v).length) throw MissingValue('The list is empty, so there is no smallest item to take.');
+  const last = v.pop();
+  if (!v.length) return last;
+  const first = v[0];
+  v[0] = last;
+  heapDown(v, 0);
+  return first;
+}
+/** Put h in heap order. */
+export function heapOrder(v) { heapList(v); for (let i = (v.length >> 1) - 1; i >= 0; i--) heapDown(v, i); return null; }
+/** the smallest taken from h after adding x in heap order: x itself when nothing in h is smaller. */
+export function takeHeapAfter(v, x) {
+  if (!heapList(v).length || !less(v[0], x)) return x;
+  const first = v[0];
+  v[0] = x;
+  heapDown(v, 0);
+  return first;
+}
+/** the smallest taken from h before adding x in heap order. */
+export function takeHeapBefore(v, x) {
+  if (!heapList(v).length) throw MissingValue('The list is empty, so there is no smallest item to take.');
+  const first = v[0];
+  v[0] = x;
+  heapDown(v, 0);
+  return first;
+}
+const searched = (v) => { if (Array.isArray(v)) return v; if (v instanceof Tuple) return v.items; throw KindMismatch(`A sorted list is searched, but this is ${describe(v)}.`); };
+/** count below x in sorted xs: how many items are below x, found by halving (the middle item, then the half x is in). */
+export function countBelow(x, v) {
+  const items = searched(v);
+  let lo = 0, hi = items.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (less(items[mid], x)) lo = mid + 1; else hi = mid; }
+  return BigInt(lo);
+}
+/** count at most x in sorted xs: how many items are x or below, found by halving. */
+export function countAtMost(x, v) {
+  const items = searched(v);
+  let lo = 0, hi = items.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (less(x, items[mid])) hi = mid; else lo = mid + 1; }
+  return BigInt(lo);
+}
+/** count of each item in xs: a map from each different item to how many times it is there, in the order first seen. */
+export function countEach(v) {
+  if (!Array.isArray(v) && !(v instanceof Tuple) && typeof v !== 'string') throw KindMismatch(`"the count of each item in" counts in a list or text, but this is ${describe(v)}.`);
+  const out = new PyDict();
+  for (const x of pyIter(v)) { work.checks++; out.set(x, (out.get(x) ?? 0n) + 1n); }
+  return out;
+}
+// ── a queue ────────────────────────────────────────────────────────────────────────────────────────────────────────
+const queueFor = (v, what) => { if (!(v instanceof Queue)) throw KindMismatch(`${what} a queue, but it is ${describe(v)}.`); return v; };
+/** a queue of xs: the items of a list (or a set, the keys of a map, the letters of a text, another queue), first one at the front. */
+export function queueOf(v) { return Queue.of(pyIter(v)); }
+/** Add x to the front of q. */
+export function addFront(v, x) { queueFor(v, 'Only a queue takes an item at its front (for a list: Insert x at 1 in the list): this needs').addFirst(x); return null; }
 export function setOf(v) { const out = new PySet(); for (const x of pyIter(v)) out.set(x, true); return out; }
 export function mapFrom(v) { const out = new PyDict(); for (const p of pairsOf(v)) { const [k, x] = unpack2(p); out.set(k, x); } return out; }
 export function mapOf(...kv) { const out = new PyDict(); for (let i = 0; i < kv.length; i += 2) out.set(kv[i], kv[i + 1]); return out; }
@@ -1404,4 +1584,64 @@ export function wholePart(v) {
   return v.toBigInt();
 }
 /** The very same record, list, or map; for other values (numbers, text), the same value. */
-export function sameOne(a, b) { return a === b || (!Array.isArray(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && eq(a, b)); }
+/**
+ * a copy of x: a new list, map, set, or record holding the same items; a list inside it is still that list (shared).
+ * Any other value (a number, text, a date) is the value itself: it can't be changed, so there is nothing to share.
+ */
+/**
+ * e to the power of x, as Python's Decimal(x).exp() gives it: correctly rounded to 28 digits. Worked out with whole
+ * numbers only, the same steps in every language Thunder writes: x = q·ln 10 + r, e^r from its series at 80 digits,
+ * so e^x is that times 10^q, rounded once (half to even, as Decimal rounds). Below -1000000 the answer is 0 (Python's
+ * math.exp gives 0.0 already below -745); above 1000000 it stops.
+ */
+const LN10_120 = 2302585092994045684017991454684364207601101488628772976033327900967572609677352480235997205089598298341967784042286248633n;
+export function exp(v) {
+  const x = toDec(v);
+  if (x.inf) throw KindMismatch('Infinity has no power of e.');
+  if (x.c === 0n) return Dec.int(1n);
+  const X = (x.e >= -120 ? x.c * pow10(x.e + 120) : x.c / pow10(-x.e - 120)) * (x.s ? -1n : 1n); // x at 120 digits
+  const limit = 1000000n * pow10(120);
+  if (X < -limit) return Dec.int(0n);
+  if (X > limit) throw KindMismatch('e to the power of a number above 1000000 is too large to work out.');
+  const twice = 2n * X, q = (twice >= 0n ? twice + LN10_120 : twice - LN10_120) / (2n * LN10_120); // round(x / ln 10), half away from zero
+  const S = pow10(80), R = (X - q * LN10_120) / pow10(40); // r at 80 digits
+  let sum = S, term = S;
+  for (let i = 1n; term !== 0n; i++) { term = (term * R) / (i * S); sum += term; }
+  return new Dec(0, sum, Number(q) - 80).fix();
+}
+export function copyOf(v) { return copyShell(v, (x) => x); }
+/**
+ * a full copy of x: every list, map, set, and record inside is copied too. One table per copy remembers what each
+ * original became, so a row that is in the grid twice is one new row twice (not two rows), a list that holds itself
+ * becomes a new list that holds itself, and nothing in the copy is a part of the original. Worked through with a list
+ * of what is left to fill (no deep calls): a deeply nested value can't run out of room.
+ */
+export function fullCopyOf(v) {
+  if (!copyable(v)) return v;
+  const made = new Map(), todo = [];
+  const copied = (x) => {
+    if (!copyable(x)) return x;
+    let c = made.get(x);
+    if (c === undefined) { c = copyShell(x, null); made.set(x, c); todo.push([x, c]); }
+    return c;
+  };
+  const top = copied(v);
+  while (todo.length) { const [from, to] = todo.pop(); fillCopy(from, to, copied); }
+  return top;
+}
+const copyable = (v) => Array.isArray(v) || v instanceof PyDict || v instanceof RecordVal || v instanceof Queue;
+/** A new container of v's kind: filled with each part as `part` gives it, or left empty (part null) to fill later. */
+function copyShell(v, part) {
+  if (Array.isArray(v)) return part ? v.map(part) : [];
+  if (v instanceof Queue) return part ? Queue.of(v.items().map(part)) : new Queue();
+  if (v instanceof PyDict) { const d = new v.constructor(); if (part) for (const [id, e] of v.m) d.m.set(id, [e[0], part(e[1])]); return d; }
+  if (v instanceof RecordVal) { const r = new RecordVal(v.cls); if (part) for (const [k, x] of v.f) r.f.set(k, part(x)); return r; }
+  return v;
+}
+function fillCopy(from, to, part) {
+  if (Array.isArray(from)) { for (const x of from) to.push(part(x)); return; }
+  if (from instanceof Queue) { for (const x of from.items()) to.addLast(part(x)); return; }
+  if (from instanceof PyDict) { for (const [id, e] of from.m) to.m.set(id, [e[0], part(e[1])]); return; }
+  for (const [k, x] of from.f) to.f.set(k, part(x));
+}
+export function sameOne(a, b) { return a === b || (!Array.isArray(a) && !(a instanceof PyDict) && !(a instanceof RecordVal) && !(a instanceof Queue) && eq(a, b)); }

@@ -1,0 +1,13 @@
+# The delivery rule, moved from delivery_old.py and deliveryOld.ts.
+
+To delivery fee with total as money, member as yes/no:
+  Stop "a total can't be negative" when total is less than $0
+  Give $0 when member or total is at least $50
+  Give $4.95
+
+Test "members never pay":
+  Expect delivery fee with $1 and yes to be $0
+
+Test "free from fifty dollars":
+  Expect delivery fee with $49.99 and no to be $4.95
+  Expect delivery fee with $50 and no to be $0

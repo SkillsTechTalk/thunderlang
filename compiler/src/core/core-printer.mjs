@@ -4,6 +4,7 @@
 
 import { marked } from './comments.mjs';
 import { beautifyCore } from './beautify.mjs';
+import { fewerBrackets } from './brackets.mjs';
 import { parseExpr } from '../meaning.mjs';
 import { RESERVED } from './parser.mjs';
 import { compileCore } from './index.mjs';
@@ -19,6 +20,7 @@ const lowerIt = (id) => String(id).toLowerCase() === 'it';
 export function coreName(id, local = false) {
   const words = String(id).split('_').filter(Boolean);
   const ok = words.length > 0 && !String(id).startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase()) && !STATEMENT_START.has(w.toLowerCase()));
+  if (/^a$/i.test(String(id))) return String(id); // (`a` on its own is a name: "a at 1")
   if (lowerIt(id)) return `${id}_`; // ("it" is the item a list is sorted or kept by)
   if (ok) return words.join(' ');
   // (`is_member` is "member": "is" is a Thunder word, and a yes/no reads as its name: `When member`.)
@@ -32,13 +34,21 @@ export function coreName(id, local = false) {
 }
 
 /** A method's Core name: the class, then the method ("Account deposit"); __init__ is "set up". */
-export function methodName(cls, method) {
+export function methodName(cls, method, others = null) {
+  // A method the class keeps to itself (_grow, __iter__) reads without its underscores: "DynArray grow". Only where the
+  // class's other methods are known (others) and none of them has that name already.
+  const bare = String(method).replace(/^_+|_+$/g, '');
+  if (others && method !== '__init__' && bare && bare !== method && !others.has(bare) && ![...others.keys()].some((o) => o !== method && String(o).replace(/^_+|_+$/g, '').toLowerCase() === bare.toLowerCase())) {
+    const named = methodName(cls, bare);
+    if (named !== `${cls}_${bare}`) return named;
+  }
   // Inside a name that starts with the class, a word like "add" cannot start a statement; only Thunder's own words
   // ("is", "of", "to") are kept out.
   const words = String(method).split('_').filter(Boolean);
   const m = method === '__init__' ? 'set up' : words.length && !method.startsWith('_') && words.every((w) => /^[A-Za-z][A-Za-z0-9]*$/.test(w) && !RESERVED.has(w.toLowerCase())) ? words.join(' ') : coreName(method);
   const c = coreName(cls);
-  return /^[A-Za-z]+( [A-Za-z]+)*$/.test(`${c} ${m}`) ? `${c} ${m}` : `${cls}_${method.replace(/^_+|_+$/g, '')}`;
+  // (A class called A: "A m" would read as the article and the name m, so it stays A_m.)
+  return /^[A-Za-z]+( [A-Za-z]+)*$/.test(`${c} ${m}`) && !/^an?$/i.test(c) ? `${c} ${m}` : `${cls}_${method.replace(/^_+|_+$/g, '')}`;
 }
 
 /** Text as a Core text literal: quotes, backslashes, and braces escaped ({ starts a hole in Core text). */
@@ -53,12 +63,94 @@ export const lit = (e) => (e?.kind === 'literal' ? e : null);
 // A value needs no parentheses when it is one thing: a number, a text, a name (words), or a field chain (o's a's b).
 const ATOM = /^(-?\d[\d.]*|"(?:[^"\\]|\\.)*"|[A-Za-z_]\w*(?: [A-Za-z_]\w*)*(?:'s [A-Za-z_]\w*)*|\((?:[^()]|\([^()]*\))*\)|\[(?:[^[\]"]|"(?:[^"\\]|\\.)*")*\])$/;
 // (A run of words is one name only when none of them belongs to Thunder: "price of item with tax" is not a name.)
-export const paren = (s) => (ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && (/^the (?:first|last) of /.test(s) || s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase())))) ? s : `(${s})`);
+export const paren = (s) => (/^a$/i.test(s) || ATOM.test(s) && !(/^[A-Za-z_]/.test(s) && (/^the (?:first|last) of /.test(s) || s.split(/ |'s /).some((w) => RESERVED.has(w.toLowerCase())))) ? s : `(${s})`);
 
 /**
  * The printed Core must compile, whatever the source looked like: the shared last step of every language's printer.
  * `out` is the lines before the functions, `printed` each function's { lines, info }. Gives back the Core text.
  */
+const entryKey = (s) => s.toLowerCase().replace(/[()]/g, '').replace(/\bthe (count|sum|first|last|largest|smallest|average|absolute value|keys|values) of\b/g, '$1 of').replace(/\bless than\b/g, 'below').replace(/\bmore than\b/g, 'above').replace(/\s+/g, ' ').trim();
+// The entries a translation sets, noted by the printers as they print: is the entry sure to be there already?
+const NOTED = { there: new Set(), unsure: new Set() };
+/** Notes an entry a translation sets (xs at i): `there` when it is a list position or a map entry known to exist. Gives back the text. */
+export function noteEntry(text, there) { (there ? NOTED.there : NOTED.unsure).add(entryKey(text)); return text; }
+/** Forgets the noted entries: before a translation starts printing, and once it is finished. */
+export function forgetEntries() { NOTED.there.clear(); NOTED.unsure.clear(); }
+/** The last "at" of an entry that is not inside brackets or quoted text: its index in the text, or -1. */
+function lastAt(target) {
+  let depth = 0, found = -1;
+  for (let i = 0; i < target.length; i++) {
+    const c = target[i];
+    if (c === '(' || c === '[' || c === '{') depth++; else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (depth === 0 && target.startsWith(' at ', i)) found = i;
+  }
+  return found;
+}
+/**
+ * The shorter of two spellings that mean the same, as a person would write them:
+ *   the count of xs → count of xs · is less than → is below · is more than → is above · x is not nothing → x exists
+ *   Repeat while … → While … · Set x to y → x becomes y, once x has a value (a field always has one).
+ * An entry (xs at i) reads "becomes" only where it is known to be there already: a position in a list, a map entry
+ * the translation knows is there (`there`, the entries a printer noted), one the line itself reads first
+ * (m at k becomes m at k * 2), or one asked about on the line above (When k is in m:). A map entry that may be new
+ * gets its first value, so it stays "Set … to …"; so does every entry Thunder is not sure of.
+ * Text in quotes and comments is left as it is. A program that already uses "exists" or "becomes" keeps those parts.
+ */
+export function respellCore(text, there = null) {
+  const OF = /\bthe (count|sum|first|last|largest|smallest|average|absolute value|keys|values) of\b/g;
+  const codeOnly = (line) => line.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/#.*$/, '');
+  const all = text.split('\n'), used = (w) => all.some((l) => new RegExp(`\\b${w}\\b`, 'i').test(codeOnly(l)));
+  const exists = !used('exists'), becomes = !used('becomes');
+  const words = (code) => {
+    code = code.replace(OF, '$1 of').replace(/\bis (not )?less than\b/g, 'is $1below').replace(/\bis (not )?more than\b/g, 'is $1above');
+    return exists ? code.replace(/\bis not nothing\b/g, 'exists') : code;
+  };
+  const names = (list) => list.split(/,| and /).map((n) => n.replace(/\(.*\)/, '').replace(/:.*$/, '').trim().toLowerCase()).filter(Boolean);
+  let had = new Set(), top = new Set(), setUp = false, asked = null;
+  return all.map((line) => {
+    // "When k is in m:" (or "When m contains k:") says m at k is there, for the line right under it.
+    const under = asked; asked = null;
+    const ask = /^(\s*)(?:When|If|Otherwise when|Otherwise if) (?:(.+?) is in (.+)|(.+?) contains (.+)):\s*$/.exec(codeOnly(line));
+    if (ask && !/ (?:and|or|when|otherwise|not|with) /.test(` ${ask[2] ?? ask[5]} ${ask[3] ?? ask[4]} `) && !line.includes('"')) asked = { indent: ask[1].length, entry: entryKey(`${ask[3] ?? ask[4]} at ${ask[2] ?? ask[5]}`) };
+    if (/^\S/.test(line)) had = top;
+    const to = /^To .+? with (.+):\s*$/.exec(line);
+    if (/^To /.test(line)) { had = new Set(to ? names(to[1]) : []); setUp = /^To .*\bset up\b/i.test(line); }
+    const receive = /^\s+Receive (.+)$/.exec(line); if (receive) for (const n of names(receive[1])) had.add(n);
+    // Respell only the code between quoted text and a comment.
+    let out = '', i = 0;
+    while (i < line.length) {
+      const q = line.indexOf('"', i), h = line.indexOf('#', i);
+      if (h >= 0 && (q < 0 || h < q)) { out += words(line.slice(i, h)) + line.slice(h); i = line.length; break; }
+      if (q < 0) { out += words(line.slice(i)); break; }
+      out += words(line.slice(i, q));
+      let k = q + 1; while (k < line.length && line[k] !== '"') k += line[k] === '\\' ? 2 : 1;
+      out += line.slice(q, k + 1); i = k + 1;
+    }
+    out = out.replace(/^(\s*)Repeat while /, '$1While ');
+    const set = /^(\s*)Set (.+?) to (?=\S)/.exec(out);
+    if (set && set[2].includes(',')) for (const n of set[2].split(',')) if (/^[a-z][a-z0-9 ]*$/i.test(n.trim())) had.add(n.trim().toLowerCase()); // Set a, b to …
+    if (set && becomes && !set[2].includes(',') && !set[2].includes('"')) {
+      const name = set[2].toLowerCase(), at = lastAt(set[2]), plain = /^[a-z][a-z0-9 ]*$/.test(name) && at < 0;
+      const value = out.slice(set[0].length);
+      if (at >= 0) {
+        // An entry. "at index" counts a position in a list or text (a map has keys, and is refused there), so it is there.
+        const key = entryKey(set[2]), calm = !/ (?:when|otherwise|with|taken from) /.test(` ${value} `);
+        const position = /^ at index \S/.test(set[2].slice(at));
+        const noted = !!there && there.has(key);
+        // m at k becomes m at k * 2: the line reads the entry before it changes it, so it was there (or the line stopped).
+        const readFirst = calm && [set[2], `(${set[2]})`].some((t) => value.startsWith(`${t} `) && /^[-+*\/]|^mod\b/.test(value.slice(t.length + 1)));
+        const justAsked = calm && under && under.entry === key && set[1].length > under.indent;
+        if (position || noted || readFirst || justAsked) out = `${set[1]}${set[2]} becomes ${value}`;
+      } else {
+        // (In a "set up" function a field gets its first value: Set self's owner to owner reads as making it.)
+        if ((!plain && !(setUp && !had.has(name))) || had.has(name)) out = `${set[1]}${set[2]} becomes ${value}`;
+        had.add(name);
+      }
+    }
+    return out;
+  }).join('\n');
+}
+
 export function finishCore(out, printed, top, label = 'Python') {
   for (const p of printed) { p.lines[0] = marked(p.lines[0], p.info.line); p.lines = beautifyCore(p.lines); }
   const assemble = () => [...out, ...printed.flatMap((p) => [...p.lines, ''])].join('\n').replace(/\n+$/, '\n');
@@ -88,6 +180,12 @@ export function finishCore(out, printed, top, label = 'Python') {
     owner.commented = true;
   }
   let core = assemble();
+  // Fewer brackets, only where the program reads back the same (brackets.mjs); kept as printed if anything differs.
+  if (compileCore(core).ok) { const shorter = fewerBrackets(core); if (shorter !== core && compileCore(shorter).ok) core = shorter; }
+  // The shorter spellings (count of, is below, exists, While, becomes), only where the program still compiles.
+  // (An entry reads "becomes" only where a printer noted it is there, and never where another line may be giving it its first value.)
+  const there = new Set([...NOTED.there].filter((k) => !NOTED.unsure.has(k))); forgetEntries();
+  if (compileCore(core).ok) { const short = respellCore(core, there); if (short !== core && compileCore(short).ok) core = short; }
   if (!compileCore(core).ok) {
     // Last resort, so the promise holds: everything is shown as comments, and nothing is claimed as exact.
     const why = compileCore(core).diagnostics[0]?.message ?? 'unknown';
@@ -116,7 +214,7 @@ export class FunctionPrinter {
     const head = (n, ps) => [`To ${n}:`, ...(ps.length ? [`  Receive ${ps.length === 1 ? one(ps[0]) : `${ps.slice(0, -1).map(one).join(', ')} and ${one(ps.at(-1))}`}`] : [])];
     if (/^\s*async\s/.test(this.src[f.line - 1] ?? '')) this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: 'an async function gives back something to wait for, which Core cannot say' });
     if ((f.totalSteps != null && f.steps.length === 0 && f.totalSteps > 0)) this.notTranslated.push({ line: f.line, code: f.name, why: 'the reader did not list every step of this function' });
-    if (f.method && /^__\w+__$/.test(f.name) && f.name !== '__init__') {
+    if (f.method && /^__\w+__$/.test(f.name) && f.name !== '__init__' && !this.saysSpecial?.(f)) {
       this.notTranslated.push({ line: f.line, code: (this.src[f.line - 1] ?? '').trim(), why: `${f.name} is a special method: it changes how Python treats the object (operators, printing, comparing), which Core cannot say` });
       return this.refuseWhole(head(name, params), name);
     }
@@ -180,7 +278,7 @@ export class FunctionPrinter {
   emit(depth, text) {
     // ("the last" would be the value named last here.)
     const end = /^Remove the (first|last) from (.+)$/.exec(text);
-    if (end && (this.src ?? []).some((l) => new RegExp(`\\b${end[1]}\\b`, 'i').test(typeof l === 'string' ? l : l?.text ?? ''))) text = end[1] === 'first' ? `Remove item 1 from ${end[2]}` : `Remove item (the count of ${end[2]}) from ${end[2]}`;
+    if (end && !this.endsKept && (this.src ?? []).some((l) => new RegExp(`\\b${end[1]}\\b`, 'i').test(typeof l === 'string' ? l : l?.text ?? ''))) text = end[1] === 'first' ? `Remove item 1 from ${end[2]}` : `Remove item (the count of ${end[2]}) from ${end[2]}`;
     this.lines.push(marked(`${'  '.repeat(depth)}${text}`, this.line));
   }
 
@@ -274,7 +372,7 @@ export class FunctionPrinter {
   /** Something that can be set: a field (o's price) or an entry of a map (counts at word). */
   place(t) {
     if (t.kind === 'member') return `${this.owner(t.object)}'s ${t.property}`;
-    if (t.kind === 'index') return this.indexed(t);
+    if (t.kind === 'index') return noteEntry(this.indexed(t), t.object.kind === 'name' && this.kinds.get(t.object.name) === 'list' && lit(t.index ?? t.property ?? t.key)?.type === 'number');
     nt('only a name, a field, or a map entry can be set in Core');
     return '';
   }
@@ -285,6 +383,7 @@ export class FunctionPrinter {
       if ((e.args || []).some((a) => a.kind === 'named' || a.kind === 'spread')) nt('print with sep=, end= or file= has no Core form');
       const args = e.args || [];
       if (!args.length) nt('an empty print() prints a blank line, which Core has no form for yet');
+      this.printable?.(args);
       if (args.length === 1) { this.said = args[0]; return this.emit(d, `say ${this.value(args[0])}`); }
       // print(a, b) separates its values with one space; text written in the call is kept as text.
       return this.emit(d, `say "${args.map((a) => (lit(a)?.type === 'text' && !a.bytes ? this.textOf(a.value).slice(1, -1) : `{${this.value(a)}}`)).join(' ')}"`);
@@ -469,7 +568,7 @@ export class FunctionPrinter {
     if (r && lit(r)?.type === 'null' && (e.op === 'is not' || e.op === '!=')) return `${paren(l)} is not nothing`;
     const words = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'is at least', '<=': 'is at most', '>': 'is more than', '<': 'is less than', in: 'is in' }[e.op];
     const side = (x) => { this.inMembership = true; try { return this.value(x, item); } finally { this.inMembership = false; } };
-    if (e.op === 'not in') return `not (${paren(l)} is in ${paren(side(r))})`;
+    if (e.op === 'not in') return `${paren(l)} is not in ${paren(side(r))}`;
     if (e.op === 'in') return `${paren(l)} is in ${paren(side(r))}`;
     if (!words) nt(`Core has no ${e.op} comparison`);
     return `${paren(l)} ${words} ${paren(this.value(r, item))}`;

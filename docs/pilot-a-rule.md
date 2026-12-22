@@ -89,7 +89,8 @@ For the person who has to sign off on the design:
 
 ## If the rule is written in Thunder
 
-Then it can be built for your service, and for others, from one source:
+Then it can be built for your service, and for others, from one source. [Move a rule into Thunder, and back out](./move-a-rule.md)
+shows how, with the old code in charge until you say otherwise.
 
 | | Python | TypeScript | C# | Java | Go | Rust |
 | --- | --- | --- | --- | --- | --- | --- |

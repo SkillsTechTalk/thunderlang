@@ -1262,5 +1262,8 @@ export function shellReading(src, file = '') {
   return { fns, errors: [...errors].map(([name, line]) => ({ name, line })), tests: [] };
 }
 
+/** The parser on its own (the nodes it gives), for other readers of shell text: shell-effects.mjs. Nothing is run. */
+export { parse as parseShell };
+
 export const SHELL_TRIVIA = /^\s*(?:fi|done|esac|then|do|else|;;|\{|\}|\)|\(|[;&|]+)\s*(?:#.*)?$/;
 export { cap };

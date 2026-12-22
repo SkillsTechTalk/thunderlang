@@ -1,0 +1,34 @@
+{
+  "schema": "thunder-claims-v1",
+  "rule": {
+    "file": "PayOff.thunder",
+    "name": "pay off",
+    "version": "1"
+  },
+  "given": [
+    "debt is at least $0"
+  ],
+  "loops": [
+    {
+      "keeps": [
+        "paid + left is debt",
+        "left is at least $0",
+        "paid is at least $0"
+      ],
+      "shrinks": "left"
+    }
+  ],
+  "enforce": "block",
+  "claims": [
+    {
+      "id": "PAY-1",
+      "says": "Every cent of the debt is in the plan",
+      "then": "answer's paid + answer's last is debt"
+    },
+    {
+      "id": "PAY-2",
+      "says": "The last payment is less than $10",
+      "then": "answer's last is at least $0 and answer's last is less than $10"
+    }
+  ]
+}

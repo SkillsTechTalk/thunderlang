@@ -240,6 +240,85 @@ would agree with any limit.
 
 A rule that stops gives no answer, so a claim about `answer` is not true there.
 
+## Claims about a loop
+
+A loop can run 3 times or 3 million times, so it can't be checked by following every round. There is a better way, the same
+one that shows a whole row of dominoes falls:
+
+```
+   the first one falls          each one that falls pushes the next          so they all fall
+   true before round 1    +     a round that starts true ends true     =     true after the last round
+        (starts)                           (keeps)
+```
+
+You say what stays true. Thunder and Z3 check that it does. This rule pays off a debt, $10 at a time
+(`examples/verification/PayOff.thunder`):
+
+```thunder
+To pay off with debt as money:
+  Set left to debt
+  Set paid to $0
+  Set payments to 0
+  Repeat while left is at least $10:
+    Decrease left by $10
+    Increase paid by $10
+    Increase payments by 1
+  Give a new Plan with payments payments and paid paid and last left
+```
+
+With $25, the rounds look like this. Look at what never changes:
+
+| | left | paid | paid + left |
+| --- | --- | --- | --- |
+| before | $25 | $0 | **$25** |
+| after round 1 | $15 | $10 | **$25** |
+| after round 2 | $5 | $20 | **$25** |
+
+So the claims file says:
+
+```json
+"loops": [
+  { "keeps": ["paid + left is debt", "left is at least $0", "paid is at least $0"], "shrinks": "left" }
+]
+```
+
+- **`keeps`**: what is true before the first round and after every round. (Its textbook name is a *loop invariant*.)
+- **`shrinks`**: a number that gets smaller in every round and is never below 0. It can't go down forever, so the loop ends.
+  (A *termination measure*.) A loop that counts (`Repeat 5 times`, `For each i from 1 to n`) ends by itself and needs none.
+- One entry for each loop of the rule, from top to bottom, also for a loop inside another.
+- In `Repeat n times`, the word `rounds` is how many rounds are done. In `For each i from 1 to n`, `i` is the number of the
+  round that comes next: after the last one it is `n + 1`.
+
+After the loop, only two things are known: what it keeps, and that its condition is now false. Here that is `paid + left is
+debt`, and `left` is at least $0 and less than $10. Both claims follow from that.
+
+**Your notes are checked, never trusted.** Each wrong one shows the round that breaks it:
+
+```text
+? Unverified  PAY-1  Every cent of the debt is in the plan
+    Line 11, the loop: "paid is at most $50" is not kept by every round. Before a round, left is $10.00, paid is $40.01,
+    and payments is 0. After it, left is $0.00, paid is $50.01, and payments is 1.
+```
+
+The round shown fits your notes. It may not be one that really happens: that is a hint that a note is missing. A claim is
+called **Violated** only when running the whole rule breaks it. If every note is right but the claim is not settled, the
+notes say too little: add what else stays true.
+
+Loops over a list (`For each price in prices`) are not covered. Neither are rules whose loop is in another function they
+call.
+
+### Check the proof without Thunder
+
+`thunder prove PayOff.claims.json --solver z3 --questions proof` writes every question to a folder:
+
+- `01-starts.smt2`, `04-keeps.smt2`, …: what Z3 was asked. Any solver that reads SMT-LIB can answer it again: `z3 proof/04-keeps.smt2`.
+- `Proofs.lean`: the same questions as theorems for [Lean](https://lean-lang.org), a program that checks proofs. `lean
+  proof/Proofs.lean` prints nothing when all of them are proved. Nothing in the file is assumed.
+
+Asking Z3 again is the same check twice. Lean is a different program with a small core that checks every step, so a
+mistake in Z3 can't slip through it. What you still rely on: Thunder's reader and model, which made the questions, and the
+domino argument above.
+
 ## In a review
 
 `thunder review` (and the [GitHub action](./github-action.md)) finds every `*.claims.json` and checks it before and after
@@ -280,7 +359,8 @@ network, or how the code is called.
   Thunder keeps is refused.
 - **Code in other languages** is checked through Thunder's exact translation of it, and the result says so. Sums of
   decimals are refused there, because those languages round them.
-- **Not covered, and refused with the line**: loops, lists, dates, saved data, calls to other services, multiplying two
+- **Loops** are covered when you say what they keep (see [Claims about a loop](#claims-about-a-loop)).
+- **Not covered, and refused with the line**: loops over a list, lists, dates, saved data, calls to other services, multiplying two
   inputs, dividing by an input.
 - **Claims that check nothing are not Proven.** Thunder says so when no input fits what is given, when the rule never gets
   to the `when`, or when the claim would be true whatever the rule gave.
@@ -297,8 +377,8 @@ covers. It has no date or time in it, so the same files give the same record.
 proves it again from the start. Changing the rule changes the program's fingerprint, not the claim's: what was reviewed
 stays the same, and you can see that.
 
-This asks Z3 the same questions again, from your files. It is not a separate check of a proof by another program: you still
-rely on the reader, the model, and Z3 named above.
+This asks Z3 the same questions again, from your files. It is not a separate check by another program. For that, use
+`--questions` and Lean ([how](#check-the-proof-without-thunder)).
 
 ## Fixing a broken claim
 
@@ -309,11 +389,31 @@ breaks it, and asks for a person to approve the edit.
 ## Simpler code, proven the same
 
 `thunder build --target python --simplify` writes simpler conditions where it can: `not (a is less than b)` becomes `a is at
-least b`, and `10 * 3` becomes `30`. Each changed function is compared with the one you wrote, for every input, with Z3. Only
+least b`, and `10 * 3` becomes `30`. A name set once to a fixed value (`Set limit to 30`) becomes that value, and a `Set` that
+nothing reads is left out. Each changed function is compared with the one you wrote, for every input, with Z3. Only
 a function that is Proven the same is used. Any other is built as you wrote it, and Thunder says why.
 
 This is about that one step. It does not prove the rest of the compiler, or the code in the other language: for those, run
 `thunder test --all-targets`. `thunder-build.json` lists what was checked.
+
+## Claims and Rattle
+
+[Rattle](https://github.com/anthropics/rattle) functions carry `requires` and `ensures`, checked by a proof. The two
+fit together, in both directions (see [Rattle in Reading code](./reading-code.md#rattle-code-that-carries-its-own-promises)):
+
+```
+   a rule + its claims   ──coreToRattle──▶      a Rattle function with requires and ensures (not checked by Rattle)
+   a Rattle contract     ──claimsFromRattle──▶  a claims file, checked here on Thunder's translation
+```
+
+| | Thunder claims | Rattle contracts |
+|---|---|---|
+| What is checked | the rule as Thunder reads it | the program, down to the machine code |
+| When it is broken | an input that breaks it, run again, and a test to keep | a goal that is not proved, with what is known there |
+| To start | `npm i`, and Z3 for "Proven" | x86-64 Linux, Bazel, and a compiler that takes hours to build |
+| Lists, memory, threads | not covered | covered, with proofs you write |
+
+Use claims for everyday rules. Use Rattle where a proof of the real program is worth its cost.
 
 ## For tools
 

@@ -131,5 +131,5 @@ export const TARGETS: Target[] = TARGET_ROLES.map(([key, role]) => ({
   program: key === "python" ? capability("thunderCore").status : key === "typescript" ? capability("coreTypeScript").status : key === "csharp" ? capability("coreCsharp").status : key === "rust" ? capability("coreRust").status : key === "go" ? capability("coreGo").status : key === "java" ? capability("coreJava").status : "planned",
 }));
 
-/** Whose libraries a Thunder program can use today, and whose it can't yet (src/lib/ecosystems.mjs, held to the compiler by a test). */
+/** Library examples by target and release status (src/lib/ecosystems.mjs, held to the compiler by a test). */
 export { ECOSYSTEMS } from "./ecosystems.mjs";

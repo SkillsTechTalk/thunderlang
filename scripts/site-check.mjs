@@ -94,6 +94,20 @@ for (const route of entryPoints) {
     throw new Error(`Wrong canonical URL on ${route}`);
   if ((html.match(/<main\b/g) || []).length !== 1)
     throw new Error(`Expected one main landmark on ${route}`);
+  if (route === "/") {
+    // Lead with the language itself. The transfer challenge comes later.
+    const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1] ?? "";
+    const hero = main.match(/<section\b[\s\S]*?<\/section>/)?.[0] ?? "";
+    if (
+      !hero.includes('id="write"') ||
+      !hero.includes("boxes.thunder") ||
+      !hero.includes("<output") ||
+      !hero.includes('href="/playground/programs#code=')
+    )
+      throw new Error("The homepage must open with the program, result and editable playground link.");
+    if (main.indexOf('id="one-amount"') < main.indexOf(hero) + hero.length)
+      throw new Error("Keep the transfer challenge after the homepage program.");
+  }
 }
 if (missing.size) {
   console.error(

@@ -2,17 +2,24 @@
 //
 // generated/react/ is a small Vite app: index.html, main.tsx (mounts ThunderApp), <module>.tsx for the program,
 // thunder_runtime.mjs and its types, thunder.css, package.json, and tsconfig.json. Run it with: npm install && npm run dev
-import { nativeRefusals } from './native-libraries.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { lastOf, exportedNames } from './typescript-run.mjs';
 import { toReact, hasScreens } from './target-react.mjs';
 import { pythonOnlyUses, npmRefusals, dotnetRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
 import { REACT_RUNTIME, REACT_RUNTIME_DTS } from './runtime-react.mjs';
 import { diag } from './diagnostics.mjs';
+import { libraryRefusals } from './libraries.mjs';
+
+/** A screen may call a service. It can't answer requests, and it can't keep a secret: anyone can read what a browser is sent. */
+function screenHttpRefusals(info) {
+  if (info.secrets?.length) return [diag('TC411', 1, `This program reads a secret (the secret "${info.secrets[0]}"), and a screen can't keep one: everything a browser is sent can be read by the person using it.`, 'Use the secret in the program that answers the screen, and have the screen call that.')];
+  return httpRefusals({ ...info, usesHttp: false }, 'a React app', diag);
+}
 
 /** What stops a file from becoming a React app: a Python module (TC405), or steps outside a screen (TC406). */
 export function reactDiagnostics(result, { entry = false } = {}) {
-  const out = [...nativeRefusals(result.info, 'react'), ...npmRefusals(result.info, 'a React app', diag), ...dotnetRefusals(result.info, 'a React app', diag), ...storeRefusals(result.info, 'a React app', diag), ...httpRefusals(result.info, 'a React app', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  const out = [...libraryRefusals(result.info, 'react', 'a React app'), ...npmRefusals(result.info, 'a React app', diag), ...dotnetRefusals(result.info, 'a React app', diag), ...storeRefusals(result.info, 'a React app', diag), ...screenHttpRefusals(result.info), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is built as a React app, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
   const main = result.program.main ?? [];
@@ -37,18 +44,23 @@ body { margin: 0; font-family: system-ui, sans-serif; line-height: 1.5; color: #
 .thunder-screen { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
 .thunder-screen .thunder-screen { margin: 0.5rem 0; padding: 1rem; border: 1px solid #d0d7de; border-radius: 8px; }
 .thunder-screen h1, .thunder-screen p { margin: 0; }
-.thunder-row { display: flex; gap: 1rem; align-items: baseline; }
+.thunder-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: baseline; }
 .thunder-box { display: flex; flex-direction: column; gap: 0.25rem; font-weight: 600; }
-.thunder-box input { font: inherit; font-weight: 400; padding: 0.4rem 0.5rem; border: 1px solid #8c959f; border-radius: 6px; }
+.thunder-box input, .thunder-box select { font: inherit; font-weight: 400; padding: 0.4rem 0.5rem; border: 1px solid #8c959f; border-radius: 6px; }
 button { font: inherit; padding: 0.45rem 0.9rem; border-radius: 6px; border: 1px solid #1f6feb; background: #1f6feb; color: #ffffff; cursor: pointer; align-self: flex-start; }
 button:disabled { background: #eaeef2; border-color: #d0d7de; color: #6e7781; cursor: not-allowed; }
 ul { margin: 0; padding-left: 1.25rem; }
+.thunder-waiting { margin: 0; color: #57606a; animation: thunder-waiting 0.01s 0.4s both; }
+@keyframes thunder-waiting { from { visibility: hidden; } to { visibility: visible; } }
 .thunder-problem, .thunder-failed { margin: 0; padding: 0.5rem 0.75rem; border-left: 4px solid #cf222e; background: #ffebe9; color: #82071e; }
+/* Why a press failed stays in sight, however long the page is. */
+.thunder-problem { position: sticky; bottom: calc(0.5rem + env(safe-area-inset-bottom)); }
 @media (prefers-color-scheme: dark) {
   body { color: #e6edf3; background: #0d1117; }
   .thunder-screen .thunder-screen { border-color: #30363d; }
-  .thunder-box input { background: #161b22; color: inherit; border-color: #484f58; }
+  .thunder-box input, .thunder-box select { background: #161b22; color: inherit; border-color: #484f58; }
   button:disabled { background: #21262d; border-color: #30363d; color: #7d8590; }
+  .thunder-waiting { color: #9198a1; }
   .thunder-problem, .thunder-failed { background: #3c1618; color: #ffa198; }
 }
 `;
@@ -63,8 +75,10 @@ export function reactStart(results) {
 export function writeReact(results, outDir, { entry }) {
   mkdirSync(outDir, { recursive: true });
   const name = entry.file.split('/').pop().replace(/\.thunder$/, '');
-  for (const r of results.filter((x) => x.kind !== 'test' && hasScreens(x.info))) {
-    writeFileSync(join(outDir, `${r.module}.tsx`), toReact(r.program, r.info, { source: r.file }));
+  const src = results.filter((x) => x.kind !== 'test'), used = new Set(src.flatMap((r) => r.uses ?? []));
+  for (const r of src.filter((x) => hasScreens(x.info) || used.has(x))) {
+    const imports = lastOf((r.uses ?? []).map((s) => ({ module: s.module, names: exportedNames(s) })));
+    writeFileSync(join(outDir, `${r.module}.tsx`), toReact(r.program, r.info, { source: r.file, imports }));
   }
   const start = reactStart(results);
   writeFileSync(join(outDir, `${start}.tsx`), [

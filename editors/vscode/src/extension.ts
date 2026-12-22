@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { workspace, window, ExtensionContext } from "vscode";
+import { commands, debug, workspace, window, DebugAdapterExecutable, DebugConfiguration, ExtensionContext, Uri } from "vscode";
 import {
   Executable,
   LanguageClient,
@@ -69,7 +69,51 @@ function resolveServer(): ResolvedServer | { error: string } {
   return { server: commandServer("thunder"), origin: "PATH" };
 }
 
-export async function activate(_context: ExtensionContext): Promise<void> {
+// Start the debugger on a Thunder file. With `rule`, ask for one call first: only that rule runs.
+async function stepThrough(uri: Uri | undefined, rule: boolean): Promise<void> {
+  const file = uri ?? window.activeTextEditor?.document.uri;
+  if (!file) return;
+  const config: DebugConfiguration = { type: "thunder", request: "launch", name: "Thunder", program: file.fsPath };
+  if (rule) {
+    const call = await window.showInputBox({
+      title: "Step through one rule",
+      prompt: "The rule and its inputs, as you would write them in Thunder. Only this runs.",
+      placeHolder: "refund with $50 and 3",
+    });
+    if (!call?.trim()) return;
+    config.with = call.trim();
+  }
+  await debug.startDebugging(workspace.getWorkspaceFolder(file), config);
+}
+
+// The debugger is the same compiler: `thunder debug --adapter` speaks the Debug Adapter Protocol.
+function registerDebugger(context: ExtensionContext): void {
+  context.subscriptions.push(
+    commands.registerCommand("thunderlang.debugProgram", (uri?: Uri) => stepThrough(uri, false)),
+    commands.registerCommand("thunderlang.debugRule", (uri?: Uri) => stepThrough(uri, true)),
+    debug.registerDebugConfigurationProvider("thunder", {
+      // F5 with no launch.json: the file that is open.
+      resolveDebugConfiguration(_folder, config) {
+        const open = window.activeTextEditor?.document;
+        if (!config.type && !config.request && open?.languageId === "thunder") {
+          return { type: "thunder", request: "launch", name: "Thunder", program: open.uri.fsPath };
+        }
+        return config;
+      },
+    }),
+    debug.registerDebugAdapterDescriptorFactory("thunder", {
+      createDebugAdapterDescriptor() {
+        const resolved = resolveServer();
+        if ("error" in resolved) throw new Error(resolved.error);
+        const { command, args = [] } = resolved.server;
+        return new DebugAdapterExecutable(command, [...args.slice(0, -1), "debug", "--adapter"]);
+      },
+    })
+  );
+}
+
+export async function activate(context: ExtensionContext): Promise<void> {
+  registerDebugger(context);
   const resolved = resolveServer();
   if ("error" in resolved) {
     void window.showErrorMessage(`ThunderLang: ${resolved.error}`);

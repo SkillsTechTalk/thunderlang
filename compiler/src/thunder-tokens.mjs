@@ -22,17 +22,17 @@ const LINE_WORDS = new Set(["use", "inputs", "outputs", "rule", "default", "retu
 const LEAD_WORDS = new Set(["mission", "contract", "decision", "goal", "guarantee", "guarantees", "never", "service", "api", "event", "test", "examples", "purpose", "requires", "verify", "target", "architecture", "database", "use"]);
 // Thunder Core: the words that start a statement (written with a capital at the start of a line), and the small
 // words that join a statement's parts. Statement words are bold like keywords; joining words are softer.
-const CORE_LEAD = new Set(["Set", "Depending", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "Insert", "Leave", "Skip", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors", "Experience", "Pattern", "Actor", "Journey", "State", "Responsive", "Accessible", "Follows", "Enter", "Start", "Explain", "Offer", "Preserve", "Support"]);
-const CORE_SOFT = new Set(["any", "every", "down", "up", "taken", "rounded", "remainder", "reversed", "numbered", "paired", "shifted", "bits", "set", "to", "with", "by", "from", "in", "as", "at", "each", "while", "until", "times", "back", "has", "allow", "this", "fails", "otherwise", "where", "sorted", "descending", "joined", "split", "replacing", "starts", "ends", "contains", "given", "of", "the", "count", "sum", "average", "largest", "smallest", "empty", "list", "map", "be", "fail", "fails", "if", "not", "given"]);
+const CORE_LEAD = new Set(["Set", "While", "Depending", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "Swap", "Insert", "Open", "Write", "Close", "Leave", "Skip", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors", "Experience", "Pattern", "Actor", "Journey", "State", "Responsive", "Accessible", "Follows", "Enter", "Start", "Explain", "Offer", "Preserve", "Support"]);
+const CORE_SOFT = new Set(["any", "every", "same", "copy", "full", "down", "up", "taken", "rounded", "remainder", "reversed", "numbered", "separate", "after", "before", "paired", "shifted", "bits", "set", "to", "with", "by", "from", "in", "as", "at", "each", "while", "until", "times", "back", "has", "allow", "this", "fails", "otherwise", "where", "sorted", "descending", "joined", "split", "replacing", "starts", "ends", "contains", "given", "of", "the", "count", "sum", "average", "largest", "smallest", "empty", "list", "map", "be", "fail", "fails", "if", "not", "given"]);
 // Comparison words read like < and >: they are part of a decision, so they share its color.
-const CORE_COMPARE = new Set(["less", "more", "than", "least", "most"]);
+const CORE_COMPARE = new Set(["less", "more", "than", "least", "most", "below", "above", "exists"]);
 const CORE_KINDS = new Set(["text", "money", "number", "whole", "date", "optional", "list", "map"]);
 // yes and no are both values (as in "Set done to no"), so they share a color.
 const CORE_VALUES = new Set(["yes", "no", "nothing", "true", "false"]);
 // Logic words that change meaning: worth a second glance.
 export const THUNDER_LOGIC = ["not", "and", "or", "is", "no"];
 const LOGIC = new Set(THUNDER_LOGIC);
-const TOKEN = /("(?:[^"\\]|\\.)*"?)|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)|(->|=>|>=|<=|==|!=|[<>=])|(-?\$?\d[\d,]*(?:\.\d+)?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
+const TOKEN = /("(?:[^"\\]|\\.)*"?)|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)|(->|=>|>=|<=|==|!=|[<>=])|(-?\$?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+(?![A-Za-z_]))?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
 /** A text value with its {holes} apart, so a value written into text stands out from the words around it. */
 const textParts = (text) => text.split(/(\{[^{}"]+\})/).filter(Boolean).map((t) => ({ text: t, cls: /^\{[^{}"]+\}$/.test(t) ? "tok-interp" : "tok-str" }));
 /** Split one line of ThunderLang into classed tokens. Pure: shared by React views and Markdown docs. */
@@ -75,8 +75,10 @@ export function tokenizeLine(line) {
     let leading = true;
     // Thunder Core definitions: "To greet:" names a function, "A Trade has:" names a record.
     const altLine = /^\s+[A-Z]\w* with [a-z][\w ]* as /.test(line); // "  Successful with amount as money"
-    const core = altLine || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Insert |Open file |Write |Close |Leave the loop|Skip to the next one|Repeat |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
+    const core = altLine || /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line) || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Insert |Open |Write |Close |Leave the loop|Skip to the next one|Repeat |While |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
     const fnDef = /^\s*To [a-z]/.test(line);
+    // "low becomes middle + 1": a line that starts with what it changes.
+    const becomes = !/^\s*#/.test(line) && /^\s*[A-Za-z][\w' ]*?\sbecomes\s/.test(line);
     // A record's field: "  Symbol is text", "  Buy price is money", "  Author is optional text".
     const kindLine = /^\s+[A-Z][\w ]* is (?:an? )?(?:optional )?(?:text|money|number|whole number|date|yes\/no|yes or no|list|map)\b/.test(line);
     let inName = false;
@@ -111,7 +113,31 @@ export function tokenizeLine(line) {
             p.cls = "tok-field";
             return;
         }
-        if (core) {
+        if (core || becomes) {
+            if (p.text === "becomes") {
+                p.cls = "tok-key";
+                leading = false;
+                return;
+            }
+            // Put scores in heap order: "Put" is a statement word only on such a line.
+            if (leading && p.text === "Put" && /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line)) {
+                p.cls = "tok-key";
+                leading = false;
+                return;
+            }
+            // in heap order, after adding x, each item in: words that belong to Thunder only in these phrases (a name
+            // of yours called heap, order, or item stays a name).
+            const before = parts.slice(0, i).reverse().find(n => n.text.trim());
+            // an empty queue, a queue of xs, to the front of q: "queue" and "front" are Thunder's only there.
+            const earlier = parts.slice(0, i).reverse().filter(n => n.text.trim())[1];
+            if ((p.text === "heap" && before?.text === "in" && next?.text === "order") || (p.text === "order" && before?.text === "heap" && parts.slice(0, i).reverse().filter(n => n.text.trim())[1]?.text === "in")
+                || (p.text === "queue" && ((before?.text === "empty" && earlier?.text === "an") || (before?.text === "a" && next?.text === "of")))
+                || (p.text === "front" && before?.text === "the" && earlier?.text === "to" && next?.text === "of")
+                || (p.text === "adding" && (before?.text === "after" || before?.text === "before")) || (p.text === "item" && before?.text === "each" && next?.text === "in" && parts.slice(0, i).reverse().filter(n => n.text.trim())[1]?.text === "of")) {
+                p.cls = "tok-key-soft";
+                leading = false;
+                return;
+            }
             if (leading && CORE_LEAD.has(p.text)) {
                 p.cls = "tok-key";
                 leading = false;

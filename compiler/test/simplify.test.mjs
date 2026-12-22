@@ -16,7 +16,7 @@ const CLI = join(dirname(fileURLToPath(import.meta.url)), '../src/cli.mjs'), noZ
 const RULE = 'To refund with amount as money and days as whole number:\n  Give "approve" when not (amount is more than $100) and days is at most 10 * 3\n  Give "review"\n\nTest "edges":\n  Expect refund with $100 and 30 to be "approve"\n  Expect refund with $100.01 and 30 to be "review"\n  Expect refund with $100 and 31 to be "review"\n';
 
 test('simpler conditions are proved the same; "at most" turned into "less than" is refused, with the input where it differs', { skip: noZ3, timeout: 60000 }, async () => {
-  const [ok] = await checkSimplify('r.thunder', RULE); assert.deepEqual([ok.function, ok.result, ok.rewrites], ['refund', 'same', 2]); assert.notEqual(ok.before, ok.after); assert.equal(ok.pass, 'thunder-simplify-1');
+  const [ok] = await checkSimplify('r.thunder', RULE); assert.deepEqual([ok.function, ok.result, ok.rewrites], ['refund', 'same', 2]); assert.notEqual(ok.before, ok.after); assert.equal(ok.pass, 'thunder-simplify-2');
   const wrong = { ...RULES, strict: (e) => (e.k === 'cmp' && e.op === '<=' ? { ...e, op: '<' } : null) };
   const [bad] = await checkSimplify('r.thunder', RULE, { rules: wrong }); assert.equal(bad.result, 'different'); assert.match(bad.example.says, /amount is \$100\.00|days is 30/);
   // Dropping a check that can stop the program is a difference too, even when the answers agree.

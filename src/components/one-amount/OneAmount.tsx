@@ -1,5 +1,4 @@
 "use client";
-// The first thing on the home page: every test passed, one amount is still wrong. Look for it yourself, then see what found it.
 import Link from "next/link";
 import { useState } from "react";
 import { HighlightedCode } from "@/lib/highlight";
@@ -26,12 +25,9 @@ export function OneAmount() {
   }
 
   return (
-    <div className="rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
+    <div className="min-w-0 rounded-[1.35rem] bg-gradient-to-b from-gold-300/50 via-white/10 to-white/5 p-px shadow-[0_30px_120px_-40px_rgba(167,139,250,0.55)]">
       <div className="rounded-[1.3rem] bg-ink-900/95 p-5 sm:p-7">
-        <h2 className="text-2xl font-semibold text-white">All {FOUND.tests} tests pass. One amount is still wrong.</h2>
-        <p className="mt-2 text-haze-200">A transfer takes an amount from the sender and gives it to the recipient. Someone hid one wrong line in its code. Can you find the amount that goes wrong?</p>
-
-        <form className="mt-5" onSubmit={(e) => { e.preventDefault(); run(centsOf(text), whyNot(text)); }} noValidate>
+        <form onSubmit={(e) => { e.preventDefault(); run(centsOf(text), whyNot(text)); }} noValidate>
           <label htmlFor="one-amount" className="text-sm text-haze-100">The sender has ${SENDER}, the recipient ${RECIPIENT}. Send:</label>
           <div className="mt-2 flex gap-2">
             <span className="flex min-w-0 flex-1 items-center rounded-xl border border-white/25 bg-ink-950 px-3 focus-within:outline focus-within:outline-2 focus-within:outline-gold-300">

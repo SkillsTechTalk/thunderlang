@@ -4,7 +4,7 @@
 //
 // Browser-safe: no Node APIs. The import line below is dropped when this file is copied into thunder_runtime.mjs,
 // where these names are already defined above it.
-import { PyDict, RecordVal, show, explain, asPyErr, toNumber, toWhole, ConversionFailed } from './engine-values.mjs';
+import { PyDict, RecordVal, show, pyStr, explain, asPyErr, toNumber, toWhole, toDate, ConversionFailed } from './engine-values.mjs';
 
 /** A value as a screen shows it: the Thunder way (as in "{…}"). */
 export function shownText(v) { return show(v); }
@@ -25,6 +25,22 @@ export function typedNumber(text, kind) {
   if (String(text).trim() === '') throw ConversionFailed('The box is empty, and it needs a number.');
   return kind === 'whole' ? toWhole(String(text)) : toNumber(String(text));
 }
+
+/** The value a date box holds after `text` ("2026-12-19") is put in it. Empty is nothing, when the value may be nothing. */
+export function typedDate(text, mayBeNothing) {
+  if (String(text).trim() !== '') return toDate(String(text));
+  if (mayBeNothing) return null;
+  throw ConversionFailed('The box is empty, and it needs a date.');
+}
+
+/** What a choice offers: each text once, and first what is chosen now when the list does not have it. */
+export function choicesOf(list, chosen) {
+  const each = [...new Set((list ?? []).map(pyStr))];
+  return each.includes(pyStr(chosen)) ? each : [pyStr(chosen), ...each];
+}
+
+/** The text in a box. A password's letters are never in what is shown. */
+export function boxText(box, v) { return box === 'numberbox' ? show(v) : v === null ? '' : box === 'datebox' ? v.iso() : box === 'passwordbox' ? '•'.repeat([...pyStr(v)].length) : pyStr(v); }
 
 /** What the screen says when a press (or typing) fails: the words "If this fails" gives as "error", as a sentence. */
 export function problemText(e) { const t = explain(asPyErr(e)); return t.charAt(0).toUpperCase() + t.slice(1); }

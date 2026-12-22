@@ -16,6 +16,9 @@ export class Kind {
 const K = (k, o) => new Kind(k, o);
 const list = (of = K()) => K('list', { of });
 const map = (key = K(), of = K()) => K('map', { key, of });
+/** What deque() makes: a list to the kinds worked out here, marked as quick at both ends (Core: a queue). */
+const queue = (of = K()) => K('list', { of, queue: true });
+const plain = (l) => { l.plain = true; return l; };
 const set = (of = K()) => K('set', { of });
 const num = (dec = false) => K('num', { dec });
 /** A number only because it is used as one (-x, x * 2): nothing says it is whole, so int() of it is not left out. */
@@ -25,17 +28,23 @@ const func = (params = [], ret = K()) => K('func', { params, ret });
 export function same(a, b) {
   a = a.at; b = b.at;
   if (a === b) return;
+  // (A marker, TOMB = object(), is kept in the same list as other values: it tells nothing about what they are.)
+  if (a.marker || b.marker) return;
   if (!a.k || !b.k) {
     const [open, has] = a.k ? [b, a] : [a, b];
     open.to = has;
     if (open.opt) has.opt = true;
+    if (open.obj) has.obj = true;
     if (open.heap) has.heap = true;
+    if (open.queue) has.queue = true;
+    if (open.plain) has.plain = true;
     if (open.zero) has.zero = open.zero;
     return;
   }
-  if (a.k === 'nothing' || b.k === 'nothing') { const [n, o] = a.k === 'nothing' ? [a, b] : [b, a]; n.to = o; o.opt = true; return; }
+  if (a.k === 'nothing' || b.k === 'nothing') { const [n, o] = a.k === 'nothing' ? [a, b] : [b, a]; n.to = o; o.opt = true; if (n.obj) o.obj = true; return; }
   a.to = b;
-  for (const f of ['opt', 'heap', 'dec', 'guessed', 'zero']) if (a[f]) b[f] = a[f];
+  // (queue: made by deque(), so quick at both ends. plain: written as a list. Both: a list in one place, a deque in another.)
+  for (const f of ['opt', 'heap', 'queue', 'plain', 'dec', 'guessed', 'zero', 'obj']) if (a[f]) b[f] = a[f];
   if (b.taken && !a.taken) b.taken = false;
   if (a.k === b.k) {
     if (a.k === 'tuple') {
@@ -68,7 +77,8 @@ export function writtenKind(text, classes = new Map()) {
     case 'str': return K('text');
     case 'bool': return K('bool');
     case 'none': return K('nothing');
-    case 'list': case 'deque': case 'sequence': case 'iterable': return list(of(0));
+    case 'deque': return queue(of(0));
+    case 'list': case 'sequence': case 'iterable': return list(of(0));
     case 'set': case 'frozenset': return set(of(0));
     case 'dict': case 'mapping': case 'defaultdict': return map(of(0), of(1));
     case 'counter': return map(of(0), num());
@@ -131,7 +141,9 @@ export function ownNames(steps) {
 }
 
 const TEXT = new Set(['lower', 'upper', 'strip', 'lstrip', 'rstrip', 'split', 'join', 'replace', 'startswith', 'endswith', 'isdigit', 'isalpha', 'isalnum', 'isspace', 'isupper', 'islower', 'title', 'capitalize', 'find', 'rfind', 'zfill', 'encode', 'format', 'casefold', 'swapcase', 'splitlines']);
-const LIST = new Set(['append', 'appendleft', 'popleft', 'extend', 'insert', 'sort', 'reverse']);
+const LIST = new Set(['append', 'appendleft', 'popleft', 'extendleft', 'rotate', 'extend', 'insert', 'sort', 'reverse']);
+/** What only a deque has. */
+const DEQUE = new Set(['appendleft', 'popleft', 'extendleft', 'rotate']);
 const SET = new Set(['add', 'discard', 'union', 'intersection', 'difference', 'issubset', 'issuperset']);
 const MAP = new Set(['items', 'keys', 'values', 'get', 'setdefault']);
 const YES = new Set(['startswith', 'endswith', 'isdigit', 'isalpha', 'isalnum', 'isspace', 'isupper', 'islower', 'issubset', 'issuperset']);
@@ -140,9 +152,9 @@ const YES = new Set(['startswith', 'endswith', 'isdigit', 'isalpha', 'isalnum', 
  * fns: the file's functions and methods, as the reader lists them. Gives back { of(expr), name(scope, id), scopes }.
  * classes: class name -> Map of its methods. moduleValues: name -> the value's expression.
  */
-export function inferKinds(fns, { src, classes = new Map(), moduleValues = new Map(), imports = new Map() }) {
+export function inferKinds(fns, { src, classes = new Map(), moduleValues = new Map(), imports = new Map(), markers = new Set() }) {
   const of = new Map(); // expression -> Kind
-  const writes = [], later = [], compScopes = new Map(); // (never kept on the tree itself: the reader shares it)
+  const writes = [], later = [], compScopes = new Map(), read = []; // read: values a field is read from // (never kept on the tree itself: the reader shares it)
   const fields = new Map([...classes.keys()].map((c) => [c, new Map()]));
   const tops = new Map();
   const moduleKinds = new Map();
@@ -163,11 +175,11 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     scopes.set(f, sc);
     if (f.method) { if (f.method.self && classes.has(f.method.cls)) same(sc.params[0].kind, K('record', { cls: f.method.cls })); classes.get(f.method.cls)?.set(f.name, sc); } else tops.set(f.name, sc);
   }
-  const lookup = (sc, n) => { if (!sc && !moduleValues.has(n)) return null; for (let s = sc; s; s = s.parent) if (s.vars.has(n)) return s.vars.get(n); if (!moduleKinds.has(n) && moduleValues.has(n)) { moduleKinds.set(n, K()); same(moduleKinds.get(n), x(moduleValues.get(n), null)); } return moduleKinds.get(n) ?? null; };
+  const lookup = (sc, n) => { if (!sc && !moduleValues.has(n)) return null; for (let s = sc; s; s = s.parent) if (s.vars.has(n)) return s.vars.get(n); if (!moduleKinds.has(n) && moduleValues.has(n)) { moduleKinds.set(n, K()); const v = x(moduleValues.get(n), null); if (v.at.marker) moduleKinds.set(n, v); else same(moduleKinds.get(n), v); } return moduleKinds.get(n) ?? null; };
   const funcOf = (sc, n) => { for (let s = sc; s; s = s.parent) { if (s.funcs.has(n)) return s.funcs.get(n); if (s.vars.has(n)) return null; } return tops.get(n) ?? null; };
 
   /** The kind of what a loop gets from a value, one at a time. */
-  const each = (k, out) => { const a = k.at; if (!a.k) return false; if (a.k === 'list' || a.k === 'set') same(a.of, out); else if (a.k === 'map') same(a.key, out); else if (a.k === 'text') same(K('text'), out); else if (a.k === 'tuple') for (const i of a.items) same(i, out); return true; };
+  const each = (k, out) => { const a = k.at; if (!a.k || a.k === 'nothing') return false; if (a.k === 'list' || a.k === 'set') same(a.of, out); else if (a.k === 'map') same(a.key, out); else if (a.k === 'text') same(K('text'), out); else if (a.k === 'tuple') for (const i of a.items) same(i, out); return true; };
   const eachOf = (k) => { const out = K(); if (!each(k, out)) later.push({ run: () => each(k, out), guess: () => { if (!k.at.k) same(k, Object.assign(list(), { guessed: true })); } }); return out; };
   const give = (t, k, sc) => {
     if (!t) return;
@@ -177,6 +189,8 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
       if (!run()) { const parts = ts.map(() => K()); ts.forEach((one, i) => give(one, parts[i], sc)); later.push({ run: () => { const a = k.at; if (!a.k) return false; parts.forEach((p, i) => { if (a.k === 'tuple') { if (a.items[i]) same(p, a.items[i]); } else if (a.k === 'list') same(p, a.of); }); return true; }, guess: () => { if (!k.at.k) same(k, K('tuple', { items: parts })); } }); }
       return;
     }
+    // (for _, _ in pairs: a name for what is not used holds one thing after another, so it tells nothing about them.)
+    if (t.kind === 'name' && t.name === '_') return;
     same(x(t, sc), k);
   };
   const clauses = (cs, sc) => {
@@ -208,7 +222,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         const ks = all(e.items ?? e.elements, sc);
         if (e.form === 'tuple') return K('tuple', { items: ks });
         if (e.form === 'set') { const s = set(); ks.forEach((k) => same(k, s.of)); return s; }
-        const l = list();
+        const l = plain(list());
         (e.items ?? []).forEach((it, i) => (it.kind === 'spread' ? same(eachOf(ks[i]), l.of) : same(ks[i], l.of)));
         return l;
       }
@@ -219,9 +233,21 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         compScopes.set(e, inner);
         const it = x(e.item, inner);
         if (e.form === 'dict') { const m = map(); same(x(e.key, inner), m.key); same(it, m.of); return m; }
-        return e.form === 'set' ? set(it) : list(it);
+        return e.form === 'set' ? set(it) : plain(list(it));
       }
-      case 'conditional': { x(e.test, sc); const a = x(e.then, sc), b = x(e.else, sc); const out = K(); same(out, a); if (b.at.k === 'nothing') { out.at.opt = true; return out; } same(b, out); return out; }
+      case 'conditional': {
+        x(e.test, sc); const a = x(e.then, sc), b = x(e.else, sc);
+        // (a if c else None, None if c else a: the value may be nothing, but what a itself is, a field or an item of a
+        // list, does not become "or nothing" for that. So the result is a kind of its own, alike in what it holds.)
+        const [na, nb] = [a.at.k === 'nothing', b.at.k === 'nothing'];
+        if (na !== nb) {
+          const v = na ? b : a, out = K(null, { opt: true });
+          const copy = (k) => (k.k === 'list' ? list(k.of) : k.k === 'set' ? set(k.of) : k.k === 'map' ? map(k.key, k.of) : k.k === 'num' ? num(k.dec) : ['text', 'bool'].includes(k.k) ? K(k.k) : null);
+          later.push({ run: () => { const k = v.at; if (!k.k) return false; const c = copy(k); if (c) { for (const f of ['heap', 'guessed', 'zero']) if (k[f]) c[f] = k[f]; same(out, c); } else same(out, v); return true; }, guess: () => { if (!v.at.k) same(out, v); } });
+          return out;
+        }
+        const out = K(); same(out, a); same(b, out); return out;
+      }
       case 'compare': case 'chain': case 'not': {
         const ks = e.kind === 'compare' ? [x(e.left, sc), x(e.right, sc)] : e.kind === 'chain' ? (e.operands ?? []).map((o) => x(o, sc)) : [x(e.value ?? e.operand ?? e.expr, sc)];
         if (e.kind !== 'not') for (let i = 0; i + 1 < ks.length; i++) {
@@ -239,8 +265,11 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         const o = x(e.object, sc);
         if (e.object.kind === 'name' && imports.get(e.object.name) === 'math' && !lookup(sc, e.object.name)) return num(true);
         const out = K();
-        later.push({ run: () => { const a = o.at; if (!a.k) return false; if (a.k === 'record') same(field(a.cls, e.property), out); return true; },
-          guess: () => { const having = [...classes].filter(([c, ms]) => ms.has(e.property) || fields.get(c).has(e.property)); if (!o.at.k && having.length === 1) same(o, K('record', { cls: having[0][0], guessed: true })); } });
+        read.push(o);
+        // (A value that is only known to be nothing so far, b = self.top with top = None, may still turn out to be an
+        // object: its field is asked again once that is known, and not taken to have no kind.)
+        later.push({ run: () => { const a = o.at; if (!a.k || a.k === 'nothing') return false; if (a.k === 'record') same(field(a.cls, e.property), out); return true; },
+          guess: () => { const having = [...classes].filter(([c, ms]) => ms.has(e.property) || fields.get(c).has(e.property)); if ((!o.at.k || o.at.k === 'nothing') && having.length === 1) same(o, K('record', { cls: having[0][0], guessed: true })); } });
         return out;
       }
       case 'index': return index(e, sc);
@@ -292,7 +321,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     }
     const k = x(key, sc), out = K();
     later.push({ run: () => {
-      const a = o.at; if (!a.k) { if (k.at.k === 'text' || k.at.k === 'tuple') same(o, map()); else return false; }
+      const a = o.at; if (a.k === 'nothing') return false; if (!a.k) { if (k.at.k === 'text' || k.at.k === 'tuple') same(o, map()); else return false; }
       const b = o.at;
       if (b.k === 'list') { same(b.of, out); if (!k.at.k) same(k, num()); } else if (b.k === 'map') { same(b.key, k); same(b.of, out); } else if (b.k === 'text') { same(out, K('text')); if (!k.at.k) same(k, num()); }
       else if (b.k === 'tuple') { const n = key.kind === 'literal' ? Number(key.value) : null; const i = n !== null ? (n < 0 ? b.items.length + n : n) : null; if (i !== null && b.items[i]) same(b.items[i], out); else b.items.forEach((y) => same(y, out)); }
@@ -316,7 +345,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
       const n = c.name;
       const f = funcOf(sc, n);
       if (f) { pos.forEach((a, i) => { if (f.params[i]) { const k = x(a, sc); later.push({ run: () => passed(k, f.params[i].kind) }); } }); return f.ret; }
-      if (classes.has(n)) { const init = classes.get(n).get('__init__'); if (init?.params) pos.forEach((a, i) => { if (init.params[i + 1]) { const k = x(a, sc); later.push({ run: () => passed(k, init.params[i + 1].kind) }); } }); return K('record', { cls: n }); }
+      if (classes.has(n)) { const init = classes.get(n).get('__init__'); if (init?.params) pos.forEach((a, i) => { if (init.params[i + 1]) { const k = x(a, sc); later.push({ run: () => passed(k, init.params[i + 1].kind) }); } }); return K('record', { cls: n, ...(markers.has(n) ? { marker: true } : {}) }); }
       const v = lookup(sc, n); if (v && [undefined, null, 'func', 'nothing'].includes(v.at.k)) return held(v);
       const a = ks[0];
       const from = imports.get(n) ?? n;
@@ -326,14 +355,18 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         case 'range': ks.forEach((k) => { if (!k.at.k) same(k, num()); }); return list(num());
         case 'abs': return num(a?.at.dec);
         case 'int': case 'ord': case 'hash': return num();
-        case 'math.floor': case 'math.ceil': case 'math.trunc': return num();
+        case 'math.floor': case 'math.ceil': case 'math.trunc': case 'math.gcd': return num();
+        case 'math.exp': return num(true);
         case 'float': return num(true);
         case 'round': return num(args.length > 1);
         case 'str': case 'chr': case 'bin': case 'hex': case 'repr': case 'input': if (from === 'chr' && a && !a.at.k) same(a, num()); return K('text');
         case 'bool': case 'any': case 'all': case 'isinstance': return K('bool');
         case 'sum': { const out = num(); if (a) { const it = eachOf(a); later.push({ run: () => { if (!it.at.k) return false; if (it.at.dec) out.at.dec = true; return true; }, guess: () => { if (!it.at.k) same(it, num()); } }); } return out; }
         case 'min': case 'max': { if (pos.length === 1) { const it = eachOf(x(pos[0], sc)); return it; } const out = K(); pos.forEach((p) => { const k = x(p, sc); later.push({ run: () => { if (!k.at.k) { if (!out.at.k) return false; same(k, shape(out)); } same(out, shape(k)); return true; }, guess: () => { if (!k.at.k) same(k, num()); } }); }); return out; }
-        case 'sorted': case 'reversed': case 'list': case 'tuple': case 'deque': case 'collections.deque': return a ? list(eachOf(a)) : list();
+        // (A copy is of the kind it copies.)
+        case 'copy.copy': case 'copy.deepcopy': return a ?? K();
+        case 'deque': case 'collections.deque': return a ? queue(eachOf(a)) : queue();
+        case 'sorted': case 'reversed': case 'list': case 'tuple': return plain(a ? list(eachOf(a)) : list());
         case 'set': case 'frozenset': return a ? set(eachOf(a)) : set();
         case 'dict': { const m = map(); if (a) later.push({ run: () => { if (!a.at.k) return false; if (a.at.k === 'map') same(a, m); return true; } }); return m; }
         case 'Counter': { const c0 = map(a ? eachOf(a) : K(), num()); c0.zero = 'num'; return c0; }
@@ -347,6 +380,8 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         case 'pow': return num();
         case 'print': return K('nothing');
         case 'heappush': case 'heappop': case 'heapify': case 'heapreplace': case 'heappushpop': return heap(from, ks);
+        case 'nlargest': case 'nsmallest': return ks[1] ? list(eachOf(ks[1])) : list();
+        case 'bisect.insort': case 'bisect.insort_left': case 'bisect.insort_right': return K('nothing');
         default: return K();
       }
     }
@@ -354,9 +389,9 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     const m = c.property;
     if (c.object.kind === 'name' && imports.has(c.object.name) && !lookup(sc, c.object.name)) {
       const lib = imports.get(c.object.name);
-      if (lib === 'heapq') return heap(m, ks);
+      if (lib === 'heapq') return ['nlargest', 'nsmallest'].includes(m) ? (ks[1] ? list(eachOf(ks[1])) : list()) : heap(m, ks);
       if (lib === 'collections') return call({ ...e, callee: { kind: 'name', name: m } }, sc);
-      if (lib === 'bisect') return num();
+      if (lib === 'bisect') return m.startsWith('insort') ? K('nothing') : num();
       if (lib === 'math') return num(!['floor', 'ceil', 'gcd', 'isqrt', 'comb', 'factorial'].includes(m));
       return K();
     }
@@ -367,9 +402,11 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     const want = userNames.length && !o.at.k ? null : TEXT.has(m) ? K('text') : LIST.has(m) ? list() : SET.has(m) ? set() : MAP.has(m) ? map() : null;
     if (want && !o.at.k) same(o, want);
     later.push({ run: () => {
-      const a = o.at; if (!a.k) return false;
+      const a = o.at; if (!a.k || a.k === 'nothing') return false;
       if (a.k === 'record') return method();
       if (a.k === 'list') {
+        if (DEQUE.has(m) && !a.plain) a.queue = true;
+        if (m === 'extendleft' && ks[0]) same(eachOf(ks[0]), a.of);
         if (['append', 'appendleft', 'remove', 'index', 'count'].includes(m) && ks[0]) same(ks[0], a.of);
         if (m === 'insert' && ks[1]) same(ks[1], a.of);
         if (m === 'extend' && ks[0]) { const it = eachOf(ks[0]); same(it, a.of); }
@@ -384,18 +421,18 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         if (['get', 'pop', 'setdefault'].includes(m) && ks[0]) { same(ks[0], a.key); if (ks[1]) { if (ks[1].at.k !== 'nothing') same(ks[1], a.of); } if (m === 'get' && (!ks[1] || ks[1].at.k === 'nothing')) { const v = shape(a.of); same(out, v === a.of ? a.of : v); out.at.opt = true; } else same(out, a.of); }
         if (m === 'keys') same(out, list(a.key));
         if (m === 'values') same(out, list(a.of));
-        if (m === 'items') same(out, list(K('tuple', { items: [a.key, a.of] })));
+        if (m === 'items' || m === 'most_common') same(out, list(K('tuple', { items: [a.key, a.of] })));
         if (m === 'copy') same(out, map(a.key, a.of));
       } else if (a.k === 'text') {
         same(out, YES.has(m) ? K('bool') : ['find', 'rfind', 'index', 'count'].includes(m) ? num() : m === 'split' || m === 'splitlines' ? list(K('text')) : K('text'));
         if (m === 'join' && ks[0]) { const it = eachOf(ks[0]); if (!it.at.k) same(it, K('text')); }
       }
       return true;
-    }, guess: () => { if (o.at.k) return; if (m === 'pop') same(o, args.length === 2 ? map() : list()); else if (userNames.length === 1) same(o, K('record', { cls: userNames[0][0], guessed: true })); } });
+    }, guess: () => { if (o.at.k === 'nothing' && userNames.length === 1) same(o, K('record', { cls: userNames[0][0], guessed: true })); if (o.at.k) return; if (m === 'pop') same(o, args.length === 2 ? map() : list()); else if (userNames.length === 1) same(o, K('record', { cls: userNames[0][0], guessed: true })); } });
     return out;
   };
   /** A value given to an input: they share a kind, but a whole number given where a decimal may come stays whole. */
-  const passed = (k, p) => { if (!k.at.k) { if (!p.at.k) return false; same(k, shape(p)); return true; } if (k.at.k === 'nothing') { p.at.opt = true; return true; } if (k.at.k === 'num' && p.at.k === 'num') { if (k.at.dec) p.at.dec = true; return true; } same(p, shape(k)); if (k.at.opt) p.at.opt = true; return true; };
+  const passed = (k, p) => { if (!k.at.k) { if (!p.at.k || p.at.k === 'nothing') return false; same(k, shape(p)); return true; } if (k.at.k === 'nothing') { p.at.opt = true; return true; } if (k.at.k === 'num' && p.at.k === 'num') { if (k.at.dec) p.at.dec = true; return true; } same(p, shape(k)); if (k.at.opt) p.at.opt = true; return true; };
   const heap = (m, ks) => {
     const h = ks[0]; if (!h) return K();
     if (!h.at.k) same(h, list());
@@ -410,7 +447,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     if (e?.kind === 'loop' && e.form === 'each') { const it = x(e.iterable, sc); give(e.targets.length === 1 ? e.targets[0] : { kind: 'array', items: e.targets }, eachOf(it), sc); }
     else if (e?.kind === 'loop') x(e.test ?? e.condition, sc);
     else if (e?.kind === 'if') x(e.test, sc);
-    else if (e?.kind === 'return') { const home = sc; if (e.value) { const k = x(e.value, sc); home.gives = true; if (k.at.k === 'nothing') home.ret.at.opt = true; else later.push({ run: () => { if (!k.at.k) { if (!home.ret.at.k) return false; same(k, shape(home.ret)); } else passed(k, home.ret); return true; } }); } }
+    else if (e?.kind === 'return') { const home = sc; if (e.value) { const k = x(e.value, sc); home.gives = true; if (k.at.k === 'nothing') home.ret.at.opt = true; if (!(e.value.kind === 'literal' && e.value.type === 'null')) later.push({ run: () => { if (!k.at.k || k.at.k === 'nothing') { if (!home.ret.at.k || home.ret.at.k === 'nothing') return false; same(k, shape(home.ret)); } else passed(k, home.ret); return true; } }); } }
     else if (e) x(e, sc);
     steps(s.children, sc); steps(s.otherwise, sc);
   } };
@@ -427,6 +464,8 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     open.guessed = true;
     open.guess();
   }
+  // A value whose field is read (node.next), and that is nothing this file knows: an object of a class from elsewhere.
+  for (const o of [...read, ...writes.map(([w]) => w)]) { const a = o.at; if (!a.k || a.k === 'nothing') a.obj = true; }
   const written = new Set(writes.filter(([o]) => o.at.k === 'record').map(([o, f]) => `${o.at.cls}.${f}`));
   return { written, compScopes, adopt: (e, k) => { of.set(e, k); return e; }, of: (e) => (of.get(e) ?? K()).at, scopes, fields, lookup, funcOf, tops, moduleKinds, later };
 }
