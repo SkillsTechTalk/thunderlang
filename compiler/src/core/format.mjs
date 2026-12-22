@@ -91,6 +91,8 @@ function structure(text, names, width) {
     const indent = code.match(/^ */)[0];
     let ts;
     try { ts = tokenizeLine(code.slice(indent.length), 1); } catch { out.push(line); continue; }
+    const claim = claimLine(code, indent, ts, comment, names);
+    if (claim) { out.push(claim); continue; }
     const expanded = expandRecord(code, indent, ts, comment, names, width);
     if (expanded) { out.push(...expanded); continue; }
     const wrapped = wrapCondition(code, indent, ts, comment, width);
@@ -148,6 +150,19 @@ function expandRecord(code, indent, ts, comment, names, width) {
   const col = (j) => (j < ts.length ? ts[j].col - 1 : body.length); // where token j starts in the line (or its end)
   const head = `${body.slice(0, col(from + 1 + rn)).replace(/\s+$/, '')}${w0 === 'add' || w0 === 'expect' ? ` ${body.slice(col(to)).trim()}` : ''}:`;
   return [`${indent}${head}${comment ? `  ${comment}` : ''}`, ...fields.map((f) => `${indent}  ${f.text}: ${body.slice(col(f.from), col(f.to)).trim()}`)];
+}
+
+/**
+ * Needs and Promise lines, written one way: the word with a capital, one space after it, and the colon right after a
+ * promise's name: `promise  "x" :  y` -> `Promise "x": y`. (Only where no function of the program starts with the word.)
+ */
+function claimLine(code, indent, ts, comment, names) {
+  const w0 = ts[0];
+  if (!isWord(w0) || !['needs', 'promise'].includes(w0.lower) || names.verbs?.has(w0.lower) || isSym(ts[1], '.') || isSym(ts[1], '(')) return null;
+  const body = code.slice(indent.length), rest = body.slice(w0.text.length).trim(), end = comment ? `  ${comment}` : '';
+  if (w0.lower === 'needs') return rest ? `${indent}Needs ${rest}${end}` : null;
+  const m = /^"((?:[^"\\]|\\.)*)"\s*:\s*(.*)$/s.exec(rest);
+  return m ? `${indent}Promise "${m[1]}":${m[2] ? ` ${m[2]}` : ''}${end}` : null;
 }
 
 /**

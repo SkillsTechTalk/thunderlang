@@ -32,6 +32,7 @@ import { filesUsed } from './files.mjs';
 import { paint, paintThunder, useColor } from '../term.mjs';
 import { runWithEngine, testWithEngine, serveWithEngine, recordWithEngine, ENGINES } from './engine.mjs';
 import { screenApp, screenOutline, runInProcess } from './engine-core.mjs';
+import { testWithClaims, hasClaims, renderWatched } from './claims-watch.mjs';
 import { hasScreens } from './target-react.mjs';
 import { reactStart } from './react-run.mjs';
 import { testEverywhere, renderEverywhere } from './everywhere.mjs';
@@ -164,8 +165,29 @@ function report(build, cwd) {
   return n;
 }
 
+/**
+ * After thunder test: the same tests once more on the Thunder engine, with every Needs and Promise checked on each call
+ * they make (claims-watch.mjs). A broken one is a failure of its own. What the tests decided stays as it was.
+ */
+let tested = null;
+function withClaimChecks(status, { build }) {
+  if (!hasClaims(build.results) || !build.results.some((r) => r.info.tests.length)) return status;
+  const r = testWithClaims({ results: build.results, cwd: build.base, readText: (p, dir) => readFileSync(resolve(dir, p), 'utf8') });
+  if (!r.watched) { warn(`Needs and promises were not checked on the calls the tests make: ${String(r.stderr ?? '').trim() || (r.needsDeeperStack ? 'the calls go too deep for this check' : 'the tests could not run on the Thunder engine')}.`); return status; }
+  say(renderWatched(r.watched));
+  return r.watched.broken.length ? Math.max(status, 1) : status;
+}
+
 /** Run a Thunder Core command. Returns the process exit code, or null when it is not a Core invocation. */
 export function coreMain(cmd, argv, cwd = process.cwd()) {
+  if (cmd !== 'test') return coreCommand(cmd, argv, cwd);
+  tested = null;
+  const status = coreCommand(cmd, argv, cwd);
+  const was = tested; tested = null;
+  return status == null || !was ? status : withClaimChecks(status, was);
+}
+
+function coreCommand(cmd, argv, cwd) {
   const t = coreTarget(cmd, argv, cwd);
   if (!t) return null;
   const a = parse(argv);
@@ -246,6 +268,7 @@ export function coreMain(cmd, argv, cwd = process.cwd()) {
       warn(n === holes ? `thunder ${cmd}: this is a draft with ${holes} hole${holes === 1 ? '' : 's'} to fill in; ${done}.` : `thunder ${cmd}: ${problemWords(n, holes)}; ${done}.`);
       return 1;
     }
+    if (cmd === 'test') tested = { build };
     const out = relative(cwd, build.outDir) || '.';
     if (cmd === 'build') { writeRecord(build, simpler?.checks); for (const x of leftOver(build.outDir, build.base)) warn(`${relative(cwd, join(build.outDir, x.file))} was made from ${x.from}, which is gone, so it was not updated. Delete it if you no longer use it.`); }
     if (simpler) for (const l of simplerWords(simpler.checks)) say(l);

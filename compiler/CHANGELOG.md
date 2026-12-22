@@ -1,3 +1,41 @@
+# 2.8.0 (2026-12-22)
+
+**Claims written in the rule: `Needs` and `Promise` lines at the top of a function.**
+
+```thunder
+To refund with amount as money and days as whole number:
+  Needs amount is at least $0
+  Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
+  Give "approve" when amount is at most $100 and days is at most 30
+  Give "review"
+```
+
+- `Needs <condition>` says what callers must make true. `Promise "<name>": <condition>` (or `when A, B`, on the same line
+  or the lines under the name) says what the function makes true; `the answer` is what it gives. They go after any
+  `Receive` lines and before the first step. They change nothing the program does: generated Python, TypeScript, C#,
+  Java, Go, and Rust are the same with them or without them.
+- `thunder prove Refund.thunder` checks the promises on edge cases, taking the needs as given, and with `--solver z3` for
+  every input. Each result names the file and line. A claims file beside it is checked too, reported separately. Promises
+  are numbered by function and place (`REFUND-1`); `--rule` picks one function. `--replay`, `--all-targets`, `--built`,
+  `--try`, and `--save-test` work as with a claims file; `--same-as`, `--record`, and `--questions` need one set (pick it
+  with `--rule`).
+- `thunder test` checks every Needs and Promise on every call the tests make, on the Thunder engine. A broken promise is
+  its own failure, naming the promise and the test; a broken need names the call that broke it, since the caller must
+  make it true.
+- `thunder review` checks them before and after a change. A promise that is taken away or changed, or a change to the
+  needs, is a risk. These lines report; they never block (use a claims file with `"enforce": "block"` for that).
+- Writing Rattle: needs become `requires` and promises become named `ensures`. Reading Rattle with
+  `thunder read x.rt --as-core` writes each `requires` and `ensures` Thunder can say exactly as a Needs or Promise line,
+  and keeps the rest as a comment with the reason (the `codeToCore` default is still comments).
+- `thunder format` writes them one way (`Needs`, `Promise "x": …`). Code colors and hover know the words.
+- A Needs or Promise line anywhere else, or one Thunder can't read (an unknown name, a name of the program, a condition
+  that is not yes/no, a Needs line about the answer, two promises with the same name), is refused with the new code
+  TC121.
+- Nothing that worked before changes meaning: before this, a `Needs` or `Promise` line in a function was refused (TC401,
+  TC113). A program whose own function starts with the word (`To promise with x:`) still calls it, and a name called
+  `needs` or `promise` still works.
+- The syntax sheet has a new form in Tests: Needs and Promise.
+
 # 2.7.1 (2026-12-22)
 
 **The syntax sheet: every everyday form of Thunder on one page, each beside the same Python.**

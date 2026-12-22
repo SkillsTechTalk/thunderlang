@@ -8,6 +8,12 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
+**New in 2.8.0: claims written in the rule.** `Needs` and `Promise "<name>": …` lines at the top of a function say what
+callers must make true and what the function promises (`the answer` is what it gives). `thunder prove` checks them for
+every input, `thunder test` on every call the tests make, and `thunder review` on both sides of a change. They change
+nothing the program does. 2.7.1 added `thunderSyntax()` to `@skillstech/thunderlang/learn`: the syntax sheet behind
+thunderlang.dev/syntax.
+
 **New in 2.7.0.** The full list, and what callers must know, is in the [changelog](https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md).
 
 - **Shorter spellings:** `total becomes total + 1` changes a value (`Set … to` gives a first one), `While …:`,

@@ -916,7 +916,9 @@ export function thunderReview(oldFiles, newFiles, { core = null, context = null,
   const all = (files, around) => [...(around ?? []), ...files], oldAll = all(before, context?.old), newAll = all(after, context?.new);
   // (`checkClaims` is reviewClaims of review-claims.mjs, given by the caller: it brings the Thunder engine with it.)
   const there = [...oldAll, ...newAll].some((f) => /\.claims\.json$/i.test(f.path));
-  const claimed = there && checkClaims ? checkClaims(oldAll, newAll, new Set([...paths.filter((p) => A.sources.get(p) !== B.sources.get(p)), ...items.map((x) => x.where.file)]), item) : null;
+  // (Thunder programs with Needs or Promise lines have claims too.)
+  const inline = [...oldAll, ...newAll].some((f) => /^[ \t]*(?:Needs|Promise|needs|promise)\b/m.test(f.source ?? '') && isCoreProgram(f.path, f.source));
+  const claimed = (there || inline) && checkClaims ? checkClaims(oldAll, newAll, new Set([...paths.filter((p) => A.sources.get(p) !== B.sources.get(p)), ...items.map((x) => x.where.file)]), item) : null;
   if (claimed) {
     // A broken claim says it exactly, with its examples: the guess that a permission let more through is not repeated.
     const broken = new Set(claimed.claims.filter((c) => c.evidenceLevel === 'violated').map((c) => `${c.rule.file}#${nameKey(c.rule.name)}`));

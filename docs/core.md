@@ -105,6 +105,7 @@ indented by two spaces.
 | `While <condition>:` · `Repeat until <condition>:` · `Repeat 3 times:` | repeat (`Repeat while <condition>:` is the same as `While`) |
 | `Skip to the next one when x is 9` · `Leave the loop when x is 7` | go on to the next item, or end the loop, on one line |
 | `Stop with "message"` | stop the program with a message (TC507) |
+| `Needs amount is at least $0` · `Promise "…": when the answer is "approve", amount is at most $100` | at the top of a function: what it needs of its inputs, and what it promises about its answer. They change nothing it does; `thunder test` and `thunder prove` check them (see [Needs and Promise](#needs-and-promise-what-a-function-needs-and-promises)) |
 | `<statement>` then `If this fails:` | handle a failure of the statement just above; `{error}` is the message in words |
 | `Use csv as csv` | use a Python module (see "Libraries") |
 | `Use "date-fns" from npm as dates` | use an npm package, when compiling to TypeScript (see "Libraries") |
@@ -243,6 +244,51 @@ Test "members spending at least 100 get 20% off":
 ```
 
 `thunder test` runs every `Test` block in the project and reports `PASS` or `FAIL` with the Thunder line.
+
+### Needs and Promise: what a function needs and promises
+
+A test checks one input. A **promise** is true for every input. Write it at the top of the function it is about, after
+any `Receive` lines and before the first step:
+
+```thunder
+To refund with amount as money and days as whole number:
+  Needs amount is at least $0
+  Promise "only eligible requests are approved":
+    when the answer is "approve", days is at most 30
+  Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
+  Give "approve" when amount is at most $100 and days is at most 30
+  Give "review"
+```
+
+- **`Needs <condition>`**: what the function needs of its inputs. Whoever calls it must make it true. Write one line
+  for each need.
+- **`Promise "<its name>": <condition>`**: what the function makes true. `the answer` (or `answer`) is what it gives.
+  `when A, B` means: whenever A is true, B is true too. Without `when`, it is true of every answer. The condition can
+  also go on the lines under the name, as in the first promise. The name in quotes is how reports and reviews tell
+  you which promise broke.
+
+```
+   caller ──▶ Needs (the caller's job) ──▶ the function runs ──▶ Promise (the function's job) ──▶ the answer
+```
+
+They change nothing the program does: it runs the same, and the code Thunder writes from it (Python, TypeScript, C#,
+Java, Go, Rust) is the same, with them or without them. Python has nothing like them; an `assert` comes closest, and
+an `assert` runs every time and checks only that one call. Three commands use them:
+
+| Command | What it does with Needs and Promise |
+| --- | --- |
+| `thunder test` | checks them on every call the tests make (on the Thunder engine). A broken promise is the function's fault; a broken need is the caller's. Each is its own failure, with the test that made the call |
+| `thunder prove Refund.thunder` | checks each promise on edge cases, taking the needs as given; with `--solver z3`, for every input (see [Claims](./claims.md)) |
+| `thunder review` | checks them before and after a change; a promise that is taken away or made weaker is a risk someone must approve |
+
+The conditions use only the function's own inputs and `the answer`, never the program's other names: a promise that
+moved with the code would always agree with it. A `Needs` line can't name the answer, since it is about the inputs
+before the function runs. Each promise is numbered in order (the first one of `refund` is `REFUND-1`); a review
+matches promises by their names, so moving one changes nothing.
+
+A `Needs` or `Promise` line anywhere else, or one whose condition Thunder can't read, is refused with TC121. A
+program that has a function starting with the word (`To promise with x:`) keeps its meaning: there, `promise with 3`
+is still a call.
 
 ## Screens: build an app
 
@@ -1536,6 +1582,7 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC413 | Two versions of one library in the same program |
 | TC307 | a secret where it could show or leave the program: said, put in text, converted, sent as data, given back by an endpoint |
 | TC120 | a hole (`?`, `?number`) in a draft: the program does not run until it is filled in (see *Drafts with holes*) |
+| TC121 | a `Needs` or `Promise` line that is not at the top of a function, or whose condition Thunder can't read (see *Needs and Promise*) |
 | TC118, TC119 | a line in a `Screen` that a screen can't show, or `Receive` / `Remember` below what it shows |
 | TC215 | `Depending on` leaves out an alternative of the data type, and has no `Otherwise` |
 | TC220–TC223 | an open file, or what a library opened: used after it was closed, kept somewhere, used in a way it was not lent for, closed or open twice |

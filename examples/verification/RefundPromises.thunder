@@ -1,0 +1,23 @@
+# The refund rule, with what it needs and what it promises written in the rule itself.
+# thunder test checks them on every call the tests make; thunder prove RefundPromises.thunder --solver z3 checks
+# every input.
+# They change nothing the rule does. The same rule in Python, with asserts: refund_promises.py.
+
+To refund with amount as money and days as whole number:
+  Needs amount is at least $0
+  Needs days is at least 0
+  Promise "only eligible requests are approved":
+    when the answer is "approve", days is at most 30
+  Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
+  Promise "the answer is approve or review": the answer is "approve" or the answer is "review"
+  Give "approve" when amount is at most $100 and days is at most 30
+  Give "review"
+
+Test "a small refund in time is approved":
+  Expect refund with $40 and 3 to be "approve"
+
+Test "a big refund is reviewed":
+  Expect refund with $250 and 3 to be "review"
+
+Test "a late refund is reviewed":
+  Expect refund with $40 and 45 to be "review"

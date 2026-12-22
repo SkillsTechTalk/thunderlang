@@ -12,6 +12,7 @@
 import { libraryHome, libraryNameProblem } from './libraries.mjs';
 import { lex } from './lexer.mjs';
 import { diag, CoreError, closest } from './diagnostics.mjs';
+import { isClaimLine, readClaimLines, misplacedClaim } from './inline-claims.mjs';
 
 // Words that belong to Thunder and cannot be part of a name.
 export const RESERVED = new Set(['is', 'are', 'and', 'or', 'not', 'to', 'at', 'of', 'with', 'from', 'where', 'by', 'in', 'as',
@@ -1164,6 +1165,8 @@ function parseBlock(nodes, ep, names, diagnostics, ctx) {
     try { return isWord(n.tokens[0], 'give') ? oneLine(n, ep, names, diagnostics, c, out) : null; } catch (e) { if (!(e instanceof CoreError)) throw e; return null; }
   };
   for (const n of nodes) {
+    // (Needs and Promise belong at the top of a function; the "To" line reads them there.)
+    if (isClaimLine(n, names)) { diagnostics.push(misplacedClaim(n)); continue; }
     try {
       const lines = fieldBlock(n, diagnostics);
       if (lines) {
@@ -1570,7 +1573,9 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
     if (withAt > 0) {
       if (kids[0] && isWord(kids[0].tokens[0], 'receive')) fail('TC111', 'This "To" line already names its inputs after "with", so it has no "Receive" line.', 'Keep one: "To grade with score:" or a "Receive score" line.');
       params = paramGroups(h.slice(withAt + 1)).map((p) => ({ ...nameWords(p.raw, line, '"To … with"'), type: p.typeTokens ? typeOf(ep, p.typeTokens, line) : null, dflt: p.defaultTokens ? ep.parse(p.defaultTokens, line) : null, line }));
-      return { k: 'func', name, text, col, params, body: parseBlock(kids, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top };
+      // Needs and Promise lines (what it needs, what it promises): kept beside the function, never among its steps.
+      const { claims, rest } = readClaimLines(kids, names, diagnostics, { nested: !ctx.top });
+      return { k: 'func', name, text, col, params, body: parseBlock(rest, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top, ...(claims ? { claims } : {}) };
     }
     let bodyNodes = kids;
     // One "Receive" line, or several in a row ("Receive total as a number", "Receive member as yes or no").
@@ -1580,8 +1585,9 @@ function parseStatement(n, ep, names, diagnostics, ctx, siblings) {
       params.push(...paramGroups(kid.tokens.slice(1)).map((p) => ({ ...nameWords(p.raw, kid.line, '"Receive"'), type: p.typeTokens ? typeOf(ep, p.typeTokens, kid.line) : null, dflt: p.defaultTokens ? ep.parse(p.defaultTokens, kid.line) : null, line: kid.line })));
       r++;
     }
-    bodyNodes = kids.slice(r);
-    return { k: 'func', name, text, col, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top };
+    const { claims, rest } = readClaimLines(kids.slice(r), names, diagnostics, { nested: !ctx.top });
+    bodyNodes = rest;
+    return { k: 'func', name, text, col, params, body: parseBlock(bodyNodes, ep, names, diagnostics, { inFunc: true, funcBody: true }), line, nested: !ctx.top, ...(claims ? { claims } : {}) };
   }
   if (w0 === 'receive') fail('TC111', '"Receive" must be the first line inside a "To" block or a "Screen".');
   if (w0 === 'screen' && isSym(ts[ts.length - 1], ':')) {

@@ -97,6 +97,12 @@ class Engine {
     this.handled = []; // each stop an "If this fails:" took over, in order (stops.mjs)
     this.out = [];
     this.budget = null; // steps left before a call is stopped (engineForCalls); null: no limit
+    // Needs and Promises checked on each call (thunder test, claims-watch.mjs): Map(function -> (fn, args) => value).
+    // A check, never a change: the call itself runs as it always does. null: nothing is watched.
+    this.watch = null;
+    this.passing = null; // the call a watcher is letting through (it is run as usual)
+    this.checking = false; // a watcher is reading a condition: calls made then are not watched
+    this.currentTest = null; // the Test block running now (testInProcess), for what a watcher reports
   }
 
   // ── loading ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -151,6 +157,10 @@ class Engine {
   // ── calls ───────────────────────────────────────────────────────────────────────────────────────────────────
   call(fn, args) {
     if (!fn?.isFunc) throw TypeErr(`'${fn === null ? 'NoneType' : typeof fn}' object is not callable`);
+    if (this.watch !== null && !this.checking) {
+      if (this.passing === fn) this.passing = null;
+      else { const w = this.watch.get(fn.f); if (w) return w(fn, args); }
+    }
     const { f, mod } = fn;
     const frame = { file: mod.file, line: f.line, fn: f.name ?? f.py };
     if (this.frames.length >= MAX_FRAMES) {
@@ -854,7 +864,7 @@ export function engineForCalls({ results, steps = 20000 } = {}) {
 }
 
 /** The same, on the calling thread. */
-export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null, env = null, files = null } = {}) {
+export function testInProcess({ results, cwd, deeper = false, readText = null, http = null, steps = null, env = null, files = null, watch = null } = {}) {
   const broken = notCompiled(results);
   if (broken) return broken;
   const uses = pythonModulesUsed(results);
@@ -868,11 +878,14 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
     if (r.kind !== 'test') srcMods.push(mod);
     mods.push(mod);
   }
+  // watch(eng, mods): what to check on each call (claims-watch.mjs). Its report comes back as `watched`.
+  const watched = watch ? watch(eng, mods) : null;
   // tests: one entry for each test that ran, in order: { title, file, line, passed, stop } (stop: why it failed).
   let passed = 0, failed = 0; const tests = [];
   for (const mod of mods) {
     for (const t of mod.r.info.tests) {
       const one = { title: t.title, file: mod.file, line: t.line };
+      eng.currentTest = one;
       try {
         eng.runTest(mod, t);
         passed++;
@@ -890,7 +903,7 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
   }
   const total = passed + failed;
   eng.out.push(`${total} test${total === 1 ? '' : 's'}: ${passed} passed, ${failed} failed\n`);
-  return { ...ended({ status: failed ? 1 : 0, stdout: eng.out.join(''), stderr: '' }, null, eng), tests };
+  return { ...ended({ status: failed ? 1 : 0, stdout: eng.out.join(''), stderr: '' }, null, eng), tests, ...(watched ? { watched: watched.report() } : {}) };
 }
 
 // ── screens ────────────────────────────────────────────────────────────────────────────────────────────────────

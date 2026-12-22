@@ -12,6 +12,7 @@
 
 import { compileCore } from './index.mjs';
 import { rattleParts, clauseWords, clauseCondition } from '../rattle.mjs';
+import { inlineClaimSets } from './inline-claims.mjs';
 
 export const RATTLE_WRITE_NOTE = 'Experimental: written by Thunder, not checked by Rattle. Build it with Rattle to check it; until then nothing here is proved.';
 
@@ -234,7 +235,7 @@ function readCondition(source, f, text, { answer = false } = {}) {
   const kindText = (t) => (t?.k === 'whole' ? 'whole number' : t?.k === 'money' ? 'money' : t?.k === 'bool' ? 'yes/no' : t?.k === 'text' ? 'text' : t?.k === 'list' && kindText(t.of) ? `list of ${kindText(t.of)}` : null);
   const said = String(text).replace(/"(?:[^"\\]|\\.)*"|[A-Za-z_$][\w$]*/g, (w) => (w.includes('_') && f.params.find((p) => key(p.name) === key(w))?.text) || w);
   const head = [...f.params.map((p) => `${p.text}${kindText(p.type) ? ` as ${kindText(p.type)}` : ''}`), ...(answer ? [`answer${kindText(f.ret) ? ` as ${kindText(f.ret)}` : ''}`] : [])];
-  const r = compileCore(`${source.replace(/\s+$/, '')}\n\nTo claim condition:\n${head.length ? `  Receive ${head.join(', ')}\n` : ''}  Give ${said}\n`);
+  const r = compileCore(`${source.replace(/\s+$/, '')}\n\nTo claim condition:\n${head.length ? `  Receive ${head.join(', ')}\n` : ''}  Give ${said}\n`, { claims: false });
   const g = r.program?.body.filter((b) => b.k === 'func' && b.name === 'claim condition') ?? [];
   if (!r.ok || g.length !== 1 || g[0].body.length !== 1 || g[0].body[0].k !== 'give') no(`Thunder could not read the condition "${text}"${r.diagnostics?.find((d) => d.severity === 'error') ? `: ${r.diagnostics.find((d) => d.severity === 'error').message}` : ''}`);
   return g[0].body[0].e;
@@ -390,7 +391,13 @@ export function coreToRattle(core, { claims = null, original = null, reading = n
   const funcs = (compiled.program?.body ?? []).filter((b) => b.k === 'func');
   if (!compiled.ok) return { ok: false, rattle: null, checked: false, note: RATTLE_WRITE_NOTE, functions: [], problem: `Thunder could not read the program: ${compiled.diagnostics.find((d) => d.severity === 'error')?.message ?? 'it has a mistake'}` };
   const sets = (Array.isArray(claims) ? claims : claims ? [claims] : []).map((s) => s.claims && s.schema == null && s.ok != null ? s.claims : s);
-  const setFor = (f) => sets.find((s) => key(s.rule?.name ?? '') === key(f.name)) ?? null;
+  // A function's own Needs and Promise lines are its claims too: with a claims file for it as well, both are written.
+  const own = new Map(inlineClaimSets(compiled.program, file ?? 'rule.thunder').map((s) => [key(s.rule.name), s]));
+  const setFor = (f) => {
+    const a = sets.find((s) => key(s.rule?.name ?? '') === key(f.name)) ?? null, b = own.get(key(f.name)) ?? null;
+    if (!a || !b) return a ?? b;
+    return { ...a, given: [...(a.given ?? []), ...b.given], claims: [...(a.claims ?? []), ...b.claims.filter((c) => !(a.claims ?? []).some((x) => key(x.id) === key(c.id)))] };
+  };
   const functions = [];
 
   if (original != null) {

@@ -17,6 +17,8 @@
 // not name the program's kept values or functions: a claim that moved with the code would always agree with it. Pure.
 
 import { compileCore } from './core/index.mjs';
+import { formatDiagnostic } from './core/diagnostics.mjs';
+import { inlineClaimSets, mayHaveClaims } from './core/inline-claims.mjs';
 import { engineForCalls, OutOfSteps } from './core/engine-core.mjs';
 import { codeToCore, coreLanguageForFile } from './core/from-code.mjs';
 import { isCoreProgram } from './core/kind.mjs';
@@ -99,6 +101,18 @@ export function readClaims(source) {
     claims.push({ id, says, when: c.when == null ? null : line(c.when, `"when" of claim ${id}`), ...(c.then != null ? { then: line(c.then, `"then" of claim ${id}`) } : { never: line(c.never ?? '', `"never" of claim ${id}`) }), enforce: own, ...(c.fix == null ? {} : { fix: line(c.fix, `"fix" of claim ${id}`) }) });
   }
   return { ok: !problems.length, problems, claims: { schema: CLAIMS_SCHEMA, rule: { file, name, version: rule.version == null ? null : String(rule.version) }, inputs, given, ...(assumes.length ? { assumes } : {}), ...(loops.length ? { loops } : {}), claims } };
+}
+
+/**
+ * The Needs and Promise lines of a Thunder program, as claims sets (one for each function that has them), each the
+ * shape readClaims gives. `rule` is how the sets name the file (by default its own name). Gives { ok, sets, problems }:
+ * a program that does not compile has no sets, and its problems are said.
+ */
+export function inlineClaims(path, source, { rule = path.split(/[/\\]/).pop() } = {}) {
+  if (!/\.thunder$/i.test(path) || !mayHaveClaims(source) || !isCoreProgram(path, source)) return { ok: true, sets: [], problems: [] };
+  const r = compileCore(source, { file: path });
+  if (!r.ok) return { ok: false, sets: [], problems: r.diagnostics.filter((d) => d.severity !== 'warning').map((d) => formatDiagnostic(d, path)) };
+  return { ok: true, sets: inlineClaimSets(r.program, rule), problems: [] };
 }
 
 /** A claim in words: "When answer is "approve": amount is between $0 and $100." */
@@ -208,7 +222,7 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       const own = p.type && p.type.k !== 'unknown' ? p.type : null;
       if (own && said && kindText(own) !== kindText(said)) return fail(`The claims say "${p.text}" is ${kindText(said)}, and ${f.text} receives it as ${kindText(own) ?? own.k}.`, at.line);
       const kind = own ?? said;
-      if (!kind) return fail(`Say what kind "${p.text}" is in the claims file: "inputs": { "${p.text}": "whole number" }.`, at.line);
+      if (!kind) return fail(set.inline ? `Say what kind "${p.text}" is on the "To" line, so its Needs and Promises can be checked: To ${f.text} with ${p.text} as whole number` : `Say what kind "${p.text}" is in the claims file: "inputs": { "${p.text}": "whole number" }.`, at.line);
       const one = inputOf(p.text, ids?.get(key(p.name)) ?? `i${i}`, kind, spec, { texts, records, wholeMost: at.limits.whole ?? null });
       if (one.record?.rules?.length) notes.push(`Every ${one.record.text} given keeps its own Never rules.`);
       inputs.push({ id: ids?.get(key(p.name)) ?? `i${i}`, key: key(p.name), name: p.text, py: p.py, kind, ...(p.outside ? { outside: true } : {}), ...one }); kinds.push(kind);
@@ -231,7 +245,7 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       const text = inThunder(said);
       const head = [...f.params.filter((p) => !p.outside).map((p, i) => `${p.text} as ${kindText(kinds[i])}`), ...(withAnswer ? [`answer${ret ? ` as ${ret}` : ''}`] : []), ...more.map((m) => `${m.text}${kindText(m.type) ? ` as ${kindText(m.type)}` : ''}`)];
       const src = `${at.source.replace(/\s+$/, '')}\n\nTo claim condition:\n${head.length ? `  Receive ${head.join(', ')}\n` : ''}  Give ${text}\n`;
-      const r = compileCore(src, { file: at.file });
+      const r = compileCore(src, { file: at.file, claims: false });
       const g = r.program?.body.filter((b) => b.k === 'func' && b.name === 'claim condition') ?? [];
       const err = r.diagnostics.find((x) => x.severity === 'error');
       if (!r.ok || g.length !== 1 || g[0].body.length !== 1 || g[0].body[0].k !== 'give') throw new NotModeled(`Thunder could not read the condition "${text}"${err ? `: ${err.message}` : '.'}`);
@@ -678,13 +692,15 @@ const sourceWords = (s, rule) => (!s.ran ? `Not run in ${rule.file}: ${s.reason}
 
 /** A report of claims (testClaims or proveClaims) as plain text for a terminal. `words`: (level) => its evidence word. */
 export function renderClaims(r, set, words, { tests = {} } = {}) {
-  const out = [`Claims about ${set.rule.name} in ${set.rule.file}${set.rule.version ? ` (version ${set.rule.version})` : ''}`];
+  // Needs and Promise lines say where each one is written (file:line); a claims file is one place already.
+  const inline = set.inline, at = (line) => (inline && line ? `  (${set.rule.file}:${line})` : '');
+  const out = [inline ? `Needs and promises of ${set.rule.name}, written in ${set.rule.file} (line ${inline.line})` : `Claims about ${set.rule.name} in ${set.rule.file}${set.rule.version ? ` (version ${set.rule.version})` : ''}`];
   if (r.inputs?.length) out.push('', '  For these inputs:', ...r.inputs.map((x) => `    ${x}`));
-  if (set.given.length) out.push('  Given:', ...set.given.map((x) => `    ${x}`));
+  if (set.given.length) out.push(inline ? '  Needs (what callers make true):' : '  Given:', ...set.given.map((x, i) => `    ${x}${at(inline?.given?.[i])}`));
   out.push('');
   const mark = { proven: '✔', tested: '✔', violated: '✘' };
   for (const c of r.claims) {
-    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}`, `      ${c.words}`);
+    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}${at(set.claims.find((x) => x.id === c.id)?.line)}`, `      ${c.words}`);
     const ex = c.example ? [c.example] : c.examples ?? [];
     for (const e of ex) out.push(e.gave ? `      Broken when ${e.says}: line ${e.line} gives it ${e.gave}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}` : `      Broken when ${e.says}: it ${e.stops != null ? `stops (${e.stops.split('\n')[0]})` : e.moves ?? `gives ${e.answer}`}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}`, ...(e.source ? [`      ${sourceWords(e.source, set.rule)}`] : []));
     if (c.evidenceLevel === 'tested') out.push(`      ${r.all ? `Every possible input was tried: ${r.checked}.` : `Held for ${c.tried} edge cases. Other inputs were not tried.`}`);

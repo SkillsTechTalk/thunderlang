@@ -22,7 +22,7 @@ const LINE_WORDS = new Set(["use", "inputs", "outputs", "rule", "default", "retu
 const LEAD_WORDS = new Set(["mission", "contract", "decision", "goal", "guarantee", "guarantees", "never", "service", "api", "event", "test", "examples", "purpose", "requires", "verify", "target", "architecture", "database", "use"]);
 // Thunder Core: the words that start a statement (written with a capital at the start of a line), and the small
 // words that join a statement's parts. Statement words are bold like keywords; joining words are softer.
-const CORE_LEAD = new Set(["Set", "While", "Depending", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "Swap", "Insert", "Open", "Write", "Close", "Leave", "Skip", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors", "Experience", "Pattern", "Actor", "Journey", "State", "Responsive", "Accessible", "Follows", "Enter", "Start", "Explain", "Offer", "Preserve", "Support"]);
+const CORE_LEAD = new Set(["Set", "While", "Depending", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "Swap", "Insert", "Open", "Write", "Close", "Leave", "Skip", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Promise", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors", "Experience", "Pattern", "Actor", "Journey", "State", "Responsive", "Accessible", "Follows", "Enter", "Start", "Explain", "Offer", "Preserve", "Support"]);
 const CORE_SOFT = new Set(["any", "every", "same", "copy", "full", "down", "up", "taken", "rounded", "remainder", "reversed", "numbered", "separate", "after", "before", "paired", "shifted", "bits", "set", "to", "with", "by", "from", "in", "as", "at", "each", "while", "until", "times", "back", "has", "allow", "this", "fails", "otherwise", "where", "sorted", "descending", "joined", "split", "replacing", "starts", "ends", "contains", "given", "of", "the", "count", "sum", "average", "largest", "smallest", "empty", "list", "map", "be", "fail", "fails", "if", "not", "given"]);
 // Comparison words read like < and >: they are part of a decision, so they share its color.
 const CORE_COMPARE = new Set(["less", "more", "than", "least", "most", "below", "above", "exists"]);
@@ -75,7 +75,7 @@ export function tokenizeLine(line) {
     let leading = true;
     // Thunder Core definitions: "To greet:" names a function, "A Trade has:" names a record.
     const altLine = /^\s+[A-Z]\w* with [a-z][\w ]* as /.test(line); // "  Successful with amount as money"
-    const core = altLine || /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line) || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Swap |Insert |Open |Write |Close |Leave the loop|Skip to the next one|Repeat |While |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
+    const core = altLine || /^\s*Put .* in heap order\s*(?:#.*)?$/.test(line) || /^\s*(?:To |Depending on |An? [A-Z]\w*(?: [A-Z]\w*)* is one of:|An? [A-Z]\w*(?: [A-Z]\w*)* has:|Set |When |Give |Receive |For each |Test "|Expect |Keep |Increase |Decrease |Add |Remove |Sort |Reverse |Swap |Insert |Open |Write |Close |Leave the loop|Skip to the next one|Repeat |While |print |say |Say |Stop |Otherwise|If |Use |Never |Screen |Show |Remember |Mission: |Service: |Event: |API: |Experience: |Pattern: |Actor |Journey |State |Responsive:|Accessible:|Follows |Enter when:|Offer |Start |Explain |Preserve |Support |Goal: |Why: |Needs |Promise "|Guarantee |Checked |Owns |Consumes |Publishes |Published by |Consumed by |Payload:? |Database: |Owner: |Errors )/.test(line);
     const fnDef = /^\s*To [a-z]/.test(line);
     // "low becomes middle + 1": a line that starts with what it changes.
     const becomes = !/^\s*#/.test(line) && /^\s*[A-Za-z][\w' ]*?\sbecomes\s/.test(line);
@@ -180,6 +180,12 @@ export function tokenizeLine(line) {
             }
             if (p.text === "each" && parts.slice(0, i).some((x) => x.text === "For")) {
                 p.cls = "tok-key";
+                return;
+            }
+            // Promise "…": when the answer is "approve", …: "the answer" is what the function gives, a word of Thunder's.
+            if (p.text === "answer" && parts.slice(0, i).reverse().find(n => n.text.trim())?.text === "the" && /^\s*(?:Needs |Promise ")/.test(line)) {
+                p.cls = "tok-key-soft";
+                leading = false;
                 return;
             }
             // Give "A" when score is at least 90, Skip to the next one when x is 2: a one-line When after the statement.

@@ -587,16 +587,34 @@ function rattleToCore(source, { contracts: how = 'comments' } = {}) {
   }
   // A need that Thunder can say exactly, as a first line of the function that stops when it is not met.
   const check = (c) => { if (how !== 'checks' || c.kind !== 'requires' || c.about || !c.inWords || /["{}\\]/.test(c.says)) return null; const x = clauseCondition(c.code); return x && !x.when && !x.usesAnswer ? `Stop with "Needs: ${c.says}" when not (${x.then})` : null; };
+  // With `contracts: 'claims'`: each requires and ensures Thunder can say exactly becomes a Needs or Promise line of the
+  // function (they change nothing it does; thunder prove checks them). Any other stays a comment, as before.
+  const the = (t) => t.replace(/(^|[^\w'])answer\b/g, '$1the answer').replace(/\bthe the answer\b/g, 'the answer');
+  const claimLine = (c, named) => {
+    if (c.about || !c.inWords || (c.kind !== 'requires' && c.kind !== 'ensures')) return null;
+    const x = clauseCondition(c.code); if (!x) return null;
+    if (c.kind === 'requires') return x.when || x.usesAnswer ? null : `Needs ${x.then}`;
+    const name = String(c.name ? c.name.replace(/_/g, ' ') : c.says ?? '').trim();
+    if (!name || /["{}\\\n]/.test(name) || named.has(name.toLowerCase()) || (x.when && /,/.test(x.when))) return null;
+    named.add(name.toLowerCase());
+    return `Promise "${name}": ${x.when ? `when ${the(x.when)}, ` : ''}${the(x.then)}`;
+  };
   const build = (skip) => {
     const todo = new Map(above), lines = [], ours = new Map(); let pending = null;
     for (const l of r.core.split('\n')) {
       const name = /^To (\w+)/.exec(l)?.[1], of = todo.get(name);
-      if (pending && !/^\s*(?:Receive |# assumes:)/.test(l)) { for (const c of pending.of) { ours.set(lines.length, c); lines.push(`${pending.indent}  ${check(c)}`); } pending = null; }
+      if (pending && !/^\s*(?:Receive |# assumes:)/.test(l)) { for (const [c, text] of pending.of) { ours.set(lines.length, c); lines.push(`${pending.indent}  ${text}`); } pending = null; }
       if (of) {
         todo.delete(name);
-        const checked = of.filter((c) => !skip.has(c) && check(c));
-        lines.push(checked.length ? '# What the Rattle code claims. A need marked "checked" stops the program when it is not met; nothing else is proved here:' : '# What the Rattle code claims (Thunder has not proved it here):', ...of.map((c) => `#   ${checked.includes(c) ? contractText(c).replace(/^Needs:/, 'Needs (checked when this runs):') : contractText(c)}`));
-        if (checked.length) pending = { of: checked, indent: /^\s*/.exec(l)[0] };
+        if (how === 'claims') {
+          const named = new Set(), written = of.filter((c) => c.kind !== 'mark').map((c) => [c, skip.has(c) ? null : claimLine(c, named)]).filter(([, t]) => t), rest = of.filter((c) => !written.some(([w]) => w === c));
+          if (rest.length) lines.push(`# What the Rattle code claims that is not ${written.length ? 'a Needs or Promise line below' : 'said as Thunder'} (Thunder has not proved it here):`, ...rest.map((c) => `#   ${contractText(c)}`));
+          if (written.length) pending = { of: written, indent: /^\s*/.exec(l)[0] };
+        } else {
+          const checked = of.filter((c) => !skip.has(c) && check(c));
+          lines.push(checked.length ? '# What the Rattle code claims. A need marked "checked" stops the program when it is not met; nothing else is proved here:' : '# What the Rattle code claims (Thunder has not proved it here):', ...of.map((c) => `#   ${checked.includes(c) ? contractText(c).replace(/^Needs:/, 'Needs (checked when this runs):') : contractText(c)}`));
+          if (checked.length) pending = { of: checked.map((c) => [c, check(c)]), indent: /^\s*/.exec(l)[0] };
+        }
       }
       lines.push(say(l));
     }
@@ -604,12 +622,13 @@ function rattleToCore(source, { contracts: how = 'comments' } = {}) {
   };
   // A check Thunder's own checker does not accept (a name it reads another way) is taken out again, and stays a comment.
   const skip = new Set(); let built = build(skip);
-  for (let round = 0; how === 'checks' && built.ours.size && round < 50; round++) {
+  for (let round = 0; (how === 'checks' || how === 'claims') && built.ours.size && round < 50; round++) {
     const bad = compileCore(built.core).diagnostics.find((d) => d.severity === 'error' && built.ours.has(d.line - 1));
     if (!bad) break;
     skip.add(built.ours.get(bad.line - 1)); built = build(skip);
   }
   if (how === 'checks') for (const [, c] of built.ours) c.checked = 'when it runs';
+  if (how === 'claims') for (const [, c] of built.ours) c.written = c.kind === 'requires' ? 'Needs' : 'Promise';
   const told = (xs) => xs.map((x) => ({ ...x, ...(x.why ? { why: say(x.why) } : {}), ...(x.says ? { says: say(x.says) } : {}) }));
   return { ...r, language: 'rattle', core: withComments(built.core, parts.code, 'rust'), module: { ...r.module, notTranslated: told(r.module.notTranslated) },
     functions: r.functions.map((f) => ({ ...f, notTranslated: told(f.notTranslated), assumptions: told(f.assumptions) })) };

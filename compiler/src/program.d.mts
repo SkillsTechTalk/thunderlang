@@ -85,7 +85,7 @@ export function pythonToCore(source: string): { core: string; functions: Array<{
  * Python, Java, JavaScript, TypeScript, C# or Go printed as Thunder Core; never a guess (see docs/core.md).
  * `earlier`: the code this builds on, oldest first. What it needs from there is translated with it and given in `needs`.
  */
-export function codeToCore(source: string, language: string, options?: { earlier?: string[]; /** Rattle only. 'checks': each need (`requires`) Thunder can say exactly also stops the program when it is not met. */ contracts?: 'comments' | 'checks' }): {
+export function codeToCore(source: string, language: string, options?: { earlier?: string[]; /** Rattle only. 'checks': each need (`requires`) Thunder can say exactly also stops the program when it is not met. 'claims': each `requires` and `ensures` Thunder can say exactly becomes a Needs or Promise line of its function. */ contracts?: 'comments' | 'checks' | 'claims' }): {
   needs?: { names: string[]; core: string; functions: Array<{ name: string; exact: boolean; [k: string]: unknown }>; notTranslated: Array<{ line: number | null; code: string; why: string }> };
   core: string;
   language: string;

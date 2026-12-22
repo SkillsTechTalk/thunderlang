@@ -1,8 +1,8 @@
 # Claims: what must always be true of a rule
 
 A test says what a rule gives for one input. A **claim** says what must be true for every input: "only eligible
-requests are approved". You write claims in a small file beside the code. Thunder checks them, shows you an input that
-breaks one, and can stop a change that would.
+requests are approved". You write claims in the rule itself, as `Needs` and `Promise` lines, or in a small file beside
+the code. Thunder checks them, shows you an input that breaks one, and can stop a change that would.
 
 ```
    your claims  ──┐
@@ -12,7 +12,61 @@ breaks one, and can stop a change that would.
                         yes  ─▶  Violated   here is one, and we ran it
 ```
 
-## A first claim
+## A first claim, in the rule
+
+Write what the rule needs and what it promises at the top of the function, before its first step
+(`examples/verification/RefundPromises.thunder`):
+
+```thunder
+To refund with amount as money and days as whole number:
+  Needs amount is at least $0
+  Needs days is at least 0
+  Promise "only eligible requests are approved":
+    when the answer is "approve", days is at most 30
+  Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
+  Promise "the answer is approve or review": the answer is "approve" or the answer is "review"
+  Give "approve" when amount is at most $100 and days is at most 30
+  Give "review"
+```
+
+- `Needs <condition>`: what callers must make true. Thunder takes it as given when it checks the promises.
+- `Promise "<its name>": <condition>`: what the rule makes true. `the answer` is what it gives. `when A, B` means:
+  whenever A is true, B is true too. The condition can go on the same line or on the lines under the name.
+
+They change nothing the rule does: it runs the same, and the code Thunder writes from it is the same. Check them:
+
+```sh
+thunder prove RefundPromises.thunder --solver z3
+```
+
+```
+  ✔ Proven      REFUND-1  only eligible requests are approved  (RefundPromises.thunder:8)
+      when the answer is "approve", days is at most 30
+  ✔ Proven      REFUND-2  nothing is approved above $100  (RefundPromises.thunder:10)
+      when the answer is "approve", amount is at most $100
+  ✔ Proven      REFUND-3  the answer is approve or review  (RefundPromises.thunder:11)
+      always, the answer is "approve" or the answer is "review"
+```
+
+Each promise gets an id from the function's name and its place: the first promise of `refund` is `REFUND-1`. Use the
+id with `--rule` and in reports; a review matches promises by their names, so moving one changes nothing.
+
+`thunder test` checks them too, on every call the tests make. A broken promise is the function's fault. A broken need
+is the caller's: the report names the call. `thunder review` checks them before and after a change, and a promise
+that is taken away or made weaker is a risk someone must approve (see [In a review](#in-a-review)).
+
+The conditions can use only the function's own inputs and `the answer`. To prove a promise, say what kind each input
+is on the `To` line (`amount as money`). A Needs or Promise line anywhere but the top of a function, or one Thunder
+can't read, is refused with TC121.
+
+Everything below works the same for these lines. Where a page shows a claims file, the inline form says the same
+thing: a claim's `when` and `then` are a promise's `when A, B`; its `given` lines are `Needs` lines.
+
+## A claims file: the other way to write claims
+
+A claims file is a small JSON file beside the code. Use one when the claims belong to someone other than the code's
+author, when the rule is not Thunder (Python, TypeScript, Java…), or when you need what only the file can say: `never`,
+`assumes`, `enforce: "block"`, a `fix` hint, or claims about a loop.
 
 The rule, in `Refund.thunder`:
 
@@ -348,6 +402,11 @@ claim now cannot be tried on the rule from before, the review says it could not 
 claim blocks the change", the item's `blocks`, the review's `blocked`, "Blocked by a claim." in the summary line, and the
 exit code 1 of `thunder review` all come from that one decision. With `"enforce": "report"` the same risk is shown and
 nothing blocks.
+
+**Needs and Promise lines** in a changed Thunder file are checked the same way, function by function. A promise is
+matched by its name, so moving it changes nothing. A promise that is taken away (or renamed), or whose condition changes,
+is a risk that the promise from before was still checked against. A change to a function's `Needs` lines is a risk too.
+These lines always report: none of them blocks a change. To block, use a claims file with `"enforce": "block"`.
 
 ## What "Proven" covers
 

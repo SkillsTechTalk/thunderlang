@@ -89,7 +89,7 @@ export function paintHelp(text, on = useColor()) {
 }
 
 // ── Thunder Core in the terminal: the same roles as the editor and the site ─────────────────────────────────────
-const CORE_LEADS = new Set(['Set', 'While', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'Swap', 'Insert', 'Open', 'Write', 'Close', 'Leave', 'Skip', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An']);
+const CORE_LEADS = new Set(['Set', 'While', 'say', 'Say', 'print', 'Keep', 'Increase', 'Decrease', 'Add', 'Remove', 'Sort', 'Reverse', 'Swap', 'Insert', 'Open', 'Write', 'Close', 'Leave', 'Skip', 'When', 'If', 'Otherwise', 'For', 'Repeat', 'Stop', 'Give', 'Receive', 'Test', 'Expect', 'Use', 'Never', 'To', 'A', 'An', 'Needs', 'Promise']);
 // Words that open a line of a rule or mission (decision, rule, when, return, ...): the set the editors color.
 const CONTRACT_LEADS = new Set(['mission', 'goal', 'why', 'because', 'decision', 'inputs', 'input', 'outputs', 'output', 'rule', 'when', 'return', 'default', 'otherwise', 'examples', 'case', 'scenario', 'given', 'expect', 'test', 'verify', 'guarantees', 'guarantee', 'never', 'requires', 'constraints', 'assumptions', 'risks', 'target', 'style', 'owner', 'ownership', 'contract', 'purpose', 'note', 'service', 'event', 'api', 'database', 'lifecycle', 'state', 'transition']);
 const CORE_JOIN = new Set(['any', 'every', 'down', 'up', 'taken', 'rounded', 'remainder', 'reversed', 'numbered', 'separate', 'paired', 'shifted', 'bits', 'to', 'with', 'by', 'from', 'as', 'at', 'least', 'most', 'more', 'less', 'than', 'each', 'while', 'until', 'times', 'of', 'where', 'sorted', 'descending', 'be', 'fail', 'fails', 'is', 'and', 'or', 'not', 'has', 'allow', 'back', 'in', 'when', 'if', 'this']);
@@ -130,6 +130,7 @@ export function paintThunderLine(line, on = useColor()) {
     else if (CORE_VALUES.has(t)) code = '33';
     else if (t === 'each' && /^\s*For each/.test(line)) code = '1;35';
     else if (t === 'becomes') code = '1;35'; // low becomes middle + 1: the statement word
+    else if (/^\s*(?:Needs |Promise ")/.test(line) && ((t === 'answer' && /\bthe $/.test(line.slice(0, m.index))) || (t === 'the' && /^ answer\b/.test(line.slice(m.index + 3))))) code = '35'; // the answer, in a Promise
     else if (t === 'below' || t === 'above' || t === 'exists') code = '35';
     else if (CORE_JOIN.has(t)) code = '35';
     else if (/^[A-Z]/.test(t) && (recDef || !first)) code = '36';

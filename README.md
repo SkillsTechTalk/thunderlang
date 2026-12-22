@@ -89,6 +89,14 @@ libraries, exported Go functions and Rust crate functions. Each call uses the li
 target stops and tells you which target to choose. [Try the examples and check the limits](./docs/core.md#libraries).
 For everything else, read and change your existing code in Thunder.
 
+**New in 2.8.0** ([everything that changed](./compiler/CHANGELOG.md)):
+
+- **Claims written in the rule.** `Needs` says what callers must make true; `Promise "<name>": …` says what the
+  function makes true, with `the answer` for what it gives. `thunder prove` checks them for every input (with Z3),
+  `thunder test` checks them on every call your tests make, and `thunder review` flags a change that breaks or weakens
+  one. They change nothing the program does. [Claims](./docs/claims.md).
+- **[Thunder syntax at a glance](https://thunderlang.dev/syntax)** (2.7.1): every everyday form beside the same Python.
+
 **New in 2.7.0** ([everything that changed](./compiler/CHANGELOG.md)):
 
 - **Shorter ways to say common steps:** `total becomes total + 1`, `While queue is not empty:`, `For each i below n:`,

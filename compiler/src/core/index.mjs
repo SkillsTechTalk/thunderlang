@@ -10,6 +10,7 @@ import { simplifyFunction } from './simplify.mjs';
 import { checkCore, typeWords } from './check.mjs';
 import { toPython } from './target-python.mjs';
 import { diag, formatDiagnostic } from './diagnostics.mjs';
+import { checkInlineClaims, claimedFunctions } from './inline-claims.mjs';
 
 export { parseCore } from './parser.mjs';
 export { checkCore } from './check.mjs';
@@ -84,10 +85,12 @@ function usesThatDoNotFit(source, info, checkWith) {
   return found;
 }
 
-function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null, files = null } = {}) {
+function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null, files = null, claims = true } = {}) {
   const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
   const { diagnostics, info, looseEnds } = checkCore(program, { imported: imported.map((r) => r.info) });
+  // Needs and Promise lines: each condition must read (claims: false when the program is only read to check one).
+  if (claims && !diagnostics.length && claimedFunctions(program).length) diagnostics.push(...checkInlineClaims(program, info, compileCore));
   // Use "rules.thunder" needs the project's other files (core/files.mjs gives them); one file alone can't see them.
   if (!files && program.files?.length) diagnostics.splice(0, diagnostics.length, diag('TC414', program.files[0].line, `"${program.files[0].name}" is another file, and only this one was given here.`, 'Check the file where it is saved: thunder check <file>.'));
   const ok = diagnostics.length === 0;

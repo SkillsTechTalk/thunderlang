@@ -4,7 +4,10 @@
 // earlier claim is still checked, and the edit is shown for someone to approve. Edge cases only, no solver: a broken claim
 // is certain (its example was run), and one that holds here is Tested. Pure: files in, items out.
 
-import { CLAIMS_FILE, readClaims, testClaims, ranFor, claimModel, claimRunner, edgeCases, valuesFor, varsFor, shownExample } from './claims.mjs';
+import { CLAIMS_FILE, readClaims, testClaims, ranFor, claimModel, claimRunner, edgeCases, valuesFor, varsFor, shownExample, inlineClaims } from './claims.mjs';
+import { mayHaveClaims } from './core/inline-claims.mjs';
+
+const key = (s) => String(s).replace(/[_\s-]/g, '').toLowerCase();
 import { valueOf } from './verify-model.mjs';
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -80,27 +83,29 @@ export function reviewClaims(oldFiles, newFiles, touched, make) {
     items.push({ ...make(kind, severity, c ? `Claim ${c.id}` : `Claims about ${path}`, where, `${says}${blocks ? whenBlocking : ''}`, evidence), ...(blocks ? { blocks: true } : {}) });
     return blocks;
   };
-  for (const path of [...new Set([...was.keys(), ...now.keys()])].filter((p) => CLAIMS_FILE.test(p)).sort()) {
-    const before = was.has(path) ? readClaims(was.get(path)) : null, after = now.has(path) ? readClaims(now.get(path)) : null;
-    const edited = was.get(path) !== now.get(path);
+  // One set of claims, on both sides of the change. `path` is the claims file, or for Needs and Promise lines the
+  // Thunder file they are written in (`inline`: the function's name, and how a person finds each line).
+  const one = (path, before, after, edited, inline = null) => {
     const set = before?.ok ? before.claims : after?.ok ? after.claims : null;
-    if (after && !after.ok && edited) add(null, path, { file: path, line: 1 }, 'claim-unchecked', 'risk', `This claims file cannot be read: ${after.problems[0]}${before?.ok ? ' The claims from before this change were checked instead.' : ''}`);
-    if (!set) continue;
-    const rulePath = ruleAt(path, set);
-    if (!edited && !touched.has(rulePath)) continue;
-    const here = { file: path, line: 1 };
+    if (after && !after.ok && edited) add(null, path, { file: path, line: 1 }, 'claim-unchecked', 'risk', inline ? `${path} cannot be read after this change, so the Needs and Promises of ${inline.name} cannot be either: ${after.problems[0]}${before?.ok ? ' The ones from before this change were checked instead.' : ''}` : `This claims file cannot be read: ${after.problems[0]}${before?.ok ? ' The claims from before this change were checked instead.' : ''}`);
+    if (!set) return;
+    const rulePath = inline ? path : ruleAt(path, set);
+    if (!edited && !touched.has(rulePath)) return;
+    const here = { file: path, line: inline ? set.inline?.line ?? 1 : 1 };
+    const lineOf = (c) => (inline ? set.claims.find((x) => x.id === c.id)?.line ?? after?.claims?.claims?.find((x) => x.id === c.id)?.line ?? null : null);
+    const named = (c) => (inline ? `${path}, line ${lineOf(c) ?? here.line}` : path);
     // 1. What this change does to the claims themselves.
     if (before?.ok && edited) {
       const next = new Map((after?.ok ? after.claims.claims : []).map((c) => [c.id, c]));
       const moved = after?.ok && (JSON.stringify(after.claims.inputs) !== JSON.stringify(set.inputs) || JSON.stringify(after.claims.given) !== JSON.stringify(set.given) || JSON.stringify(after.claims.assumes) !== JSON.stringify(set.assumes) || JSON.stringify(after.claims.rule) !== JSON.stringify(set.rule));
       for (const c of set.claims) {
         const n = next.get(c.id);
-        if (!after) add(c, path, here, 'claim-changed', 'risk', `"${c.says}" is no longer claimed: this change removes ${path}. It was still checked here.`, { before: [c.when ? `when ${c.when}` : 'always', c.then ?? `never ${c.never}`], after: null });
-        else if (after.ok && !n) add(c, path, here, 'claim-changed', 'risk', `"${c.says}" is no longer claimed. It was still checked here.`, { before: [c.when ? `when ${c.when}` : 'always', c.then ?? `never ${c.never}`], after: null });
+        if (!after) add(c, path, here, 'claim-changed', 'risk', inline ? `"${c.says}" is no longer promised: this change takes away the Needs and Promise lines of ${inline.name}. It was still checked here.` : `"${c.says}" is no longer claimed: this change removes ${path}. It was still checked here.`, { before: [c.when ? `when ${c.when}` : 'always', c.then ?? `never ${c.never}`], after: null });
+        else if (after.ok && !n) add(c, path, here, 'claim-changed', 'risk', inline ? `The promise "${c.says}" was taken away (or renamed). It was still checked here.` : `"${c.says}" is no longer claimed. It was still checked here.`, { before: [c.when ? `when ${c.when}` : 'always', c.then ?? `never ${c.never}`], after: null });
         else if (n && (n.when !== c.when || n.then !== c.then || n.never !== c.never)) add(c, path, here, 'claim-changed', 'risk', `What this claims has changed. Someone who knows the rule should approve it. The claim from before was checked here.`, { before: [c.when ? `when ${c.when}` : 'always', c.then ?? `never ${c.never}`], after: [n.when ? `when ${n.when}` : 'always', n.then ?? `never ${n.never}`] });
         else if (n && c.enforce === 'block' && n.enforce !== 'block') add(c, path, here, 'claim-changed', 'risk', 'This change stops this claim from blocking. It still blocks here.');
       }
-      if (moved) add(null, path, here, 'claim-changed', 'risk', 'What these claims are about has changed: the rule, the inputs, what is given, or what is assumed. Someone who knows the rule should approve it. The claims from before were checked here.');
+      if (moved) add(null, path, here, 'claim-changed', 'risk', inline ? `What ${inline.name} needs (its Needs lines) has changed. Someone who knows the rule should approve it. Its promises were checked with what it needed before.` : 'What these claims are about has changed: the rule, the inputs, what is given, or what is assumed. Someone who knows the rule should approve it. The claims from before were checked here.');
     }
     // 2. Do the claims hold after the change? (And did they before: a claim broken for a while is not this change's doing.)
     const N = at(path, set, now), O = at(path, set, was);
@@ -111,14 +116,14 @@ export function reviewClaims(oldFiles, newFiles, touched, make) {
     const ranBefore = (values) => (old?.ok ? ranFor(O.files, O.set, values) : null);
     for (const [i, c] of [...(r?.claims ?? set.claims.map((x) => ({ ...x, evidenceLevel: 'unverified', reason: `${rulePath} is not there after this change.` }))), ...(more?.claims ?? [])].entries()) {
       const wasLevel = before?.ok && i < (r?.claims ?? set.claims).length ? old?.claims?.find((o) => o.id === c.id)?.evidenceLevel ?? null : null;
-      const entry = { file: path, rule: { file: rulePath, name: set.rule.name, version: set.rule.version }, id: c.id, says: c.says, hash: c.hash ?? null, enforce: c.enforce, evidenceLevel: c.evidenceLevel, before: wasLevel, reason: c.reason ?? null };
+      const entry = { file: path, rule: { file: rulePath, name: set.rule.name, version: set.rule.version }, id: c.id, says: c.says, hash: c.hash ?? null, enforce: c.enforce, evidenceLevel: c.evidenceLevel, before: wasLevel, reason: c.reason ?? null, ...(inline ? { inline: true, line: lineOf(c) } : {}) };
       claims.push(entry);
-      const where = { file: rulePath, line: c.line ?? r?.line ?? 1 }, about = { id: c.id, file: path, hash: c.hash ?? null, enforce: c.enforce };
+      const where = { file: rulePath, line: c.line ?? lineOf(c) ?? r?.line ?? 1 }, about = { id: c.id, file: path, hash: c.hash ?? null, enforce: c.enforce, ...(inline ? { inline: true } : {}) };
       if (c.evidenceLevel === 'violated') {
         const already = wasLevel === 'violated';
         const gives = (e, mine) => (e.gave ? `line ${e.line} gives it ${e.gave}` : e.stops != null ? 'it stops' : e.moves ? `${mine ? 'this change' : 'it'} ${e.moves}` : `it gives ${e.answer}`);
         const also = (list, total) => (list.length > 1 ? ` Also when ${list.slice(1).map((e) => e.says).join(', or when ')}${total > list.length ? `, and ${total - list.length} more cases tried` : ''}.` : total > list.length ? ` And ${total - list.length} more cases tried.` : '');
-        const end = ` The claim (${path}): ${c.words}.${c.fix ? ` What to do: ${c.fix}` : ''}`;
+        const end = ` The claim (${named(c)}): ${c.words}.${c.fix ? ` What to do: ${c.fix}` : ''}`;
         if (!already) {
           const first = c.examples[0], ran = !first.gave && wasLevel ? ranBefore(first.values) : null, prev = ran?.answer ?? null;
           entry.change = 'broken';
@@ -149,9 +154,33 @@ export function reviewClaims(oldFiles, newFiles, touched, make) {
       else if (c.evidenceLevel === 'tested' && wasLevel === 'violated') {
         // The change mends it. Tested, as always here: the cases tried, not every input.
         entry.change = 'repaired'; entry.blocks = false;
-        items.push(make('claim-repaired', 'meaning', `Claim ${c.id}`, where, `"${c.says}" was broken before this change, and holds now on ${c.all ? 'every case there is' : `all ${plural(c.tried, 'edge case')} tried (other inputs were not tried)`}. The claim (${path}): ${c.words}.`, { claim: about }));
+        items.push(make('claim-repaired', 'meaning', `Claim ${c.id}`, where, `"${c.says}" was broken before this change, and holds now on ${c.all ? 'every case there is' : `all ${plural(c.tried, 'edge case')} tried (other inputs were not tried)`}. The claim (${named(c)}): ${c.words}.`, { claim: about }));
       }
     }
+  };
+  for (const path of [...new Set([...was.keys(), ...now.keys()])].filter((p) => CLAIMS_FILE.test(p)).sort()) {
+    const before = was.has(path) ? readClaims(was.get(path)) : null, after = now.has(path) ? readClaims(now.get(path)) : null;
+    one(path, before, after, was.get(path) !== now.get(path));
+  }
+  // Needs and Promise lines, function by function. A promise is matched by its name, so moving it changes nothing.
+  for (const path of [...new Set([...was.keys(), ...now.keys()])].filter((p) => /\.thunder$/i.test(p) && (mayHaveClaims(was.get(p)) || mayHaveClaims(now.get(p)))).sort()) {
+    if (!touched.has(path) && was.get(path) === now.get(path)) continue;
+    const read = (source) => (source == null ? { ok: true, sets: [] } : inlineClaims(path, source, { rule: path.split('/').pop() }));
+    const old = read(was.get(path)), fresh = read(now.get(path));
+    const name = (x) => key(x.rule.name), names = [...new Set([...old.sets, ...fresh.sets].map(name))];
+    for (const n of names) {
+      const b = old.sets.find((x) => name(x) === n) ?? null; let a = fresh.sets.find((x) => name(x) === n) ?? null;
+      if (b && a) {
+        // The same promise keeps the id it had: found by its quoted name.
+        const prior = new Map(b.claims.map((c) => [c.says.toLowerCase(), c.id])); let k = 0;
+        a = { ...a, claims: a.claims.map((c) => ({ ...c, id: prior.get(c.says.toLowerCase()) ?? `${c.id.replace(/-\d+$/, '')}-NEW-${++k}` })) };
+      }
+      const strip = (x) => (x ? JSON.stringify({ given: x.given, claims: x.claims.map((c) => [c.id, c.says, c.when, c.then]) }) : null);
+      const before = b ? { ok: true, claims: b } : null;
+      const after = a ? { ok: true, claims: a } : fresh.ok ? null : { ok: false, problems: fresh.problems };
+      one(path, before, after, strip(b) !== strip(a) || !fresh.ok, { name: (b ?? a).rule.name });
+    }
+    if (!fresh.ok && !names.length && mayHaveClaims(now.get(path))) one(path, null, { ok: false, problems: fresh.problems }, true, { name: path });
   }
   return { items, claims, blocked };
 }

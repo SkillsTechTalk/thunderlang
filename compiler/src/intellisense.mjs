@@ -4,6 +4,7 @@
 
 import { isSentenceMission } from './mission-sentences.mjs';
 import { KNOWN_LENSES } from './parse.mjs';
+import { fileKind } from './core/kind.mjs';
 
 export const SEMANTIC_TYPES = [
   'Email', 'Money(USD)', 'Currency', 'Url', 'UserId', 'AccountId', 'OrderId',
@@ -200,6 +201,21 @@ export function getHover(source, position = {}) {
         target: lens, kind: 'note_lens', title: `note ${lens}`,
         description: LENS_INFO[lens] || 'An ThunderLens reader lens.',
         examples: [], relatedSuggestions: [],
+      },
+    };
+  }
+
+  // Needs and Promise at the top of a function, in a Thunder program (a mission's Needs is another thing).
+  const claimWord = /^\s*(Needs|Promise)\b/.exec(cur)?.[1];
+  if (claimWord && word === claimWord && fileKind(source).kind === 'program') {
+    return {
+      hover: {
+        target: word, kind: 'claim', title: word,
+        description: word === 'Needs'
+          ? 'What this function needs of its inputs. Whoever calls it must make it true. It changes nothing the program does: thunder test checks it on every call the tests make, and thunder prove takes it as given.'
+          : 'What this function promises about its answer, with a name in quotes. "when A, B" means: whenever A holds, B holds. It changes nothing the program does: thunder test checks it on every call the tests make, and thunder prove checks it for every input (with --solver z3).',
+        examples: word === 'Needs' ? ['Needs amount is at least $0'] : ['Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100'],
+        relatedSuggestions: [],
       },
     };
   }
