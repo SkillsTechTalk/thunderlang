@@ -1,3 +1,17 @@
+# 2.8.1 (2026-12-22)
+
+**Three gaps in Needs and Promise lines, closed.**
+
+- `thunder test --all-targets` now checks every Needs and Promise on every call the tests make, as plain `thunder test`
+  does: on the Thunder engine, after the languages, with the same FAIL lines. A broken one makes the exit code 1. With
+  `--json`, what was broken is under `claims`.
+- `thunder prove` can prove a promise that checks a value against a list written out, such as
+  `the answer is in ["approve", "review"]` (text, numbers, money, or yes/no). Edge cases and Z3 now say Proven, or
+  Violated with an input that breaks it. A list that is worked out stays Unverified, with the reason. The refund example
+  says it this shorter way again.
+- VS Code colors Needs and Promise lines as the site does: `Needs`, `Promise`, the `when` right after a promise's name,
+  and `the answer`.
+
 # 2.8.0 (2026-12-22)
 
 **Claims written in the rule: `Needs` and `Promise` lines at the top of a function.**

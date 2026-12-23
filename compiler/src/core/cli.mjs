@@ -170,12 +170,19 @@ function report(build, cwd) {
  * they make (claims-watch.mjs). A broken one is a failure of its own. What the tests decided stays as it was.
  */
 let tested = null;
-function withClaimChecks(status, { build }) {
-  if (!hasClaims(build.results) || !build.results.some((r) => r.info.tests.length)) return status;
+/** The claim check itself: null when there is nothing to check, else { watched } or { reason }. */
+function claimCheck(build) {
+  if (!hasClaims(build.results) || !build.results.some((r) => r.info.tests.length)) return null;
   const r = testWithClaims({ results: build.results, cwd: build.base, readText: (p, dir) => readFileSync(resolve(dir, p), 'utf8') });
-  if (!r.watched) { warn(`Needs and promises were not checked on the calls the tests make: ${String(r.stderr ?? '').trim() || (r.needsDeeperStack ? 'the calls go too deep for this check' : 'the tests could not run on the Thunder engine')}.`); return status; }
-  say(renderWatched(r.watched));
-  return r.watched.broken.length ? Math.max(status, 1) : status;
+  if (!r.watched) return { reason: String(r.stderr ?? '').trim() || (r.needsDeeperStack ? 'the calls go too deep for this check' : 'the tests could not run on the Thunder engine') };
+  return { watched: r.watched };
+}
+function withClaimChecks(status, { build }) {
+  const c = claimCheck(build);
+  if (!c) return status;
+  if (!c.watched) { warn(`Needs and promises were not checked on the calls the tests make: ${c.reason}.`); return status; }
+  say(renderWatched(c.watched));
+  return c.watched.broken.length ? Math.max(status, 1) : status;
 }
 
 /** Run a Thunder Core command. Returns the process exit code, or null when it is not a Core invocation. */
@@ -228,9 +235,14 @@ function coreCommand(cmd, argv, cwd) {
     if (a.everywhere) {
       if (cmd !== 'test' || a.target !== null || a.engine !== null) { warn(`thunder ${cmd}: --all-targets is for thunder test, on its own: it runs the tests on the Thunder engine and in every language.`); return 2; }
       const r = testEverywhere({ root: t.root, single: t.file, cwd });
-      if (a.json) { process.stdout.write(`${JSON.stringify(r, null, 2)}\n`); } else if (r.problems) { for (const d of r.problems) warn(formatDiagnostic(d, d.file)); } else if (!r.tests.total) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; } else say(renderEverywhere(r));
-      // 0: every language agrees and every test passes. 1: a test fails, or a language answers differently. 2: some language was not checked.
-      return r.problems || r.tests.failed.length || !r.agree ? 1 : r.complete ? 0 : 2;
+      // Needs and Promise lines: checked on the Thunder engine, as a second pass, exactly as plain thunder test does.
+      const claimBuild = !r.problems && r.tests.total ? buildProject({ root: t.root, single: t.file, includeTests: true, write: false }) : null;
+      const claims = claimBuild?.ok ? claimCheck(claimBuild) : null;
+      if (claims && !claims.watched) warn(`Needs and promises were not checked on the calls the tests make: ${claims.reason}.`);
+      if (a.json) { process.stdout.write(`${JSON.stringify(claims?.watched ? { ...r, claims: claims.watched } : r, null, 2)}\n`); } else if (r.problems) { for (const d of r.problems) warn(formatDiagnostic(d, d.file)); } else if (!r.tests.total) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; } else { say(renderEverywhere(r)); if (claims?.watched) say(renderWatched(claims.watched)); }
+      // 0: every language agrees and every test passes. 1: a test fails, a language answers differently, or a Need or
+      // Promise was broken. 2: some language was not checked.
+      return r.problems || r.tests.failed.length || !r.agree || claims?.watched?.broken.length ? 1 : r.complete ? 0 : 2;
     }
     if (a.record != null) {
       if (cmd !== 'run') { warn(`thunder ${cmd}: --record is for thunder run.`); return 2; }

@@ -343,6 +343,17 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
         const go = (i, vals, p) => (i < e.args.length ? ev(e.args[i], env, p, (v, q) => go(i + 1, [...vals, v], q)) : (onCall?.(g, vals, p, L), run(g, vals, p, (o) => (o.stops != null ? leave(o) : k(o.gives, o.when)), env)));
         return go(0, [], pc);
       }
+      case 'contains': {
+        // `x is in ["approve", "review"]`: a fixed list of plain values (text, numbers, money, yes/no) is the same as
+        // "x is one, or x is the other". A list that is worked out, or holds anything else, stays not modeled.
+        const plain = (x) => ['num', 'money', 'percent', 'bool'].includes(x.k) || (x.k === 'str' && x.parts.every((q) => typeof q === 'string')) || (x.k === 'neg' && ['num', 'money', 'percent'].includes(x.e.k));
+        if (e.l.k !== 'list' || !Array.isArray(e.l.items) || !e.l.items.every(plain)) return no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"].`, L);
+        return one(e.r, (v0, p0) => real(v0, p0, (v, p) => {
+          const each = [];
+          for (const item of e.l.items) ev(item, env, p, (w) => { each.push(compared('==', v, w, L)); });
+          return k({ k: 'yesno', t: or(...each) }, p);
+        }));
+      }
       default: return no(`${WORDS[e.k] ?? 'This'} is not modeled.`, L);
     }
   };

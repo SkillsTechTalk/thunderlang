@@ -9,7 +9,7 @@ To refund with amount as money and days as whole number:
   Promise "only eligible requests are approved":
     when the answer is "approve", days is at most 30
   Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
-  Promise "the answer is approve or review": the answer is "approve" or the answer is "review"
+  Promise "the answer is approve or review": the answer is in ["approve", "review"]
   Give "approve" when amount is at most $100 and days is at most 30
   Give "review"
 

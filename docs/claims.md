@@ -24,7 +24,7 @@ To refund with amount as money and days as whole number:
   Promise "only eligible requests are approved":
     when the answer is "approve", days is at most 30
   Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
-  Promise "the answer is approve or review": the answer is "approve" or the answer is "review"
+  Promise "the answer is approve or review": the answer is in ["approve", "review"]
   Give "approve" when amount is at most $100 and days is at most 30
   Give "review"
 ```
@@ -45,7 +45,7 @@ thunder prove RefundPromises.thunder --solver z3
   ✔ Proven      REFUND-2  nothing is approved above $100  (RefundPromises.thunder:10)
       when the answer is "approve", amount is at most $100
   ✔ Proven      REFUND-3  the answer is approve or review  (RefundPromises.thunder:11)
-      always, the answer is "approve" or the answer is "review"
+      always, the answer is in ["approve", "review"]
 ```
 
 Each promise gets an id from the function's name and its place: the first promise of `refund` is `REFUND-1`. Use the
@@ -289,7 +289,9 @@ that calls a library is Unverified. Thunder assumes the library always answers: 
 - **`fix`**: what to do when it breaks, in your words.
 
 The conditions are Thunder: the same words as in a rule, read by the same checker. They can read parts of an answer
-(`answer's balance is at least $0`). They cannot name the program's own values: a claim that says "at most the limit"
+(`answer's balance is at least $0`), and check a value against a list written out
+(`the answer is in ["approve", "review"]`: text, numbers, money, or yes/no; a list that is worked out is not modeled for
+a proof). They cannot name the program's own values: a claim that says "at most the limit"
 would agree with any limit.
 
 A rule that stops gives no answer, so a claim about `answer` is not true there.

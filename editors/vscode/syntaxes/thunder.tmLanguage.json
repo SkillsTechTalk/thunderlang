@@ -15,6 +15,9 @@
       "include": "#string"
     },
     {
+      "include": "#core-claim"
+    },
+    {
       "include": "#core-definition"
     },
     {
@@ -203,6 +206,58 @@
           "name": "keyword.control.thunder"
         }
       }
+    },
+    "core-claim": {
+      "comment": "Needs and Promise lines at the top of a function: the word, the \"when\" right after the promise's name, and \"the answer\" (what the function gives), as the site colors them.",
+      "begin": "^\\s*(Needs|Promise)(?=\\s|$)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.thunder"
+        }
+      },
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "match": "(?<=:)\\s*(when)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.thunder"
+            }
+          }
+        },
+        {
+          "match": "\\b(the answer)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.thunder"
+            }
+          }
+        },
+        {
+          "include": "#core-one-line"
+        },
+        {
+          "include": "#operator"
+        },
+        {
+          "include": "#core-value"
+        },
+        {
+          "include": "#core-soft"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#type"
+        }
+      ]
     }
   }
 }
