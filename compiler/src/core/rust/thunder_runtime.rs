@@ -239,8 +239,10 @@ impl BigInt {
         out
     }
     pub fn ndigits(&self) -> i64 {
-        let top = *self.mag.last().unwrap();
-        (self.mag.len() as i64 - 1) * 9 + if top == 0 { 1 } else { top.to_string().len() as i64 }
+        // The digits of the top limb, counted without writing them out (this runs after every decimal sum and product).
+        let (mut top, mut n) = (*self.mag.last().unwrap(), 1);
+        while top >= 10 { top /= 10; n += 1; }
+        (self.mag.len() as i64 - 1) * 9 + n
     }
     pub fn digits(&self) -> String {
         let mut s = String::new();
@@ -324,13 +326,25 @@ impl Dec {
         if a.inf() && b.inf() && a.s != b.s { no_answer("infinity minus infinity has no answer") }
         if a.inf() || b.inf() { return if a.inf() { a.clone() } else { b.clone() }; }
         let e = a.e.min(b.e);
-        let x = a.signed().mul(&p10(a.e - e));
-        let y = b.signed().mul(&p10(b.e - e));
-        let sum = x.add(&y);
+        // Both coefficients are lined up at the smaller exponent. One of them is already there, so only the other is
+        // multiplied (by 10 to the difference), and neither is copied: the same sum, without the work of
+        // multiplying by 1 and copying both coefficients.
+        let scaled;
+        let (x, y): (&[u32], &[u32]) = if a.e == b.e { (&a.c.mag, &b.c.mag) }
+            else if a.e > e { scaled = a.c.mul(&p10(a.e - e)); (&scaled.mag, &b.c.mag) }
+            else { scaled = b.c.mul(&p10(b.e - e)); (&a.c.mag, &scaled.mag) };
+        // The signed sum, with a.s and b.s as the signs (what BigInt::add gives for the two signed coefficients).
+        let sum = if a.s == b.s { BigInt { neg: a.s, mag: mag_add(x, y) } } else {
+            match mag_cmp(x, y) {
+                Ordering::Equal => BigInt::zero(),
+                Ordering::Greater => BigInt { neg: a.s, mag: mag_sub(x, y) },
+                Ordering::Less => BigInt { neg: b.s, mag: mag_sub(y, x) },
+            }
+        }.norm();
         let s = if sum.is_zero() {
             if a.s && b.s && a.c.is_zero() && b.c.is_zero() { true } else if a.c.is_zero() && b.c.is_zero() { a.s && b.s } else { false }
         } else { sum.is_neg() };
-        Dec { s, c: sum.abs(), e }.fix()
+        Dec { s, c: BigInt { neg: false, mag: sum.mag }, e }.fix()
     }
     pub fn negated(&self) -> Dec { Dec { s: !self.s, c: self.c.clone(), e: self.e } }
     pub fn sub(a: &Dec, b: &Dec) -> Dec { Dec::add(a, &b.negated()) }
@@ -546,8 +560,9 @@ pub struct Kind { pub py: &'static str, pub fields: Vec<(&'static str, &'static 
 /// A Never rule: broken when `cond` is true of the new value.
 pub struct Rule { pub cond: fn(Value) -> Value, pub text: &'static str, pub line: i64 }
 
-/// A record: its kind, and its field values (in declaration order).
-pub struct Rec { pub kind: Rc<Kind>, pub f: Vec<(&'static str, Value)> }
+/// A record: its kind, and its field values (in declaration order). `extra`: the fields its stored file had that
+/// the record does not have, kept in the file (the program does not see them).
+pub struct Rec { pub kind: Rc<Kind>, pub f: Vec<(&'static str, Value)>, pub extra: Vec<(String, Value)> }
 impl Rec {
     fn get(&self, name: &str) -> Option<Value> { self.f.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone()) }
     fn has(&self, name: &str) -> bool { self.f.iter().any(|(k, _)| *k == name) }
@@ -1675,7 +1690,7 @@ pub fn set_field(obj: Value, key: &str, value: Value) {
 }
 /// A record: the fields it is given, the others defaulted; each set through its Never rules.
 pub fn new_record(kind: Rc<Kind>, given: Vec<(&'static str, Value)>) -> Value {
-    let rec = Rc::new(RefCell::new(Rec { kind: kind.clone(), f: Vec::new() }));
+    let rec = Rc::new(RefCell::new(Rec { kind: kind.clone(), f: Vec::new(), extra: Vec::new() }));
     let missing: Vec<&str> = kind.fields.iter().filter(|(f, k)| !given.iter().any(|(g, _)| g == f) && !["optional", "list", "map"].contains(k)).map(|(f, _)| *f).collect();
     if !missing.is_empty() {
         let names: Vec<String> = missing.iter().map(|f| format!("'{}'", f)).collect();
@@ -2323,7 +2338,7 @@ pub fn copy_of(v: Value) -> Value {
         List(x) => List(Rc::new(RefCell::new(Items::from(x.borrow().to_vec())))),
         Queue(q) => Queue(Rc::new(RefCell::new(q.borrow().clone()))),
         Map(d) => { let d = d.borrow(); let mut c = PyDict { set: d.set, ..PyDict::default() }; for (k, x) in d.pairs() { c.set(k, x); } Map(Rc::new(RefCell::new(c))) }
-        Record(r) => { let r = r.borrow(); Record(Rc::new(RefCell::new(Rec { kind: r.kind.clone(), f: r.f.clone() }))) }
+        Record(r) => { let r = r.borrow(); Record(Rc::new(RefCell::new(Rec { kind: r.kind.clone(), f: r.f.clone(), extra: r.extra.clone() }))) }
         _ => v,
     }
 }
@@ -2339,7 +2354,7 @@ pub fn full_copy_of(v: Value) -> Value {
             List(_) => List(Rc::new(RefCell::new(Items::from(Vec::new())))),
             Queue(_) => Queue(Rc::new(RefCell::new(VecDeque::new()))),
             Map(d) => Map(Rc::new(RefCell::new(PyDict { set: d.borrow().set, ..PyDict::default() }))),
-            Record(r) => Record(Rc::new(RefCell::new(Rec { kind: r.borrow().kind.clone(), f: Vec::new() }))),
+            Record(r) => Record(Rc::new(RefCell::new(Rec { kind: r.borrow().kind.clone(), f: Vec::new(), extra: r.borrow().extra.clone() }))),
             _ => v.clone(),
         }
     }
@@ -2475,6 +2490,231 @@ pub fn expect_value(actual: Value, full: &str, op: &str, want: Value, t: &str) {
 /// "If this fails": the error, in words.
 pub fn explain(e: TErr) -> Value { string(explain_err(&e)) }
 
+// ── Stored lists (Store habits as a list of Habit): data/<name>.json, the format of store-format.mjs ─────────────
+// Each field is written by its kind: whole number -> a JSON integer (text when too large for one), number and money
+// -> exact text, date -> "2026-11-27", yes/no -> true/false, nothing -> null. The bytes are JavaScript's
+// JSON.stringify(rows, null, 2), so Rust, Go, Python, TypeScript, and the Thunder engine take turns on one file.
+
+/// A stored list: where it is declared, its file's name, its record kind, each field with its kind ("money", or
+/// "?money" for an optional one), the alternatives of a data type with the fields each must have, and its items.
+struct Store { file: &'static str, line: i64, name: &'static str, kind: Rc<Kind>, fields: Vec<(&'static str, &'static str)>, alts: Vec<(&'static str, Vec<&'static str>)>, items: Value }
+impl Store {
+    fn path(&self) -> String { format!("data/{}.json", self.name) }
+    fn has(&self, name: &str) -> bool { self.fields.iter().any(|(f, _)| *f == name) }
+    fn needs(&self, which: &Value) -> Vec<&'static str> { if let Text(w) = which { self.alts.iter().find(|(a, _)| *a == w.as_str()).map(|(_, n)| n.clone()).unwrap_or_default() } else { Vec::new() } }
+}
+thread_local! { static STORES: RefCell<Vec<Rc<Store>>> = RefCell::new(Vec::new()); }
+
+/// A stored list: empty until the program runs (run fills it), saved when the program finishes well.
+pub fn new_store(file: &'static str, line: i64, name: &'static str, kind: Rc<Kind>, fields: Vec<(&'static str, &'static str)>, alts: Vec<(&'static str, Vec<&'static str>)>) -> Value {
+    let items = list(vec![]);
+    STORES.with(|s| s.borrow_mut().push(Rc::new(Store { file, line, name, kind, fields, alts, items: items.clone() })));
+    items
+}
+
+fn store_kind_words(kind: &str) -> &'static str {
+    match kind { "whole" => "a whole number", "number" => "a number", "money" => "money", "text" => "text", "bool" => "yes or no", "date" => "a date", _ => "a value" }
+}
+/// A JSON string the way JavaScript writes one: only ", \, and control characters escaped.
+fn store_json_text(out: &mut String, t: &str) {
+    out.push('"');
+    for ch in t.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => { let _ = write!(out, "\\u{:04x}", c as u32); }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+fn store_quoted(t: &str) -> String { let mut s = String::new(); store_json_text(&mut s, t); s }
+/// Money as the amount, exact and never grouped: 1500.00, -0.005.
+fn money_text(a: &Dec) -> String {
+    let places = if a.e < 0 { 2.max(-a.e) } else { 2 };
+    format!("{}{}", if a.s && !a.c.is_zero() { "-" } else { "" }, Dec::new(false, a.c.clone(), a.e).to_fixed(Some(places), false))
+}
+fn store_whole(n: &BigInt) -> String { if n.abs().cmp(&BigInt::from_i64(9007199254740991)) != Ordering::Greater { n.to_string() } else { format!("\"{}\"", n.to_string()) } }
+
+/// A field's value as JSON, by its kind. A value that does not fit its field is refused.
+fn store_encode(v: &Value, kind: &str, at: &str) -> String {
+    let mut kind = kind;
+    if let Some(k) = kind.strip_prefix('?') { if matches!(v, Nothing) { return "null".into(); } kind = k; }
+    match (kind, v) {
+        ("whole", Int(n)) => return store_whole(n),
+        ("whole", Dec(d)) if d.is_integral() => return store_whole(&d.to_bigint()),
+        ("number", Int(_) | Dec(_)) => return store_quoted(&py_str_s(v)),
+        ("money", Money(a)) => return store_quoted(&money_text(a)),
+        ("money", Int(n)) => return store_quoted(&money_text(&Dec::int(n))),
+        ("money", Dec(d)) => return store_quoted(&money_text(d)),
+        ("date", Date(y, m, d)) => return store_quoted(&iso(*y, *m, *d)),
+        ("date", Text(t)) => if let Some(Date(y, m, d)) = parse_date(t) { return store_quoted(&iso(y, m, d)); },
+        ("bool", Bool(b)) => return (if *b { "true" } else { "false" }).into(),
+        ("text", Text(t)) => return store_quoted(t),
+        _ => {}
+    }
+    conversion_failed(format!("{} should be {}, but it is {}.", at, store_kind_words(kind), describe(v)))
+}
+
+/// A value read from JSON, shown as JSON again (numbers as they are held).
+fn shown_json(v: &Value) -> String {
+    match v {
+        Nothing => "null".into(),
+        Bool(b) => (if *b { "true" } else { "false" }).into(),
+        Text(t) => store_quoted(t),
+        List(l) => format!("[{}]", l.borrow().iter().map(shown_json).collect::<Vec<_>>().join(", ")),
+        Map(m) => format!("{{{}}}", m.borrow().iter().map(|(k, y)| format!("{}: {}", shown_json(k), shown_json(y))).collect::<Vec<_>>().join(", ")),
+        _ => py_str_s(v),
+    }
+}
+/// Data read from JSON, written as JavaScript's JSON.stringify(x, null, 2) writes it, `pad` deep.
+fn json_lines(v: &Value, pad: &str) -> String {
+    let deeper = format!("{}  ", pad);
+    let (parts, open, shut): (Vec<String>, &str, &str) = match v {
+        List(l) => (l.borrow().iter().map(|y| format!("{}{}", deeper, json_lines(y, &deeper))).collect(), "[", "]"),
+        Map(m) => (m.borrow().iter().map(|(k, y)| format!("{}{}: {}", deeper, shown_json(k), json_lines(y, &deeper))).collect(), "{", "}"),
+        _ => return shown_json(v),
+    };
+    if parts.is_empty() { format!("{}{}", open, shut) } else { format!("{}\n{}\n{}{}", open, parts.join(",\n"), pad, shut) }
+}
+
+/// A stored list as the text of its file.
+fn store_text(st: &Store) -> String {
+    let path = st.path();
+    let items: Vec<Value> = if let List(l) = &st.items { l.borrow().to_vec() } else { Vec::new() };
+    if items.is_empty() { return "[]\n".into(); }
+    let mut rows = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let at = format!("{}, item {}", path, i + 1);
+        let rec = match item { Record(r) => r.clone(), _ => conversion_failed(format!("{} should be a record, but it is {}.", at, describe(item))) };
+        let rec = rec.borrow();
+        let which = rec.get("which").unwrap_or(Nothing);
+        for f in st.needs(&which) { if matches!(rec.get(f), None | Some(Nothing)) { conversion_failed(format!("{}, \"{}\" should have a value, because it is {}, but it is nothing.", at, f, py_str_s(&which))) } }
+        let mut lines: Vec<String> = st.fields.iter().map(|(f, k)| format!("    {}: {}", store_quoted(f), store_encode(&rec.get(f).unwrap_or(Nothing), k, &format!("{}, \"{}\"", at, f)))).collect();
+        // Then the fields its file had that the record does not have (store_read), as they were.
+        for (k, x) in &rec.extra { if !st.has(k) { lines.push(format!("    {}: {}", store_quoted(k), json_lines(x, "    "))); } }
+        rows.push(if lines.is_empty() { "  {}".to_string() } else { format!("  {{\n{}\n  }}", lines.join(",\n")) });
+    }
+    format!("[\n{}\n]\n", rows.join(",\n"))
+}
+
+/// A field's value from its file, by its kind; a value that does not fit says where it is and what the file has.
+fn store_decode(x: &Value, kind: &str, at: &str) -> Value {
+    let mut kind = kind;
+    if let Some(k) = kind.strip_prefix('?') { if matches!(x, Nothing) { return Nothing; } kind = k; }
+    let bad = || -> ! { conversion_failed(format!("{} should be {}, but the file has {}.", at, store_kind_words(kind), shown_json(x))) };
+    let fits = |d: &Dec| d.e.abs() <= 999999 && (d.e + d.c.digits().len() as i64 - 1).abs() <= 999999;
+    let whole_text = |t: &str| { let b = t.strip_prefix('-').unwrap_or(t); !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()) };
+    let number = |t: &str| -> Dec { match Dec::parse(t) { Some(d) if fits(&d) => d, _ => bad() } };
+    match (kind, x) {
+        ("whole", Int(_)) => x.clone(),
+        ("whole", Text(t)) if whole_text(t) => Int(BigInt::parse(t).unwrap()),
+        ("whole", Dec(d)) if fits(d) && d.is_integral() => Int(d.to_bigint()),
+        ("number", Int(_)) => x.clone(),
+        ("number", Text(t)) if whole_text(t) => Int(BigInt::parse(t).unwrap()),
+        ("number", Text(t)) => Dec(number(t)),
+        ("number", Dec(d)) if fits(d) => if d.is_integral() { Int(d.to_bigint()) } else { x.clone() },
+        ("money", Int(n)) => Money(Dec::int(n)),
+        ("money", Dec(d)) if fits(d) => Money(d.clone()),
+        ("money", Text(t)) => Money(number(&if grouped_money(t) { t.replace(',', "") } else { t.to_string() })),
+        ("text", Text(_)) | ("bool", Bool(_)) => x.clone(),
+        ("date", Text(t)) => match parse_date(t) { Some(d) => d, None => bad() },
+        ("whole" | "number" | "money" | "text" | "bool" | "date", _) => bad(),
+        _ => x.clone(),
+    }
+}
+/// How 2.0.0 saved money of $1,000 or more: -1,500.00.
+fn grouped_money(t: &str) -> bool {
+    let b = t.strip_prefix('-').unwrap_or(t);
+    let Some((ip, fp)) = b.split_once('.') else { return false };
+    let groups: Vec<&str> = ip.split(',').collect();
+    groups.len() > 1 && (1..=3).contains(&groups[0].len()) && groups.iter().all(|g| !g.is_empty() && g.bytes().all(|c| c.is_ascii_digit())) && groups[1..].iter().all(|g| g.len() == 3)
+        && fp.len() >= 2 && fp.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// A file's text as Thunder values, its numbers exactly as they are written; a problem says the file can't be read.
+fn read_store_json(path: &str, text: &str) -> Value {
+    let unreadable = |why: &str| -> ! { conversion_failed(format!("{} is not a list Thunder can read ({}).", path, why)) };
+    // Lists and objects inside each other: past 500, some targets can't read them.
+    let (mut depth, mut most, mut quoted, mut escaped) = (0i64, 0i64, false, false);
+    for c in text.chars() {
+        if quoted { if escaped { escaped = false; } else if c == '\\' { escaped = true; } else if c == '"' { quoted = false; } continue; }
+        match c { '"' => quoted = true, '[' | '{' => { depth += 1; most = most.max(depth); } ']' | '}' => depth -= 1, _ => {} }
+    }
+    if most > 100_000 { unreadable("it is nested too deeply") }
+    let value = match catch(|| json_parse(text)) {
+        Ok(v) => v,
+        Err(e) if e.code.is_some() => unreadable(e.message.trim_start_matches("This is not JSON: ").trim_end_matches('.')),
+        Err(_) => unreadable("it is nested too deeply"),
+    };
+    if most > 500 { unreadable("it is nested too deeply") }
+    value
+}
+
+/// The records in a store's file; each is made through its Never rules, as in the program.
+fn store_read(st: &Store, file_text: &str) -> Vec<Value> {
+    let path = st.path();
+    let rows = match read_store_json(&path, file_text) { List(l) => l.borrow().to_vec(), _ => conversion_failed(format!("{} should hold a list, written [ … ].", path)) };
+    let mut out = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        let at = format!("{}, item {}", path, i + 1);
+        let row = match r { Map(m) if !m.borrow().set => m.borrow().clone(), _ => conversion_failed(format!("{} should be a record, written {{ … }}.", at)) };
+        let mut given: Vec<(&'static str, Value)> = Vec::new();
+        for (f, k) in &st.fields {
+            match row.get(&text(f)) {
+                None if k.starts_with('?') => given.push((f, Nothing)),
+                None => conversion_failed(format!("{} has no \"{}\".", at, f)),
+                Some(x) => given.push((f, store_decode(&x, k, &format!("{}, \"{}\"", at, f)))),
+            }
+        }
+        // Which alternative it is, and the fields that alternative has.
+        if !st.alts.is_empty() {
+            let which = given.iter().find(|(f, _)| *f == "which").map(|(_, v)| v.clone()).unwrap_or(Nothing);
+            if !st.alts.iter().any(|(a, _)| matches!(&which, Text(w) if w.as_str() == *a)) {
+                conversion_failed(format!("{}, \"which\" should be {}, but the file has {}.", at, st.alts.iter().map(|(a, _)| *a).collect::<Vec<_>>().join(" or "), shown_json(&which)))
+            }
+            for f in st.needs(&which) { if given.iter().any(|(g, v)| *g == f && matches!(v, Nothing)) { conversion_failed(format!("{} is {}, so it needs \"{}\".", at, py_str_s(&which), f)) } }
+        }
+        let rec = new_record(st.kind.clone(), given);
+        if let Record(rc) = &rec {
+            let extra: Vec<(String, Value)> = row.pairs().into_iter().filter_map(|(k, x)| { let k = py_str_s(&k); if st.has(&k) { None } else { Some((k, x)) } }).collect();
+            rc.borrow_mut().extra = extra; // kept in the file; the program does not see them
+        }
+        out.push(rec);
+    }
+    out
+}
+
+/// Each stored list, filled from its file (a missing file is an empty list); a problem is reported at the Store line.
+fn fill_stores() {
+    for st in STORES.with(|s| s.borrow().clone()) {
+        let text = match std::fs::read(st.path()) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => raise(py_err("OSError", e.to_string())),
+        };
+        let items = frame(st.file, st.line, || store_read(&st, &text));
+        if let List(l) = &st.items { *l.borrow_mut() = Items::from(items); }
+    }
+}
+
+/// Every stored list written as text first, so one that can't be saved stops the save before any file is changed;
+/// then each is written in full next to the old one before any takes the old one's place.
+fn save_stores() {
+    let stores = STORES.with(|s| s.borrow().clone());
+    if stores.is_empty() { return; }
+    let texts: Vec<String> = stores.iter().map(|st| frame(st.file, st.line, || store_text(st))).collect();
+    let os = |e: std::io::Error| -> ! { raise(py_err("OSError", e.to_string())) };
+    if let Err(e) = std::fs::create_dir_all("data") { os(e) }
+    for (st, t) in stores.iter().zip(&texts) { if let Err(e) = std::fs::write(format!("{}.saving", st.path()), t) { os(e) } }
+    for st in &stores { if let Err(e) = std::fs::rename(format!("{}.saving", st.path()), st.path()) { os(e) } }
+}
+
 // ── Running the program or its tests ───────────────────────────────────────────────────────────────────────────
 
 fn report(e: &TErr) {
@@ -2490,9 +2730,10 @@ pub fn init(file: &'static str, body: impl FnOnce()) {
     if aborted() { return; }
     if let Err(e) = catch(|| frame(file, 0, body)) { report(&e); }
 }
+/// Run the program: stored lists are filled first, and saved only when it finishes well.
 pub fn run(main: impl FnOnce()) {
     if aborted() { return; }
-    if let Err(e) = catch(main) { report(&e); }
+    if let Err(e) = catch(|| { fill_stores(); main(); save_stores(); }) { report(&e); }
 }
 /// Every Test block, the way run_tests.py runs them: one line per test, then the totals.
 pub fn run_tests(modules: Vec<(&'static str, Vec<(&'static str, fn(), i64)>)>) {
@@ -2500,6 +2741,7 @@ pub fn run_tests(modules: Vec<(&'static str, Vec<(&'static str, fn(), i64)>)>) {
     let (mut passed, mut failed) = (0, 0);
     for (file, tests) in modules {
         for (title, f, line) in tests {
+            STORES.with(|s| for st in s.borrow().iter() { if let List(l) = &st.items { *l.borrow_mut() = Items::from(Vec::new()); } }); // each Test starts with empty stored lists
             match catch(f) {
                 Ok(()) => { passed += 1; say(string(format!("PASS  {} ({}, line {})", title, file, line))); }
                 Err(e) => { failed += 1; say(string(format!("FAIL  {} ({}, line {})", title, file, line))); say(string(format!("      {}", describe_error(&e)))); }

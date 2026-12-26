@@ -1,0 +1,67 @@
+name: Bug report
+description: Thunder did something you did not expect. Give us what we need to run it ourselves.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A bug we can run is a bug we can fix. Leave out secrets and real customer data.
+        Security problems: email the address in SECURITY.md instead of opening an issue.
+  - type: textarea
+    id: command
+    attributes:
+      label: The exact command
+      description: What you ran, from which folder, and its exit code (`echo $?` right after it).
+      placeholder: |
+        cd my-project
+        thunder prove refund.thunder --solver z3
+        echo $?   # 1
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The full output
+      description: Paste it as text. Add `--json` when the command has it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: The smallest program that shows it
+      description: Cut your `.thunder` file (and claims file, if any) down until removing anything more makes the bug go away.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and why
+      description: A line of the docs, another language's answer, a test, or what the rule is meant to do.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: The output of `thunder doctor`, `z3 --version` if a proof is involved, and how you installed Thunder (npm, a packed copy, or a clone with its commit).
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: Does it happen every time?
+      options:
+        - Every time
+        - Sometimes
+        - Once, and I could not make it happen again
+    validations:
+      required: true
+  - type: input
+    id: targets
+    attributes:
+      label: Which targets show it
+      description: For example `--target python`, `--target rust`, `--engine thunder`, or "all I tried".

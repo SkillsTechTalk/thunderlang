@@ -36,6 +36,7 @@ import { testWithClaims, hasClaims, renderWatched } from './claims-watch.mjs';
 import { hasScreens } from './target-react.mjs';
 import { reactStart } from './react-run.mjs';
 import { testEverywhere, renderEverywhere } from './everywhere.mjs';
+import { defaultJobs } from './targets-at-once.mjs';
 import { COMPILER_VERSION } from '../emit.mjs';
 import { fileKind, firstCodeLine, LANGUAGE_VERSION } from './kind.mjs';
 
@@ -62,6 +63,8 @@ function parse(argv) {
     else if (x === '--check') a.check = true;
     else if (x === '--strict') a.strict = true;
     else if (x === '--all-targets') a.everywhere = true;
+    else if (x === '--jobs') a.jobs = /^\d+$/.test(argv[i + 1] ?? '') ? argv[++i] : '';
+    else if (x.startsWith('--jobs=')) a.jobs = x.slice('--jobs='.length);
     else if (x === '--simplify') a.simplify = true;
     else if (x === '--sharing') a.sharing = true;
     else if (x === '--force') a.force = true;
@@ -201,7 +204,7 @@ function coreCommand(cmd, argv, cwd) {
   // An option Thunder doesn't know is refused, never ignored: "--core --target go" written as one word would otherwise
   // run the default target and look like it worked.
   if (a.unknown && cmd !== 'new') {
-    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force', '--strict', '--all-targets', '--simplify', '--sharing'];
+    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force', '--strict', '--all-targets', '--jobs', '--simplify', '--sharing'];
     const said = a.unknown.split(/\s+/)[0].split('=')[0];
     const near = known.find((k) => k === said) ? null : closestOption(said, known);
     warn(`thunder ${cmd}: I don't know the option "${a.unknown}".${a.unknown.includes(' ') ? ' Options are separate words: --core --target go.' : near ? ` Did you mean ${near}?` : ''} Options for Thunder programs: ${known.join(', ')}.`);
@@ -232,9 +235,12 @@ function coreCommand(cmd, argv, cwd) {
     if (a.engine !== null && !ENGINES.includes(a.engine)) { warn(`thunder ${cmd}: there is no engine "${a.engine}". Use --engine python (the default) or --engine thunder.`); return 2; }
     if (a.engine !== null && cmd !== 'run' && cmd !== 'test') { warn(`thunder ${cmd}: --engine is for thunder run and thunder test.`); return 2; }
     if (a.target !== null && !TARGETS.includes(a.target)) { warn(`thunder ${cmd}: there is no target "${a.target}". Use --target python (the default)${TARGETS.filter((x) => x !== 'python').map((x) => `, --target ${x}`).join('')}.`); return 2; }
+    // --jobs [N]: check the languages of --all-targets at the same time (targets-at-once.mjs). Nothing else changes.
+    if (a.jobs != null && (cmd !== 'test' || !a.everywhere)) { warn(`thunder ${cmd}: --jobs is for thunder test --all-targets: it checks the languages at the same time.`); return 2; }
+    if (a.jobs != null && !/^(?:[1-9]\d{0,2})?$/.test(a.jobs)) { warn(`thunder test: --jobs takes a whole number from 1 to 999, like --jobs 4 (or --jobs alone, for ${defaultJobs()} on this computer).`); return 2; }
     if (a.everywhere) {
       if (cmd !== 'test' || a.target !== null || a.engine !== null) { warn(`thunder ${cmd}: --all-targets is for thunder test, on its own: it runs the tests on the Thunder engine and in every language.`); return 2; }
-      const r = testEverywhere({ root: t.root, single: t.file, cwd });
+      const r = testEverywhere({ root: t.root, single: t.file, cwd, ...(a.jobs != null ? { jobs: a.jobs ? Number(a.jobs) : defaultJobs() } : {}) });
       // Needs and Promise lines: checked on the Thunder engine, as a second pass, exactly as plain thunder test does.
       const claimBuild = !r.problems && r.tests.total ? buildProject({ root: t.root, single: t.file, includeTests: true, write: false }) : null;
       const claims = claimBuild?.ok ? claimCheck(claimBuild) : null;

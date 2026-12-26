@@ -22,6 +22,7 @@ import { runJava, findJava } from './java-run.mjs';
 import { runGo, goToolchain } from './go-run.mjs';
 import { runRust, rustToolchain } from './rust-run.mjs';
 import { COMPILER_VERSION } from '../emit.mjs';
+import { checkAtOnce, sharedEffects } from './targets-at-once.mjs';
 
 export const EVERYWHERE_SCHEMA = 'thunder-targets-v1';
 export const PORTABLE = { __proto__: null, python: 'Python', typescript: 'TypeScript', csharp: 'C#', java: 'Java', go: 'Go', rust: 'Rust' };
@@ -50,11 +51,41 @@ function results(stdout) {
 }
 
 /**
+ * Check one language: build its code into ctx.dir/<target>, run its tests, and compare each answer with the Thunder
+ * engine's (ctx.expected). Plain data in and out, so a job in another process can run it (targets-at-once.mjs).
+ */
+export function checkTarget(ctx, target, change = null) {
+  const { root, single, dir, timeout, expected, total, path } = ctx;
+  const at = { target, name: PORTABLE[target], command: `thunder test ${path} --target ${target}` };
+  const tool = TOOLS[target].find();
+  if (tool.error) return { ...at, state: 'not installed', why: tool.error };
+  Object.assign(at, { version: tool.version });
+  let build;
+  try { build = buildProject({ root, single, includeTests: true, target, out: join(dir, target) }); } catch (e) { return { ...at, state: 'refused', why: e.message }; }
+  if (!build.ok) { const d = build.results.flatMap((r) => r.diagnostics)[0]; return { ...at, state: 'refused', why: `${d.message}  [${d.code}]` }; }
+  let near = false;
+  if (target === 'python') { const gone = missingPythonModules(tool, build.results, build.outDir, build.base); if (gone.length) return { ...at, state: 'not installed', why: `The Python module "${gone[0].module}" is not installed.` }; near = !!gone.near; }
+  change?.(target, build.outDir);
+  const r = TOOLS[target].run(build.outDir, { cwd: build.base, timeout, ...(near ? { near } : {}) });
+  const said = `${r.stderr ?? ''}`.trim();
+  if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { ...at, state: 'took too long', why: `Stopped after ${timeout / 1000} seconds.` };
+  const got = results(r.stdout);
+  if (!got.length && total) return { ...at, state: r.buildFailed || typeof r.error === 'string' ? 'not built' : 'stopped', why: said.split('\n').slice(0, 12).join('\n') || `Ended with status ${r.status} and no results.` };
+  const differences = expected.map((e) => ({ e, g: got.find((x) => x.file === e.file && x.line === e.line && x.title === e.title) })).filter(({ e, g }) => !g || g.passed !== e.passed || g.said !== e.said)
+    .map(({ e, g }) => ({ test: e.title, file: e.file, line: e.line, thunder: e.passed ? 'passes' : e.said, here: !g ? 'no result' : g.passed ? 'passes' : g.said || /^.*(?:Error|Exception|panic)\b.*$/m.exec(said)?.[0].trim() || 'stopped with no answer' }));
+  if (got.length < total) return { ...at, state: 'stopped', why: said || `Only ${got.length} of ${total} tests reported a result.`, differences };
+  // A library of this language runs only here, so the Thunder engine had no answer to compare with. That is not agreement.
+  if (expected.length < total) return { ...at, state: 'not compared', ran: got.length, why: `${got.filter((g) => g.passed).length} of ${total} test${total === 1 ? '' : 's'} pass here. The Thunder engine could not run this program, so there is no second answer to compare with.` };
+  return { ...at, state: differences.length ? 'differs' : 'agrees', ran: got.length, ...(differences.length ? { differences } : {}) };
+}
+
+/**
  * Run the tests of a file or a project everywhere. `targets` limits the languages; `timeout` is per language, in
  * milliseconds; `change(target, dir)` may alter the generated code before it runs (how Thunder's own tests check that a
- * wrong target is caught). Gives { schema, thunder, program, engine, targets, tests, agree, complete }.
+ * wrong target is caught). `jobs` (thunder test --jobs): check up to that many languages at the same time.
+ * Gives { schema, thunder, program, engine, targets, tests, agree, complete }, and `jobs` when it was given.
  */
-export function testEverywhere({ root, single = null, targets = Object.keys(PORTABLE), timeout = 120000, change = null, cwd = process.cwd() }) {
+export function testEverywhere({ root, single = null, targets = Object.keys(PORTABLE), timeout = 120000, change = null, cwd = process.cwd(), jobs = null, buildTime = undefined }) {
   const dir = mkdtempSync(join(tmpdir(), 'thunder-targets-'));
   try {
     const here = buildProject({ root, single, includeTests: true, write: false, engine: 'thunder' });
@@ -64,35 +95,21 @@ export function testEverywhere({ root, single = null, targets = Object.keys(PORT
     const expected = results(ran.stdout);
     const total = here.results.reduce((n, r) => n + r.info.tests.length, 0);
     const path = relative(cwd, single ?? root) || '.';
-    const report = targets.map((target) => {
-      const at = { target, name: PORTABLE[target], command: `thunder test ${path} --target ${target}` };
-      const tool = TOOLS[target].find();
-      if (tool.error) return { ...at, state: 'not installed', why: tool.error };
-      Object.assign(at, { version: tool.version });
-      let build;
-      try { build = buildProject({ root, single, includeTests: true, target, out: join(dir, target) }); } catch (e) { return { ...at, state: 'refused', why: e.message }; }
-      if (!build.ok) { const d = build.results.flatMap((r) => r.diagnostics)[0]; return { ...at, state: 'refused', why: `${d.message}  [${d.code}]` }; }
-      let near = false;
-      if (target === 'python') { const gone = missingPythonModules(tool, build.results, build.outDir, build.base); if (gone.length) return { ...at, state: 'not installed', why: `The Python module "${gone[0].module}" is not installed.` }; near = !!gone.near; }
-      change?.(target, build.outDir);
-      const r = TOOLS[target].run(build.outDir, { cwd: build.base, timeout, ...(near ? { near } : {}) });
-      const said = `${r.stderr ?? ''}`.trim();
-      if (r.error?.code === 'ETIMEDOUT' || r.signal === 'SIGTERM') return { ...at, state: 'took too long', why: `Stopped after ${timeout / 1000} seconds.` };
-      const got = results(r.stdout);
-      if (!got.length && total) return { ...at, state: r.buildFailed || typeof r.error === 'string' ? 'not built' : 'stopped', why: said.split('\n').slice(0, 12).join('\n') || `Ended with status ${r.status} and no results.` };
-      const differences = expected.map((e) => ({ e, g: got.find((x) => x.file === e.file && x.line === e.line && x.title === e.title) })).filter(({ e, g }) => !g || g.passed !== e.passed || g.said !== e.said)
-        .map(({ e, g }) => ({ test: e.title, file: e.file, line: e.line, thunder: e.passed ? 'passes' : e.said, here: !g ? 'no result' : g.passed ? 'passes' : g.said || /^.*(?:Error|Exception|panic)\b.*$/m.exec(said)?.[0].trim() || 'stopped with no answer' }));
-      if (got.length < total) return { ...at, state: 'stopped', why: said || `Only ${got.length} of ${total} tests reported a result.`, differences };
-      // A library of this language runs only here, so the Thunder engine had no answer to compare with. That is not agreement.
-      if (expected.length < total) return { ...at, state: 'not compared', ran: got.length, why: `${got.filter((g) => g.passed).length} of ${total} test${total === 1 ? '' : 's'} pass here. The Thunder engine could not run this program, so there is no second answer to compare with.` };
-      return { ...at, state: differences.length ? 'differs' : 'agrees', ran: got.length, ...(differences.length ? { differences } : {}) };
-    });
+    const ctx = { root, single, dir, timeout, expected, total, path, names: { ...PORTABLE } };
+    // --jobs: the languages at the same time, each in a process of its own (targets-at-once.mjs). Never with `change`,
+    // a function that can't be sent to another process, and never when the program reaches something every language shares.
+    const shared = jobs > 1 ? sharedEffects(here.results, here.base) : [];
+    const atOnce = jobs > 1 && !change && !shared.length && targets.length > 1;
+    const did = atOnce ? checkAtOnce(ctx, targets, jobs, { buildTime }) : null;
+    const report = did ? did.targets : targets.map((target) => checkTarget(ctx, target, change));
     return {
       schema: EVERYWHERE_SCHEMA, thunder: COMPILER_VERSION, program,
       tests: { total, passed: expected.filter((t) => t.passed).length, failed: expected.filter((t) => !t.passed) },
       targets: report,
       // agree: no language answered differently. complete: every language was really checked.
       agree: !report.some((t) => ['differs', 'not built', 'stopped', 'took too long'].includes(t.state)), complete: report.every((t) => t.state === 'agrees'),
+      // Only with --jobs: how the languages were run, and why not at once. (Without it the report is as it always was.)
+      ...(jobs != null ? { jobs: { asked: jobs, atOnce, ...(shared.length ? { shared } : {}), ...(change && jobs > 1 ? { why: 'a change to the generated code is made in this process' } : {}), ...(did ? { timing: did.timing } : {}) } } : {}),
     };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -137,5 +154,14 @@ export function renderEverywhere(r) {
     : `${agrees} of ${r.targets.length} languages gave the Thunder engine's answer on every test${r.agree ? '' : '; at least one did not'}${unchecked ? `; ${unchecked} not checked` : ''}.`,
   r.targets.length && r.targets.every((t) => t.proof?.evidenceLevel === 'proven') ? 'Proven covers every input above. It relies on the small runtime next to the code, and on the language itself.'
     : r.targets.some((t) => t.proof) ? 'Where it does not say Proven, this covers the inputs that ran, not every possible input.' : 'This covers the tests that ran, not every possible input (for that: thunder prove).');
+  if (r.jobs) L.push(...jobsWords(r.jobs, r.targets.length));
   return L.join('\n');
+}
+
+/** What --jobs did, in words: which languages were checked at the same time, or why they were checked one at a time. */
+export function jobsWords(j, n) {
+  if (j.atOnce) return [`--jobs ${j.asked}: the ${n} languages were checked at the same time, up to ${Math.min(j.asked, n)} at once, each in a process of its own. The program itself still ran one step at a time.`];
+  if (j.shared?.length) return [`--jobs ${j.asked}: the languages were checked one at a time. Every language runs in the same folder, and this program could reach the same thing from two of them:`,
+    ...j.shared.map((x) => `  it ${x.what} (${x.file}${x.line ? `, line ${x.line}` : ''})`)];
+  return [`--jobs ${j.asked}: the languages were checked one at a time${j.why ? `: ${j.why}` : n < 2 ? ', as there is only one' : ''}.`];
 }

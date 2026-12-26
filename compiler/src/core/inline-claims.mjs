@@ -158,6 +158,7 @@ export function kindWords(t) {
     case 'date': return 'date';
     case 'record': return t.text ?? t.name;
     case 'optional': { const o = kindWords(t.of); return o ? `optional ${o}` : null; }
+    case 'list': { const o = kindWords(t.of); return o ? `list of ${o}` : null; }
     default: return null;
   }
 }
@@ -177,7 +178,8 @@ export function usesProgram(e) {
   const go = (x) => {
     if (hit || !x || typeof x !== 'object' || seen.has(x)) return; seen.add(x);
     if (Array.isArray(x)) { x.forEach(go); return; }
-    if (x.k === 'name' && x.ref && x.ref.kind !== 'param' && x.ref.kind !== 'subject') { hit = x.text ?? x.name; return; }
+    // (Its own names: the inputs, a data type's field, each item of a list ("it"), and the name in "x for each x in …".)
+    if (x.k === 'name' && x.ref && !['param', 'subject', 'elem', 'var'].includes(x.ref.kind)) { hit = x.text ?? x.name; return; }
     if (x.k === 'call') { hit = x.text ?? x.name; return; }
     for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record'].includes(k)) go(v);
   };

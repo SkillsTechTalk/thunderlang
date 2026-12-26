@@ -1,0 +1,7 @@
+[project]
+name = "python-library"
+
+[build]
+target = "python"
+source = "."
+entry = "main.thunder"

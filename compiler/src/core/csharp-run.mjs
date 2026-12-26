@@ -7,6 +7,7 @@
 import { programOf } from './files.mjs';
 import { writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { toCSharp, pythonOnlyUses, classOf, cs } from './target-csharp.mjs';
 import { npmRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
@@ -188,14 +189,27 @@ ${cases.join('\n')}
   writeFileSync(join(outDir, `${ASSEMBLY}.csproj`), csproj(major, nugetPackages(all), !usesDotnet(all)));
 }
 
+/** Under THUNDER_OFFLINE=1, the NuGet packages the project names ("Humanizer.Core 2.14.1"), or null. */
+function offlinePackages(outDir) {
+  if (process.env.THUNDER_OFFLINE !== '1') return null;
+  let text = ''; try { text = readFileSync(join(outDir, `${ASSEMBLY}.csproj`), 'utf8'); } catch { return null; }
+  const refs = [...text.matchAll(/<PackageReference Include="([^"]+)" Version="([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`);
+  return refs.length ? refs.join(', ') : null;
+}
+
 /** dotnet build the project in `outDir` into outDir/bin. { ok, output } or { error } when there is no .NET SDK. */
 export function buildCSharp(outDir, { dotnet = findDotnet() } = {}) {
   if (dotnet.error) return { ok: false, error: dotnet.error };
   // Paths relative to outDir: MSBuild reads a ' in a folder name as a quote, so a full path that has one breaks the build.
-  const r = spawnSync(dotnet.cmd, ['build', `${ASSEMBLY}.csproj`, '-nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly', '-o', 'bin'], {
+  // THUNDER_OFFLINE=1 with NuGet packages: they come only from this computer's package folder, and the check for known
+  // vulnerabilities (which asks nuget.org) is off, so the build makes no network request.
+  const packages = offlinePackages(outDir), folder = process.env.NUGET_PACKAGES || join(homedir(), '.nuget', 'packages');
+  const r = spawnSync(dotnet.cmd, ['build', `${ASSEMBLY}.csproj`, '-nologo', '-v', 'q', '-clp:NoSummary;ErrorsOnly', '-o', 'bin', ...(packages ? [`-p:RestoreSources=${folder}`, '-p:NuGetAudit=false'] : [])], {
     cwd: outDir, encoding: 'utf8', env: { ...process.env, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1' }, maxBuffer: 64 * 1024 * 1024,
   });
-  return { ok: r.status === 0, output: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
+  const output = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
+  if (r.status !== 0 && packages && /NU1101|NU1102|NU1103|NU1301/.test(output)) return { ok: false, output: `This program uses NuGet packages that are not on this computer yet (${packages}), or a version that does not exist. It was not fetched (THUNDER_OFFLINE=1 is set). Get them with .NET:\n  dotnet restore "${join(outDir, `${ASSEMBLY}.csproj`)}"`, missingPackages: true };
+  return { ok: r.status === 0, output };
 }
 
 /** Run a built project: `dotnet bin/ThunderProgram.dll …args` in the folder `cwd`. spawnSync's result. */
@@ -213,6 +227,7 @@ export function runCSharp(outDir, { tests = false, cwd = outDir, stdio = 'pipe',
   const dotnet = findDotnet();
   if (dotnet.error) return { status: 2, stdout: '', stderr: `${dotnet.error}\n`, error: dotnet.error };
   const b = buildCSharp(outDir, { dotnet });
+  if (!b.ok && b.missingPackages) return { status: 2, stdout: '', stderr: `${b.output}\n`, error: b.output };
   if (!b.ok) return { status: 2, stdout: '', stderr: `The C# did not build:\n${b.output}\n`, error: `The C# did not build:\n${b.output}` };
   return runBuiltCSharp(outDir, tests ? ['test'] : [], { cwd, stdio, dotnet, timeout });
 }

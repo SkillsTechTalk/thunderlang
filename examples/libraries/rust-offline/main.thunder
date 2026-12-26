@@ -1,0 +1,7 @@
+Use "tally" from Cargo version "0.1.0" as tally
+Say tally.dollars(1250)
+Say tally.shout("ok")
+
+Test "whole dollars, rounded half up":
+  Expect tally.dollars(1250) to be 13
+  Expect tally.dollars(1249) to be 12

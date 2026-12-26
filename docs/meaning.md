@@ -191,7 +191,7 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
   them. Only a program that finishes saves; one that stops with a problem saves nothing; each `Test` starts with
   empty lists and never saves. A field in a file that the record does not have
   is kept in the file. A request that does not finish well puts stored lists
-  and their records back as they were before it, and saves nothing. Stored lists run on Python, the Thunder engine, TypeScript, and Go; C#, Java, and Rust refuse them (TC410).
+  and their records back as they were before it, and saves nothing. Stored lists run on Python, the Thunder engine, TypeScript, Go, and Rust; C# and Java refuse them (TC410).
 - **HTTP** (`When someone calls …`, `the answer from GET "…"`) runs on Python, the Thunder engine, and TypeScript, with
   the same answers on each; the other targets refuse it (TC411). When two endpoints fit a request, literal parts win
   over `{parts}` (the first part where they differ decides), then the first one written, in tests and servers.
@@ -201,7 +201,8 @@ tests are in `core-engine.test.mjs`. This page is part of the [2.0 language spec
 | Checked by | |
 |---|---|
 | `core-engine.test.mjs` | "the example programs and their tests (examples/core) agree on both engines" (reads a file); both engines agree: "dates" |
-| `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
+| `core-store.test.mjs` | "a damaged file says where and what is wrong, the same on every engine"; "Python, compiled TypeScript, and the Thunder engine read and write the same file"; "compiled Go takes turns on the same file, byte for byte"; "compiled Rust takes turns on the same file, byte for byte"; "a program that stops with a problem saves nothing"; "every other target refuses a stored list (TC410)" |
+| `core-store-everywhere.test.mjs` | "the expense journal takes turns on one file across every target, byte for byte"; "a journal saved by an older version is read, updated, and written back the same on every target"; "every kind of field, from an old file with fields the record does not have, is the same on every target"; "a damaged file says the same thing on every target, runs nothing, and is left byte for byte as it was"; "a run that stops after changing the journal saves nothing, on every target" |
 | `core-decisions.test.mjs` | "CORE2-05…", "CORE2-09…", "CORE2-19…", "CORE2-29…", "CORE2-35…" |
 | `core-http.test.mjs` | "tests call endpoints directly, the same on every engine"; "calling another service: … failures in words"; "every other target refuses endpoints and calls to other services (TC411)" |
 
@@ -212,4 +213,3 @@ Written down so nobody mistakes them for checked behavior:
 - A decimal with an exponent beyond about ±999,999 (Python's limit; the other engines have none).
 - `today` (its value changes, so it is checked only on each engine alone).
 - The messages for a missing file or folder in `read file`.
-- A stored list that stops with a problem, on Python (checked on the Thunder engine).

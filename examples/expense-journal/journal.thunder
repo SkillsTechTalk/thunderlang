@@ -1,0 +1,46 @@
+# An expense journal: saved between runs, filtered, and totaled to the cent.
+
+An Expense has:
+  Description is text
+  Amount is money
+  Spent on is date
+  Category is text
+  Note is optional text
+  Never allow a negative amount
+
+Store expenses as a list of Expense
+
+To record expense:
+  Receive description, amount, spent on, and category
+  Add an Expense to expenses:
+    description: description
+    amount: amount
+    spent on: spent on
+    category: category
+
+When the count of expenses is 0:
+  Record expense with "Café au lait", $3.80, date "2026-12-01", and "food"
+  Record expense with "東京 train pass", $41.25, date "2026-12-02", and "travel"
+  Record expense with "Groceries — weekly", $62.17, date "2026-12-03", and "food"
+
+Set run to the count of expenses - 2
+Record expense with "Lunch {run}", $12.35, run days after date "2026-12-03", and "food"
+Set first to expenses at 1
+When first's note is nothing:
+  Set first's note to "paid in cash"
+
+Set food to expenses where category is "food"
+say "{the count of expenses} expenses, {the count of food} for food"
+say "Food: {the sum of (amount from food)}"
+say "All: {the sum of (amount from expenses)}"
+Set latest to the last of expenses
+say "Latest: {latest's description} on {latest's spent on}"
+say "First note: {first's note}"
+
+Test "money adds up exactly":
+  Record expense with "Tea", $0.10, date "2026-12-01", and "food"
+  Record expense with "Cake", $0.20, date "2026-12-01", and "food"
+  Expect the sum of (amount from expenses) to be $0.30
+
+Test "a negative amount is refused":
+  Expect record expense with "Refund", -$1, date "2026-12-01", and "food" to fail with "Never allow a negative amount"

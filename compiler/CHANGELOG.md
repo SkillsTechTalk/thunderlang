@@ -1,3 +1,151 @@
+# 2.9.0 (2026-12-25)
+
+**Two demos to run before you adopt Thunder, and how to report a bug.**
+
+- `examples/demos/refund-boundary.mjs`: one comparison in the refund rule changed ("at most $100" to "less than $100").
+  With three promises it passes every test, in every installed language, and every proof; `thunder prove --complete`
+  shows the open answer at $100.00 on day 30; with the fourth promise the same change fails a test and a proof, with the
+  input. `--quick` runs it with nothing but Node; without Z3 it expects, and says, edge cases only.
+- `examples/demos/expense-journal.mjs`: the expense journal written by Python, then read back, filtered, totaled, and
+  added to by Rust, Go, TypeScript, and the Thunder engine after each restart. Every answer is checked to the cent and
+  the file byte for byte against the journal worked out without the compiler. A language that is not installed is
+  skipped and named.
+- `examples/demos/journal-workload.mjs`: a journal of 10,000 entries run 100 times with the languages taking turns, then
+  a clean restart with every build thrown away, and each language on its own copy of the file (the copies must match).
+  It records each run's time and peak memory. One run on a shared laptop: 110 runs, 0 failed (numbers in
+  `examples/demos/README.md`, labeled with the date and computer).
+- The demos run with an installed or packed compiler too (`THUNDER_CLI=…/node_modules/.bin/thunder`), and print the
+  `thunder` they used. `compiler/test/demos.test.mjs` runs their quick forms.
+- New page, `docs/try-thunder.md`: the demos, the runtime, library, and proof limits that matter today, a pilot
+  checklist, and what a bug report needs. A **Bug report** issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`) asks
+  for the same: the exact command and exit code, the full output, the smallest program, what you expected, and
+  `thunder doctor`.
+
+**Proofs about a list, up to a most count.**
+
+- `thunder prove` can now prove Needs and Promise lines about a list of whole numbers that the rule only reads, when a
+  Needs line says how many items it can have: `Needs the count of scores is at most 4` (up to 10), and, if you like, the
+  limits of each item: `Needs scores where it is not between -2 and 2 is empty`. Every result says the count it covers
+  ("Proven for lists of up to 4 items (scores)") and is never said to hold for every input; a longer list is not covered,
+  and never cut short. Covered: count, length, sum, smallest, largest, first, last, `is empty`, `is in`, `where`,
+  `x * 3 for each x in …`, `scores at 2` and `at index 0` (stopping when there is no such item), and `For each` with
+  `Leave the loop` and `Skip to the next one`. Changing a list, giving one back, a list of anything but whole numbers,
+  and calls outside are refused, with the line. A list without a most count stays Unverified, with the reason.
+- The Needs lines are checked when the program runs too, as before: a test that calls with a fifth item breaks one.
+- A claims file can say an input is a `"list of whole number"`, for code in another language (checked on Thunder's
+  translation), and `--replay` hands an example list to the Python, TypeScript, or JavaScript function.
+- Results with a list rest on `thunder-encoding-3`, named in `trusted` and `identity.encoding`; `--json` adds `lists`
+  to the result and `scope` to each claim. A rule without a list is checked, and reported, exactly as before
+  (`thunder-encoding-2`), and `thunder-claims-report-v1` keeps its shape. `--complete` says the count it looked at too.
+- A Needs or Promise line can now say `it` inside `where`, and the name in `x for each x in …`; before, both were
+  refused (TC121) as names from the program.
+- New example: `examples/verification/BonusPoints.thunder`. Its promises are checked in the tests against every one of the
+  781 lists of 0 to 4 items from -2 to 2, run in Thunder's engine and in a separate JavaScript function.
+
+**What the promises leave open: `thunder prove <file> --complete`.**
+
+- A new, opt-in check asks a function's promises (with its Needs lines and the kinds of its inputs, without its steps)
+  whether some valid input has two allowed answers, or none. It says, for each function: one answer for every valid
+  input, more than one allowed answer (with the input, what the rule gives there, the line that chose it, and a test to
+  keep it), no allowed answer (with the promise each answer breaks), impossible (no input meets the Needs lines), or not
+  checked (with the reason). It works on rules that give answers written out, such as "approve" and "review", or yes and
+  no, and on claims files. With `--solver z3` it covers every input; without, it tries edge cases, which can show an input
+  and never certify that there is none. Exit codes: 0 checked, 1 no allowed answer or impossible, 3 not checked. `--json`
+  gives `thunder-promise-gaps-v1`. Plain `thunder prove`, its output, and its exit codes are unchanged.
+- The refund example (`examples/verification/RefundPromises.thunder` and `refund_promises.py`) now also promises that
+  every eligible refund is approved, and tests the edges in exact cents: $0.00, $99.99, $100.00, and $100.01 on days 0,
+  29, 30, and 31. Before, a rule changed from "at most $100" to "less than $100" kept every promise and passed every
+  test; now the promise and the tests catch it, as they do for "less than 30" days.
+
+**Workload benchmark and faster decimals in compiled Rust.**
+
+- **A workload benchmark: programs doing work, not commands.** `node thunderbench/workloads/run.mjs` runs three batches
+  (refund decisions, invoice totals with tax rounded to the cent, and filtering plus totals over orders) in five
+  versions: the Thunder engine, the Python and the Rust Thunder generates, and Python and Rust written by hand. Every
+  version is first checked against expected answers worked out without the compiler; a wrong one fails (exit 1) and is
+  never timed. Then build time, cold start, and warm batches (median, p95, raw samples) and peak memory, with the
+  machine and tool versions. `--check` checks the answers only, and CI runs it; times are never checked in CI. A
+  version that cannot run is shown, and `--strict` makes that exit 2. The command timings (`thunderbench/run.mjs`) are
+  unchanged.
+- **Compiled Rust adds exact decimals and money with less work.** Adding two decimals lines them up at the smaller
+  exponent; the runtime used to multiply both by a power of ten (one of them always by 1) and copy both. Now only the
+  one that needs it is multiplied, and nothing is copied; counting a number's digits no longer writes it out as text.
+  The answers are the same, digit for digit: a new test checks seeded sums, differences, totals, and rounding (negative
+  values, zeros, 28-digit rounding, whole numbers past 64 bits, shared lists, and failures) against the Thunder engine.
+  No generated code changes, only the runtime written next to it (`thunder_runtime.rs`).
+
+**Lock files, offline builds, and libraries on the wrong target.**
+
+**Lock files you can trust, offline runs that stay offline, and a wrong-target library refused at its import.**
+
+- A damaged lock file (`thunder-go.lock.json`, `thunder-rust.lock.json`, `thunder-java.lock.json`: cut short, not JSON,
+  another schema, a folder, or unreadable) is no longer taken for a new project and written over. The run stops before
+  anything is built, says why, leaves the file byte for byte as it was, and names the way back: `git checkout -- <file>`,
+  or rename it and run again for a new one. A file with no lock yet is still a first install.
+- Lock files are written in one step (a temporary file, then a rename), under a guard, so programs sharing a folder that
+  save at the same time each keep their entry. The lock now always wins over the build folder: a stale `Cargo.lock` or
+  `go.sum` left from an older build is replaced by the locked one instead of being saved over the lock.
+- `THUNDER_OFFLINE=1` makes no network request: C# now restores NuGet packages from this computer's packages folder with
+  the vulnerability check off (before, it still asked nuget.org), and Go turns the module proxy off for every program.
+  Jars already in the computer's Maven folder now work offline in a new folder too (Maven runs with `-o`). A package that
+  is not there still stops with the command that gets it, now also for NuGet (`dotnet restore`).
+- TC405, TC408, TC409, and TC412 in `thunder check --json` now carry `import`, `col`, `length`, `target`, and
+  `alternative` (the target that can use the library). The editor shows these refusals under the library's name, for a
+  project whose `thunder.toml` names its target. The words of the messages and the codes are unchanged.
+- Two library examples that need no account or paid service: `examples/libraries/python` and
+  `examples/libraries/rust-offline` (a crate kept in the example's `vendor` folder, built with no network).
+- The docs (`docs/core.md`, "Getting packages, and keeping them the same") list what Thunder pins and what each
+  language's own tool manages.
+
+**Saved lists on Rust, and the expense journal.**
+
+**Stored lists on compiled Rust, and an expense journal that moves between languages.**
+
+- `Store … as a list of …` now runs on compiled Rust (`--target rust`). It reads and writes `data/<name>.json` in
+  the same format, byte for byte, as Python, TypeScript, Go, and the Thunder engine: exact money and numbers, dates,
+  text in any script, optional fields, fields the record does not have (kept in the file), and money saved by 2.0.0
+  (`"1,500.00"`). Only the standard library is used, so the build stays offline. A damaged file is reported at the
+  `Store` line with the same words as on the other targets, and nothing runs. A run that stops saves nothing. Tests
+  start empty and never save. C# and Java still refuse a stored list (TC410), which now lists Rust among the targets
+  that run it.
+- `examples/expense-journal/`: a small offline journal that adds expenses, reads them back after a restart, filters
+  them, and totals them to the cent. `core-store-everywhere.test.mjs` runs it in turns on every target that keeps
+  stored lists, comparing each answer and the file's bytes.
+- `docs/core.md` has a table of where stored lists and HTTP run (the Thunder engine and six targets), measured with
+  that program.
+
+**Running one file, reading count and index from Python, and a fix for method calls.**
+
+- `thunder run one.thunder` (and `build`) inside a project builds that file and the files it uses. A file beside it
+  that it does not use no longer stops it because that file needs a Python module or npm package the chosen target
+  cannot use (TC405, TC408). Mistakes in the language anywhere still stop it, and checking or building the whole
+  project still refuses that file.
+- `thunder read --as-core` reads Python's `xs.count(x)` and `xs.index(x)` when nothing in the file says what `xs` is
+  (a parameter with no type hint), and on a tuple. They mean the same on a list, a tuple, and a text, so the reading
+  says that as assumed. With a place to start or stop, they stay marked "not translated".
+- A method written as in Python or JavaScript on a Thunder value (`guests.count("kim")`, `city.upper()`,
+  `cart.append("milk")`) is no longer told to bring in a library with `Use`. TC402 now says the Thunder words for it,
+  marks exactly that call (`span` in `thunder check --json`, the range in the editor), and carries a fix that replaces
+  just the call: `the count of "kim" in guests`. The fix is offered in the editor as a quick fix.
+
+**Every language at the same time: thunder test --all-targets --jobs.**
+
+**Check the languages of `thunder test --all-targets` at the same time: `--jobs`.**
+
+- `thunder test --all-targets --jobs [N]` builds and runs the tests in up to N languages at once (`--jobs` alone: 4, or
+  fewer on a computer with fewer cores), each in a process and a temporary folder of its own. The report is the same as
+  without it: the same states, in the usual order of languages, and the same exit code. A last line says how they ran;
+  with `--json`, a `jobs` field says the same and when each language started and ended.
+- Only the checking of the languages overlaps. A Thunder program still runs one step after another: the language has
+  no parallel steps, and this adds none.
+- A program that keeps a store, reads or writes files, calls over the network, answers requests, or uses a library is
+  checked one language at a time, because every language runs in the project folder and two could reach the same
+  thing. The report names the line that decided it.
+- Each language keeps its 2-minute limit for its tests and has 5 more minutes to build; past that it is "took too long".
+  Ctrl+C stops every language being checked and removes their folders. A job that crashes is "stopped", never a pass.
+- Without `--jobs`, `thunder test --all-targets` is unchanged, byte for byte. `--jobs` without `--all-targets`, or with
+  a number that is not 1 to 999, is refused (exit 2).
+
 # 2.8.1 (2026-12-22)
 
 **Three gaps in Needs and Promise lines, closed.**

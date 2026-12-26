@@ -14,6 +14,7 @@ import { librariesFor } from './libraries.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
+import { neededFields } from './store-format.mjs';
 
 const INVISIBLE = /^[\p{Cf}\p{Zl}\p{Zp}]$/u;
 
@@ -63,6 +64,7 @@ export function exportedRustNames(info) {
     ...info.records.filter(own).map((r) => kindFn(r.py)),
     ...info.funcs.filter((f) => own(f) && !f.made).map((f) => id(f.py)), // (a function the compiler made stays in its file)
     ...info.consts.filter(own).map((k) => keptFn(k.py)),
+    ...(info.stores ?? []).filter(own).map((s) => keptFn(s.py)),
   ];
 }
 
@@ -77,7 +79,7 @@ class Gen {
   constructor(program, info, source) {
     this.p = program; this.info = info; this.source = source;
     this.out = []; this.ind = 0; this.tmp = 0;
-    this.consts = new Set(info.consts.map((k) => k.py));
+    this.consts = new Set([...info.consts, ...(info.stores ?? [])].map((k) => k.py));
     this.funcs = new Map(info.funcs.map((f) => [f.py, f]));
     this.tryDepth = 0; // inside "If this fails": a Give leaves through the closure
     this.loopDepth = 0; // what tryDepth was where the loop these steps are in began
@@ -105,16 +107,25 @@ class Gen {
     for (const r of this.info.records.filter(own)) { this.blank(); this.record(r); }
     for (const f of this.info.funcs.filter(own)) { this.blank(); this.func(f); }
     const consts = this.info.consts.filter(own);
+    // Stored lists: a slot like a kept value's, holding the list; filled from data/<name>.json when the program runs
+    // and saved when it finishes well (T::run).
+    const stores = (this.info.stores ?? []).filter(own);
     this.blank();
-    if (consts.length) {
+    if (consts.length || stores.length) {
       // One block each: the macro reads its block one value at a time, and Rust limits how far that goes.
-      for (const k of consts) this.emit(`thread_local! { static ${this.slot(k.py)}: T::Kept = T::Kept::new(); }`, k.line);
-      for (const k of consts) this.emit(`pub fn ${keptFn(k.py)}() -> Value { ${this.slot(k.py)}.with(|k| k.get()) }`, k.line);
+      for (const k of [...stores, ...consts]) this.emit(`thread_local! { static ${this.slot(k.py)}: T::Kept = T::Kept::new(); }`, k.line);
+      for (const k of [...stores, ...consts]) this.emit(`pub fn ${keptFn(k.py)}() -> Value { ${this.slot(k.py)}.with(|k| k.get()) }`, k.line);
       this.blank();
     }
     this.emit('/// Work out this file\'s kept values (before anything runs).');
     this.emit('pub fn init() {');
     this.ind++;
+    const kind = (t) => (t.k === 'optional' ? `?${kind(t.of)}` : t.k);
+    for (const s of stores) {
+      const r = s.record, alts = r.alts ? Object.entries(neededFields(r)).map(([name, fs]) => `(${rs(name)}, vec![${fs.map(rs).join(', ')}])`).join(', ') : '';
+      const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(kind(f.type))})`).join(', ');
+      this.emit(`${this.slot(s.py)}.with(|k| k.set(T::new_store(FILE, ${s.line}, ${rs(s.py.toLowerCase())}, ${kindFn(r.py)}(), vec![${fields}], vec![${alts}])));`, s.line);
+    }
     if (consts.length) {
       this.emit('T::init(FILE, || {');
       this.ind++;
@@ -225,7 +236,7 @@ class Gen {
       }
     };
     visit(body);
-    const globals = new Set([...this.info.consts, ...this.info.funcs, ...this.info.records].map((x) => x.py));
+    const globals = new Set([...this.info.consts, ...(this.info.stores ?? []), ...this.info.funcs, ...this.info.records].map((x) => x.py));
     return [...names].filter((n) => !globals.has(n));
   }
 
@@ -491,7 +502,7 @@ class Gen {
 
   /** A name's value: a kept value comes from its slot; a local or an input is cloned (values are shared, like Python's). */
   nameRef(py, ref) {
-    if (ref?.kind === 'const' || (this.consts.has(py) && ref?.kind !== 'var' && ref?.kind !== 'param')) return `${keptFn(py)}()`;
+    if (ref?.kind === 'const' || ref?.kind === 'store' || (this.consts.has(py) && ref?.kind !== 'var' && ref?.kind !== 'param')) return `${keptFn(py)}()`;
     return `${id(py)}.clone()`;
   }
 

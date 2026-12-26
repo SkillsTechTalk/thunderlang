@@ -310,7 +310,7 @@ path         = "/" { path-part | "{" name "}" }        (the name between { } is 
 A program with screens is built for React (TC406). Endpoints and calls to other services run on Python, the Thunder
 engine, and TypeScript (TC411 elsewhere); a screen can call, but not answer. A path has each `{name}`
 once (TC203). A request is answered by the endpoint whose path fits; literal parts win
-over `{parts}`, then the first one written. Stored lists run on those and Go (TC410 elsewhere).
+over `{parts}`, then the first one written. Stored lists run on those, Go, and Rust (TC410 elsewhere).
 
 ### 3.7 Missions
 
@@ -509,7 +509,7 @@ lists exactly the codes the compiler has (`CODES` in `compiler/src/core/diagnost
 | TC407 | A step that cannot run when a button is pressed |
 | TC408 | An npm package ("Use … from npm") can be used only when compiling to TypeScript |
 | TC409 | A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C# |
-| TC410 | A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now |
+| TC410 | A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, Rust, and the Thunder engine only, for now |
 | TC411 | An endpoint, a call to another service, or a secret in a program compiled to a target without them yet |
 | TC412 | A Java, Go, or Rust library can be used only when compiling to its own language |
 | TC413 | Two versions of one package in one program |

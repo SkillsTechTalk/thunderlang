@@ -31,7 +31,64 @@ copy that runs against the compiler in this repository, so a change here can be 
 | Rewrites | Does the simplify step refuse a wrong rewrite? | Right rewrites and four seeded wrong ones. Needs Z3. |
 | Write | Can Thunder change real code correctly? | Real change requests on a pinned public repository, judged by hidden tests Thunder never sees (`--corpus`). |
 | Speed | Is it fast? | Everyday commands, timed by CPU time. |
+| Workloads | How long does a program take to do real work, and how much memory does it use? | Three batches in five versions, checked against expected answers first ([below](#workloads-running-programs-not-commands)). Run on its own: `node thunderbench/workloads/run.mjs`. |
 | People | Do people read and change Thunder faster and more accurately than Python? | The reading sheets and protocol in [people/](people/README.md). **Not run yet; nothing is claimed.** |
+
+## Workloads: running programs, not commands
+
+The Speed track times Thunder's own commands. The workload benchmark in [workloads/](workloads/) times **programs
+doing work**: three everyday batches, each in five versions, on the same inputs.
+
+```sh
+node thunderbench/workloads/run.mjs --check     # correctness only (what CI runs): every version against the expected answers
+node thunderbench/workloads/run.mjs             # the full run: correctness, then build time, cold start, and warm batches
+node thunderbench/workloads/run.mjs --json --out /tmp/workloads.json   # the same result as JSON (the table is made from it)
+```
+
+| Workload | What one batch does |
+| --- | --- |
+| refunds | approve each refund request of at most $100 and at most 30 days old, unless it was already refunded; count and add up the approved ones |
+| invoices | each invoice: add up 1 to 8 prices, take 10% off at $200 or more, add tax rounded to the cent (half up), round the total to the cent; add them all up |
+| orders | keep the orders from one region with at least 5 items, add up price times quantity, and find the largest price |
+
+| Version | What runs |
+| --- | --- |
+| Thunder engine | [workloads.thunder](workloads/workloads.thunder) on the Thunder engine, in Node |
+| Python (from Thunder) | the Python `thunder build` writes from the same file, with its runtime |
+| Rust (from Thunder) | the Rust `thunder build --target rust` writes, with its runtime, built with `cargo build --release` |
+| Python (by hand) | [hand/workloads.py](workloads/hand/workloads.py): plain Python, `Decimal` for money |
+| Rust (by hand) | [hand/rust/main.rs](workloads/hand/rust/main.rs): plain Rust, whole cents in `i64`, every sum checked |
+
+How it is measured:
+
+- **Inputs** are made from a fixed seed (`--seed`, 7 by default) by one formula, written the same way in every version,
+  so every version works on exactly the same refunds, invoices, and orders. Making them is timed apart from the work.
+- **Expected answers** come from [reference.mjs](workloads/reference.mjs), which works in whole numbers and does not use
+  the compiler. Every version is checked against them first, at 0, 1, 100, 1,000, and 10,000 items and at every size that
+  is timed. A version that gives a different answer is reported (exit 1) and is never timed. With 0 orders there is no
+  largest price, so every version must stop there.
+- **Build time**: `thunder build` for the two generated versions, and `cargo build --release` from a clean folder for both
+  Rust versions, with the same release settings (Cargo's defaults; neither has a `[profile.release]`). One build each.
+- **Cold start**: a new process makes 100 inputs and runs one batch; wall time, 10 processes by default (`--cold`).
+- **Warm work**: one process per version, workload, and size runs 5 warm-up batches, then 30 measured ones
+  (`--warmups`, `--samples`), timing each. Each batch's answer is compared with the one before, so no batch can be
+  skipped as unused. The table gives the median, p95 (only with 30 or more samples), minimum, maximum, and items per
+  second; the JSON also has every raw sample.
+- **Peak memory** is the largest resident size of the whole process, from `/usr/bin/time`, where the system has it.
+- **The environment** goes with every result: system, CPU, memory, Node, Python, rustc, cargo, Rust flags, and the load
+  average at the start and the end.
+
+What the numbers are not:
+
+- **Not a ranking.** They describe one run on one machine. A busy machine changes them, and the load averages say how busy
+  it was. Compare numbers within one run. No result from an earlier run is ever used as the current one.
+- **Not checked in CI.** CI runs `--check` only: the answers, never the times, so a noisy machine cannot fail a build.
+- **Bounds.** The Thunder versions and handwritten Python have no limit on whole numbers. Handwritten Rust keeps cents in
+  `i64` and stops (exit 1) if a sum would not fit; the inputs here stay far below that.
+
+A version that cannot run here (no Python, no Rust) is listed as not run, with the reason. With `--strict` that is exit 2,
+as in `run.mjs --strict`: it is never a pass. `--program <file>` runs a different Thunder program against the same
+expected answers, and `--compiler <cli.mjs>` builds with a different compiler, for comparing two compilers on one machine.
 
 ## What `--strict` needs
 
@@ -60,12 +117,15 @@ Writing everyday programs for a benchmark is a test of the language too. Found w
   (see the size table). The one exception is money: the invoice is shorter in Thunder, because exact money in
   Python needs `Decimal` and an explicit rounding mode. Readability is for the people track to show; length is
   reported as it is.
-- **`where` works only on lists of records.** `scores where it is at least 0` is natural and does not work; the
-  grades program needs a four-line loop. A gap to close in Thunder Core.
-- **No floor division.** Core has no whole-number division (`//`), so a "one point per whole $10" rule could not be
-  written plainly. The loyalty program uses a rule that does not need it.
-- **One file stops a whole project.** `thunder run hello.thunder --target typescript` inside `examples/core` is
-  refused because a *different* file there uses a Python module. Running one program should build that program.
+- **`where` works only on lists of records.** No longer true (rechecked with compiler 2.8.1 on 2026-12-25):
+  `say [5, -1, 0, 90] where it is at least 0` prints `[5, 0, 90]` on the Thunder engine, Python, TypeScript, C#,
+  Go, Rust, and Java. The grades program keeps its loop, so its numbers in the results stay comparable.
+- **No floor division.** No longer true (same recheck): `-15 / 10 rounded down` is `-2` and `29 / 10 rounded down`
+  is `2` on the same seven runs, as Python's `//` gives. The loyalty program still uses a rule that does not need it.
+- **One file stops a whole project.** Fixed after 2.8.1: `thunder run hello.thunder --target typescript` inside
+  `examples/core` used to be refused because a *different* file there uses a Python module. Running one file now
+  builds that file and the files it uses; `thunder check` and `thunder build` of the whole project still refuse the
+  other file for TypeScript. Regression test: `compiler/test/core-run-one.test.mjs`.
 
 ## Rules
 

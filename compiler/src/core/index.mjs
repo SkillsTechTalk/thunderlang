@@ -85,6 +85,35 @@ function usesThatDoNotFit(source, info, checkWith) {
   return found;
 }
 
+/**
+ * A method written as in Python or JavaScript (xs.count(1)) is said in Thunder words: the diagnostic gets the exact
+ * place it is written (span: columns from 1, end not included) and a fix that replaces just that, from the source text
+ * as written. No fix when the place is not on one line, or the value given is not one plain value.
+ */
+function withRewrites(diagnostics, source) {
+  let lines = null;
+  for (const d of diagnostics) {
+    const r = d.rewrite; delete d.rewrite;
+    if (!r?.span || r.span.line !== d.line) continue;
+    lines ??= String(source).replace(/\r\n?/g, '\n').split('\n');
+    const text = lines[d.line - 1] ?? '', { col, dot, open, end } = r.span, cut = (a, b) => text.slice(a - 1, b - 1).trim();
+    const o = cut(col, dot), a = open ? cut(open + 1, end - 1) : '';
+    if (!o || (r.form.includes('{a}') && (!a || hasTopComma(a)))) continue;
+    // A value of more than one word or sign keeps its brackets, so the words around it read as before.
+    const plain = (x) => /^(?:[A-Za-z_][\w]*|"[^"{}]*"|-?\d+(?:\.\d+)?)$/.test(x);
+    const part = (x) => (plain(x) || /^\(.*\)$/.test(x) ? x : `(${x})`);
+    let said = r.form.replace('{o}', part(o)).replace('{a}', part(a));
+    const before = text.slice(0, col - 1), after = text.slice(end - 1);
+    // Add … to … is a step of its own: replaced only when the line is just that call.
+    if (r.step) { if (before.trim() || after.trim()) { d.hint = `Adding is a step of its own line: ${said}`; continue; } }
+    else if (!(/^\s*(?:say|give|(?:otherwise )?when|while|set .+? to)?\s*$/i.test(before) && /^\s*:?\s*(?:#.*)?$/.test(after))) said = `(${said})`;
+    d.span = { col, end };
+    d.hint = `Write: ${said}`;
+    d.fix = { title: `Write ${said}`, replace: { line: d.line, col, end, text: said } };
+  }
+}
+const hasTopComma = (x) => { let depth = 0, quoted = false; for (const c of x) { if (c === '"') quoted = !quoted; else if (!quoted && '([{'.includes(c)) depth++; else if (!quoted && ')]}'.includes(c)) depth--; else if (!quoted && !depth && c === ',') return true; } return false; };
+
 function compileProgram(source, { file = 'main.thunder', imported = [], srcModules = [], strict = false, simplify = null, files = null, claims = true } = {}) {
   const seed = seedFrom(imported);
   const program = parseCore(source, { seed });
@@ -93,6 +122,7 @@ function compileProgram(source, { file = 'main.thunder', imported = [], srcModul
   if (claims && !diagnostics.length && claimedFunctions(program).length) diagnostics.push(...checkInlineClaims(program, info, compileCore));
   // Use "rules.thunder" needs the project's other files (core/files.mjs gives them); one file alone can't see them.
   if (!files && program.files?.length) diagnostics.splice(0, diagnostics.length, diag('TC414', program.files[0].line, `"${program.files[0].name}" is another file, and only this one was given here.`, 'Check the file where it is saved: thunder check <file>.'));
+  withRewrites(diagnostics, source);
   const ok = diagnostics.length === 0;
   if (strict && ok) looseEnds.push(...usesThatDoNotFit(source, info, (types) => {
     const again = parseCore(source, { seed });

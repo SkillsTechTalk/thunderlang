@@ -1,0 +1,14 @@
+To bonus points with scores as list of whole number:
+  Needs the count of scores is at most 4
+  Needs scores where it is not between -2 and 2 is empty
+  Promise "never negative": the answer is at least 0
+  Promise "at most 2 for each score": the answer is at most 2 * the count of scores
+  Promise "nothing for no scores": when scores is empty, the answer is 0
+  Set total to 0
+  For each score in scores:
+    If score is above 0:
+      Increase total by score
+  Give total
+
+Test "only the scores above 0 count":
+  Expect bonus points with [2, -1, 0, 1] to be 3

@@ -7,9 +7,20 @@
 //
 // Every number is a whole number at a known scale ($1.50 is 150 at scale 2), so nothing is rounded by the model.
 // Thunder keeps 28 digits in decimals; a sum that could need more is refused, and so is anything else not modeled:
-// lists, loops that nobody described ("loops" in a claims file), dates, saved data, calls to other services. A refusal names the line. It is never an approximation.
+// loops that nobody described ("loops" in a claims file), dates, saved data, calls to other services. A refusal names the line. It is never an approximation.
+//
+// Lists (thunder-encoding-3): a list of whole numbers that the rule only reads, with a most count its Needs lines say
+// ("Needs the count of scores is at most 4"). It is one count and one whole number for each place up to that most:
+//   scores, up to 4 items  ──▶  count c (0 to 4), items x1 x2 x3 x4; item i is in the list when i <= c
+// Counting, adding up, "where", "is empty", "is in", the smallest and largest, reading one item (stopping when there is
+// none there), and For each (one round for each place, each happening only when the item is there) follow from that.
+// Changing a list, and any other list step, is refused. A longer list is never cut short: it is not modeled at all.
 
 export const ENCODING_VERSION = 'thunder-encoding-2';
+/** The model of a rule with a list in it: the same terms, with lists as above. Older rules keep thunder-encoding-2. */
+export const LIST_ENCODING_VERSION = 'thunder-encoding-3';
+/** The most items a list can have in a proof: each one is a place the solver looks at. */
+export const MOST_ITEMS = 10;
 
 /** Something the model does not cover: `message` says what, `line` where. */
 export class NotModeled extends Error { constructor(message, line = null) { super(message); this.line = line; } }
@@ -81,7 +92,7 @@ const ten = (n) => 10n ** BigInt(n);
 const abs = (n) => (n < 0n ? -n : n);
 const numeric = (v) => v.k === 'whole' || v.k === 'number' || v.k === 'money';
 const scaleOf = (v) => v.scale ?? 0;
-const KIND = { whole: 'a whole number', number: 'a number', money: 'money', yesno: 'a yes or no', text: 'text', nothing: 'nothing', maybe: 'a value that may be nothing', record: 'a record' };
+const KIND = { whole: 'a whole number', number: 'a number', money: 'money', yesno: 'a yes or no', text: 'text', nothing: 'nothing', maybe: 'a value that may be nothing', record: 'a record', list: 'a list' };
 
 /** A decimal written in a program, as a whole number and how many digits are after its point. */
 export function decimalOf(text) {
@@ -136,6 +147,24 @@ export function inputOf(name, id, kind, spec, { texts, records, wholeMost = null
       leaves: [{ id, k, scale, lo, hi }],
       says: `${name}: ${steps}${lo == null && hi == null ? ', of any size' : lo == null ? `, at most ${word(hi)}` : hi == null ? `, at least ${word(lo)}` : `, from ${word(lo)} to ${word(hi)}`}`,
     };
+  }
+  if (k === 'list') {
+    // { k: 'list', items: [{ on, v }], dense, count, most }: `on` says the item is there; a dense list has no gaps.
+    if (kind.of?.k !== 'whole') no(`"${name}" is a list of ${KIND[kind.of?.k === 'bool' ? 'yesno' : kind.of?.k] ?? 'values of no known kind'}. Only a list of whole numbers is modeled.`);
+    const most = spec?.most;
+    if (most == null) no(`A list with no most count is not modeled. Say how many items "${name}" can have, with a Needs line such as: Needs the count of ${name} is at most 4. A proof then covers lists up to that count.`);
+    if (most < 0n || most > BigInt(MOST_ITEMS)) no(`A proof covers lists of at most ${MOST_ITEMS} items, and "${name}" can have ${most}. Say a smaller most count.`);
+    const lo = spec.from ?? (wholeMost == null ? null : -wholeMost), hi = spec.to ?? wholeMost;
+    const count = variable(`${id}.count`, 'Int'), items = [], limits = [le(int(0), count), le(count, int(most))];
+    const leaves = [{ id: `${id}.count`, k: 'whole', lo: 0n, hi: most, list: id }];
+    for (let i = 1n; i <= most; i++) {
+      const t = variable(`${id}.${i}`, 'Int');
+      items.push({ on: le(int(i), count), v: { k: 'whole', t, max: lo == null || hi == null ? null : abs(lo) > abs(hi) ? abs(lo) : abs(hi) } });
+      leaves.push({ id: `${id}.${i}`, k: 'whole', lo, hi, item: i, of: `${id}.count` });
+      if (lo != null) limits.push(le(int(lo), t)); if (hi != null) limits.push(le(t, int(hi)));
+    }
+    const each = lo != null && hi != null ? `, each from ${lo} to ${hi}` : lo != null ? `, each at least ${lo}` : hi != null ? `, each at most ${hi}` : '';
+    return { value: { k: 'list', items, dense: true, count: { k: 'whole', t: count, max: most }, most }, limits, leaves, says: `${name}: a list of up to ${most} whole number${most === 1n ? '' : 's'}${each}`, most };
   }
   if (k === 'optional') {
     const inner = inputOf(name, `${id}.value`, kind.of, spec, { texts, records, wholeMost }, depth), none = variable(`${id}.nothing`, 'Bool');
@@ -268,6 +297,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
       case 'str': if (e.parts.some((p) => typeof p !== 'string')) no('Text with a value inside it is not modeled.', L); return k({ k: 'text', t: int(texts.id(e.parts.join(''))) }, pc);
       case 'name': {
         if (e.ref?.kind === 'subject') return k(env.subject ?? no('This name is not modeled.', L), pc);
+        if (e.ref?.kind === 'elem') return k(env.item ?? no(`"${e.text ?? e.name}" is not modeled here.`, L), pc);
         if (env.locals.has(e.name)) return k(env.locals.get(e.name), pc);
         if (e.ref?.kind === 'const') return ev(find('keep', e.name, L).e, { locals: new Map(), line: L }, pc, k);
         return no(`"${e.text ?? e.name}" is not an input or a value set in this function.`, L);
@@ -275,7 +305,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
       case 'not': return one(e.e, (v, p) => k({ k: 'yesno', t: not(yes(v, L)) }, p));
       case 'neg': return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Minus ${KIND[v.k]} is not modeled.`, L); k({ ...v, t: minus(int(0), v.t) }, p); }));
       case 'adj': {
-        if (e.adj === 'empty') no('"is empty" is not modeled.', L);
+        if (e.adj === 'empty') return one(e.e, (v, p) => { if (v.k !== 'list') no('"is empty" is modeled only for a list of whole numbers.', L); k({ k: 'yesno', t: and(...v.items.map((x) => not(x.on))) }, p); });
         return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Comparing ${KIND[v.k]} with 0 is not modeled.`, L); k({ k: 'yesno', t: e.adj === 'positive' ? lt(int(0), v.t) : e.adj === 'negative' ? lt(v.t, int(0)) : same(v.t, int(0)) }, p); }));
       }
       case 'isNothing': return one(e.e, (v, p) => { const t = v.k === 'maybe' ? v.none : bool(v.k === 'nothing'); k({ k: 'yesno', t: e.neg ? not(t) : t }, p); });
@@ -347,6 +377,8 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
         // `x is in ["approve", "review"]`: a fixed list of plain values (text, numbers, money, yes/no) is the same as
         // "x is one, or x is the other". A list that is worked out, or holds anything else, stays not modeled.
         const plain = (x) => ['num', 'money', 'percent', 'bool'].includes(x.k) || (x.k === 'str' && x.parts.every((q) => typeof q === 'string')) || (x.k === 'neg' && ['num', 'money', 'percent'].includes(x.e.k));
+        // `x is in scores`, for a list input: x is one of the items that are there.
+        if (e.l.k !== 'list') return ev(e.l, env, pc, (l, p0) => { if (l.k !== 'list') no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"], or a list of whole numbers.`, L); return one(e.r, (v0, p1) => real(v0, p1, (v, p) => k({ k: 'yesno', t: or(...l.items.map((x) => and(x.on, compared('==', v, x.v, L)))) }, p))); });
         if (e.l.k !== 'list' || !Array.isArray(e.l.items) || !e.l.items.every(plain)) return no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"].`, L);
         return one(e.r, (v0, p0) => real(v0, p0, (v, p) => {
           const each = [];
@@ -354,8 +386,64 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
           return k({ k: 'yesno', t: or(...each) }, p);
         }));
       }
+      case 'op': if (!LIST_OPS.has(e.op)) no(`${WORDS.op} is not modeled.`, L); return one(e.arg, (l, p) => listOp(e, l, p, L, k));
+      case 'where': return one(e.list, (l0, p) => {
+        const l = listOf(l0, L);
+        return k({ k: 'list', items: l.items.map((x) => ({ on: and(x.on, yes(pure(e.cond, { ...env, item: x.v }, L), L)), v: x.v })), dense: false, count: null, most: l.most }, p);
+      });
+      case 'comp': {
+        const c = e.clauses?.[0];
+        if (e.mode !== 'each' || e.clauses.length !== 1 || c.vars.length !== 1 || env.locals.has(c.vars[0].name)) no(`${WORDS.comp} is modeled only as "x for each x in a list", with one name.`, L);
+        return one(c.iter, (l0, p) => {
+          const l = listOf(l0, L), name = c.vars[0].name;
+          const items = l.items.map((x) => { const en = { ...env, locals: new Map(env.locals).set(name, x.v) }, v = pure(e.item, en, L); if (v.k !== 'whole') no('Only a list of whole numbers is modeled.', L); return { on: c.cond ? and(x.on, yes(pure(c.cond, en, L), L)) : x.on, v }; });
+          return k({ k: 'list', items, dense: l.dense && !c.cond, count: l.dense && !c.cond ? l.count : null, most: l.most }, p);
+        });
+      }
+      case 'at': {
+        if (e.objKind !== 'list') no(`${WORDS.at} is modeled only in a list of whole numbers.`, L);
+        // `xs at index i` counts from 0: the key is then indexIn(xs, i), which stops for an index that is not there.
+        const index = e.key?.k === 'fn' && e.key.fn === 'indexIn' && e.key.index;
+        return one(e.obj, (l0, p0) => ev(index ? e.key.l : e.key, env, p0, (i0, p1) => real(i0, p1, (i, p2) => {
+          const l = listOf(l0, L);
+          if (!l.dense) no(`${WORDS.at} of a list made with "where" is not modeled.`, L);
+          if (i.k !== 'whole') no('A position in a list is a whole number.', L);
+          const at = index ? plus(i.t, int(1)) : i.t, there = and(le(int(1), at), le(at, l.count.t));
+          const gone = (q) => (e.dflt && !index ? ev(e.dflt, env, q, k) : leave({ when: q, stops: `there is no item there`, line: L }));
+          return fork(there, p2, (q) => { let t = l.items.at(-1)?.v.t ?? int(0); for (let n = l.items.length - 2; n >= 0; n--) t = choose(same(at, int(n + 1)), l.items[n].v.t, t); return k({ k: 'whole', t, max: maxOf(l) }, q); }, gone);
+        })));
+      }
       default: return no(`${WORDS[e.k] ?? 'This'} is not modeled.`, L);
     }
+  };
+  // ── lists ──
+  const listOf = (v, L) => (v.k === 'list' ? v : no(`${KIND[v.k]} is used as a list here.`, L));
+  const maxOf = (l) => (l.items.every((x) => x.v.max != null) ? l.items.reduce((m, x) => (x.v.max > m ? x.v.max : m), 0n) : null);
+  // A part worked out for each item (in "where", or "x * 2 for each x in xs") must be one value, with no way to stop.
+  const pure = (x, en, L) => {
+    if (canFork(x, en)) no('A condition about each item that can stop, or calls a function, is not modeled.', L);
+    const mark = out.length, got = [];
+    ev(x, en, T, (v, p) => { got.push({ v, p }); });
+    if (got.length !== 1 || out.length !== mark || !(got[0].p.op === 'bool' && got[0].p.v)) no('A part worked out for each item that can go more than one way is not modeled.', L);
+    return got[0].v;
+  };
+  const listOp = (e, l0, p, L, k) => {
+    const word = `"the ${e.word ?? e.op} of"`;
+    if (l0.k !== 'list') no(`${word} is modeled only for a list of whole numbers.`, L);
+    const l = l0, on = (x) => choose(x.on, int(1), int(0));
+    if (e.op === 'count' || e.op === 'length') return k(l.count ?? { k: 'whole', t: l.items.reduce((s, x) => plus(s, on(x)), int(0)), max: BigInt(l.items.length) }, p);
+    if (e.op === 'sum') { const m = maxOf(l); return k(cap({ k: 'whole', t: l.items.reduce((s, x) => plus(s, choose(x.on, x.v.t, int(0))), int(0)), max: m == null ? null : m * BigInt(l.items.length) }, L), p); }
+    // The smallest, largest, first, or last item: a list with no item stops, as Thunder does.
+    let best = null, found = F;
+    const order = e.op === 'first' ? [...l.items].reverse() : l.items;
+    for (const x of order) {
+      if (best == null) best = x.v.t;
+      else if (e.op === 'min' || e.op === 'max') best = choose(and(x.on, or(not(found), e.op === 'min' ? lt(x.v.t, best) : lt(best, x.v.t))), x.v.t, best);
+      else best = choose(x.on, x.v.t, best);
+      found = or(found, x.on);
+    }
+    const none = { min: 'An empty list has no smallest item.', max: 'An empty list has no largest item.', first: 'An empty list has no first item.', last: 'An empty list has no last item.' }[e.op];
+    return fork(found, p, (q) => k({ k: 'whole', t: best, max: maxOf(l) }, q), (q) => leave({ when: q, stops: none, line: L }));
   };
 
   const steps = (body, i, env, pc, done, finish) => {
@@ -366,7 +454,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
     const keep = (name, v, p) => { const m = new Map(env.locals); m.set(name, v); return next({ ...env, locals: m }, p); };
     if (s.rules?.length) no('A name watched by a Never rule is not modeled.', L);
     switch (s.k) {
-      case 'give': return ev(s.e, here, pc, (v, p) => done({ when: p, gives: v, line: L }));
+      case 'give': return ev(s.e, here, pc, (v, p) => (v.k === 'list' ? no('Giving back a list is not modeled. Give a number made from it, such as its count or its sum.', L) : done({ when: p, gives: v, line: L })));
       case 'stop': return done({ when: pc, stops: s.e.k === 'str' && s.e.parts.every((x) => typeof x === 'string') ? s.e.parts.join('') : 'a message', line: L });
       case 'set': if (s.target.k !== 'name') no('Changing part of a value is not modeled.', L); return ev(s.e, here, pc, (v, p) => keep(s.target.name, v, p));
       case 'increase': case 'decrease':
@@ -381,6 +469,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
         return way(0, pc);
       }
       case 'while': case 'times': case 'range': return loop(s, here, pc, done, next);
+      case 'each': return eachItem(s, here, pc, done, next);
       case 'leave': return (env.loop ?? no('Leaving this loop is not modeled.', L)).leave(env, pc);
       case 'skip': return (env.loop ?? no('Going on to the next round of this loop is not modeled.', L)).skip(env, pc);
       default: return no(`${WORDS[s.k] ?? `"${s.k}"`} is not modeled.`, L);
@@ -441,6 +530,29 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
     if (s.k === 'times') return ev(s.count, env, pc, (n, p) => begin(nothing, whole(n), p));
     return ev(s.from, env, pc, (lo, p0) => ev(s.to, env, p0, (hi, p) => begin(whole(lo), whole(hi), p)));
   };
+  // For each item of a list: one round for each place, which happens only when the item is there. Nothing is reasoned
+  // about "every round" here: each round is followed, because a list in a proof has a most count.
+  const eachItem = (s, env, pc, done, next) => {
+    const L = s.line, v = s.vars?.[0];
+    if (s.vars?.length !== 1 || !v) no('A loop over the pairs of a list or map is not modeled.', L);
+    if (v.rules?.length) no('A name watched by a Never rule is not modeled.', L);
+    if (env.locals.has(v.name)) no(`"${v.text ?? v.name}" already has a value before this loop, which is not modeled.`, L);
+    const after = (en, p) => { const m = new Map(); for (const key of env.locals.keys()) m.set(key, en.locals.get(key)); return next({ ...env, locals: m }, p); };
+    return ev(s.iter, env, pc, (l0, p0) => {
+      if (l0.k !== 'list') no(`${WORDS.each} is modeled only for a list of whole numbers.`, L);
+      const l = l0;
+      const round = (i, en, p) => {
+        if (p.op === 'bool' && !p.v) return undefined;
+        if (i >= l.items.length) return after(en, p);
+        const x = l.items[i], then = (e2, q) => round(i + 1, e2, q);
+        return fork(x.on, p, (q) => {
+          const inside = { ...en, locals: new Map(en.locals).set(v.name, x.v), loop: { leave: (e2, q2) => after(e2, q2), skip: then } };
+          return steps(s.body, 0, inside, q, done, then);
+        }, (q) => (l.dense ? after(en, q) : round(i + 1, en, q)));
+      };
+      return round(0, { ...env, loop: env.loop }, p0);
+    });
+  };
   const run = (g, vals, pc, done) => {
     for (const p of g.params) if (p.rules?.length) no('An input watched by a Never rule is not modeled.', g.line);
     if (g.endpoint) no('An endpoint is not modeled: put its rule in a function and prove that.', g.line);
@@ -455,4 +567,5 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
   return out;
 }
 const WORDS = { __proto__: null, each: 'A loop over a list', say: 'Printing', today: 'Today\'s date', date: 'A date', list: 'A list', map: 'A map', httpCall: 'A call to another service', dot: 'A call to a library (say what it answers with "assumes" in the claims file)', readFile: 'Reading a file', secret: 'A secret', tryFail: '"If that fails"', fn: 'This built-in', op: 'This built-in', contains: '"contains"', callValue: 'Calling a value', do: 'A step that runs code', add: 'Changing a list', remove: 'Changing a list', sort: 'Sorting', hole: 'A hole (?)', at: 'Reading one item', comp: 'A list made from another', conv: 'Changing a value\'s kind', funcValue: 'A function used as a value', affix: '"starts with"', splitAt: 'Splitting text', joined: 'Joining text' };
+const LIST_OPS = new Set(['count', 'length', 'sum', 'min', 'max', 'first', 'last']);
 export { T as TRUE, F as FALSE };

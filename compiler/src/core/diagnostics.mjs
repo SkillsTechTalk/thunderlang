@@ -65,7 +65,7 @@ export const CODES = {
   TC407: 'A step that cannot run when a button is pressed',
   TC408: 'An npm package ("Use … from npm") can be used only when compiling to TypeScript',
   TC409: 'A .NET library ("Use … from .NET" or "from NuGet") can be used only when compiling to C#',
-  TC410: 'A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, and the Thunder engine only, for now',
+  TC410: 'A stored list ("Store … as a list of …") runs on Python, TypeScript, Go, Rust, and the Thunder engine only, for now',
   TC411: 'An endpoint, a call to another service, or a secret in a program compiled to a target without them yet',
   TC412: 'A Java, Go, or Rust library can be used only when compiling to its own language',
   TC413: 'Two versions of one package in one program',

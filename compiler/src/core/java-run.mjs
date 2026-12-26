@@ -11,6 +11,7 @@ import { toJava, javaTestRunner, javaClassName } from './target-java.mjs';
 import { pythonOnlyUses, npmRefusals, dotnetRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
 import { diag } from './diagnostics.mjs';
 import { libraryRefusals, librariesFor, librariesOf } from './libraries.mjs';
+import { readLockFile, updateLockFile, damagedLockText } from './library-lock.mjs';
 
 const RUNTIME_DIR = new URL('./java/thunder/', import.meta.url);
 /** The Java runtime, written next to compiled Java: { 'thunder/ThunderRuntime.java': text, 'thunder/T.java': text }. */
@@ -95,6 +96,7 @@ function writePom(outDir, packages) {
 }
 
 export const JAVA_LOCK = 'thunder-java.lock.json';
+const JAVA_LOCK_SCHEMA = 'thunder-java-lock-v1', isJarHash = (f, h) => f.endsWith('.jar') && typeof h === 'string' && /^[0-9a-f]{64}$/.test(h);
 /**
  * The jars in outDir/lib for the packages in its pom.xml: { jars } or { error } in words. Nothing is downloaded here. The
  * first time, each jar's sha256 is kept in thunder-java.lock.json in `base`; after that a jar that is not the same file is
@@ -103,22 +105,30 @@ export const JAVA_LOCK = 'thunder-java.lock.json';
 export function javaJars(outDir, base) {
   const at = join(outDir, 'pom.xml'); if (!existsSync(at)) return { jars: [] };
   const wanted = [...readFileSync(at, 'utf8').matchAll(/<dependency><groupId>(.+?)<\/groupId><artifactId>(.+?)<\/artifactId><version>(.+?)<\/version>/g)].map((m) => ({ name: `${m[1]}:${m[2]}`, version: m[3], jar: `${m[2]}-${m[3]}.jar` }));
+  // One lock file for the folder, whatever programs are in it: a jar is the same file for all of them. A damaged one
+  // stops here, before anything is fetched, and is kept as it is.
+  const lock = join(base, JAVA_LOCK), read = readLockFile(lock, JAVA_LOCK_SCHEMA, 'jars', isJarHash);
+  if (read.damaged) return { error: damagedLockText(lock, read.damaged) };
   const lib = join(outDir, 'lib'), jarsHere = () => (existsSync(lib) ? readdirSync(lib).filter((f) => f.endsWith('.jar')).sort() : []);
   let here = jarsHere(), gone = wanted.filter((w) => !here.includes(w.jar));
-  // Jars that are not here yet are fetched with Maven, as 2.6.2 did (THUNDER_OFFLINE=1 stops and says the command instead).
+  // Jars that are not here yet are fetched with Maven, as 2.6.2 did. With THUNDER_OFFLINE=1 Maven works offline (-o): it
+  // copies them from this computer's Maven folder only, and when they are not there the run stops and says the command.
   // The lock below still checks every jar against the one this program was locked to.
-  if (gone.length && process.env.THUNDER_OFFLINE !== '1') {
-    const win = process.platform === 'win32', args = ['-B', '-q', '-f', at, 'dependency:copy-dependencies'];
+  const offline = process.env.THUNDER_OFFLINE === '1';
+  if (gone.length) {
+    const win = process.platform === 'win32', args = ['-B', '-q', ...(offline ? ['-o'] : []), '-f', at, 'dependency:copy-dependencies'];
     const got = spawnSync(win ? 'cmd.exe' : 'mvn', win ? ['/d', '/c', 'mvn.cmd', ...args] : args, { cwd: outDir, encoding: 'utf8' });
-    if (got.error?.code === 'ENOENT') return { error: `This program uses ${gone.map((g) => `${g.name} ${g.version}`).join(' and ')}. Install Maven (https://maven.apache.org) and put mvn on your PATH to get ${gone.length === 1 ? 'it' : 'them'}.` };
+    if (got.error?.code === 'ENOENT' && !offline) return { error: `This program uses ${gone.map((g) => `${g.name} ${g.version}`).join(' and ')}. Install Maven (https://maven.apache.org) and put mvn on your PATH to get ${gone.length === 1 ? 'it' : 'them'}.` };
     here = jarsHere(); gone = wanted.filter((w) => !here.includes(w.jar));
   }
   if (gone.length) return { error: `This program uses ${gone.map((g) => `${g.name} ${g.version}`).join(' and ')}, which ${gone.length === 1 ? 'is' : 'are'} not downloaded yet. It was not fetched (THUNDER_OFFLINE=1 is set, or the download failed). Get ${gone.length === 1 ? 'it' : 'them'} with Maven (https://maven.apache.org):\n  mvn -q -f "${join(outDir, 'pom.xml')}" dependency:copy-dependencies` };
-  // One lock file for the folder, whatever programs are in it: a jar is the same file for all of them.
-  const lock = join(base, JAVA_LOCK); let was = {}; try { was = JSON.parse(readFileSync(lock, 'utf8')).jars ?? {}; } catch { /* none yet */ }
+  const was = read.entries;
   const now = Object.fromEntries(here.map((f) => [f, createHash('sha256').update(readFileSync(join(lib, f))).digest('hex')])), other = here.find((f) => was[f] && was[f] !== now[f]);
   if (other) return { error: `${other} in ${lib} is not the file this program was locked to (${JAVA_LOCK}): its contents are different. Delete ${lib} and get the packages again. If the change is meant, take ${other} out of ${JAVA_LOCK}.` };
-  const all = { ...was, ...now }; if (Object.keys(now).some((f) => !was[f])) writeFileSync(lock, `${JSON.stringify({ schema: 'thunder-java-lock-v1', jars: Object.fromEntries(Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1))) }, null, 2)}\n`);
+  if (Object.keys(now).some((f) => !was[f])) {
+    const saved = updateLockFile(lock, JAVA_LOCK_SCHEMA, 'jars', isJarHash, (all) => (Object.keys(now).some((f) => !all[f]) ? { ...all, ...Object.fromEntries(Object.entries(now).filter(([f]) => !all[f])) } : null));
+    if (saved.error) return { error: saved.error };
+  }
   return { jars: here.map((f) => join(lib, f)) };
 }
 

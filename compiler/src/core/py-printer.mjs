@@ -1583,6 +1583,13 @@ export class PyPrinter extends FunctionPrinter {
       if (m === 'copy' && ['list', 'set', 'map'].includes(ok.k) && !this.ownOrder(ok)) return `a copy of ${paren(obj())}`;
       if (m === 'count' && ['list', 'text'].includes(ok.k)) return `the count of ${v(0)} in ${obj()}`;
       if (m === 'index' && ['list', 'text'].includes(ok.k) && pos.length === 1) return `(the position of ${v(0)} in ${obj()}) - 1`;
+      // They mean the same on a tuple, and Core's count and position work on both a list and a text (a text counts and
+      // finds a piece of text, never overlapping, as Python does). So a value whose kind is not known here is read as
+      // one of them, and that is said as assumed. (Java, C#, and TypeScript come here typed; their own methods differ.)
+      if ((m === 'count' || m === 'index') && pos.length === 1 && (ok.k === 'tuple' || (!ok.k && !this.from))) {
+        if (!ok.k) this.assume(`${this.value(o, item)} is a list, a tuple, or a text (.${m}() of anything else means something else)`);
+        return m === 'count' ? `the count of ${v(0)} in ${obj()}` : `(the position of ${v(0)} in ${obj()}) - 1`;
+      }
       if (ok.k === 'text') {
         if (m === 'isdigit') { this.assume('the digits are 0 to 9 (Python also counts other scripts\' digits)'); return `${obj()} is a digit`; }
         if (m === 'find' && pos.length === 1 && pure(o) && pure(pos[0])) return `((the position of ${v(0)} in ${obj()}) - 1) when ${obj()} contains ${v(0)} otherwise -1`;

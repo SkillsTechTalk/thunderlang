@@ -40,6 +40,10 @@ thunder format --write      # tidy indentation and spacing
 ```
 
 Outside a project, a single file works too: `thunder run hello.thunder`.
+Inside a project, `thunder run hello.thunder` (or `build`) builds one program: that file and the files it uses
+(`Use "rules.thunder"`). A file beside it that it does not use is not built for that target, so a Python module or
+npm package only that file needs does not stop it. A mistake in the language in any file still does, and
+`thunder check` or `thunder build` of the whole project still checks every file for the target.
 
 `thunder init <Name>` (also written `thunder new --mission <Name>`) still creates an intent **mission** file.
 Missions describe what a feature must do. Core programs are code that runs. Thunder tells them apart by a fixed
@@ -244,6 +248,49 @@ Test "members spending at least 100 get 20% off":
 ```
 
 `thunder test` runs every `Test` block in the project and reports `PASS` or `FAIL` with the Thunder line.
+
+#### Every language at the same time: `--jobs`
+
+`thunder test --all-targets` runs your tests on the Thunder engine, then builds and runs them in Python, TypeScript,
+C#, Java, Go, and Rust, one language after another. Add `--jobs` to check several languages at the same time:
+
+```sh
+thunder test --all-targets --jobs      # up to 4 languages at once (fewer on a computer with fewer cores)
+thunder test --all-targets --jobs 2    # up to 2 at once
+```
+
+```text
+ Thunder engine: runs the tests first; its answers are the ones to compare with
+   ├─▶ Python       ┐
+   ├─▶ TypeScript   │  each language in a process and a temporary folder of its own,
+   ├─▶ C#           │  at most N at once; the others wait their turn
+   └─▶ …            ┘
+ the report: the languages in the usual order, whichever finished first
+```
+
+Only the checking of the languages happens at the same time: building each language's code and running its tests.
+Your program does not change. Each test still runs one step after another, exactly as before: the language has no
+parallel steps, and `--jobs` adds none.
+
+- **The same report.** The same state for each language, in the usual order, and the same exit code as without `--jobs`.
+  A last line says how the languages ran. With `--json`, a `jobs` field says the same, with when each language started
+  and ended (milliseconds, different on every run).
+- **One at a time when two could meet.** Every language runs in your project folder. A program that keeps a store, reads
+  or writes files, calls over the network, answers requests, or uses a library could reach the same thing from two
+  languages at once, so Thunder checks it one language at a time and names the line that decided it:
+
+  ```text
+  --jobs 4: the languages were checked one at a time. Every language runs in the same folder, and this program could reach the same thing from two of them:
+    it reads or writes files (csv-summary.thunder, line 5)
+  ```
+
+- **Time limits and Ctrl+C.** Each language keeps its 2-minute limit for its tests, and may take 5 minutes more to
+  build its code; past that it is "took too long". Ctrl+C stops every language being checked and removes their
+  folders. A language whose check crashes is "stopped", never a pass.
+- Without `--jobs`, nothing changes. `--jobs 1` checks one language at a time. `--jobs` is only for `--all-targets`.
+
+`thunder workers` ([Several workers, one queue](./workers.md)) is a different thing: it tries every order of events in a
+model of your workers, and runs nothing at the same time.
 
 ### Needs and Promise: what a function needs and promises
 
@@ -862,11 +909,28 @@ say "walk streak {walk's streak}"     # 1, then 2, then 3 on the next runs
   (one you removed or renamed) is kept in the file, after the record's own; the program does not see it. A file Thunder cannot read is reported at the
   `Store` line with the item and field (TC509), nothing runs, and the file is left as it was.
 - **Tests.** Each `Test` starts with an empty store and never saves, so `thunder test` never touches your data.
-- **Targets.** Python, compiled TypeScript, compiled Go, and the Thunder engine read and write the same file, byte
-  for byte, so a program can move between them. Other targets refuse a stored list for now (TC410). In the browser playground a
-  stored list lives only while the page is open.
+- **Targets.** Python, compiled TypeScript, compiled Go, compiled Rust, and the Thunder engine read and write the
+  same file, byte for byte, so a program can move between them. C# and Java refuse a stored list for now (TC410). In
+  the browser playground a stored list lives only while the page is open.
 - **What can be stored.** Records whose fields are whole numbers, numbers, money, text, yes/no, dates, or `optional`
   ones of those.
+
+**Where saved data and HTTP run.** Measured with [examples/expense-journal](../examples/expense-journal) (records with
+exact money, dates, text in other scripts, and an optional field) and two one-endpoint programs, on 2026-12-25:
+
+| | Records, money, dates (in memory) | Stored lists (`data/*.json`) | HTTP: answer requests | HTTP: call a service |
+|---|---|---|---|---|
+| Thunder engine | runs | runs | runs | runs |
+| Python | runs | runs | runs | runs |
+| TypeScript | runs | runs | runs | runs |
+| Go | runs | runs | refused (TC411) | refused (TC411) |
+| Rust | runs | runs | refused (TC411) | refused (TC411) |
+| C# | runs | refused (TC410) | refused (TC411) | refused (TC411) |
+| Java | runs | refused (TC410) | refused (TC411) | refused (TC411) |
+
+"Runs" means the same output as the Thunder engine, and for stored lists the same bytes in the file: each target
+writes it, another reads and changes it, and the first opens it again (`core-store-everywhere.test.mjs`). A refusal
+names the line and says which targets run it, before anything is built or saved.
 
 ## Who changes what: `thunder check --sharing`
 
@@ -1565,6 +1629,19 @@ While running, a failure names the Thunder line, and the lines that led to it:
 main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 ```
 
+A method written as in Python or JavaScript on a Thunder value is answered with the Thunder words for it (after
+2.8.1). `thunder check --json` gives the exact place (`span`: columns from 1, the end not included) and a `fix`
+that replaces just that call; the editor offers the same fix:
+
+```text
+main.thunder, line 2: Thunder values have no methods after a dot, so "count" can't be called on "guests" (a list of text).
+  Write: the count of "kim" in guests  [TC402]
+```
+
+It knows `count`, `upper`/`toUpperCase`, `lower`/`toLowerCase`, `strip`/`trim`, `startswith`/`startsWith`,
+`endswith`/`endsWith`, `includes`, and `append`/`push` (a line of its own: `Add "milk" to cart`). Anything else after
+a dot is a library's (`Use`), as before.
+
 | Codes | Meaning |
 | --- | --- |
 | TC1xx | the line does not fit the grammar (indentation, missing words) |
@@ -1575,7 +1652,7 @@ main.thunder, line 3 (reached from line 6): You divided by zero.  [TC501]
 | TC405 | a Python module (`Use`) in a program compiled to a language other than Python |
 | TC408 | an npm package (`Use "…" from npm`) in a program compiled to a language other than TypeScript |
 | TC409 | a .NET library (`Use "…" from .NET` or `from NuGet`) in a program compiled to a language other than C# |
-| TC410 | a stored list (`Store … as a list of …`) in a program compiled to a language other than Python, TypeScript, or Go (the Thunder engine runs it too) |
+| TC410 | a stored list (`Store … as a list of …`) in a program compiled to a language other than Python, TypeScript, Go, or Rust (the Thunder engine runs it too) |
 | TC218 | `with status` / `and status` outside an endpoint |
 | TC411 | an endpoint, a call to another service, or a secret in a program compiled to a language other than Python or TypeScript (the Thunder engine runs it too) |
 | TC412 | A library needs its own compilation target |
@@ -1785,9 +1862,16 @@ with its words (TC508), and so does a panic.
 ### Getting packages, and keeping them the same
 
 When a Java, Go, or Rust package is not on the computer yet, `thunder run` and `thunder test` get it with that language's
-own tool (Maven, Go, or Cargo). That downloads and runs code from the internet, so choose libraries you trust. With
-`THUNDER_OFFLINE=1`, nothing is downloaded: the run stops, says which package is missing, and prints the command that
-gets it (`mvn … dependency:copy-dependencies`, `go mod tidy`, or `cargo fetch`). After the first run, runs need no network.
+own tool (Maven, Go, or Cargo), and `dotnet` restores a NuGet package. That downloads and runs code from the internet, so
+choose libraries you trust. After the first run, runs need no network.
+
+**Offline (`THUNDER_OFFLINE=1`).** Nothing is downloaded and no network request is made: packages come only from what
+this computer already has (Maven's own folder with `mvn -o`, Cargo's cache with `--offline`, the NuGet packages folder
+with the vulnerability check off, and for Go the module cache with `GOPROXY=off` once the lock file holds `go.sum`; with
+no Go lock yet, an offline run stops). A package that is not there stops the run,
+says which one, and prints the command that gets it (`mvn … dependency:copy-dependencies`, `go mod tidy`,
+`cargo fetch`, or `dotnet restore`). Thunder never runs `pip`: a Python module that is not installed stops the run
+before anything runs, at its `Use` line, with the `python3 -m pip install …` command (TC508).
 
 The first run that works writes a lock file next to your program. Keep it with your code:
 
@@ -1797,8 +1881,58 @@ The first run that works writes a lock file next to your program. Keep it with y
 | `thunder-go.lock.json` | `go.mod` and `go.sum` | another version, or a different download of the same one |
 | `thunder-rust.lock.json` | `Cargo.lock` | another version, or a different download of the same one |
 
-With the lock file and the packages already on the computer, the build folder can be deleted and built again offline.
+- **The lock is what counts.** It is put into the build folder before every build, so the build folder can be deleted
+  and built again offline, and an older build folder never wins over a newer lock.
+- **Programs sharing a folder** share its lock file, with one entry per set of packages; runs at the same time each keep
+  their own entry. An entry no program asks for any more is kept, and not used.
+- **A damaged lock is never replaced.** A lock file that is cut short, is not JSON, has another schema, or cannot be read
+  stops the run before anything is built, says why, and is left byte for byte as it was. Put it back from version
+  control (`git checkout -- thunder-rust.lock.json`), or start a new one on purpose: rename it (to
+  `thunder-rust.lock.json.damaged`, for example) and run again. A lock is written in one step (a temporary file, then
+  renamed), so a run that is stopped never leaves half of one.
+
+What Thunder pins and what the language's own tool pins:
+
+| Target | Pinned by Thunder | Managed by the language's own tool |
+| --- | --- | --- |
+| Python | nothing: Thunder writes no requirements file | the modules installed for that Python (`pip`, a virtual environment) |
+| TypeScript | nothing: the `package.json` it writes names no packages to install | `npm` packages you install yourself (`node:` modules come with Node) |
+| C# | the exact NuGet version you write (`version "2.14.1"`) | what that package needs, resolved by `dotnet restore` (no lock file) |
+| Java | the exact Maven version, and the SHA-256 of every jar (lock file) | Maven resolves what the package needs |
+| Go | the exact module version, and `go.mod` and `go.sum` (lock file) | Go's module cache |
+| Rust | the exact crate version (`=0.11.1`), and `Cargo.lock` (lock file) | Cargo's registry cache |
+
 Two versions of one package in one program are refused (TC413).
+
+**Examples that run with no account and no paid service:** `examples/libraries/python` (modules that come with
+Python) and `examples/libraries/rust-offline` (a small crate kept in the example's `vendor` folder, which Cargo reads
+in place of crates.io through `.cargo/config.toml`, so it builds with no network at all):
+
+```sh
+cd examples/libraries/python && thunder run main.thunder && thunder test main.thunder
+cd examples/libraries/rust-offline && THUNDER_OFFLINE=1 thunder test main.thunder
+```
+
+### A library on the wrong target
+
+A library belongs to one language. Built for another target, the program is refused before anything is written, at its
+`Use` line, with the target that can use it:
+
+```text
+main.thunder, line 2: "strsim" is from a Rust crate, and this program is compiled to Python, which cannot use it: it needs --target rust.
+  Build for Rust to use it: --target rust, or target = "rust" under [build] in thunder.toml. Thunder never swaps in a different library.  [TC412]
+```
+
+`thunder check --target python --json` gives the same, with the import, where it is, the selected target, and the one
+that can use it, for TC405, TC408, TC409, and TC412:
+
+```json
+{ "code": "TC412", "line": 2, "col": 5, "length": 8, "import": "strsim", "target": "python", "alternative": "rust" }
+```
+
+In the editor (`thunder lsp`, and the VS Code extension), a project whose `thunder.toml` names its target (`target = "go"`
+under `[build]`) shows the same problem under the library's name as you type. Without a target in `thunder.toml`, the
+editor does not guess one.
 
 ## Step through a run: the Time Machine
 
@@ -1981,6 +2115,9 @@ generated/rust/Cargo.toml` runs it without Thunder (`-- --tests` runs the tests)
   every line ends with `// thunder:N`. An error is carried up to the nearest Thunder call, which notes the line.
 - **How it runs.** `thunder run` and `thunder test` need the Rust toolchain (`rustc` and `cargo`, from
   https://rustup.rs); without it Thunder says what to install. `thunder build` needs neither.
+- **Saved data.** Stored lists are read from and saved to `data/<name>.json` in the same format, and with the same
+  bytes, as Python, TypeScript, Go, and the Thunder engine, using only the standard library. Endpoints and calls to
+  other services are refused for now (TC411).
 - **No Python modules.** A program that uses `Use csv as csv` is refused for this target before anything is written
   (TC405). Rust crates are used as [Libraries](#rust-crates) says.
 
@@ -2229,6 +2366,7 @@ as a yes/no in an exact translation. `x is not None` stays `x exists`: 0, `False
 | `bin(mask).count("1")`, `n.bit_length()` | `the count of "1" in the binary text of mask`, `the count of the binary text of n` | for `bit_length()`: `n` is above 0 |
 | `gcd(a, b)` from `math` | `the greatest common divisor of [a, b]` | |
 | `max((len(p) for p in parts), default=0)` | `largest of (count of p for each p in parts) when parts is not empty otherwise 0` | |
+| `ballots.count(name)`, `row.index(guest)`, where nothing in the file says what `ballots` or `row` is (after 2.8.1) | `count of name in ballots`, `(the position of guest in row) - 1` | `ballots` is a list, a tuple, or a text; with a place to start or stop (`row.index(guest, 2)`) it stays not translated |
 
 **Assumptions are written down, never hidden.** Python `if member:` is printed as `When member`, and `is_member` as
 `member`. The compiled Core checks that `member` really is yes/no when it runs (rule 8 above). `xs[0]` is printed as `xs at 1`, and the

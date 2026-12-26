@@ -8,6 +8,11 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
+**New in 2.9.0: what your promises leave open.** `thunder prove <file> --complete` finds an input where a rule's
+promises allow two answers, or none. Proofs can cover a list up to a most count a `Needs` line states. Compiled Rust
+saves stored lists, lock files are kept safe when damaged, and `thunder test --all-targets --jobs` checks the six
+languages at once.
+
 **New in 2.8.0: claims written in the rule.** `Needs` and `Promise "<name>": …` lines at the top of a function say what
 callers must make true and what the function promises (`the answer` is what it gives). `thunder prove` checks them for
 every input, `thunder test` on every call the tests make, and `thunder review` on both sides of a change. They change

@@ -46,7 +46,10 @@ const words = (r) => ('value' in r ? (r.value === null ? 'nothing' : r.value ===
 export function replayExample({ path, language, name, inputs, example, timeout = 10000 }) {
   const no = (reason) => ({ ran: false, reason }), file = resolve(path), args = inputs.map((x) => example.values[x]);
   if (!['python', 'typescript', 'javascript'].includes(language)) return no(`Thunder can run an example again in Python, TypeScript, and JavaScript, not in ${language}.`);
-  if (args.some((v) => v !== null && typeof v === 'object')) return no('An input is a record, and Thunder can only hand over single values.');
+  // A list of whole numbers is handed over as one (JSON keeps each number exactly up to 2^53, and the example says so).
+  const wholes = (v) => Array.isArray(v) && v.every((x) => typeof x === 'number' && Number.isSafeInteger(x));
+  if (args.some((v) => Array.isArray(v) && !wholes(v))) return no('An input is a list with a value Thunder can\'t hand over exactly.');
+  if (args.some((v) => v !== null && typeof v === 'object' && !wholes(v))) return no('An input is a record, and Thunder can only hand over single values.');
   if (args.some((v, i) => typeof v === 'string' && /^-?\d+\.\d+$/.test(v) && example.exact?.includes(inputs[i]))) return no('An input is money or an exact decimal, which this language has no value for.');
   let r;
   if (language === 'python') {

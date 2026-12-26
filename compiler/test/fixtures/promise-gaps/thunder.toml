@@ -1,0 +1,8 @@
+# The refund example as it was in 2.8.1, with one-way promises only (compiler/test/promise-gaps.test.mjs).
+[project]
+name = "promise-gaps"
+version = "0.1.0"
+
+[build]
+target = "python"
+source = "."

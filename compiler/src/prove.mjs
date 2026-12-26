@@ -11,13 +11,14 @@
 
 import { sha256, COMPILER_VERSION } from './emit.mjs';
 import { evidenceWord } from './evidence-words.mjs';
-import { loopCases, callersOf, brokenCall, claimModel, claimRunner, claimIdentity, claimHash, claimText, differenceModel, valuesText } from './claims.mjs';
+import { loopCases, callersOf, brokenCall, claimModel, claimRunner, claimIdentity, claimHash, claimText, differenceModel, valuesText, encodingOf, listScope } from './claims.mjs';
 import { ENCODING_VERSION, FALSE, decimalText, valueOf } from './verify-model.mjs';
 import { askZ3 } from './solver-z3.mjs';
 import { example, solver } from './ask-solver.mjs';
 
 export const CLAIMS_PROOF_SCHEMA = 'thunder-claims-proof-v1';
 const TRUSTED = ['Thunder\'s reader and checker', `Thunder's model of a rule (${ENCODING_VERSION})`, 'Z3'];
+const trustedFor = (model) => (encodingOf(model) === ENCODING_VERSION ? TRUSTED : TRUSTED.map((t) => t.replace(ENCODING_VERSION, encodingOf(model))));
 
 const limitsOf = (model) => [...model.domain, ...model.given.map((g) => g.term)];
 /** What a loop's names hold, for a person: "left is $5.00 and paid is $20.00". */
@@ -54,9 +55,11 @@ const replayed = (r) => ({ values: r.values, answer: r.answer, ...(r.moves ? { m
  * Prove a claims file's claims. files: [{ path, source }], set: readClaims(…).claims.
  * opts: { z3: full path, seconds (per question), signal, project }. Never throws for a problem in the rule or the solver.
  */
-export async function proveClaims(files, set, { z3 = null, seconds = 10, signal = null, project = null, env, keep = null } = {}) {
-  const model = claimModel(files, set), opts = { seconds, signal, keep }; let loops = [];
-  const base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}) });
+export async function proveClaims(files, set, { z3 = null, seconds = 10, signal = null, project = null, env, keep = null, model: made = null } = {}) {
+  // (`model`: one made by claimModel already, for a test that changes it to see a disagreement caught.)
+  const model = made ?? claimModel(files, set), opts = { seconds, signal, keep }; let loops = [];
+  const scope = model.ok ? listScope(model) : null;
+  const base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}), ...(scope ? { scope } : {}) });
   const verdict = (c, level, reason, more = {}) => ({ ...base(c), evidenceLevel: level, evidenceWord: evidenceWord(level), reason, example: null, ...more });
   const record = (claims, z) => {
     const count = (l) => claims.filter((c) => c.evidenceLevel === l).length;
@@ -64,7 +67,7 @@ export async function proveClaims(files, set, { z3 = null, seconds = 10, signal 
       schema: CLAIMS_PROOF_SCHEMA, compiler: COMPILER_VERSION, rule: { ...set.rule, language: model.language ?? null, line: model.line ?? null },
       status: count('violated') ? 'violated' : count('proven') === claims.length ? 'proven' : 'incomplete',
       solver: z?.version ? { name: 'z3', version: z.version } : null,
-      inputs: model.ok ? model.inputs.map((x) => x.says) : [], given: set.given, notes: model.notes ?? [], trusted: TRUSTED,
+      inputs: model.ok ? model.inputs.map((x) => x.says) : [], ...(model.lists ? { lists: model.lists } : {}), given: set.given, notes: model.notes ?? [], trusted: trustedFor(model),
       ...(loops.length ? { loops } : {}), scope: model.language && model.language !== 'thunder' ? 'translation' : 'thunder-rule',
       identity: model.ok ? claimIdentity(files, set, model) : null,
       summary: { proven: count('proven'), violated: count('violated'), unverified: count('unverified') }, claims,
@@ -128,7 +131,7 @@ export async function proveSame(oldFiles, newFiles, oldSet, newSet = oldSet, { z
   const done = (status, more = {}) => ({
     schema: CLAIMS_PROOF_SCHEMA, compare: true, compiler: COMPILER_VERSION, before: oldSet.rule, after: newSet.rule, status,
     evidenceLevel: { proven: 'proven', violated: 'violated', incomplete: 'unverified' }[status], evidenceWord: evidenceWord({ proven: 'proven', violated: 'violated', incomplete: 'unverified' }[status]),
-    solver: null, inputs: m.ok ? m.inputs.map((x) => x.says) : [], given: oldSet.given, notes: m.notes ?? [], trusted: TRUSTED,
+    solver: null, inputs: m.ok ? m.inputs.map((x) => x.says) : [], given: oldSet.given, notes: m.notes ?? [], trusted: m.ok ? trustedFor(m.before) : TRUSTED,
     identity: m.ok ? { before: claimIdentity(oldFiles, oldSet, m.before), after: claimIdentity(newFiles, newSet, m.after) } : null, reason: null, example: null, ...more,
   });
   if (!m.ok) return done('incomplete', { reason: m.reason, problem: { reason: m.reason, file: m.file ?? null, line: m.line ?? null, side: m.side } });

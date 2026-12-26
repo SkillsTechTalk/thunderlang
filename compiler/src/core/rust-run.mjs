@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { toRust, pythonOnlyUses, exportedRustNames, rs } from './target-rust.mjs';
-import { npmRefusals, dotnetRefusals, storeRefusals, httpRefusals } from './target-typescript.mjs';
+import { npmRefusals, dotnetRefusals, httpRefusals } from './target-typescript.mjs';
 import { lastOf } from './typescript-run.mjs';
 import { diag } from './diagnostics.mjs';
 import { libraryRefusals, librariesOf } from './libraries.mjs';
@@ -26,7 +26,7 @@ export const rustModule = (m) => `m_${m}`;
 
 /** TC405 for every Use in a file: Python modules exist only for the Python target. */
 export function rustDiagnostics(result) {
-  return [...libraryRefusals(result.info, 'rust', 'Rust'), ...npmRefusals(result.info, 'Rust', diag), ...dotnetRefusals(result.info, 'Rust', diag), ...storeRefusals(result.info, 'Rust', diag), ...httpRefusals(result.info, 'Rust', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
+  return [...libraryRefusals(result.info, 'rust', 'Rust'), ...npmRefusals(result.info, 'Rust', diag), ...dotnetRefusals(result.info, 'Rust', diag), ...httpRefusals(result.info, 'Rust', diag), ...pythonOnlyUses(result.info).map((u) => diag('TC405', u.line,
     `"${u.module}" is a Python module, and this program is compiled to Rust, which cannot use it.`,
     'Build for Python (target = "python") to use Python modules. Thunder never swaps in a different library.'))];
 }
@@ -176,7 +176,8 @@ export function buildRust(outDir) {
  * { status: 2, stderr } when Rust is missing or the generated code does not build.
  */
 export function runRust(outDir, { tests = false, cwd = outDir, stdio = 'pipe', timeout } = {}) {
-  const crates = cratesOf(outDir); if (crates) restoreLock(cwd, 'rust', crates, outDir, ['Cargo.lock']);
+  const crates = cratesOf(outDir), lock = crates ? restoreLock(cwd, 'rust', crates, outDir, ['Cargo.lock']) : null;
+  if (lock?.error) return { status: 2, stdout: '', stderr: `${lock.error}\n`, error: lock.error };
   let b = buildRust(outDir);
   // Crates that are not here yet are fetched, as 2.6.2 did (THUNDER_OFFLINE=1 stops and says the command instead); with
   // a lock file, Cargo.lock is already in place, so the locked versions are what comes down.

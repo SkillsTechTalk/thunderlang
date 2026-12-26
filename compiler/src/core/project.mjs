@@ -19,7 +19,7 @@ import { writeJava, javaDiagnostics } from './java-run.mjs';
 import { writeReact, reactDiagnostics } from './react-run.mjs';
 import { hasScreens } from './target-react.mjs';
 import { diag } from './diagnostics.mjs';
-import { libraryRefusals, versionConflicts } from './libraries.mjs';
+import { libraryRefusals, versionConflicts, atImport } from './libraries.mjs';
 import { npmRefusals, dotnetRefusals } from './target-typescript.mjs';
 
 /** The languages a Thunder Core project can be compiled to. */
@@ -65,6 +65,18 @@ export function moduleNameFor(file) {
 
 const slashed = (p) => p.split('\\').join('/');
 
+/** What a target cannot build in one checked file, said before anything is written (TC405, TC408 to TC412, …). */
+export function targetRefusals(r, tgt, { engine = null } = {}) {
+  if (tgt === 'typescript') return typescriptDiagnostics(r);
+  if (tgt === 'csharp') return csharpDiagnostics(r);
+  if (tgt === 'rust') return rustDiagnostics(r);
+  if (tgt === 'go') return goDiagnostics(r);
+  if (tgt === 'java') return javaDiagnostics(r);
+  // Python: a Java, Go, or Rust library (TC412), an npm package (TC408), a .NET library (TC409).
+  if (tgt === 'python') return [...(engine === 'thunder' ? [] : libraryRefusals(r.info, 'python', 'Python')), ...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)];
+  return [];
+}
+
 /**
  * Compile a project (or a single file when `single` is given). Writes generated/python/<module>.py for every
  * file plus thunder_runtime.py. Returns { ok, results: [{ file, module, ok, diagnostics }], outDir, entryModule }.
@@ -91,6 +103,7 @@ export function buildProject({ root, single = null, includeTests = false, write 
     if (!p || given.some((x) => x.path === p) || !existsSync(p)) continue;
     given.push({ path: p, rel: slashed(relative(base, p)), module: uniqueModule(p), kind: 'src', source: readFileSync(p, 'utf8'), at: resolve(p) });
   }
+  const sources = new Map(given.map((g) => [g.at, g.source]));
   for (const r of compileFiles(given, (g) => ({ file: g.rel, strict, ...(simplify?.get(g.at) ? { simplify: (name) => simplify.get(g.at).has(name) } : {}) }))) { r.path = r.at; delete r.source; delete r.at; results.push(r); }
   // A project whose files use each other can hold several programs (a server and its screens). One file named is one
   // program: that file and what it uses.
@@ -103,25 +116,30 @@ export function buildProject({ root, single = null, includeTests = false, write 
   // so the problems in src/ are reported alone; the tests are checked once src/ is fixed.
   for (const f of srcOk.length === results.length ? testFiles : []) {
     const rel = relative(base, f).split('\\').join('/');
-    const r = compileCore(readFileSync(f, 'utf8'), { file: rel, strict, imported: srcOk, srcModules: srcOk.map((x) => x.module) });
+    const text = readFileSync(f, 'utf8'); sources.set(f, text);
+    const r = compileCore(text, { file: rel, strict, imported: srcOk, srcModules: srcOk.map((x) => x.module) });
     results.push({ ...r, path: f, rel, module: uniqueModule(f, 'tests_'), kind: 'test' });
   }
-  // A Python module (Use) cannot be compiled to TypeScript: refuse it before anything is written (TC405).
-  if (tgt === 'typescript') for (const r of results.filter((x) => x.ok)) { const d = typescriptDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
-  if (tgt === 'csharp') for (const r of results.filter((x) => x.ok)) { const d = csharpDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
-  if (tgt === 'rust') for (const r of results.filter((x) => x.ok)) { const d = rustDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
-  if (tgt === 'go') for (const r of results.filter((x) => x.ok)) { const d = goDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
-  // An npm package (Use "<package>" from npm) exists only for the TypeScript target (TC408).
-  if (tgt === 'python') for (const r of results.filter((x) => x.ok)) { const d = [...(engine === 'thunder' ? [] : libraryRefusals(r.info, 'python', 'Python')), ...npmRefusals(r.info, engine === 'thunder' ? null : 'Python', diag), ...dotnetRefusals(r.info, engine === 'thunder' ? null : 'Python', diag)]; if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
-  // The same for Java: Python modules exist only for the Python target.
-  if (tgt === 'java') for (const r of results.filter((x) => x.ok)) { const d = javaDiagnostics(r); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
+  // What could be built before the target's own checks: a file refused only by them is told apart below.
+  const fine = new Set(results.filter((r) => r.ok));
+  // What the target cannot use (a library of another language, a store, an endpoint) is refused before anything is
+  // written. A library is refused at its import: which one, its line and column, the target, and the one that can use it.
+  for (const r of results.filter((x) => x.ok)) { const d = targetRefusals(r, tgt, { engine }).map((x) => atImport(x, sources.get(r.path), r.info, tgt, engine)); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   const entryPath = single ? resolve(single) : cfg?.entry ? join(cfg.root, cfg.entry) : join(base, cfg?.src ?? '.', 'main.thunder');
   const entry = results.find((r) => r.path === entryPath) ?? results.find((r) => r.kind === 'src');
   // Screens are built for React; building one for another target would leave them out, so it is refused (TC406).
-  if (tgt === 'react') for (const r of results.filter((x) => x.ok && x.kind !== 'test')) { const d = reactDiagnostics(r, { entry: r === entry }); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
+  if (tgt === 'react') for (const r of results.filter((x) => x.ok && x.kind !== 'test')) { const d = reactDiagnostics(r, { entry: r === entry }).map((x) => atImport(x, sources.get(r.path), r.info, tgt, engine)); if (d.length) { r.diagnostics = [...r.diagnostics, ...d]; r.ok = false; } }
   else if (refuseScreens) for (const r of results.filter((x) => x.ok && hasScreens(x.info))) {
     r.diagnostics = [...r.diagnostics, diag('TC406', r.info.screens[0].line, `"${r.info.screens[0].text}" is a screen, and screens are built as a React app, not for ${TARGET_NAMES[tgt]}.`, 'Build it with: thunder build --target react. thunder run shows the screen as an outline.')];
     r.ok = false;
+  }
+  // One file named is one program: that file and what it uses. A file beside it that it does not use is not built for
+  // this target, so what only that file needs (a Python module, an npm package, a screen) does not stop this one.
+  // Its own mistakes in the language still do, and a whole-project check or build still refuses it.
+  if (single && !singleTest && results.every((r) => r.kind === 'src')) {
+    const program = new Set(programOf(results.find((r) => r.path === resolve(single))));
+    const aside = results.filter((r) => !program.has(r) && !r.ok && fine.has(r));
+    if (aside.length) results.splice(0, results.length, ...results.filter((r) => !aside.includes(r)));
   }
   for (const { result, d } of versionConflicts(results.filter((x) => x.ok), tgt)) { result.diagnostics = [...result.diagnostics, d]; result.ok = false; }
   const ok = results.every((r) => r.ok);

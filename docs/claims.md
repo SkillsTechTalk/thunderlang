@@ -25,6 +25,8 @@ To refund with amount as money and days as whole number:
     when the answer is "approve", days is at most 30
   Promise "nothing is approved above $100": when the answer is "approve", amount is at most $100
   Promise "the answer is approve or review": the answer is in ["approve", "review"]
+  Promise "every eligible refund is approved":
+    when amount is at most $100 and days is at most 30, the answer is "approve"
   Give "approve" when amount is at most $100 and days is at most 30
   Give "review"
 ```
@@ -40,12 +42,14 @@ thunder prove RefundPromises.thunder --solver z3
 ```
 
 ```
-  ✔ Proven      REFUND-1  only eligible requests are approved  (RefundPromises.thunder:8)
+  ✔ Proven      REFUND-1  only eligible requests are approved  (RefundPromises.thunder:9)
       when the answer is "approve", days is at most 30
-  ✔ Proven      REFUND-2  nothing is approved above $100  (RefundPromises.thunder:10)
+  ✔ Proven      REFUND-2  nothing is approved above $100  (RefundPromises.thunder:11)
       when the answer is "approve", amount is at most $100
-  ✔ Proven      REFUND-3  the answer is approve or review  (RefundPromises.thunder:11)
+  ✔ Proven      REFUND-3  the answer is approve or review  (RefundPromises.thunder:12)
       always, the answer is in ["approve", "review"]
+  ✔ Proven      REFUND-4  every eligible refund is approved  (RefundPromises.thunder:13)
+      when amount is at most $100 and days is at most 30, the answer is "approve"
 ```
 
 Each promise gets an id from the function's name and its place: the first promise of `refund` is `REFUND-1`. Use the
@@ -61,6 +65,44 @@ can't read, is refused with TC121.
 
 Everything below works the same for these lines. Where a page shows a claims file, the inline form says the same
 thing: a claim's `when` and `then` are a promise's `when A, B`; its `given` lines are `Needs` lines.
+
+## What the promises leave open
+
+The first two promises say what may be approved. Without the fourth, nothing says what **must** be approved, and every
+promise is still proved when someone changes "at most $100" in the rule to "less than $100". Ask the promises themselves:
+
+```sh
+thunder prove RefundPromises.thunder --complete --solver z3
+```
+
+Without the fourth promise, it says:
+
+```
+  ! More than one allowed answer
+      When amount is $100.00 and days is 30, refund gives "approve". Your promises also allow "review".
+      Line 13 chose it: Give "approve" when amount is at most $100 and days is at most 30
+      REFUND-1 (line 9), REFUND-2 (line 11) and REFUND-3 (line 12) all hold for "approve" and "review" there.
+      If "approve" is the answer you mean, keep it as a test:
+        Test "refund when amount is $100.00 and days is 30":
+          Expect refund with $100.00 and 30 to be "approve"
+      Or say which answer it must be in a promise. If either is fine, nothing needs to change.
+```
+
+It looks at the Needs lines, the kinds of the inputs, and the promises, and leaves out the rule's steps: they always give
+one answer, so they would hide the question. The answers it compares are the ones the rule gives written out (and any a
+promise names), or yes and no. For each function it says one of:
+
+| It says | What it means | Exit code |
+|---|---|---|
+| One answer for every valid input | For every input the Needs lines allow, exactly one answer keeps every promise. It does not say it is the answer you mean. | 0 |
+| More than one allowed answer | An input where two answers keep every promise, the answer the rule gives there, and a test to keep it. A promise may leave room on purpose: that is fine. | 0 |
+| No allowed answer | An input where every answer breaks a promise, and which one each breaks. Any rule breaks a promise there, unless it stops. | 1 |
+| Impossible | No input meets every Needs line, so the promises are about nothing. | 1 |
+| Not checked | With the reason: Z3 is missing or too slow, or the answer is worked out from the inputs (a sum, a record), not one of a few. | 3 |
+
+Without `--solver z3`, the same questions are tried on edge cases. They can show an input with two answers, never that
+there is none. Thunder never changes your promises: what to do about a choice left open is yours to decide. `--json`
+gives the same report as data (`thunder-promise-gaps-v1`), and `--out <file>` keeps it. It works on a claims file too.
 
 ## A claims file: the other way to write claims
 
@@ -360,8 +402,8 @@ The round shown fits your notes. It may not be one that really happens: that is 
 called **Violated** only when running the whole rule breaks it. If every note is right but the claim is not settled, the
 notes say too little: add what else stays true.
 
-Loops over a list (`For each price in prices`) are not covered. Neither are rules whose loop is in another function they
-call.
+Loops over a list (`For each price in prices`) are covered for a list with a most count: see
+[Claims about a list](#claims-about-a-list). Rules whose loop is in another function they call are not.
 
 ### Check the proof without Thunder
 
@@ -374,6 +416,66 @@ call.
 Asking Z3 again is the same check twice. Lean is a different program with a small core that checks every step, so a
 mistake in Z3 can't slip through it. What you still rely on: Thunder's reader and model, which made the questions, and the
 domino argument above.
+
+## Claims about a list
+
+A list can hold any number of items, so a proof about a list says how many it covers. Say the most in a Needs line, and
+the limits of each item too if there are any (`examples/verification/BonusPoints.thunder`):
+
+```thunder
+To bonus points with scores as list of whole number:
+  Needs the count of scores is at most 4
+  Needs scores where it is not between -2 and 2 is empty
+  Promise "never negative": the answer is at least 0
+  Promise "at most 2 for each score": the answer is at most 2 * the count of scores
+  Promise "nothing for no scores": when scores is empty, the answer is 0
+  Set total to 0
+  For each score in scores:
+    If score is above 0:
+      Increase total by score
+  Give total
+```
+
+```
+  For these inputs:
+    scores: a list of up to 4 whole numbers, each from -2 to 2
+  Only for lists of up to 4 items (scores). A longer list is not covered.
+  ...
+  ✔ Proven      BONUS-POINTS-1  never negative  (BonusPoints.thunder:4)
+      always, the answer is at least 0
+      Proven for lists of up to 4 items (scores).
+```
+
+```
+   scores, up to 4 items  ──▶  a count c from 0 to 4, and one whole number for each place: x1 x2 x3 x4
+                               place i is in the list when i is at most c
+```
+
+Z3 looks at every list of 0 to 4 items at once, the empty one included. Every result says the most count, and it is never
+called true for every input: a list of 5 items is not covered, and is not cut short to 4 either. The Needs lines are also
+checked when the program runs, so a test that calls with 5 items breaks the first one. Without Z3, the lists are tried one
+by one; with few enough values (here 781 lists) that is every one of them.
+
+- **The most count** is a Needs line that must be true on its own (not one side of an "or"): `the count of scores is at
+  most 4`, `is below 5`, `is 4`, or `is between 0 and 4`. It is a written number, from 0 to 10. A list without one is
+  refused, with the reason.
+- **Each item's limits** come from a Needs line that says which items are not allowed: `scores where it is not between -2
+  and 2 is empty`, or `scores where it is below -2 or it is above 2 is empty`.
+- **What is covered**, for a list of whole numbers the rule only reads: `the count of`, `the length of`, `the sum of`,
+  `the smallest of`, `the largest of`, `the first of`, `the last of` (each stops on an empty list, as the program does),
+  `is empty`, `x is in scores`, `scores where it …`, `x * 3 for each x in scores where …`, `scores at 2` and `scores at
+  index 0` (both stop when there is no such item; `scores at 2 otherwise 0` gives 0 then), and `For each score in scores`
+  with `Leave the loop` and `Skip to the next one`. Each round of the loop is followed: no `loops` notes are needed.
+- **Refused, with the line**: changing a list (`Add`, `Remove`, `Set scores at 1 to …`), giving back a list, a list of
+  anything but whole numbers, a list inside a record, sorting, the average, multiplying two values that both change, and
+  calls to another service.
+
+This uses Thunder's model of a rule `thunder-encoding-3`, named in the result (`trusted`, `identity.encoding`). A rule
+without a list is checked exactly as before, with `thunder-encoding-2`. With `--json`, the result has `lists`
+(`[{ "input": "scores", "most": 4, "from": "-2", "to": "2" }]`) and each claim has `scope`
+(`"for lists of up to 4 items (scores)"`). In a claims file, write the same lines under `"given"`; for code in another
+language, also say the kind: `"inputs": { "scores": "list of whole number" }`. `--replay` hands the example list to your
+Python, TypeScript, or JavaScript function as it is.
 
 ## In a review
 
@@ -421,8 +523,10 @@ network, or how the code is called.
 - **Code in other languages** is checked through Thunder's exact translation of it, and the result says so. Sums of
   decimals are refused there, because those languages round them.
 - **Loops** are covered when you say what they keep (see [Claims about a loop](#claims-about-a-loop)).
-- **Not covered, and refused with the line**: loops over a list, lists, dates, saved data, calls to other services, multiplying two
-  inputs, dividing by an input.
+- **Lists** are covered up to the most count a Needs line says, and every result says so (see
+  [Claims about a list](#claims-about-a-list)).
+- **Not covered, and refused with the line**: a list with no most count, changing a list, dates, saved data, calls to other
+  services, multiplying two inputs, dividing by an input.
 - **Claims that check nothing are not Proven.** Thunder says so when no input fits what is given, when the rule never gets
   to the `when`, or when the claim would be true whatever the rule gave.
 - **What you rely on**: for the rule, Thunder's reader, its model of a rule, and Z3. For the code, also its small runtime and the language.
@@ -472,7 +576,7 @@ fit together, in both directions (see [Rattle in Reading code](./reading-code.md
 | What is checked | the rule as Thunder reads it | the program, down to the machine code |
 | When it is broken | an input that breaks it, run again, and a test to keep | a goal that is not proved, with what is known there |
 | To start | `npm i`, and Z3 for "Proven" | x86-64 Linux, Bazel, and a compiler that takes hours to build |
-| Lists, memory, threads | not covered | covered, with proofs you write |
+| Lists, memory, threads | lists of whole numbers, up to a most count; memory and threads not covered | covered, with proofs you write |
 
 Use claims for everyday rules. Use Rattle where a proof of the real program is worth its cost.
 

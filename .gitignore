@@ -66,4 +66,5 @@ __pycache__/
 
 # A Thunder app's run output (saved data, generated code) is made by thunder run/test, not kept.
 /examples/apps/*/data/
+/examples/expense-journal/data/
 /examples/**/generated/

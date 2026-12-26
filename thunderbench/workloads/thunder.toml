@@ -1,0 +1,8 @@
+# The ThunderBench workloads (Thunder Core): workloads.thunder is one program; run.mjs builds it for each version.
+[project]
+name = "thunderbench-workloads"
+version = "0.1.0"
+
+[build]
+target = "python"
+source = "."

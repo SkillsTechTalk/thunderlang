@@ -77,6 +77,29 @@ class Scope {
   get(key) { return this.vars.get(key) ?? this.parent?.get(key); }
 }
 
+// Methods people write from Python or JavaScript that Thunder says in words: the same meaning, on the kinds of value
+// they work on (a value whose kind is not known yet may be one). {o} is the value before the dot, {a} the one given.
+const HABITS = (() => {
+  const text = ['text'], seq = ['list', 'text'], out = { __proto__: null };
+  const add = (names, n, kinds, form, step = false) => { for (const m of names.split(' ')) out[m] = { n, kinds, form, step }; };
+  add('upper toUpperCase', 0, text, 'the uppercase of {o}');
+  add('lower toLowerCase', 0, text, 'the lowercase of {o}');
+  add('strip trim', 0, text, 'the trimmed of {o}');
+  add('startswith startsWith', 1, text, '{o} starts with {a}');
+  add('endswith endsWith', 1, text, '{o} ends with {a}');
+  add('count', 1, seq, 'the count of {a} in {o}');
+  add('includes', 1, seq, '{o} contains {a}');
+  add('append push', 1, ['list'], 'Add {a} to {o}', true);
+  return out;
+})();
+function methodHabit(e, ot) {
+  const h = HABITS[e.attr], n = e.args?.length ?? -1;
+  if (!h || n !== h.n || (known(ot) && !h.kinds.includes(ot.k))) return null;
+  const name = (x) => (x.k === 'name' ? x.text : x.k === 'num' ? x.text : null);
+  const o = name(e.obj) ?? 'the value', a = h.n ? name(e.args[0]) ?? 'the value given' : '';
+  return { form: h.form, step: h.step, method: e.attr, words: h.form.replace('{o}', o).replace('{a}', a) };
+}
+
 export function checkCore(program, { imported = [] } = {}) {
   const c = new Checker(program);
   c.imported = imported;
@@ -1423,7 +1446,10 @@ class Checker {
         reach(e.obj); for (const a of e.args ?? []) reach(a);
         if (opened(e.obj) && e.args && /^(?:close|dispose|closeSync)$/i.test(e.attr)) this.err('TC220', line, `"${e.obj.text}" is closed when its block ends (it was opened on line ${sc.get(e.obj.name).line}), so closing it here would close it twice.`, 'Remove this line, or end the block earlier.');
         const ot = this.ex(e.obj, sc, o);
-        if (ot.k !== 'module' && !ot.library) this.err('TC402', line, `"${e.attr}" with a dot reaches into a library brought in with "Use". ${e.obj.k === 'name' ? `"${e.obj.text}"` : 'This'} is not one.`, 'Write "Use <module> as <name>" (Python) or Use "<package>" from npm as <name> at the top of the file first.');
+        const habit = ot.k !== 'module' && !ot.library ? methodHabit(e, ot) : null;
+        // A method written as in Python or JavaScript, on a Thunder value: what Thunder says for it, and the exact place.
+        if (habit) this.d.push({ ...diag('TC402', line, `Thunder values have no methods after a dot, so "${e.attr}" can't be called on ${e.obj.k === 'name' ? `"${e.obj.text}"` : 'this value'}${known(ot) ? ` (${typeWords(ot)})` : ''}.`, `Write: ${habit.words}`), rewrite: { ...habit, span: e.span } });
+        else if (ot.k !== 'module' && !ot.library) this.err('TC402', line, `"${e.attr}" with a dot reaches into a library brought in with "Use". ${e.obj.k === 'name' ? `"${e.obj.text}"` : 'This'} is not one.`, 'Write "Use <module> as <name>" (Python) or Use "<package>" from npm as <name> at the top of the file first.');
         // Go makes a name public by its capital letter, so a small one can never be reached: said here, not when Go builds.
         if (ot.k === 'module' && e.obj.ref?.ecosystem === 'go' && /^[a-z_]/.test(e.attr)) this.err('TC402', line, `Go keeps "${e.attr}" to its own package: a name another program can use starts with a capital letter.`, `Write the name as the package exports it, for example ${e.obj.text}.${e.attr[0].toUpperCase()}${e.attr.slice(1)}(…).`);
         for (const a of e.args ?? []) this.ex(a, sc, o);

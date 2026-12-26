@@ -24,11 +24,13 @@ import { codeToCore, coreLanguageForFile } from './core/from-code.mjs';
 import { isCoreProgram } from './core/kind.mjs';
 import { Dec, Money, PyErr, RecordVal, eq, show } from './core/engine-values.mjs';
 import { sha256 } from './emit.mjs';
-import { NotModeled, ENCODING_VERSION, TRUE, FALSE, Texts, bool, same, and, or, not, partsOf, pathsOf, inputOf, int, times, decimalOf, decimalText, valueOf } from './verify-model.mjs';
+import { NotModeled, ENCODING_VERSION, LIST_ENCODING_VERSION, MOST_ITEMS, TRUE, FALSE, Texts, bool, same, and, or, not, partsOf, pathsOf, inputOf, int, times, decimalOf, decimalText, valueOf } from './verify-model.mjs';
 
 export const CLAIMS_SCHEMA = 'thunder-claims-v1';
 export const CLAIMS_FILE = /\.claims\.json$/i;
 const KINDS = { __proto__: null, 'whole number': { k: 'whole' }, whole: { k: 'whole' }, number: { k: 'number' }, money: { k: 'money' }, text: { k: 'text' }, 'yes/no': { k: 'bool' }, 'yes or no': { k: 'bool' } };
+// (An input, not an assumed answer, can be a list: "inputs": { "scores": "list of whole number" }.)
+const LIST_KINDS = { __proto__: null, 'list of whole number': { k: 'list', of: { k: 'whole' } }, 'list of whole numbers': { k: 'list', of: { k: 'whole' } } };
 const KIND_WORDS = { __proto__: null, whole: 'whole number', number: 'number', money: 'money', text: 'text', bool: 'yes/no' };
 const key = (s) => String(s).replace(/[_\s-]/g, '').toLowerCase();
 const plain = (o) => o != null && typeof o === 'object' && !Array.isArray(o);
@@ -193,10 +195,47 @@ function assumeOutside(at, assumes) {
 /** A program with its libraries taken out, for the engine: every call to one was replaced by an assumed answer. */
 const noLibraries = (result) => { result.program.body = result.program.body.filter((b) => b.k !== 'use'); result.info.modules = []; return result; };
 
-const kindText = (t) => (t?.k === 'record' ? t.text ?? t.name : t?.k === 'optional' ? `optional ${kindText(t.of)}` : KIND_WORDS[t?.k] ?? null);
+const kindText = (t) => (t?.k === 'record' ? t.text ?? t.name : t?.k === 'optional' ? `optional ${kindText(t.of)}` : t?.k === 'list' ? (kindText(t.of) ? `list of ${kindText(t.of)}` : null) : KIND_WORDS[t?.k] ?? null);
 /** What an input holds when it is not nothing: money, for an optional money input. */
 export const baseKind = (x) => (x.kind.k === 'optional' ? x.kind.of.k : x.kind.k);
-const usesProgram = (e) => { let hit = null; const seen = new Set(), go = (x) => { if (hit || !x || typeof x !== 'object' || seen.has(x)) return; seen.add(x); if (Array.isArray(x)) { x.forEach(go); return; } if (x.k === 'name' && x.ref && x.ref.kind !== 'param' && x.ref.kind !== 'subject') { hit = x.text ?? x.name; return; } if (x.k === 'call') { hit = x.name; return; } for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record'].includes(k)) go(v); }; go(e); return hit; };
+const usesProgram = (e) => { let hit = null; const seen = new Set(), go = (x) => { if (hit || !x || typeof x !== 'object' || seen.has(x)) return; seen.add(x); if (Array.isArray(x)) { x.forEach(go); return; } if (x.k === 'name' && x.ref && !OWN_NAMES.has(x.ref.kind)) { hit = x.text ?? x.name; return; } if (x.k === 'call') { hit = x.name; return; } for (const [k, v] of Object.entries(x)) if (!['type', 'ref', 'record'].includes(k)) go(v); }; go(e); return hit; };
+// A condition's own names: its inputs, a data type's own field, each item of a list ("it"), and the name in "x for each x in …".
+// (A condition is one line, so it sets no names of its own: a "var" there can only be the name of each item.)
+const OWN_NAMES = new Set(['param', 'subject', 'elem', 'var']);
+
+/**
+ * What Needs lines (read, as conditions) say about each list input: the most items it can have, and the limits of each
+ * item. Only a part that must be true (one side of "and") counts:
+ *   the count of scores is at most 4      (also "is below 5", "is 4", "is between 0 and 4")       -> most 4
+ *   scores where it is not between -2 and 2 is empty   (or "where it is below -2 or it is above 2")  -> each from -2 to 2
+ * Gives Map(input name -> { most, from, to }), with a BigInt or null in each.
+ */
+export function listBounds(conditions) {
+  const out = new Map(), at = (name) => out.get(name) ?? out.set(name, { most: null, from: null, to: null }).get(name);
+  const bare = (x) => (x?.k === 'paren' ? bare(x.e) : x);
+  const parts = (x) => { const y = bare(x); return y?.k === 'bin' && y.op === 'and' ? [...parts(y.l), ...parts(y.r)] : [y]; };
+  const num = (x) => { const y = bare(x); if (y?.k === 'num' && y.whole) return BigInt(y.text.replace(/_/g, '')); if (y?.k === 'neg') { const n = num(y.e); return n == null ? null : -n; } return null; };
+  const input = (x) => { const y = bare(x); return y?.k === 'name' && y.ref?.kind === 'param' ? y.name : null; };
+  const countOf = (x) => { const y = bare(x); return y?.k === 'op' && (y.op === 'count' || y.op === 'length') ? input(y.arg) : null; };
+  const isItem = (x) => bare(x)?.k === 'name' && bare(x).ref?.kind === 'elem';
+  const most = (name, n) => { if (n == null) return; const b = at(name); if (b.most == null || n < b.most) b.most = n < 0n ? -1n : n; };
+  const from = (name, n) => { const b = at(name); if (n != null && (b.from == null || n > b.from)) b.from = n; };
+  const to = (name, n) => { const b = at(name); if (n != null && (b.to == null || n < b.to)) b.to = n; };
+  // The items "where" leaves out are none of them: each says which items are not allowed.
+  const leftOut = (name, c) => {
+    const y = bare(c);
+    if (y?.k === 'bin' && y.op === 'or') { leftOut(name, y.l); leftOut(name, y.r); return; }
+    if (y?.k === 'not' && bare(y.e)?.k === 'between' && isItem(bare(y.e).e)) { from(name, num(bare(y.e).lo)); to(name, num(bare(y.e).hi)); return; }
+    if (y?.k === 'cmp' && isItem(y.l)) { const n = num(y.r); if (n == null) return; if (y.op === '<') from(name, n); if (y.op === '<=') from(name, n + 1n); if (y.op === '>') to(name, n); if (y.op === '>=') to(name, n - 1n); }
+  };
+  for (const e of conditions) for (const c of parts(e)) {
+    if (c?.k === 'cmp' && countOf(c.l)) { const n = num(c.r); most(countOf(c.l), c.op === '<=' || c.op === '==' ? n : c.op === '<' && n != null ? n - 1n : null); }
+    if (c?.k === 'between' && countOf(c.e)) most(countOf(c.e), num(c.hi));
+    if (c?.k === 'adj' && c.adj === 'empty' && bare(c.e)?.k === 'where' && input(bare(c.e).list)) leftOut(input(bare(c.e).list), bare(c.e).cond);
+  }
+  for (const [name, b] of out) if (b.most == null) out.delete(name);
+  return out;
+}
 
 /**
  * Put a rule and its claims into one model. Gives
@@ -214,28 +253,16 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
   const fail = (reason, line = null) => ({ ok: false, reason, line, file: at.file, language: at.language, notes: at.notes });
   for (const [k, v] of lowered) if (!f.params.some((p) => key(p.name) === k)) return fail(`The claims name the input "${v.name}", and ${f.text} does not take it. It takes: ${f.params.map((p) => p.text).join(', ') || 'nothing'}. If it was renamed, review the claims.`, at.line);
   if (f.params.some((p) => key(p.name) === 'answer')) return fail('An input is called "answer", which claims use for what the rule gives.', at.line);
-  const inputs = [], kinds = [], notes = [...at.notes];
+  const inputs = [], kinds = [], specs = [], notes = [...at.notes];
   try {
-    for (const [i, p] of f.params.entries()) {
-      const spec = p.outside ? outside.find((x) => x.name === p.name).spec : lowered.get(key(p.name)), said = spec?.kind == null ? null : KINDS[spec.kind.toLowerCase()] ?? (records.has(spec.kind.toLowerCase()) ? { k: 'record', name: spec.kind.toLowerCase(), text: spec.kind } : undefined);
+    for (const p of f.params) {
+      const spec = p.outside ? outside.find((x) => x.name === p.name).spec : lowered.get(key(p.name)), said = spec?.kind == null ? null : KINDS[spec.kind.toLowerCase()] ?? (p.outside ? undefined : LIST_KINDS[spec.kind.toLowerCase()]) ?? (records.has(spec.kind.toLowerCase()) ? { k: 'record', name: spec.kind.toLowerCase(), text: spec.kind } : undefined);
       if (said === undefined) return fail(`"${spec.kind}" is not a kind Thunder knows. Use whole number, number, money, text, yes/no, or a data type of the file.`);
       const own = p.type && p.type.k !== 'unknown' ? p.type : null;
       if (own && said && kindText(own) !== kindText(said)) return fail(`The claims say "${p.text}" is ${kindText(said)}, and ${f.text} receives it as ${kindText(own) ?? own.k}.`, at.line);
       const kind = own ?? said;
       if (!kind) return fail(set.inline ? `Say what kind "${p.text}" is on the "To" line, so its Needs and Promises can be checked: To ${f.text} with ${p.text} as whole number` : `Say what kind "${p.text}" is in the claims file: "inputs": { "${p.text}": "whole number" }.`, at.line);
-      const one = inputOf(p.text, ids?.get(key(p.name)) ?? `i${i}`, kind, spec, { texts, records, wholeMost: at.limits.whole ?? null });
-      if (one.record?.rules?.length) notes.push(`Every ${one.record.text} given keeps its own Never rules.`);
-      inputs.push({ id: ids?.get(key(p.name)) ?? `i${i}`, key: key(p.name), name: p.text, py: p.py, kind, ...(p.outside ? { outside: true } : {}), ...one }); kinds.push(kind);
-    }
-    if (at.language !== 'thunder' && inputs.some((x) => x.leaves.some((l) => !['yesno', 'text'].includes(l.k)))) notes.push(NOTE[at.language] ?? 'Whole numbers are within 2,147,483,647 either way.');
-    const domain = inputs.flatMap((x) => x.limits), own = inputs.filter((x) => !x.outside);
-    for (const o of outside) notes.push(`Assumed, not checked: ${inputs.find((x) => x.py === f.params.find((p) => p.name === o.name).py).says.replace(/^what (\S+) answers( \(call \d+\))?: /, '$1$2 always answers ')}. Says who: ${o.says.source}.`);
-    const opts = { texts, wholeMost: at.limits.whole ?? null, decimals: at.limits.decimals !== false };
-    // A given record keeps its Never rules, so inputs that break them cannot happen.
-    for (const x of inputs) if (x.record?.rules?.length) for (const n of x.record.rules) {
-      const fieldsIn = { k: 'func', name: ' given', text: 'given', line: n.line, params: [{ name: ' r' }], body: [{ k: 'give', line: n.line, e: { k: 'new', record: x.record.name, line: n.line, fields: x.record.fields.map((y) => ({ name: y.name, py: y.py, e: { k: 'field', obj: { k: 'name', name: ' r' }, name: y.name, py: y.py } })) } }] };
-      domain.push(or(...pathsOf([result], fieldsIn, [x.value], opts).filter((o) => o.stops == null).map((o) => o.when)));
-      break; // (building it once checks every rule)
+      kinds.push(kind); specs.push(spec);
     }
     // Conditions are read by Thunder's own checker, as a small function after the program.
     const ret = result.program.body.includes(f) && f.ret && kindText(f.ret) ? kindText(f.ret) : null;
@@ -255,6 +282,30 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       return { text, func: g[0], result: r, answers: usesAnswer(g[0].body[0].e) };
     };
     const usesAnswer = (e) => JSON.stringify(e, (k, v) => (['type', 'ref', 'record'].includes(k) ? undefined : v)).includes('"name":"answer"');
+    // A list is modeled only up to the most count a Needs line (a "given") says, and within the limits it says each item has.
+    const bounds = kinds.some((k) => k.k === 'list') ? listBounds(set.given.map((text) => read(text, false).func.body[0].e)) : new Map();
+    for (const [i, p] of f.params.entries()) {
+      const kind = kinds[i], b = kind.k === 'list' ? bounds.get(p.name) : null;
+      if (kind.k === 'list' && b?.most > BigInt(MOST_ITEMS)) return fail(`A proof covers lists of at most ${MOST_ITEMS} items, and the Needs lines let "${p.text}" have ${b.most}. Say a smaller most count.`, at.line);
+      const spec = b ? { ...specs[i], most: b.most, from: b.from, to: b.to } : specs[i];
+      let one = null;
+      // (A list that is refused is refused at the function's own line.)
+      if (!(kind.k === 'list' && !b && kind.of?.k === 'whole')) try { one = inputOf(p.text, ids?.get(key(p.name)) ?? `i${i}`, kind, spec, { texts, records, wholeMost: at.limits.whole ?? null }); } catch (e) { if (e instanceof NotModeled && kind.k === 'list' && e.line == null) e.line = at.line; throw e; }
+      if (!one) return fail(`A list with no most count is not modeled. Say how many items "${p.text}" can have, ${set.inline ? 'with a Needs line' : 'in "given"'}: ${set.inline ? 'Needs ' : ''}the count of ${p.text} is at most 4. A proof then covers lists up to that count, and never longer ones.`, at.line);
+      if (one.record?.rules?.length) notes.push(`Every ${one.record.text} given keeps its own Never rules.`);
+      inputs.push({ id: ids?.get(key(p.name)) ?? `i${i}`, key: key(p.name), name: p.text, py: p.py, kind, ...(p.outside ? { outside: true } : {}), ...one });
+    }
+    const lists = inputs.filter((x) => x.kind.k === 'list').map((x) => ({ input: x.name, most: Number(x.most), from: x.leaves[1]?.lo == null ? null : String(x.leaves[1].lo), to: x.leaves[1]?.hi == null ? null : String(x.leaves[1].hi) }));
+    if (at.language !== 'thunder' && inputs.some((x) => x.leaves.some((l) => !['yesno', 'text'].includes(l.k)))) notes.push(NOTE[at.language] ?? 'Whole numbers are within 2,147,483,647 either way.');
+    const domain = inputs.flatMap((x) => x.limits), own = inputs.filter((x) => !x.outside);
+    for (const o of outside) notes.push(`Assumed, not checked: ${inputs.find((x) => x.py === f.params.find((p) => p.name === o.name).py).says.replace(/^what (\S+) answers( \(call \d+\))?: /, '$1$2 always answers ')}. Says who: ${o.says.source}.`);
+    const opts = { texts, wholeMost: at.limits.whole ?? null, decimals: at.limits.decimals !== false };
+    // A given record keeps its Never rules, so inputs that break them cannot happen.
+    for (const x of inputs) if (x.record?.rules?.length) for (const n of x.record.rules) {
+      const fieldsIn = { k: 'func', name: ' given', text: 'given', line: n.line, params: [{ name: ' r' }], body: [{ k: 'give', line: n.line, e: { k: 'new', record: x.record.name, line: n.line, fields: x.record.fields.map((y) => ({ name: y.name, py: y.py, e: { k: 'field', obj: { k: 'name', name: ' r' }, name: y.name, py: y.py } })) } }] };
+      domain.push(or(...pathsOf([result], fieldsIn, [x.value], opts).filter((o) => o.stops == null).map((o) => o.when)));
+      break; // (building it once checks every rule)
+    }
     // Whether a condition is true at the end of one path. One about `answer` is false where there is no answer.
     const truth = (c, path, more = {}) => {
       if (c.answers && (path.stops != null)) return FALSE;
@@ -302,7 +353,7 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       const w = when ? truth(when, p) : p.when, t = truth(want, { ...p, when: w });
       return c.then != null ? and(w, not(t)) : t;
     }
-    return { ok: true, loops: asks, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
+    return { ok: true, ...(lists.length ? { lists } : {}), loops: asks, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
   } catch (e) {
     if (e instanceof NotModeled) return fail(e.message, at.language === 'thunder' ? e.line : at.line);
     throw e;
@@ -391,7 +442,14 @@ export function brokenCall(model, c, vars) {
 
 /** What the evidence is bound to: change any of these and it must be checked again. */
 export function claimIdentity(files, set, model) {
-  return { claims: sha256(stable(set)), rule: sha256(model.source ?? ''), file: sha256(files.find((f) => f.path === model.file)?.source ?? ''), encoding: ENCODING_VERSION };
+  return { claims: sha256(stable(set)), rule: sha256(model.source ?? ''), file: sha256(files.find((f) => f.path === model.file)?.source ?? ''), encoding: encodingOf(model) };
+}
+/** Which model a result rests on: a rule with a list in it is thunder-encoding-3; every other rule is as before. */
+export const encodingOf = (model) => (model?.lists?.length ? LIST_ENCODING_VERSION : ENCODING_VERSION);
+/** The most count of each list, the way every result says it: "for lists of up to 4 items (scores)". null without a list. */
+export function listScope(model) {
+  if (!model?.lists?.length) return null;
+  return model.lists.map((l) => `for lists of up to ${l.most} item${l.most === 1 ? '' : 's'} (${l.input})`).join(', ');
 }
 
 // ── 3. One set of inputs, in Thunder ────────────────────────────────────────────────────────────────────────────
@@ -406,6 +464,7 @@ const engineValue = (value, vars, texts, eng, records) => {
     case 'number': return Dec.parse(decimalText(at(value.t), value.scale));
     case 'money': return Money.of(decimalText(at(value.t), value.scale));
     case 'nothing': return null;
+    case 'list': return value.items.filter((x) => at(x.on)).map((x) => engineValue(x.v, vars, texts, eng, records));
     case 'maybe': return at(value.none) ? null : engineValue(value.v, vars, texts, eng, records);
     case 'record': {
       const which = value.alts ? texts.textOf(at(value.fields.get('which').t)) : null, has = which ? new Set(['which', ...value.alts.find((a) => a.name === which).fields.map((x) => x.name)]) : null;
@@ -511,6 +570,13 @@ export function varsFor(m, values) {
   const vars = new Map();
   for (const x of m.inputs) {
     const maybe = x.kind.k === 'optional', own = maybe ? x.leaves.slice(1) : x.leaves;
+    if (x.kind.k === 'list') {
+      // A list: its count, and each item that is there. (The places after the count hold the smallest value allowed.)
+      const v = values[x.name]; if (!Array.isArray(v) || v.length > x.most) return null;
+      vars.set(own[0].id, BigInt(v.length));
+      for (const l of own.slice(1)) { const d = l.item <= v.length ? decimalOf(String(v[Number(l.item) - 1])) : { v: l.lo ?? 0n, scale: 0 }; if (!d || d.scale) return null; vars.set(l.id, d.v); }
+      continue;
+    }
     if (own.length !== 1 || !(x.name in values)) return null;
     const [l] = own, v = values[x.name];
     if (maybe) vars.set(x.leaves[0].id, v === null);
@@ -529,6 +595,7 @@ export function valuesFor(model, vars) {
   for (const x of model.inputs) {
     const one = (value, leaves, id) => {
       if (value.k === 'maybe') return vars.get(`${id}.nothing`) ? null : one(value.v, leaves, `${id}.value`);
+      if (value.k === 'list') return value.items.filter((x) => valueOf(x.on, vars)).map((x) => textFor(leaves.find((l) => l.id === x.v.t.id), vars.get(x.v.t.id), model.texts));
       if (value.k !== 'record') return textFor(leaves.find((l) => l.id === id), vars.get(id), model.texts);
       const which = value.alts ? model.texts.textOf(vars.get(`${id}.which`)) : null, has = which ? new Set(['which', ...value.alts.find((a) => a.name === which).fields.map((f) => f.py ?? f.name.replace(/ /g, '_'))]) : null;
       return Object.fromEntries([...value.fields].filter(([k]) => !has || has.has(k)).map(([k, v]) => [k, one(v, leaves, `${id}.${k}`)]));
@@ -538,7 +605,7 @@ export function valuesFor(model, vars) {
   return out;
 }
 /** The same as words: "amount is $100.00 and days is 0". */
-export const valuesText = (model, values) => model.inputs.map((x) => { const v = values[x.name]; const t = v === null ? 'nothing' : v === true ? 'yes' : v === false ? 'no' : baseKind(x) === 'money' ? `${String(v).startsWith('-') ? '-' : ''}$${String(v).replace('-', '')}` : typeof v === 'object' ? JSON.stringify(v) : baseKind(x) === 'text' ? `"${v}"` : String(v); return `${x.name} is ${t}`; }).join(' and ');
+export const valuesText = (model, values) => model.inputs.map((x) => { const v = values[x.name]; const t = v === null ? 'nothing' : v === true ? 'yes' : v === false ? 'no' : baseKind(x) === 'money' ? `${String(v).startsWith('-') ? '-' : ''}$${String(v).replace('-', '')}` : Array.isArray(v) ? `[${v.join(', ')}]` : typeof v === 'object' ? JSON.stringify(v) : baseKind(x) === 'text' ? `"${v}"` : String(v); return `${x.name} is ${t}`; }).join(' and ');
 
 // ── 4. Checking without a solver: edge cases ────────────────────────────────────────────────────────────────────
 
@@ -560,7 +627,8 @@ export function edgeCases(model, { most = 20000 } = {}) {
   // Too many together: fewer values for each, always keeping the first (smallest) ones, and say it is not all.
   while (options.reduce((n, o) => n * o.length, 1) > most) { const i = options.reduce((b, o, j) => (o.length > options[b].length ? j : b), 0); if (options[i].length <= 2) break; options[i] = options[i].slice(0, Math.ceil(options[i].length * 0.8)); all = false; }
   const cases = [];
-  const go = (i, vars) => { if (cases.length >= most) { all = false; return; } if (i === leaves.length) { cases.push(new Map(vars)); return; } for (const o of options[i]) { vars.set(leaves[i].id, o); go(i + 1, vars); } };
+  // A place after a list's count is not in the list: it takes one value, so that each list is tried once.
+  const go = (i, vars) => { if (cases.length >= most) { all = false; return; } if (i === leaves.length) { cases.push(new Map(vars)); return; } const l = leaves[i], out = l.of && vars.get(l.of) < l.item; for (const o of out ? options[i].slice(0, 1) : options[i]) { vars.set(l.id, o); go(i + 1, vars); } };
   go(0, new Map());
   return { cases, all };
 }
@@ -572,9 +640,10 @@ export function edgeCases(model, { most = 20000 } = {}) {
  */
 export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
   const model = claimModel(files, set);
-  const base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}) });
+  let base = (c) => ({ id: c.id, says: c.says, words: c.words ?? claimText(c), hash: c.hash ?? claimHash(set, c), enforce: c.enforce, ...(c.fix ? { fix: c.fix } : {}) });
   if (!model.ok) return { ok: false, reason: model.reason, line: model.line, file: model.file, claims: set.claims.map((c) => ({ ...base(c), evidenceLevel: 'unverified', reason: model.reason, examples: [] })) };
-  const { cases, all } = model.loops.length ? loopCases(model, most) : edgeCases(model, { most }), run = claimRunner(model);
+  const { cases, all } = model.loops.length ? loopCases(model, most) : edgeCases(model, { most }), run = claimRunner(model), scope = listScope(model);
+  if (scope) { const was = base; base = (c) => ({ ...was(c), scope }); }
   const inside = cases.filter((v) => model.domain.every((t) => valueOf(t, v)) && model.given.every((g) => valueOf(g.term, v)));
   const claims = model.claims.map((c) => {
     if (c.problem) return { ...base(c), evidenceLevel: 'unverified', reason: c.problem, examples: [] };
@@ -610,7 +679,7 @@ export function testClaims(files, set, { most = 20000, examples = 4 } = {}) {
     else if (!fit.some((v) => valueOf(c.reached, v))) claims.push({ ...b, evidenceLevel: 'unverified', reason: `No case tried got as far as the call on line ${c.line}.`, examples: [], tried: fit.length });
     else claims.push({ ...b, evidenceLevel: 'tested', reason: null, examples: [], tried: fit.length, all: tried.all });
   }
-  return { ok: true, file: model.file, line: model.line, language: model.language, notes: model.notes, inputs: model.inputs.map((x) => x.says), checked: inside.length, all, identity: claimIdentity(files, set, model), claims };
+  return { ok: true, file: model.file, line: model.line, language: model.language, notes: model.notes, inputs: model.inputs.map((x) => x.says), ...(model.lists ? { lists: model.lists } : {}), checked: inside.length, all, identity: claimIdentity(files, set, model), claims };
 }
 
 /** For a rule with a loop: the edges, and everyday amounts and small counts, because what goes wrong may need a few rounds. */
@@ -672,6 +741,7 @@ export function exampleTest(model, claimId, example) {
   const lang = model.language, lit = want.is ?? want.isNot, says = `${c.id}: ${c.says}`.replace(/["\\\n]/g, ' ');
   const value = (x) => {
     const v = example.values[x.name];
+    if (Array.isArray(v) && x.kind.k === 'list') return `[${v.join(', ')}]`; // whole numbers, written the same in each language
     if (v === null || typeof v === 'object') return null;
     if (lang === 'thunder') return baseKind(x) === 'money' ? `${String(v).startsWith('-') ? '-' : ''}$${String(v).replace('-', '')}` : typeof v === 'boolean' ? (v ? 'yes' : 'no') : typeof v === 'string' && baseKind(x) === 'text' ? JSON.stringify(v) : String(v);
     if (typeof v === 'boolean') return lang === 'python' ? (v ? 'True' : 'False') : String(v);
@@ -696,11 +766,14 @@ export function renderClaims(r, set, words, { tests = {} } = {}) {
   const inline = set.inline, at = (line) => (inline && line ? `  (${set.rule.file}:${line})` : '');
   const out = [inline ? `Needs and promises of ${set.rule.name}, written in ${set.rule.file} (line ${inline.line})` : `Claims about ${set.rule.name} in ${set.rule.file}${set.rule.version ? ` (version ${set.rule.version})` : ''}`];
   if (r.inputs?.length) out.push('', '  For these inputs:', ...r.inputs.map((x) => `    ${x}`));
+  // A list is checked only up to its most count: every result says so, and a longer list is not covered.
+  const scope = r.lists?.length ? r.lists.map((l) => `for lists of up to ${l.most} item${l.most === 1 ? '' : 's'} (${l.input})`).join(', ') : null;
+  if (scope) out.push(`  Only ${scope}. A longer list is not covered.`);
   if (set.given.length) out.push(inline ? '  Needs (what callers make true):' : '  Given:', ...set.given.map((x, i) => `    ${x}${at(inline?.given?.[i])}`));
   out.push('');
   const mark = { proven: '✔', tested: '✔', violated: '✘' };
   for (const c of r.claims) {
-    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}${at(set.claims.find((x) => x.id === c.id)?.line)}`, `      ${c.words}`);
+    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}${at(set.claims.find((x) => x.id === c.id)?.line)}`, `      ${c.words}`, ...(scope && c.evidenceLevel !== 'violated' ? [`      ${words(c.evidenceLevel)} ${scope}.`] : []));
     const ex = c.example ? [c.example] : c.examples ?? [];
     for (const e of ex) out.push(e.gave ? `      Broken when ${e.says}: line ${e.line} gives it ${e.gave}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}` : `      Broken when ${e.says}: it ${e.stops != null ? `stops (${e.stops.split('\n')[0]})` : e.moves ?? `gives ${e.answer}`}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}`, ...(e.source ? [`      ${sourceWords(e.source, set.rule)}`] : []));
     if (c.evidenceLevel === 'tested') out.push(`      ${r.all ? `Every possible input was tried: ${r.checked}.` : `Held for ${c.tried} edge cases. Other inputs were not tried.`}`);

@@ -1,0 +1,14 @@
+# An expense journal kept in data/expenses.json between runs. One program, the same file on every target that has
+# stored lists:
+#   thunder run examples/expense-journal                     (Python, the default)
+#   thunder run examples/expense-journal --target rust       (or --target go, --target typescript, --engine thunder)
+#   thunder test examples/expense-journal
+[project]
+name = "expense-journal"
+version = "1.0.0"
+
+[build]
+target = "python"
+source = "."
+output = "generated/python"
+entry = "journal.thunder"

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { compileCore } from '../src/core/index.mjs';
 import { runWithEngine, testWithEngine } from '../src/core/engine.mjs';
 import { stopChild } from './servers.mjs';
-import { PY, GO, TS, runPython, runCompiledTypeScript, runCompiledGo, runBoth, csharpAgrees } from './core-engines.mjs';
+import { PY, GO, TS, RS, runPython, runCompiledTypeScript, runCompiledGo, runCompiledRust, runBoth, csharpAgrees } from './core-engines.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'src', 'cli.mjs');
@@ -30,6 +30,7 @@ const STORE_TARGETS = {
   ...(PY.error ? {} : { python: (r, cwd) => trim(runPython(r, { cwd })) }),
   ...(TS.error ? {} : { typescript: (r, cwd) => runCompiledTypeScript(r, { cwd }) }),
   ...(GO.error ? {} : { go: (r, cwd) => runCompiledGo(r, { cwd }) }),
+  ...(RS.error ? {} : { rust: (r, cwd) => runCompiledRust(r, { cwd }) }),
 };
 
 /** A program with stored lists, run in a new folder on every target: what it printed, and data/ after it. All the same. */
@@ -293,7 +294,7 @@ test('CORE2-33: a name the program calls "new total" is not changed by the check
 
 /** Results' tests on every target that keeps stored lists: what they print, the same everywhere. */
 const storeTests = (results) => {
-  const ways = { engine: trim(testWithEngine({ results })), ...(PY.error ? {} : { python: trim(runPython(results, { tests: true })) }), ...(TS.error ? {} : { typescript: runCompiledTypeScript(results, { tests: true }) }), ...(GO.error ? {} : { go: runCompiledGo(results, { tests: true }) }) };
+  const ways = { engine: trim(testWithEngine({ results })), ...(PY.error ? {} : { python: trim(runPython(results, { tests: true })) }), ...(TS.error ? {} : { typescript: runCompiledTypeScript(results, { tests: true }) }), ...(GO.error ? {} : { go: runCompiledGo(results, { tests: true }) }), ...(RS.error ? {} : { rust: runCompiledRust(results, { tests: true }) }) };
   for (const [name, got] of Object.entries(ways)) assert.deepEqual(got, ways.engine, name);
   return ways.engine;
 };

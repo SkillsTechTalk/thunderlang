@@ -16,6 +16,9 @@ import { symbolIndex, symbolAt, renameAt, STORED } from './symbols.mjs';
 import { fileKind } from './core/kind.mjs';
 import { findProjectRoot, inProjectSource } from './core/project-root.mjs';
 import { coreFilesIn } from './core-changes-fs.mjs';
+import { PROJECT_FILE, parseToml } from './core/project-root.mjs';
+import { atImport } from './core/libraries.mjs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { relative, join, basename, sep } from 'node:path';
 
@@ -43,6 +46,17 @@ function workspaceFor(uri, docs) {
   return { files, path, uriOf: (p) => pathToFileURL(join(root, p)).href };
 }
 
+// What a target cannot build (core/project.mjs), loaded the first time a project names its target: it brings in every
+// target's writer, which the CommonJS build of this module must not load when it starts.
+let targetRefusals = null, loadingTargets = null;
+const whenTargetsLoad = (then) => { loadingTargets ??= import('./core/project.mjs').then((m) => { targetRefusals = m.targetRefusals; }, () => {}); loadingTargets.then(then); };
+
+/** The target a project names under [build] in thunder.toml, or null: without one, the editor does not guess a target. */
+function projectTarget(file) {
+  const root = file ? findProjectRoot(file) : null; if (!root) return null;
+  try { const t = parseToml(readFileSync(join(root, PROJECT_FILE), 'utf8')).build?.target; return typeof t === 'string' && t !== 'react' ? t : null; } catch { return null; }
+}
+
 const range = (o) => ({ start: { line: o.line - 1, character: o.col - 1 }, end: { line: o.line - 1, character: o.col - 1 + o.length } });
 
 /** A whole line, without its indentation. */
@@ -50,9 +64,11 @@ const lineRange = (lines, n) => { const text = lines[n - 1] ?? ''; return { star
 function toCoreDiagnostic(d, lines, uri = null) {
   const line = Math.max(0, (d.line ?? 1) - 1);
   const text = lines[line] ?? '';
-  const start = d.hole?.col ? d.hole.col - 1 : Math.max(0, text.length - text.trimStart().length);
+  const start = d.span ? d.span.col - 1 : d.hole?.col ? d.hole.col - 1 : d.col ? d.col - 1 : Math.max(0, text.length - text.trimStart().length);
+  // A diagnostic that knows exactly where its problem is written (span: columns from 1, end not included) marks just that.
+  const end = d.span ? d.span.end - 1 : d.col && d.length ? start + d.length : Math.max(start + 1, text.length);
   return {
-    range: { start: { line, character: start }, end: { line, character: Math.max(start + 1, text.length) } },
+    range: { start: { line, character: start }, end: { line, character: end } },
     severity: d.severity === 'warning' ? 2 : 1,
     code: d.code,
     source: 'thunder',
@@ -132,7 +148,11 @@ export function startLspServer({ readable = process.stdin, writable = process.st
       try {
         const w = workspaceFor(uri, docs);
         const r = symbolIndex(w.files).results.find((x) => x.path === w.path);
-        diags = (r?.diagnostics ?? []).map((d) => toCoreDiagnostic(d, lines, uri));
+        // A project that names its target also gets what that target cannot build (a library of another language), at the import.
+        let target = r?.ok && r.info ? projectTarget(pathOf(uri)) : null;
+        if (target && !targetRefusals) { whenTargetsLoad(() => { if (targetRefusals && docs.has(uri)) publish(uri); }); target = null; }
+        const all = [...(r?.diagnostics ?? []), ...(target ? targetRefusals(r, target).map((d) => atImport(d, docs.get(uri), r.info, target)) : [])];
+        diags = all.map((d) => toCoreDiagnostic(d, lines, uri));
       } catch { diags = []; }
       notify('textDocument/publishDiagnostics', { uri, diagnostics: diags });
       return;
@@ -166,6 +186,8 @@ export function startLspServer({ readable = process.stdin, writable = process.st
         let found = [];
         try { if (isCoreText(uri, text)) { const w = workspaceFor(uri, docs); found = symbolIndex(w.files).results.find((x) => x.path === w.path)?.diagnostics ?? []; } } catch { found = []; }
         respond(msg.id, found.filter((d) => d.fix && (!at || (d.line - 1 >= at.start.line && d.line - 1 <= at.end.line))).map((d) => {
+          // A fix that replaces exactly what is written (xs.count(1) -> the count of 1 in xs).
+          if (d.fix.replace) { const r = d.fix.replace; return { title: d.fix.title, kind: 'quickfix', isPreferred: true, diagnostics: [toCoreDiagnostic(d, lines, uri)], edit: { changes: { [uri]: [{ range: { start: { line: r.line - 1, character: r.col - 1 }, end: { line: r.line - 1, character: r.end - 1 } }, newText: r.text }] } } }; }
           const indent = /^\s*/.exec(lines[d.fix.like - 1] ?? '')[0], eol = { line: d.fix.after - 1, character: (lines[d.fix.after - 1] ?? '').length };
           return { title: d.fix.title, kind: 'quickfix', diagnostics: [toCoreDiagnostic(d, lines, uri)], edit: { changes: { [uri]: [{ range: { start: eol, end: eol }, newText: d.fix.lines.map((l) => `\n${indent}${l}`).join('') }] } } };
         }));

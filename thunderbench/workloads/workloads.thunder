@@ -1,0 +1,118 @@
+# ThunderBench workloads: three everyday batches. The inputs are made from a seed, the same way in every
+# language, so every version works on exactly the same refunds, invoices, and orders.
+
+A Request has:
+  Amount is money
+  Days is whole number
+  Refunded is yes/no
+
+An Invoice has:
+  Prices is list of money
+  Rate is number
+
+An Order has:
+  Region is text
+  Price is money
+  Quantity is whole number
+
+# The next number after a seed (a fixed formula, so every language makes the same inputs).
+To next number:
+  Receive seed
+  Give (seed * 1103515245 + 12345) mod 2147483648
+
+# ── Refunds: a batch of refund requests, each approved or sent to a person ──────────────────────────────────────
+
+To make requests:
+  Receive seed and size
+  Set requests to an empty list
+  Set x to seed
+  Repeat size times:
+    x becomes next number(x)
+    Set cents to (x mod 801) * 25
+    x becomes next number(x)
+    Set days to x mod 61
+    x becomes next number(x)
+    Add a Request with amount $0.01 * cents and days days and refunded (x mod 10 is 0) to requests
+  Give requests
+
+To decide refund:
+  Receive request
+  When request's refunded is true:
+    Give "review"
+  When request's amount is at most $100 and request's days is at most 30:
+    Give "approve"
+  Give "review"
+
+To decide refunds:
+  Receive requests
+  Set approved to 0
+  Set approved total to $0
+  For each request in requests:
+    When decide refund(request) is "approve":
+      Increase approved by 1
+      Increase approved total by request's amount
+  Give "{approved} approved, {approved total}"
+
+# ── Invoices: what each customer pays, with a discount for big orders, then tax rounded to the cent ─────────────
+
+To make invoices:
+  Receive seed and size
+  Set rates to [7.25%, 8%, 8.875%, 6.5%]
+  Set invoices to an empty list
+  Set x to seed
+  Repeat size times:
+    Set prices to an empty list
+    x becomes next number(x)
+    Repeat x mod 8 + 1 times:
+      x becomes next number(x)
+      Add $0.01 * (x mod 20000 + 1) to prices
+    x becomes next number(x)
+    Add an Invoice with prices prices and rate rates at (x mod 4 + 1) to invoices
+  Give invoices
+
+To total invoice:
+  Receive invoice
+  Set subtotal to the sum of invoice's prices
+  When subtotal is at least $200:
+    Set subtotal to subtotal - 10% of subtotal
+  Set tax to round (subtotal * invoice's rate) to 2 places
+  Give round (subtotal + tax) to 2 places
+
+To total invoices:
+  Receive invoices
+  Set grand total to $0
+  Set large to 0
+  For each invoice in invoices:
+    Set total to total invoice(invoice)
+    Increase grand total by total
+    When total is above $500:
+      Increase large by 1
+  Give "{large} above $500, {grand total}"
+
+# ── Orders: keep the large orders from one region and add them up ──────────────────────────────────────────────
+
+To make orders:
+  Receive seed and size
+  Set regions to ["north", "south", "east", "west"]
+  Set orders to an empty list
+  Set x to seed
+  Repeat size times:
+    x becomes next number(x)
+    Set region to regions at (x mod 4 + 1)
+    x becomes next number(x)
+    Set price to $0.01 * (x mod 50000 + 1)
+    x becomes next number(x)
+    Add an Order with region region and price price and quantity x mod 20 + 1 to orders
+  Give orders
+
+To sum orders:
+  Receive orders
+  Set kept to orders where region is "north" and quantity is at least 5
+  Set revenue to $0
+  For each order in kept:
+    Increase revenue by order's price * order's quantity
+  Give "{count of kept} kept, {revenue}, largest {the largest of price from kept}"
+
+say decide refunds(make requests(7, 1000))
+say total invoices(make invoices(7, 1000))
+say sum orders(make orders(7, 1000))

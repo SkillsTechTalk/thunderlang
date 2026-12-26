@@ -120,7 +120,8 @@ export function goToolchain() {
 }
 
 // A program that names modules is built from what is here (go mod tidy gets it), so a build never goes to the network.
-const goEnv = (outDir) => ({ ...process.env, GOTOOLCHAIN: 'local', ...(modulesOf(outDir) ? { GOFLAGS: '-mod=readonly', GOPROXY: 'off' } : { GOFLAGS: '-mod=mod' }), GO111MODULE: 'on', CGO_ENABLED: '0' });
+// THUNDER_OFFLINE=1 turns the module proxy off for every program, so Go never reaches the network then.
+const goEnv = (outDir) => ({ ...process.env, GOTOOLCHAIN: 'local', ...(modulesOf(outDir) ? { GOFLAGS: '-mod=readonly', GOPROXY: 'off' } : { GOFLAGS: '-mod=mod', ...(process.env.THUNDER_OFFLINE === '1' ? { GOPROXY: 'off' } : {}) }), GO111MODULE: 'on', CGO_ENABLED: '0' });
 
 /**
  * Build the Go module in outDir (the program, or with `tests` its Test blocks) and run it in the folder `cwd`.
@@ -131,7 +132,8 @@ export function runGo(outDir, { tests = false, cwd = outDir, stdio = 'pipe', tim
   if (go.error) return { status: 2, stdout: '', stderr: `${go.error}\n`, error: go.error };
   const bin = join(outDir, '.run', process.platform === 'win32' ? 'program.exe' : 'program');
   rmSync(dirname(bin), { recursive: true, force: true });
-  const modules = modulesOf(outDir); if (modules) restoreLock(cwd, 'go', modules, outDir, ['go.mod', 'go.sum']);
+  const modules = modulesOf(outDir), lock = modules ? restoreLock(cwd, 'go', modules, outDir, ['go.mod', 'go.sum']) : null;
+  if (lock?.error) return { status: 2, stdout: '', stderr: `${lock.error}\n`, error: lock.error };
   const args = ['build', '-trimpath', '-o', bin, ...(tests ? ['-tags', 'thundertests'] : []), '.'];
   let b = spawnSync(go.cmd, args, { cwd: outDir, encoding: 'utf8', env: goEnv(outDir) });
   // A module that is not here yet is fetched, as 2.6.2 did (THUNDER_OFFLINE=1 stops and says the command instead).

@@ -565,6 +565,7 @@ export class ExprParser {
     return e;
   }
   postfix(s, o) {
+    const first = s.peek();
     let e = this.primary(s, o);
     for (;;) {
       const t = s.peek();
@@ -666,10 +667,14 @@ export class ExprParser {
         e = { k: 'replacing', text: e, from, to: this.unary(s, { ...o, noAnd: true }), line: s.line };
       } else if (isSym(t, '.') && s.peek(1)?.t === 'word') {
         s.next();
-        const attr = s.next().text;
+        const name = s.next(), attr = name.text, open = isSym(s.peek(), '(') ? s.peek() : null;
         let args = null;
-        if (isSym(s.peek(), '(')) args = this.parenArgs(s);
+        if (open) args = this.parenArgs(s);
         e = { k: 'dot', obj: e, attr, args, line: s.line };
+        // Where it is written (columns from 1, end not included), for a fix that replaces exactly it. Not enumerable:
+        // the tree compares and prints as before.
+        const last = s.ts[s.i - 1];
+        if (first?.col && last?.col && first.line === last.line) Object.defineProperty(e, 'span', { value: { line: first.line, col: first.col, dot: t.col, open: open?.col ?? null, end: last.col + (last === name ? attr.length : 1) } });
       } else return e;
     }
   }

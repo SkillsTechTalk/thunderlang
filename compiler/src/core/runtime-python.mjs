@@ -1905,6 +1905,7 @@ def _read_store(path, cls, kinds):
     try:
         rows = _read_data(text)
     except json.JSONDecodeError as error:
+        error = _comma_too_many(error)
         raise ConversionFailed("%s is not a list Thunder can read (%s (line %d, column %d))." % (path, error.msg, error.lineno, error.colno))
     except ValueError as error:
         raise ConversionFailed("%s is not a list Thunder can read (%s)." % (path, error))

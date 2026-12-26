@@ -89,6 +89,19 @@ libraries, exported Go functions and Rust crate functions. Each call uses the li
 target stops and tells you which target to choose. [Try the examples and check the limits](./docs/core.md#libraries).
 For everything else, read and change your existing code in Thunder.
 
+**New in 2.9.0** ([everything that changed](./compiler/CHANGELOG.md)):
+
+- **What your promises leave open.** `thunder prove refund.thunder --complete` finds an input where your promises allow
+  two answers, or none, and says what the rule actually gives there, with a test to keep it. A refund rule changed from
+  "at most $100" to "less than $100" used to pass every test and promise; now the check shows it. [Claims](./docs/claims.md).
+- **Proofs about a list.** Say the most items with a `Needs` line (`Needs the count of scores is at most 4`); every
+  result says "Proven for lists of up to 4 items", never "for every input".
+- **Saved lists on Rust**, with the same file bytes as Python, TypeScript and Go; an expense journal example moves
+  between languages. **Safer lock files**: a damaged one is kept and explained, never overwritten; offline runs make no
+  network request.
+- **`thunder test --all-targets --jobs`** checks the six languages at the same time. Running one file is no longer
+  blocked by an unrelated file beside it. [Two demos to try first](./docs/try-thunder.md).
+
 **New in 2.8.0** ([everything that changed](./compiler/CHANGELOG.md)):
 
 - **Claims written in the rule.** `Needs` says what callers must make true; `Promise "<name>": …` says what the

@@ -61,3 +61,19 @@ export function libraryNameProblem(name, home) {
   if (!own && !home.version) return `Name the version of "${name}": Use "${name}" from Go version "v1.6.0" as <name>.`;
   return null;
 }
+
+// The target each refusal of a library points to: a Python module, an npm package, a .NET library, and TC412's own.
+const NEEDS = { __proto__: null, TC405: 'python', TC408: 'typescript', TC409: 'csharp', TC412: null };
+/**
+ * A library refusal with where its import is: { import, col, length } (1-based column of the name as written, quotes
+ * included), the selected `target` ("engine" for the Thunder engine) and the `alternative` that can use it. Other
+ * diagnostics are given back as they are. The words of the message do not change.
+ */
+export function atImport(d, source, info, target, engine = null) {
+  if (!(d.code in NEEDS)) return d;
+  const m = (info?.modules ?? []).find((x) => x.line === d.line && !info.imported?.has(x)); if (!m) return d;
+  const text = String(source ?? '').split('\n')[d.line - 1] ?? '';
+  let col = text.indexOf(`"${m.module}"`), length = m.module.length + 2;
+  if (col < 0) { const w = new RegExp(`(?<![\\w.])${m.module.replace(/[.]/g, '\\.')}(?![\\w.])`).exec(text); col = w ? w.index : -1; length = m.module.length; }
+  return { ...d, import: m.module, ...(col >= 0 ? { col: col + 1, length } : {}), target: engine === 'thunder' ? 'engine' : target, alternative: NEEDS[d.code] ?? HOMES[m.ecosystem]?.target ?? null };
+}

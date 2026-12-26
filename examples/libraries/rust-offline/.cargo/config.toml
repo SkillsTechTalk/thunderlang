@@ -1,0 +1,6 @@
+# Cargo reads crates from ./vendor instead of crates.io while it runs in this folder: the example needs no network.
+[source.crates-io]
+replace-with = "local-fixtures"
+
+[source.local-fixtures]
+directory = "vendor"
