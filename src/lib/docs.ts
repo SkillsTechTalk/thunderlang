@@ -61,6 +61,7 @@ const DOC_ORDER = [
   "what-thunder-checks",
   "claims",
   "try-thunder",
+  "coverage-matrix",
   "pilot-a-rule",
   "move-a-rule",
   "workers",
@@ -176,6 +177,7 @@ const DOC_LABELS: Record<string, string> = {
   "evidence-words": "Evidence words: how strongly something is checked",
   "what-thunder-checks": "What Thunder checks, and what it doesn't",
   "try-thunder": "Try Thunder on your own work",
+  "coverage-matrix": "What runs, is checked, and is proved",
   "pilot-a-rule": "Pilot one rule in a service you already have",
   "move-a-rule": "Move a rule into Thunder, and back out",
   "workers": "Several workers, one queue: every order they can work in",
@@ -268,6 +270,7 @@ const DOC_BLURBS: Record<string, string> = {
   "meaning": "Decimals, division, rounding, text, nothing, changing values, errors, large numbers, and effects: the same on every target, each rule tied to its tests.",
   "what-thunder-checks": "Each safety check in Thunder: what it does, how far it goes, and the test that shows it.",
   "try-thunder": "Two demos you can run, the limits that matter today, a pilot checklist, and how to report a bug.",
+  "coverage-matrix": "For 16 language features, on the engine and six languages: what runs, what is checked, and what is proved, generated from the compiler.",
   "pilot-a-rule": "One function, one claims file, and a report on each pull request. Nothing blocks until you decide it should.",
   "move-a-rule": "The old code answers until you say otherwise, both are compared, and going back is one setting.",
   "workers": "Find the order of events that pays someone twice: every order is tried, within limits you can see.",
@@ -374,7 +377,7 @@ const DOC_CATEGORIES: { title: string; blurb: string; slugs: string[] }[] = [
   {
     title: "Build and verify",
     blurb: "From source to proof, editor, and adapters.",
-    slugs: ["what-thunder-checks", "evidence-words", "claims", "try-thunder", "pilot-a-rule", "move-a-rule", "workers", "runtime-enforcement", "compiler-contract", "proof-matrix", "editor-support", "reading-kit", "structured-editing", "graph-to-source", "export-adapters", "import-adapters", "schema-migrations"],
+    slugs: ["what-thunder-checks", "evidence-words", "claims", "try-thunder", "coverage-matrix", "pilot-a-rule", "move-a-rule", "workers", "runtime-enforcement", "compiler-contract", "proof-matrix", "editor-support", "reading-kit", "structured-editing", "graph-to-source", "export-adapters", "import-adapters", "schema-migrations"],
   },
   {
     title: "Scale across a system",

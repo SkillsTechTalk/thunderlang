@@ -1,0 +1,469 @@
+{
+  "schema": "thunderbench-fair-manifest",
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "frozen": "2026-12-26",
+  "about": "The frozen rules of the fair comparison (fair.mjs). Any change to this file changes its sha256; fair.mjs then refuses to run until the file has a new version and is frozen again (fair.mjs --freeze), so results made under different rules are never compared. Every report shows the sha256.",
+  "generator": {
+    "formula": "next = (x * 1103515245 + 12345) mod 2147483648, starting from the seed; every version makes its inputs with this one formula, in the same order, so all versions work on the same data",
+    "seed": 7
+  },
+  "sizeClasses": {
+    "small": 100,
+    "realistic": 10000,
+    "large": 100000
+  },
+  "checkSizes": [
+    0,
+    1,
+    100,
+    1000,
+    10000
+  ],
+  "split": {
+    "tuning": "workloads that may be looked at when changing the compiler or the benchmark",
+    "holdout": "workloads kept apart: never used to tune the compiler, the runtime, or the benchmark. If one ever informs a fix, it stops being a holdout: move it to tuning in a new manifest version and add a fresh holdout"
+  },
+  "workloads": [
+    {
+      "id": "refunds",
+      "split": "tuning",
+      "program": "workloads.thunder",
+      "module": "workloads",
+      "make": "make_requests",
+      "work": "decide_refunds",
+      "hand": {
+        "python": "hand/workloads.py",
+        "rust": "hand/rust"
+      },
+      "reference": "reference.mjs refunds",
+      "rule": "approve each refund request of at most $100 and at most 30 days old, unless it was already refunded; count and add up the approved ones",
+      "domain": "amount $0.00 to $200.00 in steps of $0.25; days 0 to 60; one in ten already refunded",
+      "expected": {
+        "0": {
+          "result": "0 approved, $0.00"
+        },
+        "1": {
+          "result": "0 approved, $0.00"
+        },
+        "100": {
+          "result": "21 approved, $1,304.00"
+        },
+        "1000": {
+          "result": "218 approved, $11,679.25"
+        },
+        "10000": {
+          "result": "2326 approved, $119,191.50"
+        },
+        "100000": {
+          "result": "22878 approved, $1,145,568.25"
+        }
+      }
+    },
+    {
+      "id": "invoices",
+      "split": "tuning",
+      "program": "workloads.thunder",
+      "module": "workloads",
+      "make": "make_invoices",
+      "work": "total_invoices",
+      "hand": {
+        "python": "hand/workloads.py",
+        "rust": "hand/rust"
+      },
+      "reference": "reference.mjs invoices",
+      "rule": "each invoice: add up 1 to 8 prices, take 10% off at $200 or more, add tax rounded to the cent (half up), round the total to the cent; add them all up and count those above $500",
+      "domain": "prices $0.01 to $200.00; tax 7.25%, 8%, 8.875% or 6.5%",
+      "expected": {
+        "0": {
+          "result": "0 above $500, $0.00"
+        },
+        "1": {
+          "result": "0 above $500, $245.05"
+        },
+        "100": {
+          "result": "75 above $500, $58,795.50"
+        },
+        "1000": {
+          "result": "706 above $500, $580,204.04"
+        },
+        "10000": {
+          "result": "7153 above $500, $5,790,600.61"
+        },
+        "100000": {
+          "result": "71440 above $500, $57,903,456.97"
+        }
+      }
+    },
+    {
+      "id": "orders",
+      "split": "tuning",
+      "program": "workloads.thunder",
+      "module": "workloads",
+      "make": "make_orders",
+      "work": "sum_orders",
+      "hand": {
+        "python": "hand/workloads.py",
+        "rust": "hand/rust"
+      },
+      "reference": "reference.mjs orders",
+      "rule": "keep the orders from \"north\" with at least 5 items, add up price times quantity, and find the largest price; with no such orders there is no largest price, so every version must stop",
+      "domain": "region one of four; price $0.01 to $500.00; quantity 1 to 20",
+      "expected": {
+        "0": {
+          "stops": "the largest of an empty list"
+        },
+        "1": {
+          "result": "1 kept, $3,103.46, largest $163.34"
+        },
+        "100": {
+          "result": "21 kept, $64,497.46, largest $431.06"
+        },
+        "1000": {
+          "result": "207 kept, $715,264.82, largest $499.58"
+        },
+        "10000": {
+          "result": "2006 kept, $6,564,623.28, largest $499.66"
+        },
+        "100000": {
+          "result": "20083 kept, $65,626,356.26, largest $499.86"
+        }
+      }
+    },
+    {
+      "id": "fees",
+      "split": "tuning",
+      "program": "added.thunder",
+      "module": "added",
+      "make": "make_payments",
+      "work": "total_fees",
+      "hand": {
+        "python": "hand/added.py",
+        "rust": "hand/rust-added"
+      },
+      "reference": "reference-added.mjs fees",
+      "rule": "a progressive fee for each payment: 30 cents, plus 2.9% of the first $100, 2% of the part from $100 to $1,000, and 1% of the rest, rounded to the cent (half up); add up the fees and count those above $20",
+      "domain": "payment $0.01 to $5,000.00",
+      "expected": {
+        "0": {
+          "result": "0 above $20, $0.00 in fees"
+        },
+        "1": {
+          "result": "1 above $20, $28.01 in fees"
+        },
+        "100": {
+          "result": "84 above $20, $3,301.38 in fees"
+        },
+        "1000": {
+          "result": "774 above $20, $33,566.33 in fees"
+        },
+        "10000": {
+          "result": "8081 above $20, $350,317.98 in fees"
+        },
+        "100000": {
+          "result": "81375 above $20, $3,525,862.61 in fees"
+        }
+      }
+    },
+    {
+      "id": "groups",
+      "split": "tuning",
+      "program": "added.thunder",
+      "module": "added",
+      "make": "make_sales",
+      "work": "category_totals",
+      "hand": {
+        "python": "hand/added.py",
+        "rust": "hand/rust-added"
+      },
+      "reference": "reference-added.mjs groups",
+      "rule": "add up amount times quantity for each category, then list every category that has sales with its total, in alphabetical order",
+      "domain": "category one of eight lowercase names; amount $0.01 to $300.00; quantity 1 to 4",
+      "expected": {
+        "0": {
+          "result": ""
+        },
+        "1": {
+          "result": "office $190.02"
+        },
+        "100": {
+          "result": "books $7,467.04, games $6,584.28, garden $2,025.92, grocery $2,933.68, music $3,897.86, office $6,477.30, sports $1,764.80, toys $4,949.52"
+        },
+        "1000": {
+          "result": "books $73,401.08, games $78,132.44, garden $19,478.92, grocery $35,421.46, music $37,751.30, office $56,360.34, sports $18,955.52, toys $57,754.38"
+        },
+        "10000": {
+          "result": "books $728,793.20, games $761,176.88, garden $188,361.92, grocery $375,157.16, music $374,260.04, office $561,712.44, sports $187,511.60, toys $567,355.56"
+        },
+        "100000": {
+          "result": "books $7,465,471.84, games $7,476,501.60, garden $1,874,386.40, grocery $3,735,555.60, music $3,720,713.04, office $5,612,442.48, sports $1,887,261.12, toys $5,613,878.64"
+        }
+      }
+    },
+    {
+      "id": "search",
+      "split": "tuning",
+      "program": "added.thunder",
+      "module": "added",
+      "make": "make_search",
+      "work": "range_counts",
+      "hand": {
+        "python": "hand/added.py",
+        "rust": "hand/rust-added"
+      },
+      "reference": "reference-added.mjs search",
+      "rule": "sort the values (a new list each batch), then for each low count the values from low to low + 999 by two searches by halving; add the counts up",
+      "domain": "values and lows 0 to 999,999; as many lows as values",
+      "expected": {
+        "0": {
+          "result": "0 found in 0 ranges"
+        },
+        "1": {
+          "result": "0 found in 1 ranges"
+        },
+        "100": {
+          "result": "6 found in 100 ranges"
+        },
+        "1000": {
+          "result": "1052 found in 1000 ranges"
+        },
+        "10000": {
+          "result": "99318 found in 10000 ranges"
+        },
+        "100000": {
+          "result": "9991624 found in 100000 ranges"
+        }
+      }
+    },
+    {
+      "id": "reservations",
+      "split": "holdout",
+      "firstLook": "2026-12-26",
+      "program": "holdout.thunder",
+      "module": "holdout",
+      "make": "make_stockroom",
+      "work": "reserve_stock",
+      "hand": {
+        "python": "hand/holdout.py",
+        "rust": "hand/rust-holdout"
+      },
+      "reference": "reference-holdout.mjs reservations",
+      "rule": "50 products with stock; for each request in order: a returned one puts its quantity back; otherwise reserve it when there is at least that much stock, else refuse it; count the reserved and refused requests, the units out, and the stock left (each batch starts from the same stock)",
+      "domain": "stock 1 to 20 per product; product 1 to 50; quantity 1 to 5; one in four returned",
+      "expected": {
+        "0": {
+          "result": "0 reserved, 0 refused, 0 units out, 511 left"
+        },
+        "1": {
+          "result": "0 reserved, 0 refused, 0 units out, 512 left"
+        },
+        "100": {
+          "result": "64 reserved, 11 refused, 178 units out, 402 left"
+        },
+        "1000": {
+          "result": "333 reserved, 417 refused, 908 units out, 330 left"
+        },
+        "10000": {
+          "result": "2393 reserved, 5107 refused, 6973 units out, 1041 left"
+        },
+        "100000": {
+          "result": "24321 reserved, 50679 refused, 72185 units out, 3356 left"
+        }
+      }
+    },
+    {
+      "id": "limits",
+      "split": "holdout",
+      "firstLook": "2026-12-26",
+      "program": "holdout.thunder",
+      "module": "holdout",
+      "make": "make_portfolios",
+      "work": "check_limits",
+      "hand": {
+        "python": "hand/holdout.py",
+        "rust": "hand/rust-holdout"
+      },
+      "reference": "reference-holdout.mjs limits",
+      "rule": "for each portfolio, count the positions worth more than 25% of the portfolio's total (exactly, no rounding); count them, the portfolios with any, and add up every total",
+      "domain": "2 to 10 positions per portfolio; each $0.01 to $10,000.00",
+      "expected": {
+        "0": {
+          "result": "0 positions above 25% in 0 portfolios, $0.00 held"
+        },
+        "1": {
+          "result": "2 positions above 25% in 1 portfolios, $9,322.73 held"
+        },
+        "100": {
+          "result": "111 positions above 25% in 64 portfolios, $2,968,018.40 held"
+        },
+        "1000": {
+          "result": "1080 positions above 25% in 623 portfolios, $30,107,831.91 held"
+        },
+        "10000": {
+          "result": "10780 positions above 25% in 6303 portfolios, $300,067,146.94 held"
+        },
+        "100000": {
+          "result": "107799 positions above 25% in 62852 portfolios, $2,996,705,525.67 held"
+        }
+      }
+    }
+  ],
+  "entries": [
+    {
+      "id": "engine",
+      "label": "Thunder engine",
+      "kind": "thunder",
+      "status": "measured",
+      "what": "the program on the Thunder engine, in Node (the engine compiles it when the process starts)"
+    },
+    {
+      "id": "python-generated",
+      "label": "Python (from Thunder)",
+      "kind": "thunder",
+      "status": "measured",
+      "what": "the Python thunder build writes, with its runtime"
+    },
+    {
+      "id": "rust-generated",
+      "label": "Rust (from Thunder)",
+      "kind": "thunder",
+      "status": "measured",
+      "what": "the Rust thunder build --target rust writes, with its runtime, built with cargo build --release"
+    },
+    {
+      "id": "python-hand",
+      "label": "Python (by hand)",
+      "kind": "baseline",
+      "status": "measured",
+      "what": "idiomatic plain Python: Decimal for money, int for whole numbers"
+    },
+    {
+      "id": "rust-hand",
+      "label": "Rust (by hand)",
+      "kind": "baseline",
+      "status": "measured",
+      "what": "idiomatic release Rust, standard library only: whole cents in i64, every money sum checked"
+    },
+    {
+      "id": "rattle",
+      "label": "Rattle (proof-enabled)",
+      "kind": "baseline",
+      "status": "not run",
+      "reason": "Rattle is not installed on this machine and no pinned revision is set up; nothing is measured or claimed"
+    },
+    {
+      "id": "native",
+      "label": "Thunder native path",
+      "kind": "thunder",
+      "status": "not run",
+      "reason": "Thunder has no native code path yet; nothing is measured or claimed"
+    }
+  ],
+  "comparisons": [
+    {
+      "id": "rust-generated/rust-hand",
+      "subject": "rust-generated",
+      "baseline": "rust-hand",
+      "goal": true,
+      "question": "Is the Rust Thunder writes as fast as handwritten release Rust, with no more than 10% more memory?"
+    },
+    {
+      "id": "engine/rust-hand",
+      "subject": "engine",
+      "baseline": "rust-hand",
+      "goal": false,
+      "question": "The Thunder engine against handwritten Rust"
+    },
+    {
+      "id": "python-generated/python-hand",
+      "subject": "python-generated",
+      "baseline": "python-hand",
+      "goal": false,
+      "question": "The Python Thunder writes against handwritten Python"
+    },
+    {
+      "id": "engine/python-hand",
+      "subject": "engine",
+      "baseline": "python-hand",
+      "goal": false,
+      "question": "The Thunder engine against handwritten Python"
+    },
+    {
+      "id": "rust-generated/rattle",
+      "subject": "rust-generated",
+      "baseline": "rattle",
+      "goal": false,
+      "question": "Thunder's Rust against proof-enabled Rattle binaries"
+    },
+    {
+      "id": "native/rust-hand",
+      "subject": "native",
+      "baseline": "rust-hand",
+      "goal": false,
+      "question": "A Thunder native path against handwritten Rust"
+    }
+  ],
+  "statistics": {
+    "pair": "one round runs one batch in every measured version, in a random order (a new seeded shuffle each round); two versions' batches in the same round are a pair",
+    "session": "a session starts every version's process again (a separate process launch per version and case), makes the inputs, and runs the warm-up batches before its rounds; sessions from separate fair.mjs launches can be merged with fair.mjs report",
+    "warmups": 5,
+    "defaultSessions": 3,
+    "defaultPairsPerSession": 10,
+    "minPairs": 30,
+    "minSessions": 3,
+    "orderSeed": 20261226,
+    "statistic": "ratio = total subject time / total baseline time over the pairs (ns, measured inside each process around one batch)",
+    "bootstrap": {
+      "method": "percentile bootstrap that keeps each pair together and resamples pairs within each session",
+      "resamples": 2000,
+      "confidence": 0.95,
+      "seed": 1
+    },
+    "memory": "peak resident size of each version's whole process in each session (/usr/bin/time); ratio = the subject's largest / the baseline's largest; not measured when /usr/bin/time is missing"
+  },
+  "decision": {
+    "timeRatioUpper95": 1,
+    "memoryRatio": 1.1,
+    "statuses": {
+      "met": "enough pairs and sessions, the upper end of the 95% interval of the time ratio <= timeRatioUpper95, and the memory ratio <= memoryRatio",
+      "missed": "enough pairs and sessions, and the upper end of the interval is above timeRatioUpper95 or the memory ratio is above memoryRatio (a slower subject is missed)",
+      "inconclusive": "fewer pairs or sessions than the rule needs, or memory not measured",
+      "invalid": "a version in the comparison gave a wrong answer somewhere in this workload: its times are not used",
+      "unsupported": "the target refused the program (the refusal is shown)",
+      "unavailable": "a tool the version needs is not installed here, or it was not measured",
+      "failed": "a build or a process failed",
+      "timeout": "a process took longer than its budget",
+      "not run": "the manifest lists the entry as not run, or nothing was timed (correctness only)"
+    },
+    "noFalseWin": "only met is a result in Thunder's favor; every other status is never counted as one"
+  },
+  "budgets": {
+    "buildMs": 600000,
+    "readyMs": 300000,
+    "batchMs": 120000
+  },
+  "failureBehavior": {
+    "wrongAnswer": "every answer (correctness run and every timed batch) is checked against the expected answer in this manifest; a wrong one makes the workload invalid for that version",
+    "expectedStop": "where the expected answer is a stop, the version must exit 1; any other exit, or an answer, is wrong",
+    "crash": "a process that exits other than as expected is failed, with its last error line",
+    "timeout": "a process that does not become ready within readyMs, or a batch that takes longer than batchMs, is killed and is timeout",
+    "refusedBuild": "thunder build refusing the program for a target is unsupported, with the refusal",
+    "missingTool": "no Python, or no rustc and cargo: unavailable, with the reason"
+  },
+  "toolsRecorded": [
+    "os",
+    "cpu",
+    "cores",
+    "memory",
+    "node",
+    "python",
+    "rustc",
+    "cargo",
+    "RUSTFLAGS",
+    "compiler version",
+    "git revision and whether it had uncommitted changes",
+    "load average at start and end",
+    "memory tool"
+  ],
+  "sha256": "c4a32c05c07cddc2d5a092e33700bf3edddb4bfb8fc77b586cf31503ba4e70b1"
+}

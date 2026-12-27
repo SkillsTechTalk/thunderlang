@@ -1,0 +1,8 @@
+# The ThunderBench Rattle tasks (Thunder Core). Each .thunder file here is its own program; run.mjs checks each one.
+[project]
+name = "thunderbench-rattle-tasks"
+version = "0.1.0"
+
+[build]
+target = "python"
+source = "."

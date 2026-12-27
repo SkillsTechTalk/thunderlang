@@ -1,11 +1,14 @@
 // The workload benchmark's three batches, written by hand in plain Rust (standard library only, no Thunder runtime).
 //   program <workload> <seed> <size> <warmups> <samples>
 // Prints one JSON line: the answer, the time to make the inputs, and one time per measured batch (ns).
+//   program --serve <workload> <seed> <size> <warmups>
+// The fair comparison's mode (fair.mjs): one batch for each "run" line on stdin (see serve.rs).
 //
 // Money is a whole number of cents (i64); a tax is worked out in millionths of a cent (i128) and rounded half up.
 // Bounds: every amount, sum, and product must fit in i64 cents (about 92 million million dollars). Every sum is
 // checked: one that would not fit stops the program (exit 1) instead of giving a wrong number. The Thunder
 // versions have no such bound (their whole numbers have no limit). The inputs in this benchmark stay far below it.
+mod serve;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -137,6 +140,17 @@ fn measure<D>(data: D, work: fn(&D) -> Result<String, String>, warmups: usize, s
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let n = |i: usize| -> i64 { a[i].parse().expect("a whole number") };
+    if a.len() == 6 && a[1] == "--serve" {
+        let (seed, size, warmups) = (n(3), n(4) as usize, n(5) as usize);
+        let out = match a[2].as_str() {
+            "refunds" => serve::serve(|| make_requests(seed, size), |d| decide_refunds(d), warmups),
+            "invoices" => serve::serve(|| make_invoices(seed, size), |d| total_invoices(d), warmups),
+            "orders" => serve::serve(|| make_orders(seed, size), |d| sum_orders(d), warmups),
+            other => Err(format!("no workload called {}", other)),
+        };
+        if let Err(e) = out { eprintln!("{}", e); std::process::exit(1); }
+        return;
+    }
     let (workload, seed, size, warmups, samples) = (a[1].as_str(), n(2), n(3) as usize, n(4) as usize, n(5) as usize);
     let t0 = Instant::now();
     let out = match workload {

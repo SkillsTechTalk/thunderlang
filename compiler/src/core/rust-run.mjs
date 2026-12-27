@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { toRust, pythonOnlyUses, exportedRustNames, rs } from './target-rust.mjs';
+import { toRust, pythonOnlyUses, exportedRustNames, rs, rustSpeedups } from './target-rust.mjs';
 import { npmRefusals, dotnetRefusals, httpRefusals } from './target-typescript.mjs';
 import { lastOf } from './typescript-run.mjs';
 import { diag } from './diagnostics.mjs';
@@ -20,6 +20,13 @@ import { restoreLock, saveLock } from './library-lock.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** The runtime the compiled Rust uses: thunder_runtime.rs, a line-by-line port of the engine's value code. */
 export const RUST_RUNTIME = readFileSync(join(HERE, 'rust', 'thunder_runtime.rs'), 'utf8');
+/**
+ * The runtime as it is written next to a program: RUST_RUNTIME, with each of its speed-ups that THUNDER_RUST_REFERENCE
+ * names switched off (const SPEEDUP_<NAME>: bool = false), so the reference code runs instead.
+ */
+export function rustRuntime(speedups = rustSpeedups()) {
+  return RUST_RUNTIME.replace(/^const SPEEDUP_([A-Z]+): bool = true;$/gm, (line, name) => (speedups.has(name.toLowerCase()) ? line : `const SPEEDUP_${name}: bool = false;`));
+}
 
 /** The Rust module for a Thunder module (always a valid Rust name, never a keyword or the runtime's). */
 export const rustModule = (m) => `m_${m}`;
@@ -111,7 +118,7 @@ export function writeRust(results, outDir, { entryModule = null } = {}) {
   const files = compileRust(results);
   for (const [m, text] of Object.entries(files)) writeFileSync(join(outDir, `${m}.rs`), text);
   writeFileSync(join(outDir, 'main.rs'), mainRs(results, entryModule));
-  writeFileSync(join(outDir, 'thunder_runtime.rs'), RUST_RUNTIME);
+  writeFileSync(join(outDir, 'thunder_runtime.rs'), rustRuntime());
   const libraries = librariesOf(results, 'rust'), crates = [...new Map(libraries.filter((m) => m.version).map((m) => [m.package ?? m.module.split('::')[0], m.version]))].sort(([a], [b]) => (a < b ? -1 : 1));
   if (libraries.length) writeFileSync(join(outDir, 'thunder_libraries.rs'), RUST_LIBRARIES); else rmSync(join(outDir, 'thunder_libraries.rs'), { force: true });
   const toml = `${crates.length ? `# Thunder: ${crates.map((c) => c.join(' ')).join(', ')}\n${CARGO_TOML.replace(': no dependencies.', ', once the crates are fetched.')}\n[dependencies]\n${crates.map(([n, v]) => `${n} = { package = "${n}", version = "=${v}" }`).join('\n')}\n` : CARGO_TOML}`;
@@ -160,15 +167,36 @@ export function rustTargetDir(outDir) {
   return join(tmpdir(), `thunder-rust-${createHash('sha256').update(at).digest('hex').slice(0, 16)}`);
 }
 
-/** Build the Cargo project in `outDir` (offline). { ok, binary, output }. */
-export function buildRust(outDir) {
+/** Build the Cargo project in `outDir` (offline). { ok, binary, output }. With release, Cargo's release profile. */
+export function buildRust(outDir, { release = false } = {}) {
   const tc = rustToolchain();
   if (tc.error) return { ok: false, output: tc.error, missing: true };
   const target = rustTargetDir(outDir);
-  if (!tc.cargo) return buildWithRustc(outDir, join(target, 'program'));
-  const r = spawnSync(tc.cargo, ['build', '--offline', '--quiet', '--manifest-path', join(outDir, 'Cargo.toml'), '--target-dir', target], { encoding: 'utf8' });
+  if (!tc.cargo) return buildWithRustc(outDir, join(target, release ? 'release' : 'debug', 'program'), { release });
+  const r = spawnSync(tc.cargo, ['build', ...(release ? ['--release'] : []), '--offline', '--quiet', '--manifest-path', join(outDir, 'Cargo.toml'), '--target-dir', target], { encoding: 'utf8' });
   if (r.status !== 0) return { ok: false, output: `${r.stdout}${r.stderr}`.trim() };
-  return { ok: true, binary: join(target, 'debug', process.platform === 'win32' ? 'program.exe' : 'program') };
+  return { ok: true, binary: join(target, release ? 'release' : 'debug', process.platform === 'win32' ? 'program.exe' : 'program') };
+}
+
+/**
+ * Build the Cargo project, fetching crates the program names when they are not here yet (unless THUNDER_OFFLINE=1),
+ * with the lock file kept in `cwd`. { ok, binary } or { ok: false, status: 2, stderr, error }.
+ */
+function buildFetching(outDir, cwd, { release = false } = {}) {
+  const crates = cratesOf(outDir), lock = crates ? restoreLock(cwd, 'rust', crates, outDir, ['Cargo.lock']) : null;
+  if (lock?.error) return { ok: false, status: 2, stdout: '', stderr: `${lock.error}\n`, error: lock.error };
+  let b = buildRust(outDir, { release });
+  // Crates that are not here yet are fetched, as 2.6.2 did (THUNDER_OFFLINE=1 stops and says the command instead); with
+  // a lock file, Cargo.lock is already in place, so the locked versions are what comes down.
+  if (!b.ok && !b.missing && crates && process.env.THUNDER_OFFLINE !== '1' && /no matching package|failed to (download|select a version|get|load source)|--offline|offline was specified/.test(b.output)) {
+    const tc = rustToolchain();
+    if (tc.cargo && spawnSync(tc.cargo, ['fetch', '--quiet', '--manifest-path', join(outDir, 'Cargo.toml')], { encoding: 'utf8' }).status === 0) b = buildRust(outDir, { release });
+  }
+  if (b.ok && crates) saveLock(cwd, 'rust', crates, outDir, ['Cargo.lock']);
+  const wrong = !b.ok && !b.missing && existsSync(join(outDir, 'thunder_libraries.rs')) ? libraryProblem(outDir, b.output) : null;
+  if (wrong) return { ok: false, status: 2, stdout: '', stderr: `${wrong}\n`, error: wrong };
+  if (!b.ok) return { ok: false, status: 2, stdout: '', stderr: b.missing ? `${b.output}\n` : `The generated Rust did not build:\n${b.output}\n`, error: b.output, missing: b.missing };
+  return b;
 }
 
 /**
@@ -176,20 +204,25 @@ export function buildRust(outDir) {
  * { status: 2, stderr } when Rust is missing or the generated code does not build.
  */
 export function runRust(outDir, { tests = false, cwd = outDir, stdio = 'pipe', timeout } = {}) {
-  const crates = cratesOf(outDir), lock = crates ? restoreLock(cwd, 'rust', crates, outDir, ['Cargo.lock']) : null;
-  if (lock?.error) return { status: 2, stdout: '', stderr: `${lock.error}\n`, error: lock.error };
-  let b = buildRust(outDir);
-  // Crates that are not here yet are fetched, as 2.6.2 did (THUNDER_OFFLINE=1 stops and says the command instead); with
-  // a lock file, Cargo.lock is already in place, so the locked versions are what comes down.
-  if (!b.ok && !b.missing && crates && process.env.THUNDER_OFFLINE !== '1' && /no matching package|failed to (download|select a version|get|load source)|--offline|offline was specified/.test(b.output)) {
-    const tc = rustToolchain();
-    if (tc.cargo && spawnSync(tc.cargo, ['fetch', '--quiet', '--manifest-path', join(outDir, 'Cargo.toml')], { encoding: 'utf8' }).status === 0) b = buildRust(outDir);
-  }
-  if (b.ok && crates) saveLock(cwd, 'rust', crates, outDir, ['Cargo.lock']);
-  const wrong = !b.ok && !b.missing && existsSync(join(outDir, 'thunder_libraries.rs')) ? libraryProblem(outDir, b.output) : null;
-  if (wrong) return { status: 2, stdout: '', stderr: `${wrong}\n`, error: wrong };
-  if (!b.ok) return { status: 2, stdout: '', stderr: b.missing ? `${b.output}\n` : `The generated Rust did not build:\n${b.output}\n`, error: b.output };
+  const b = buildFetching(outDir, cwd);
+  if (!b.ok) { const { ok, missing, ...failed } = b; return failed; }
   return spawnSync(b.binary, tests ? ['--tests'] : [], { cwd, stdio, timeout, encoding: 'utf8' });
+}
+
+/**
+ * thunder build --target rust --release: the program as one optimized executable at `binaryOut`. Cargo's release
+ * profile, the standard library linked in, nothing else: it runs on a computer with no Thunder, Node, Python, or Rust
+ * (only the operating system's own C library, which every program there has). { ok, binary } or { ok: false, stderr }.
+ */
+export function releaseRust(outDir, binaryOut, { cwd = outDir } = {}) {
+  const b = buildFetching(outDir, cwd, { release: true });
+  if (!b.ok) return b;
+  mkdirSync(dirname(binaryOut), { recursive: true });
+  // Copied to a new file next to the place, then moved there in one step: a program that is running keeps its file.
+  const tmp = `${binaryOut}.thunder-${process.pid}`;
+  copyFileSync(b.binary, tmp);
+  renameSync(tmp, binaryOut);
+  return { ok: true, binary: binaryOut };
 }
 
 // ── Building with rustc directly, with the runtime compiled once and every program cached by its content ───────
@@ -197,14 +230,14 @@ export function runRust(outDir, { tests = false, cwd = outDir, stdio = 'pipe', t
 
 const CACHE = join(tmpdir(), 'thunder-rust-cache');
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24);
-let runtimeLib = null;
+const runtimeLibs = new Map();
 
-/** The runtime compiled once (optimized) as an rlib, cached by its text and the rustc version. */
-export function runtimeRlib() {
-  if (runtimeLib) return runtimeLib;
+/** The runtime compiled once (optimized) as an rlib, cached by its text (speed-ups switched as set) and the rustc version. */
+export function runtimeRlib(text = rustRuntime()) {
+  if (runtimeLibs.has(text)) return runtimeLibs.get(text);
   const tc = rustToolchain();
   if (tc.error) return { error: tc.error };
-  const dir = join(CACHE, `runtime-${sha(RUST_RUNTIME + tc.version)}`);
+  const dir = join(CACHE, `runtime-${sha(text + tc.version)}`);
   const lib = join(dir, 'libthunder_runtime.rlib');
   if (!existsSync(lib)) {
     // Built in a folder of its own (rustc writes its temporary object files next to the output, under the same names
@@ -213,31 +246,35 @@ export function runtimeRlib() {
     const work = mkdtempSync(join(CACHE, 'build-'));
     try {
       const srcPath = join(work, 'thunder_runtime.rs');
-      writeFileSync(srcPath, RUST_RUNTIME);
+      writeFileSync(srcPath, text);
       const tmpLib = join(work, 'libthunder_runtime.rlib');
       const r = spawnSync(tc.rustc, ['--edition', '2021', '--crate-type', 'rlib', '--crate-name', 'thunder_runtime', '-O', srcPath, '-o', tmpLib], { encoding: 'utf8' });
       if (r.status !== 0) return { error: `The Rust runtime did not build:\n${r.stderr}` };
-      if (!existsSync(join(dir, 'thunder_runtime.rs'))) writeFileSync(join(dir, 'thunder_runtime.rs'), RUST_RUNTIME);
+      if (!existsSync(join(dir, 'thunder_runtime.rs'))) writeFileSync(join(dir, 'thunder_runtime.rs'), text);
       if (!existsSync(lib)) renameSync(tmpLib, lib);
     } finally { rmSync(work, { recursive: true, force: true }); }
   }
-  runtimeLib = { lib, dir, version: tc.version };
-  return runtimeLib;
+  const made = { lib, dir, version: tc.version };
+  runtimeLibs.set(text, made);
+  return made;
 }
 
 /** Build outDir/main.rs with rustc against the cached runtime; the binary is cached by the sources' content. */
-export function buildWithRustc(outDir, binaryOut = null) {
-  const rt = runtimeRlib();
+export function buildWithRustc(outDir, binaryOut = null, { release = false } = {}) {
+  // The runtime written next to the program (its speed-ups as they were when it was written), else as set now.
+  let written = null;
+  try { written = readFileSync(join(outDir, 'thunder_runtime.rs'), 'utf8'); } catch { /* not written: the runtime as set now */ }
+  const rt = runtimeRlib(written ?? rustRuntime());
   if (rt.error) return { ok: false, output: rt.error, missing: /install it/.test(rt.error) };
   const sources = Object.entries(Object.fromEntries(['main.rs', ...listRs(outDir)].map((f) => [f, readFileSync(join(outDir, f), 'utf8')]))).sort();
-  const key = sha(JSON.stringify(sources) + rt.lib);
+  const key = sha(JSON.stringify(sources) + rt.lib + (release ? ' release' : ''));
   const cached = join(CACHE, 'bin', key, process.platform === 'win32' ? 'program.exe' : 'program');
   if (!existsSync(cached)) {
     mkdirSync(dirname(cached), { recursive: true });
     const work = mkdtempSync(join(CACHE, 'build-'));
     try {
       const tmpBin = join(work, process.platform === 'win32' ? 'program.exe' : 'program');
-      const r = spawnSync('rustc', ['--edition', '2021', '-C', 'opt-level=0', '-C', 'debuginfo=0', join(outDir, 'main.rs'), '--extern', `thunder_runtime=${rt.lib}`, '-L', rt.dir, '-o', tmpBin], { encoding: 'utf8' });
+      const r = spawnSync('rustc', ['--edition', '2021', '-C', `opt-level=${release ? 3 : 0}`, '-C', 'debuginfo=0', join(outDir, 'main.rs'), '--extern', `thunder_runtime=${rt.lib}`, '-L', rt.dir, '-o', tmpBin], { encoding: 'utf8' });
       if (r.status !== 0) return { ok: false, output: `${r.stdout}${r.stderr}`.trim() };
       if (!existsSync(cached)) renameSync(tmpBin, cached);
     } finally { rmSync(work, { recursive: true, force: true }); }

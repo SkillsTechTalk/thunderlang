@@ -1,0 +1,258 @@
+# Scanner receipts from offline devices, merged by a service. The totals must not depend on the order the receipts
+# arrive in, and a receipt that arrives twice must count once.
+#
+# A receipt is 8 bytes, little-endian: a 4-byte id, a 2-byte product, and a 2-byte quantity, each at least 1.
+# Thunder has no bytes type, so a receipt is a list of 8 whole numbers, each from 0 to 255 (one per byte), or the
+# same 8 bytes written as 16 hex digits.
+#
+# What the service keeps for each receipt id is a whole number, its state:
+#   0                          nothing seen yet
+#   product * 65536 + quantity one receipt (seen once, or the same receipt again)
+#   -1                         disputed: two different receipts with this id. It stays disputed, and is left out of
+#                              the totals.
+
+A Receipt has:
+  Id is whole number
+  Product is whole number
+  Quantity is whole number
+
+# --- Reading the bytes ---
+
+To two byte value with low as whole number and high as whole number:
+  Promise "fits in 2 bytes": when low is between 0 and 255 and high is between 0 and 255, the answer is between 0 and 65535
+  Promise "the low byte comes first": when low is between 0 and 255 and high is between 0 and 255, the answer mod 256 is low
+  Promise "the high byte comes second": when low is between 0 and 255 and high is between 0 and 255, the answer / 256 rounded down is high
+  Give low + high * 256
+
+To four byte value with b1 as whole number, b2 as whole number, b3 as whole number, and b4 as whole number:
+  Promise "fits in 4 bytes":
+    when b1 is between 0 and 255 and b2 is between 0 and 255 and b3 is between 0 and 255 and b4 is between 0 and 255, the answer is between 0 and 4294967295
+  Promise "the lowest byte comes first":
+    when b1 is between 0 and 255 and b2 is between 0 and 255 and b3 is between 0 and 255 and b4 is between 0 and 255, the answer mod 256 is b1
+  Promise "the second byte comes second":
+    when b1 is between 0 and 255 and b2 is between 0 and 255 and b3 is between 0 and 255 and b4 is between 0 and 255, the answer / 256 rounded down mod 256 is b2
+  Promise "the third byte comes third":
+    when b1 is between 0 and 255 and b2 is between 0 and 255 and b3 is between 0 and 255 and b4 is between 0 and 255, the answer / 65536 rounded down mod 256 is b3
+  Promise "the highest byte comes last":
+    when b1 is between 0 and 255 and b2 is between 0 and 255 and b3 is between 0 and 255 and b4 is between 0 and 255, the answer / 16777216 rounded down is b4
+  Give b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+
+To decode with bytes:
+  Stop with "A receipt is 8 bytes, but this one has {the count of bytes}." when the count of bytes is not 8
+  For each place from 1 to 8:
+    Set byte to bytes at place
+    Stop with "Byte {place} is {byte}, but a byte is a whole number from 0 to 255." when byte is not between 0 and 255
+  Set id to four byte value with bytes at 1, bytes at 2, bytes at 3, bytes at 4
+  Set product to two byte value with bytes at 5 and bytes at 6
+  Set quantity to two byte value with bytes at 7 and bytes at 8
+  Stop with "This receipt's id is 0, and every field of a receipt is at least 1." when id is 0
+  Stop with "This receipt's product is 0, and every field of a receipt is at least 1." when product is 0
+  Stop with "This receipt's quantity is 0, and every field of a receipt is at least 1." when quantity is 0
+  Give a Receipt with id id and product product and quantity quantity
+
+To hex bytes with digits:
+  Set digits to the lowercase of digits
+  Stop with "A receipt is 16 hex digits (8 bytes), but this one has {the length of digits}." when the length of digits is not 16
+  Set bytes to an empty list
+  For each place from 1 to 8:
+    Set pair to items (place * 2 - 1) to (place * 2) of digits
+    Set value to 0
+    For each digit in pair:
+      Stop with "\"{digit}\" is not a hex digit (0 to 9, a to f)." when "0123456789abcdef" does not contain digit
+      Set value to value * 16 + (the position of digit in "0123456789abcdef") - 1
+    Add value to bytes
+  Give bytes
+
+# The 8 bytes a scanner sends for a receipt: the same layout, each field cut into bytes, lowest byte first.
+To encode with id, product, and quantity:
+  Set id bytes to [id mod 256, id / 256 rounded down mod 256, id / 65536 rounded down mod 256, id / 16777216 rounded down]
+  Give id bytes + [product mod 256, product / 256 rounded down, quantity mod 256, quantity / 256 rounded down]
+
+# --- Merging ---
+
+To payload with receipt:
+  Give receipt's product * 65536 + receipt's quantity
+
+# The state of one receipt id after the state "a" meets "b". Used for each receipt that arrives, and to sync two
+# devices. Together the five promises say what the answer is for every pair of states.
+To combine with a as whole number and b as whole number:
+  Promise "nothing seen adds nothing": when a is 0, the answer is b
+  Promise "nothing seen adds nothing, on either side": when b is 0, the answer is a
+  Promise "a duplicate changes nothing": when a is b, the answer is a
+  Promise "disputed stays disputed": when a is -1 or b is -1, the answer is -1
+  Promise "two different receipts are disputed": when a is at least 1 and b is at least 1 and a is not b, the answer is -1
+  Give b when a is 0
+  Give a when b is 0 or a is b
+  Give -1
+
+# The state of one receipt id after all its receipts, the first one and then the rest, in the order they arrived.
+# The promises name no order: whatever the order, the answer is the receipt when they all agree, and -1 when not.
+To state after with first as whole number and rest as list of whole number:
+  Needs first is at least 1
+  Needs the count of rest is at most 5
+  Needs rest where it is below 1 is empty
+  Promise "receipts that agree give that receipt": when rest where it is not first is empty, the answer is first
+  Promise "two different receipts are disputed": when rest where it is not first is not empty, the answer is -1
+  Set state to first
+  For each next in rest:
+    Set state to combine with state and next
+  Give state
+
+# The service: the state of every receipt id, from receipts in the order they arrived.
+To merge with receipts:
+  Set states to an empty map
+  For each receipt in receipts:
+    Set states at receipt's id to combine with (states at receipt's id otherwise 0) and (payload with receipt)
+  Give states
+
+# Two sets of states, from two devices, merged into a new one. Neither is changed.
+To sync with mine as map of whole number to whole number and theirs as map of whole number to whole number:
+  Set merged to a copy of mine
+  For each id and state in theirs:
+    Set merged at id to combine with (merged at id otherwise 0) and state
+  Give merged
+
+# The totals for each product and the disputed ids, written as ([(product, total), …], [id, …]), smallest first.
+To summary with states as map of whole number to whole number:
+  Set totals to an empty map
+  Set disputed to an empty list
+  For each id and state in states sorted by key:
+    When state is -1:
+      Add "{id}" to disputed
+    Otherwise when state is above 0:
+      Set product to state / 65536 rounded down
+      Set totals at product to (totals at product otherwise 0) + state mod 65536
+  Set pairs to "({product}, {totals at product})" for each product in the keys of totals sorted by key
+  Give "([{pairs joined with ", "}], [{disputed joined with ", "}])"
+
+# --- A device: one slot for each receipt id it has seen, and no more than its capacity ---
+
+A Device has:
+  Capacity is whole number
+  Slots is map of whole number to whole number
+
+To new device with capacity:
+  Give a Device with capacity capacity and slots an empty map
+
+# Reads the bytes and keeps the receipt in its id's slot. A new id when every slot is taken is refused, and the
+# device is left exactly as it was.
+To scan with device and bytes:
+  Set receipt to decode with bytes
+  Set id to receipt's id
+  When id is not in device's slots and the count of device's slots is at least device's capacity:
+    Stop with "The device is full: it has {device's capacity} slots, all taken, and receipt {id} would need a new one."
+  Set device's slots at id to combine with (device's slots at id otherwise 0) and (payload with receipt)
+
+# --- The three batches, delivered in every order ---
+
+To batch with letter:
+  Give [(101, 7, 5), (102, 7, 3), (103, 9, 4), (102, 7, 3)] when letter is "A"
+  Give [(101, 7, 5), (102, 7, 8), (104, 9, 2)] when letter is "B"
+  Give [(104, 9, 2), (103, 9, 4), (105, 7, 1)] when letter is "C"
+  Stop with "There is no batch {letter}."
+
+# The receipts of the batches, in the order of the letters, each sent as 8 bytes and read back.
+To delivery with letters:
+  Set receipts to an empty list
+  For each letter in letters:
+    For each id, product, quantity in batch with letter:
+      Add (decode with (encode with id, product, and quantity)) to receipts
+  Give receipts
+
+Keep every order at ["ABC", "ACB", "BAC", "BCA", "CAB", "CBA"]
+
+say "Each delivery order, merged: ([(product, total), …], [disputed id, …])"
+For each order in every order:
+  say "  {order}: {summary with (merge with (delivery with order))}"
+
+Set scanner one to new device with 8
+Set scanner two to new device with 8
+For each sent in delivery with "AB":
+  Scan with scanner one and (encode with sent's id, sent's product, and sent's quantity)
+For each sent in delivery with "C":
+  Scan with scanner two and (encode with sent's id, sent's product, and sent's quantity)
+say "Two scanners, synced: {summary with (sync with scanner one's slots and scanner two's slots)}"
+say "Synced the other way: {summary with (sync with scanner two's slots and scanner one's slots)}"
+say summary with (merge with (delivery with "ABC"))
+
+Test "every delivery order gives the same totals and disputed ids":
+  For each order in every order:
+    Expect summary with (merge with (delivery with order)) to be "([(7, 6), (9, 6)], [102])"
+
+Test "one batch on its own":
+  Expect summary with (merge with (delivery with "A")) to be "([(7, 8), (9, 4)], [])"
+  Expect summary with (merge with (delivery with "B")) to be "([(7, 13), (9, 2)], [])"
+
+Test "every receipt sent twice, the second time backwards, changes nothing":
+  For each order in every order:
+    Set receipts to delivery with order
+    Set twice to receipts + (receipts reversed)
+    Expect summary with (merge with twice) to be "([(7, 6), (9, 6)], [102])"
+
+Test "a different receipt with an id already seen disputes it, and its units leave the totals":
+  Set receipts to delivery with "ABC"
+  Add a Receipt with id 104 and product 7 and quantity 2 to receipts
+  Expect summary with (merge with receipts) to be "([(7, 6), (9, 4)], [102, 104])"
+
+Test "a disputed id stays disputed, even when its first receipt arrives again":
+  Set receipts to delivery with "B"
+  Add a Receipt with id 101 and product 9 and quantity 1 to receipts
+  Add a Receipt with id 101 and product 7 and quantity 5 to receipts
+  Expect summary with (merge with receipts) to be "([(7, 8), (9, 2)], [101])"
+
+Test "syncing two devices gives the same answer in either direction":
+  Set one to merge with (delivery with "AB")
+  Set two to merge with (delivery with "C")
+  Expect summary with (sync with one and two) to be "([(7, 6), (9, 6)], [102])"
+  Expect summary with (sync with two and one) to be "([(7, 6), (9, 6)], [102])"
+  Expect summary with one to be "([(7, 5), (9, 6)], [102])"
+
+Test "the state of one id does not depend on the order of its receipts":
+  Expect state after with 5 and [5, 5] to be 5
+  Expect state after with 5 and [6, 5] to be -1
+  Expect state after with 6 and [5, 5] to be -1
+  Expect state after with 5 and [] to be 5
+
+Test "8 bytes, lowest byte first":
+  Set receipt to decode with (hex bytes with "6500000007000500")
+  Expect receipt's id to be 101
+  Expect receipt's product to be 7
+  Expect receipt's quantity to be 5
+  Set biggest to decode with (hex bytes with "FFFFFFFFFFFFFFFF")
+  Expect biggest's id to be 4294967295
+  Expect biggest's product to be 65535
+  Expect biggest's quantity to be 65535
+  Expect encode with 101, 7, and 5 to be [101, 0, 0, 0, 7, 0, 5, 0]
+  Expect hex bytes with "ffffffffffffffff" to be [255, 255, 255, 255, 255, 255, 255, 255]
+
+Test "a receipt of the wrong length is refused":
+  Expect decode with [0, 0, 0, 0, 0, 0, 0] to fail with "A receipt is 8 bytes, but this one has 7."
+  Expect decode with [0, 0, 0, 0, 0, 0, 0, 0, 0] to fail with "A receipt is 8 bytes, but this one has 9."
+  Expect hex bytes with "65000000070005" to fail with "A receipt is 16 hex digits (8 bytes), but this one has 14."
+
+Test "a field that is 0 is refused":
+  Expect decode with (encode with 0, 1, and 1) to fail with "This receipt's id is 0, and every field of a receipt is at least 1."
+  Expect decode with (encode with 1, 0, and 1) to fail with "This receipt's product is 0, and every field of a receipt is at least 1."
+  Expect decode with (encode with 1, 1, and 0) to fail with "This receipt's quantity is 0, and every field of a receipt is at least 1."
+
+Test "something that is not a byte is refused":
+  Expect decode with [1, 0, 0, 0, 300, 0, 1, 0] to fail with "Byte 5 is 300, but a byte is a whole number from 0 to 255."
+  Expect hex bytes with "65000000070005zz" to fail with "\"z\" is not a hex digit (0 to 9, a to f)."
+
+Test "a full device refuses a new id and is left as it was":
+  Set device to new device with 2
+  Scan with device and (encode with 101, 7, 5)
+  Scan with device and (encode with 102, 7, 3)
+  Expect scan with device and (encode with 103, 9, 4) to fail with "The device is full: it has 2 slots, all taken, and receipt 103 would need a new one."
+  Expect the count of device's slots to be 2
+  Expect 103 is in device's slots to be false
+  Expect summary with device's slots to be "([(7, 8)], [])"
+
+Test "a full device still takes receipts for the ids it has":
+  Set device to new device with 2
+  Scan with device and (encode with 101, 7, 5)
+  Scan with device and (encode with 102, 7, 3)
+  Scan with device and (encode with 101, 7, 5)
+  Scan with device and (encode with 102, 7, 8)
+  Expect the count of device's slots to be 2
+  Expect summary with device's slots to be "([(7, 5)], [102])"

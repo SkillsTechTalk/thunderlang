@@ -1,0 +1,194 @@
+# Inventory reservation: holds on two items at once, kept in data/*.json between runs.
+#
+# Each request carries a key the caller chose. The first request with a key decides its reply, and every later
+# request with that key gets the same reply: a retry after a lost answer or a restart never takes stock twice.
+# The same key with other quantities is a conflict. A hold takes both items or neither.
+
+An Item has:
+  Name is text
+  Opening is whole number
+  Left is whole number
+  Never allow a negative left
+
+# What the first request with a key asked for, what it was told, and whether its hold still holds stock.
+A Hold has:
+  Key is text
+  First is whole number
+  Second is whole number
+  Reply is text
+  Active is yes/no
+
+# Requests waiting for an answer. A run answers each one that has no reply yet, in order.
+A Request has:
+  Action is text
+  Key is text
+  First is whole number
+  Second is whole number
+  Reply is optional text
+
+Store items as a list of Item
+Store holds as a list of Hold
+Store requests as a list of Request
+
+# The rule, for one item.
+To can reserve with requested as whole number and available as whole number:
+  Promise "never more than is left": when the answer is true, requested is at most available
+  Promise "never zero or less": when the answer is true, requested is more than 0
+  Promise "a request that fits is allowed":
+    when requested is more than 0 and requested is at most available, the answer is true
+  Give requested is more than 0 and requested is at most available
+
+# The rule, for both items: a hold takes both or neither.
+To decide with first as whole number, second as whole number, first left as whole number, second left as whole number:
+  Promise "accepted only when both fit":
+    when the answer is "accepted", first is at most first left and second is at most second left
+  Promise "accepted only for more than 0 of each":
+    when the answer is "accepted", first is more than 0 and second is more than 0
+  Promise "zero or less of either is invalid": when first is at most 0 or second is at most 0, the answer is "invalid"
+  Promise "a valid request that fits is accepted":
+    when first is more than 0 and second is more than 0 and first is at most first left and second is at most second left, the answer is "accepted"
+  Promise "a valid request that does not fit is declined":
+    when first is more than 0 and second is more than 0 and (first is more than first left or second is more than second left), the answer is "declined"
+  Promise "one of three replies": the answer is in ["accepted", "declined", "invalid"]
+  Give "invalid" when first is at most 0 or second is at most 0
+  Give "accepted" when (can reserve with first and first left) and (can reserve with second and second left)
+  Give "declined"
+
+To open stock with first as whole number and second as whole number:
+  Add an Item with name "first" and opening first and left first to items
+  Add an Item with name "second" and opening second and left second to items
+
+# Stock never goes below 0 (the Never rule on Item), and for each item what is left plus what active holds take
+# is what it opened with.
+To check stock:
+  Set active to holds where active is true
+  When the sum of (first from active) + (items at 1)'s left is not (items at 1)'s opening:
+    Stop with "The first item's stock and holds do not add up to its opening."
+  When the sum of (second from active) + (items at 2)'s left is not (items at 2)'s opening:
+    Stop with "The second item's stock and holds do not add up to its opening."
+
+To reserve with wanted as text, first as whole number, second as whole number:
+  Set earlier to holds where key is wanted
+  When earlier is not empty:
+    Set hold to earlier at 1
+    When hold's first is first and hold's second is second:
+      Give hold's reply
+    Give "conflict"
+  Set reply to decide with first, second, (items at 1)'s left, and (items at 2)'s left
+  When reply is "accepted":
+    Decrease (items at 1)'s left by first
+    Decrease (items at 2)'s left by second
+  Add a Hold to holds:
+    key: wanted
+    first: first
+    second: second
+    reply: reply
+    active: (reply is "accepted")
+  Check stock
+  Give reply
+
+To cancel with wanted as text:
+  Set earlier to holds where key is wanted
+  When earlier is empty:
+    Give "no hold"
+  Set hold to earlier at 1
+  When hold's reply is not "accepted":
+    Give "no hold"
+  When hold's active is true:
+    Increase (items at 1)'s left by hold's first
+    Increase (items at 2)'s left by hold's second
+    Set hold's active to false
+  Check stock
+  Give "released"
+
+To active keys:
+  Set active to holds where active is true
+  When active is empty:
+    Give "none"
+  Give (key from active) sorted joined with ", "
+
+# A reply with what it left behind: "accepted; left 6 and 4; holding X".
+To report with reply as text:
+  Give "{reply}; left {(items at 1)'s left} and {(items at 2)'s left}; holding {active keys}"
+
+To try reserve with wanted as text, first as whole number, second as whole number:
+  Set reply to reserve with wanted, first, and second
+  Give report with reply
+
+To try cancel with wanted as text:
+  Set reply to cancel with wanted
+  Give report with reply
+
+To handle with request as Request:
+  When request's action is "reserve":
+    Give reserve with request's key, request's first, and request's second
+  When request's action is "cancel":
+    Give cancel with request's key
+  Stop with "A request is reserve or cancel, not {request's action}."
+
+When the count of items is 0:
+  Open stock with 10 and 6
+For each request in requests:
+  When request's reply is nothing:
+    Set request's reply to handle with request
+    say "{request's action} {request's key}: {report with request's reply}"
+
+# The two orders in which Y and Z can arrive, row for row: the reply, what is left of each item, and which keys hold
+# stock. Z's second request (row 10) gets its first reply, "declined", again, although Z would fit by then: a key's
+# reply never changes.
+Test "Y comes before Z":
+  Open stock with 10 and 6
+  Expect try reserve with "X", 4, and 2 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "X", 4, and 2 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "X", 2, and 2 to be "conflict; left 6 and 4; holding X"
+  Expect try reserve with "F", 2, and 5 to be "declined; left 6 and 4; holding X"
+  Expect try reserve with "Y", 5, and 3 to be "accepted; left 1 and 1; holding X, Y"
+  Expect try reserve with "Z", 3, and 4 to be "declined; left 1 and 1; holding X, Y"
+  Expect try cancel with "Y" to be "released; left 6 and 4; holding X"
+  Expect try cancel with "Y" to be "released; left 6 and 4; holding X"
+  Expect try reserve with "Y", 5, and 3 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "Z", 3, and 4 to be "declined; left 6 and 4; holding X"
+  Expect try reserve with "W", 3, and 4 to be "accepted; left 3 and 0; holding W, X"
+  Expect try cancel with "W" to be "released; left 6 and 4; holding X"
+  Expect try cancel with "X" to be "released; left 10 and 6; holding none"
+  Expect try reserve with "N", 0, and 1 to be "invalid; left 10 and 6; holding none"
+  Expect try cancel with "F" to be "no hold; left 10 and 6; holding none"
+
+Test "Z comes before Y":
+  Open stock with 10 and 6
+  Expect try reserve with "X", 4, and 2 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "X", 4, and 2 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "X", 2, and 2 to be "conflict; left 6 and 4; holding X"
+  Expect try reserve with "F", 2, and 5 to be "declined; left 6 and 4; holding X"
+  Expect try reserve with "Z", 3, and 4 to be "accepted; left 3 and 0; holding X, Z"
+  Expect try reserve with "Y", 5, and 3 to be "declined; left 3 and 0; holding X, Z"
+  Expect try cancel with "Z" to be "released; left 6 and 4; holding X"
+  Expect try cancel with "Z" to be "released; left 6 and 4; holding X"
+  Expect try reserve with "Z", 3, and 4 to be "accepted; left 6 and 4; holding X"
+  Expect try reserve with "Y", 5, and 3 to be "declined; left 6 and 4; holding X"
+  Expect try reserve with "W", 5, and 3 to be "accepted; left 1 and 1; holding W, X"
+  Expect try cancel with "W" to be "released; left 6 and 4; holding X"
+  Expect try cancel with "X" to be "released; left 10 and 6; holding none"
+  Expect try reserve with "N", 0, and 1 to be "invalid; left 10 and 6; holding none"
+  Expect try cancel with "F" to be "no hold; left 10 and 6; holding none"
+
+Test "the rule for one item":
+  Expect can reserve with 2 and 2 to be true
+  Expect can reserve with 3 and 2 to be false
+  Expect can reserve with 0 and 2 to be false
+  Expect can reserve with -1 and 2 to be false
+
+Test "the rule for both items":
+  Expect decide with 1 and 1 and 0 and 0 to be "declined"
+  Expect decide with 0 and 1 and 0 and 0 to be "invalid"
+  Expect decide with 6 and 4 and 6 and 4 to be "accepted"
+  Expect decide with 6 and 5 and 6 and 4 to be "declined"
+
+Test "a request is reserve or cancel":
+  Open stock with 10 and 6
+  Set request to a Request:
+    action: "hold"
+    key: "Q"
+    first: 1
+    second: 1
+  Expect handle with request to fail with "A request is reserve or cancel, not hold."

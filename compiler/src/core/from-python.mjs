@@ -64,7 +64,7 @@ function printed(source, from) {
   let text = String(source).replace(/\r\n?/g, '\n');
   const maps = [], assumed = []; let markers = new Set(), data = new Set(), generators = new Map();
   const back = (l, upTo = maps.length) => { for (let i = upTo - 1; i >= 0 && l != null; i--) l = maps[i][l - 1] ?? l; return l; };
-  for (const pass of [dataClasses, classValues, markerObjects, generatorLists]) {
+  for (const pass of [inputStream, dataClasses, classValues, markerObjects, inlineGuardedGenerators, drainOnce, generatorLists]) {
     const p = pass(text); if (!p) continue;
     if (p.markers) markers = p.markers;
     if (p.dataclasses) data = p.dataclasses;
@@ -166,6 +166,132 @@ function markerObjects(source) {
 }
 /** Where the code of a Python line ends and its comment starts. */
 function commentAt(t) { let q = null; for (let c = 0; c < t.length; c++) { const ch = t[c]; if (q) { if (ch === '\\') c++; else if (ch === q) q = null; } else if (ch === '"' || ch === "'") q = ch; else if (ch === '#') return c; } return t.length; }
+// A literal StringIO assigned to standard input supplies a finite stream.
+// Read one line per call. Real console input and additional stream users
+// are not simulated, and quoted "input()" is never a read.
+function inputStream(source) {
+  if (!source.includes('StringIO')) return null;
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  const bare = src.map((t, i) => inText(i) ? '' : t.slice(0, commentAt(t)).trimEnd());
+  const line = bare.findIndex((t) => /^sys\.stdin\s*=\s*io\.StringIO\(/.test(t));
+  if (line < 0 || !['io', 'sys'].every((n) => bare.slice(0, line).some((t) => t.startsWith('import ') && t.slice(7).split(',').some((m) => m.trim() === n)))) return null;
+  const stream = parseExpr(bare[line].slice(bare[line].indexOf('=') + 1).trim(), 'python');
+  if (stream?.kind !== 'call' || stream.callee?.property !== 'StringIO' || stream.args.length !== 1 ||
+      stream.args[0].type !== 'text' || stream.args[0].kind !== 'literal') return null;
+  const value = stream.args[0].value;
+  const data = value ? value.split('\n') : [];
+  if (value.endsWith('\n')) data.pop();
+  let name = 'input_lines';
+  while (source.includes(name)) name += '_';
+  const text = [...src], lines = src.map((_, k) => k + 1);
+  for (let i = 0; i < src.length; i++) {
+    if (line === i) continue;
+    const t = bare[i];
+    if (/\bstdin\b|\b(?:sys|io)\s*=/.test(t) || /\binput\b/.test(t) && (i < line || /^\s/.test(t) ||
+        !/^\w+(?:,\s*\w+)*\s*=\s*[^"'#]*\binput\(\)[^"'#]*$/.test(t) || /\binput\b/.test(t.replace(/\binput\(\)/, '')))) return null;
+    if (/\binput\(\)/.test(t)) text[i] = t.replace(/\binput\(\)/, `${name}.popleft()`) + src[i].slice(t.length);
+  }
+  text.splice(line, 1, `from collections import deque as ${name}_queue`, `${name} = ${name}_queue(${JSON.stringify(data)})`);
+  lines.splice(line, 1, line + 1, line + 1);
+  return { source: text.join('\n'), lines };
+}
+
+// A generator consumed immediately and exclusively by list() is exhausted
+// after its first use. Do not reuse a materialized list for subsequent reads.
+function drainOnce(source) {
+  if (!source.includes('yield') || /^\s*(?:(?:def|class)\s+(?:list|print)\b|(?:list|print)\s*=)/m.test(source)) return null;
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  const lines = src.map((_, k) => k + 1);
+  let changed = false;
+  for (let i = 0; i + 1 < src.length; i++) {
+    const m = /^(\w+)\s*=\s*((\w+)\(.*\))$/.exec(src[i].slice(0, commentAt(src[i])).trimEnd());
+    if (!m || inText(i) || !src[i + 1].startsWith('print(')) continue;
+    const [, name, call, fn] = m;
+    const start = src.findIndex((t, k) => !inText(k) && t.startsWith(`def ${fn}(`));
+    if (start < 0 || start >= i || src[start - 1]?.startsWith('@')) continue;
+    let j = start + 1;
+    while (j < i && (!src[j].trim() || /^\s/.test(src[j]))) j++;
+    if (!src.slice(start + 1, j).some((t, k) => !inText(start + 1 + k) && /^    +yield /.test(t)) ||
+        src.slice(start + 1, j).some((t) => /^\s*(?:def |class |return\s+\S)/.test(t))) continue;
+    const reads = new RegExp(`\\b${name}\\b`);
+    if (src.some((t, k) => k !== i && k !== i + 1 && reads.test(t.slice(0, commentAt(t))))) continue;
+    const line = src[i + 1], cut = commentAt(line);
+    if (!new RegExp(`^print\\(list\\(${name}\\)(,\\s*list\\(${name}\\))+\\)\\s*$`).test(line.slice(0, cut))) continue;
+    src[i] = `${name} = list(${call})`;
+    let first = true;
+    src[i + 1] = line.slice(0, cut).replace(/list\(\w+\)/g, () => { const value = first ? name : '[]'; first = false; return value; }) + line.slice(cut);
+    changed = true;
+  }
+  return changed ? { source: src.join('\n'), lines } : null;
+}
+
+/**
+ * A finite loop with a single guarded, terminal yield can run in the
+ * consumer's loop. The consumer can return or continue before the next
+ * iteration indexes a list. Gathering all the results up front isn't safe.
+ * Limit the rewrite to one-line expressions over local names, with a
+ * literal sequence of candidates, and fresh bindings at each call site.
+ */
+function inlineGuardedGenerators(source) {
+  if (!source.includes('yield')) return null;
+  const src = source.split('\n'), { inText } = moduleBindings(src);
+  const clean = (line) => line.slice(0, commentAt(line)).trimEnd();
+  const edits = new Map(), taken = new Set(source.match(/\w+/g));
+  const fresh = (n) => { let v = `candidate_${n}`; while (taken.has(v)) v += '_'; taken.add(v); return v; };
+  for (let i = 0; i < src.length; i++) {
+    const head = /^def (\w+)\((\w+)(?:\s*:\s*str)?\):$/.exec(clean(src[i]));
+    if (!head || inText(i) || /^@/.test(src[i - 1] ?? '')) continue;
+    const [, name, param] = head;
+    let end = i + 1;
+    while (end < src.length && (!clean(src[end]) || /^\s/.test(src[end]))) end++;
+    const body = src.slice(i + 1, end).map(clean);
+    while (body.length && !body.at(-1)) body.pop();
+    const loop = body.findIndex((t) => /^    for /.test(t));
+    const pair = /^    for (\w+),\s*(\w+) in \(\(.+\)\):$/.exec(body[loop]);
+    if (body.some((_, j) => inText(i + j + 1)) || !pair || body[loop + 1] !== `        if ${pair[2]}:` || !/^            yield .+/.test(body.at(-1))) continue;
+    if (!body.every((t, k) => k === loop || k === loop + 1 || k === body.length - 1 ||
+        (k < loop ? /^    \w+ = / : /^            \w+(?:\[.*?\])?(?:,\s*\w+\[.*?\])? = /).test(t))) continue;
+    const locals = new Set([param, pair[1], pair[2]]);
+    for (const t of body) { const m = /^\s*(\w+) = /.exec(t); if (m) locals.add(m[1]); }
+    const keywords = new Set(['for', 'in', 'if', 'yield', 'list', 'len', 'True', 'False']);
+    const tokenize = (t, fn) => t.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[a-zA-Z_]\w*/g, (word, at) =>
+      /^["']/.test(word) || t[at - 1] === '.' ? word : fn(word));
+    let safe = true;
+    for (const t of body) {
+      if (/[;\\]|:=|\byield from\b|[frb]["']/i.test(t) || (t.includes('yield') && t !== body.at(-1))) safe = false;
+      tokenize(t, (n) => { if (!locals.has(n) && !keywords.has(n)) safe = false; return n; });
+    }
+    if (!safe || [...locals].some((n) => keywords.has(n)) ||
+        /(?:\b(?:list|len)\s*=(?!=)|(?:def|class)\s+(?:list|len)\b|def\s+\w+\((?:[^)]*,)?\s*(?:list|len)\s*[,):])/.test(source)) continue;
+    const call = new RegExp(`^( +)for (\\w+) in ${name}\\((\\w+)\\):$`);
+    const uses = src.flatMap((t, k) => k !== i && new RegExp(`\\b${name}\\b`).test(clean(t)) ? [k] : []);
+    if (!uses.length || uses.some((k) => !call.test(clean(src[k])) || k < end || inText(k))) continue;
+    for (const k of uses) {
+      const [, pad, output, arg] = call.exec(clean(src[k]));
+      let last = k + 1;
+      while (last < src.length && (!clean(src[last]) || src[last].startsWith(pad + ' '))) last++;
+      if (last === k + 1 || src[last]?.startsWith(pad + 'else:') || edits.has(k) ||
+          src.slice(k + 1, last).some((t) => /\b(?:list|len)\s*=/.test(t) || /"""|'''/.test(t))) continue;
+      const names = new Map([...locals].map((n) => [n, fresh(n)]));
+      const lines = [{ text: `${pad}${names.get(param)} = ${arg}`, line: k + 1 }];
+      body.forEach((t, j) => lines.push({
+        text: pad + tokenize(t.slice(4), (n) => names.get(n) ?? n).replace(/^(\s*)yield /, `$1${output} = `),
+        line: i + j + 2,
+      }));
+      for (let j = k + 1; j < last; j++) lines.push({ text: src[j].trim() ? '    ' + src[j] : '', line: j + 1 });
+      edits.set(k, { lines, last });
+    }
+  }
+  if (!edits.size) return null;
+  const out = [];
+  for (let i = 0; i < src.length;) {
+    const e = edits.get(i);
+    if (e) { out.push(...e.lines); i = e.last; }
+    else { out.push({ text: src[i], line: i + 1 }); i++; }
+  }
+  return { source: out.map((s) => s.text).join('\n'), lines: out.map((s) => s.line) };
+}
+
 /**
  * A function that gives its values one at a time (yield) is written as one that gathers them in a list and gives the
  * list: the same values in the same order. Python works each one out only when it is asked for, so this is done only
@@ -573,8 +699,8 @@ function pythonFileNamed(source, from, beside) {
   // (Not a record whose name is a module value's too: that one stays as it was.)
   const moduleLower = new Set([...moduleNames.values()].map((n) => coreName(n).toLowerCase()));
   const recordNames = beside ? new Map([...classes.values()].filter((c) => !moduleLower.has(c.core.toLowerCase())).map((c) => [c.core.toLowerCase(), c.core])) : null;
-  const shared = { kinds, classes, imports, globalNames, from, recordNames, beside: beside ?? new Set() };
-  for (const [name, c] of classes) nameFields(name, c, kinds);
+  const shared = { kinds, classes, imports, helpers: new Map(), globalNames, from, recordNames, beside: beside ?? new Set() };
+  for (const [name, c] of classes) if (!c.stateless) nameFields(name, c, kinds);
   for (const c of classes.values()) c.lines = c.lines.map((l) => l.replace(/optional \u0000(\w+)/, (_, k) => `${/^[AEIOU]/i.test(classes.get(k).core) ? 'an' : 'a'} ${classes.get(k).core} or nothing`));
   const lines = String(source).split('\n');
   const out = [];
@@ -625,6 +751,7 @@ function pythonFileNamed(source, from, beside) {
   // The printed Core must compile, whatever the Python looked like. A function that does not (a name set only by a
   // line that was not translated, say) keeps what was printed as comments, so a reader still sees it, and its body
   // becomes one Stop line; it is reported as not translated, never as exact.
+  for (const helper of shared.helpers.values()) { if (helper.startsWith('Use ')) out.unshift(helper, ''); else out.push(...helper.split('\n'), ''); }
   let core = finishCore(out, printed, top, 'Python');
   const inner = new Set(printed.flatMap((p) => (p.info.inner ?? []).map((x) => x.line)));
   for (let i = nested.length - 1; i >= 0; i--) if (inner.has(nested[i].line)) nested.splice(i, 1);
@@ -649,10 +776,16 @@ const TYPE_LINE = /^[A-Za-z_]\w*\s*(?::\s*TypeAlias\s*)?=\s*(?:typing\.)?(?:Type
 function importedNames(src) {
   const out = new Map();
   for (const t of src) {
-    const whole = /^\s*import\s+(heapq|math|collections|bisect|copy)(?:\s+as\s+(\w+))?\s*(?:#.*)?$/.exec(t);
-    if (whole) { out.set(whole[2] ?? whole[1], whole[1]); continue; }
-    const from = /^\s*from\s+(heapq|math|collections|bisect|copy)\s+import\s+\(?([^#)]*)\)?/.exec(t);
-    if (from) for (const p of from[2].split(',')) { const m = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(p); if (m) out.set(m[2] ?? m[1], ['math', 'bisect', 'copy'].includes(from[1]) ? `${from[1]}.${m[1]}` : m[1]); }
+    const modules = /^\s*import\s+([^#]+)/.exec(t);
+    if (modules) {
+      for (const item of modules[1].split(',')) {
+        const m = /^\s*(heapq|math|collections|bisect|copy|functools|itertools|sys)(?:\s+as\s+(\w+))?\s*$/.exec(item);
+        if (m) out.set(m[2] ?? m[1], m[1]);
+      }
+      continue;
+    }
+    const from = /^\s*from\s+(heapq|math|collections|bisect|copy|functools)\s+import\s+\(?([^#)]*)\)?/.exec(t);
+    if (from) for (const p of from[2].split(',')) { const m = /^\s*(\w+)(?:\s+as\s+(\w+))?\s*$/.exec(p); if (m) out.set(m[2] ?? m[1], ['math', 'bisect', 'copy', 'functools'].includes(from[1]) ? `${from[1]}.${m[1]}` : m[1]); }
   }
   return out;
 }
@@ -660,13 +793,40 @@ function importedNames(src) {
 /** The file's classes that become records. skip: classes only a type checker reads (a Protocol). */
 function readClasses(src, methodsByClass, said = false) {
   const classes = new Map(), classNotes = [], skip = new Set(), cores = new Set();
+  const interfaces = new Map();
   src.forEach((text, i) => {
     const m = /^class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*:/.exec(text);
     if (!m) return;
     const bases = (m[2] ?? '').replace(/\[[^\]]*\]/g, '').split(',').map((b) => b.trim()).filter((b) => b && b !== 'object' && b !== 'Generic');
     if (bases.length === 1 && bases[0] === 'Protocol') { skip.add(m[1]); return; }
     const methods = methodsByClass.get(m[1]) ?? new Map();
-    if (bases.length || !methods.has('__init__') || /^\s*@/.test(src[i - 1] ?? '')) {
+    // An abstract interface containing only method signatures has no
+    // inherited implementation. Require every concrete method at the use.
+    if (bases.length === 1 && bases[0] === 'ABC' && methods.size && !/^\s*@/.test(src[i - 1] ?? '') &&
+        src.some((t) => new RegExp(`^class\\s+\\w+\\(${m[1]}(?:\\[\\w+\\])?\\):`).test(t)) &&
+        src.some((s) => /^from abc import .*\babstractmethod\b/.test(s)) &&
+        [...methods.values()].every((f) => src[f.line - 2]?.trim() === '@abstractmethod' &&
+          /:\s*\.\.\.\s*$/.test(src[f.line - 1]))) {
+      let j = i + 1;
+      while (j < src.length && (!src[j].trim() || /^\s/.test(src[j]))) j++;
+      if (src.slice(i + 1, j).every((t) => /^\s*(?:#.*|@abstractmethod|def\s+\w+.*:\s*\.\.\.|""".*"""|)$/.test(t))) {
+        interfaces.set(m[1], methods);
+        skip.add(m[1]);
+        return;
+      }
+    }
+    if (bases.length === 1 && interfaces.has(bases[0]) && [...interfaces.get(bases[0]).keys()].every((name) =>
+        methods.has(name) && !methods.get(name).method.decorated)) bases.pop();
+    // Only a direct temporary, C().method(...), can omit construction
+    // when none of the methods reads the receiver. A bare class definition
+    // still has no way to build a value in Core.
+    const stateless = !bases.length && !methods.has('__init__') && methods.size &&
+      src.some((t) => new RegExp(`\\b${m[1]}\\(\\)\\.\\w+\\(`).test(t.slice(0, commentAt(t)))) &&
+      [...methods.values()].every((f) =>
+        !f.method.decorated && f.method.self && !/^__/.test(f.name) && f.steps.length &&
+        !f.steps.some((step) => new RegExp(`\\b${f.method.self}\\b`).test(src[step.line - 1])) &&
+        f.steps.every((step) => !step.children?.length && !step.otherwise?.length));
+    if (bases.length || (!stateless && !methods.has('__init__')) || /^\s*@/.test(src[i - 1] ?? '')) {
       // Its methods are printed as functions that receive the object, but nothing in the Core can make one: the class
       // is not a record. That is said, so a file with such a class is never called complete.
       if (said && [...methods.values()].some((f) => f.method?.self)) {
@@ -693,7 +853,7 @@ function readClasses(src, methodsByClass, said = false) {
     let core = coreName(m[1].replace(/^_+/, '')); const base = core;
     for (let k = 2; cores.has(core.toLowerCase()); k++) core = `${base}${k}`;
     cores.add(core.toLowerCase());
-    classes.set(m[1], { core, methods, fields: new Map(), simple: null, make: null, init: null, lines: [], byContent: DATA_CLASSES.has(m[1]) });
+    classes.set(m[1], { core, methods, stateless, fields: new Map(), simple: null, make: null, init: null, lines: [], byContent: DATA_CLASSES.has(m[1]) });
   });
   return { classes, classNotes, skip };
 }

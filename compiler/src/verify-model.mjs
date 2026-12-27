@@ -151,6 +151,16 @@ export function inputOf(name, id, kind, spec, { texts, records, wholeMost = null
   if (k === 'list') {
     // { k: 'list', items: [{ on, v }], dense, count, most }: `on` says the item is there; a dense list has no gaps.
     if (kind.of?.k !== 'whole') no(`"${name}" is a list of ${KIND[kind.of?.k === 'bool' ? 'yesno' : kind.of?.k] ?? 'values of no known kind'}. Only a list of whole numbers is modeled.`);
+    // A list of any length (list-induction.mjs): only its count and its sum, each a whole number with no limit. Nothing
+    // else about it is modeled, and a For each over it is followed by a loop invariant that Z3 checks.
+    if (spec?.anyLength) {
+      const lo0 = spec.from ?? (wholeMost == null ? null : -wholeMost), hi0 = spec.to ?? wholeMost;
+      const count = variable(`${id}.count`, 'Int'), total = variable(`${id}.sum`, 'Int');
+      const limits = [le(int(0), count), ...(lo0 == null ? [] : [le(times(lo0, count), total)]), ...(hi0 == null ? [] : [le(total, times(hi0, count))])];
+      const each = lo0 != null && hi0 != null ? `, each from ${lo0} to ${hi0}` : lo0 != null ? `, each at least ${lo0}` : hi0 != null ? `, each at most ${hi0}` : '';
+      return { value: { k: 'list', abstract: true, items: null, dense: true, count: { k: 'whole', t: count, max: null }, sum: { k: 'whole', t: total, max: null }, from: lo0, to: hi0, most: null }, limits,
+        leaves: [{ id: `${id}.count`, k: 'whole', lo: 0n, hi: null, list: id }, { id: `${id}.sum`, k: 'whole', lo: null, hi: null, list: id }], says: `${name}: a list of whole numbers of any length${each}`, most: null };
+    }
     const most = spec?.most;
     if (most == null) no(`A list with no most count is not modeled. Say how many items "${name}" can have, with a Needs line such as: Needs the count of ${name} is at most 4. A proof then covers lists up to that count.`);
     if (most < 0n || most > BigInt(MOST_ITEMS)) no(`A proof covers lists of at most ${MOST_ITEMS} items, and "${name}" can have ${most}. Say a smaller most count.`);
@@ -198,7 +208,7 @@ const MOST_PATHS = 400, MOST_CALLS = 8;
  * `args`: one value for each input. Gives [{ when, gives: value | null, stops: text | null, line }]: exactly one `when` is
  * true for any inputs. Throws NotModeled.
  */
-export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = null, start = T, onCall = null, zeroMoney = false, loops = null, onPaper = false } = {}) {
+export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = null, start = T, onCall = null, zeroMoney = false, loops = null, onPaper = false, induction = null } = {}) {
   const out = [];
   let calls = 0;
   const records = new Map(results.flatMap((r) => r.program.body.filter((b) => b.k === 'record').map((b) => [b.name, b])));
@@ -305,7 +315,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
       case 'not': return one(e.e, (v, p) => k({ k: 'yesno', t: not(yes(v, L)) }, p));
       case 'neg': return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Minus ${KIND[v.k]} is not modeled.`, L); k({ ...v, t: minus(int(0), v.t) }, p); }));
       case 'adj': {
-        if (e.adj === 'empty') return one(e.e, (v, p) => { if (v.k !== 'list') no('"is empty" is modeled only for a list of whole numbers.', L); k({ k: 'yesno', t: and(...v.items.map((x) => not(x.on))) }, p); });
+        if (e.adj === 'empty') return one(e.e, (v, p) => { if (v.k !== 'list') no('"is empty" is modeled only for a list of whole numbers.', L); k({ k: 'yesno', t: v.abstract ? same(v.count.t, int(0)) : and(...v.items.map((x) => not(x.on))) }, p); });
         return one(e.e, (v0, p0) => real(v0, p0, (v, p) => { if (!numeric(v)) no(`Comparing ${KIND[v.k]} with 0 is not modeled.`, L); k({ k: 'yesno', t: e.adj === 'positive' ? lt(int(0), v.t) : e.adj === 'negative' ? lt(v.t, int(0)) : same(v.t, int(0)) }, p); }));
       }
       case 'isNothing': return one(e.e, (v, p) => { const t = v.k === 'maybe' ? v.none : bool(v.k === 'nothing'); k({ k: 'yesno', t: e.neg ? not(t) : t }, p); });
@@ -378,7 +388,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
         // "x is one, or x is the other". A list that is worked out, or holds anything else, stays not modeled.
         const plain = (x) => ['num', 'money', 'percent', 'bool'].includes(x.k) || (x.k === 'str' && x.parts.every((q) => typeof q === 'string')) || (x.k === 'neg' && ['num', 'money', 'percent'].includes(x.e.k));
         // `x is in scores`, for a list input: x is one of the items that are there.
-        if (e.l.k !== 'list') return ev(e.l, env, pc, (l, p0) => { if (l.k !== 'list') no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"], or a list of whole numbers.`, L); return one(e.r, (v0, p1) => real(v0, p1, (v, p) => k({ k: 'yesno', t: or(...l.items.map((x) => and(x.on, compared('==', v, x.v, L)))) }, p))); });
+        if (e.l.k !== 'list') return ev(e.l, env, pc, (l, p0) => { if (l.k !== 'list') no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"], or a list of whole numbers.`, L); if (l.abstract) no(ANY_LENGTH, L); return one(e.r, (v0, p1) => real(v0, p1, (v, p) => k({ k: 'yesno', t: or(...l.items.map((x) => and(x.on, compared('==', v, x.v, L)))) }, p))); });
         if (e.l.k !== 'list' || !Array.isArray(e.l.items) || !e.l.items.every(plain)) return no(`${WORDS.contains} is modeled only for a list of plain values written out, such as is in ["approve", "review"].`, L);
         return one(e.r, (v0, p0) => real(v0, p0, (v, p) => {
           const each = [];
@@ -417,7 +427,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
     }
   };
   // ── lists ──
-  const listOf = (v, L) => (v.k === 'list' ? v : no(`${KIND[v.k]} is used as a list here.`, L));
+  const listOf = (v, L) => (v.k === 'list' ? (v.abstract ? no(ANY_LENGTH, L) : v) : no(`${KIND[v.k]} is used as a list here.`, L));
   const maxOf = (l) => (l.items.every((x) => x.v.max != null) ? l.items.reduce((m, x) => (x.v.max > m ? x.v.max : m), 0n) : null);
   // A part worked out for each item (in "where", or "x * 2 for each x in xs") must be one value, with no way to stop.
   const pure = (x, en, L) => {
@@ -431,6 +441,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
     const word = `"the ${e.word ?? e.op} of"`;
     if (l0.k !== 'list') no(`${word} is modeled only for a list of whole numbers.`, L);
     const l = l0, on = (x) => choose(x.on, int(1), int(0));
+    if (l.abstract) { if (e.op === 'count' || e.op === 'length') return k(l.count, p); if (e.op === 'sum') return k(cap(l.sum, L), p); no(ANY_LENGTH, L); }
     if (e.op === 'count' || e.op === 'length') return k(l.count ?? { k: 'whole', t: l.items.reduce((s, x) => plus(s, on(x)), int(0)), max: BigInt(l.items.length) }, p);
     if (e.op === 'sum') { const m = maxOf(l); return k(cap({ k: 'whole', t: l.items.reduce((s, x) => plus(s, choose(x.on, x.v.t, int(0))), int(0)), max: m == null ? null : m * BigInt(l.items.length) }, L), p); }
     // The smallest, largest, first, or last item: a list with no item stops, as Thunder does.
@@ -540,6 +551,7 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
     const after = (en, p) => { const m = new Map(); for (const key of env.locals.keys()) m.set(key, en.locals.get(key)); return next({ ...env, locals: m }, p); };
     return ev(s.iter, env, pc, (l0, p0) => {
       if (l0.k !== 'list') no(`${WORDS.each} is modeled only for a list of whole numbers.`, L);
+      if (l0.abstract) return eachAny(s, env, p0, done, next, l0);
       const l = l0;
       const round = (i, en, p) => {
         if (p.op === 'bool' && !p.v) return undefined;
@@ -552,6 +564,74 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
       };
       return round(0, { ...env, loop: env.loop }, p0);
     });
+  };
+  // For each item of a list of any length (list-induction.mjs). The loop is followed once, for any round: the round starts
+  // from any values the loop invariant allows, after any count of items k with any sum s so far, and one more item x:
+  //   starts   the invariant is true before the first round (k = 0, s = 0)
+  //   keeps    a round from any values that keep it, with any item the Needs allow, keeps it (k + 1, s + x)
+  //   ends     after the last round k is the count of the list and s its sum: the steps after the loop know the invariant
+  // What the invariant is comes from `induction`: candidates (from the promises, and a few plain facts) at each of those
+  // places, as terms. Z3 checks each one (list-induction.mjs), and only the ones it proves are used at the end. A list has
+  // a last item, so the loop ends: the items left get fewer every round.
+  const eachAny = (s, env, pc, done, next, l) => {
+    const L = s.line, v = s.vars[0];
+    if (!induction) no(ANY_LENGTH, L);
+    if (inUse.length !== 1) no('A loop over a list of any length is followed only in the function the promises are about.', L);
+    if (s.iter?.k !== 'name' || env.locals.get(s.iter.name) !== l) no('A loop over a list of any length is followed only over the list the function is given.', L);
+    if (induction.loop && induction.loop !== s) no('Only one loop over a list of any length is followed.', L);
+    induction.loop = s;
+    const list = s.iter.name, sets = new Set();
+    const uses = (x) => { let hit = false; const seen = new Set(), go = (y) => { if (hit || !y || typeof y !== 'object' || seen.has(y)) return; seen.add(y); if (Array.isArray(y)) { y.forEach(go); return; } if (y.k === 'name' && y.name === list) { hit = true; return; } for (const [kk, vv] of Object.entries(y)) if (!['type', 'ref', 'record'].includes(kk)) go(vv); }; go(x); return hit; };
+    const look = (body) => { for (const x of body) {
+      if (['set', 'increase', 'decrease'].includes(x.k)) { if (x.target?.k !== 'name' || x.target.name === list || x.target.name === v.name) no('Changing part of a value, the list, or its item is not followed in a loop over a list of any length.', x.line ?? L); sets.add(x.target.name); if (uses(x.e)) no('A round that uses the whole list is not followed for a list of any length.', x.line ?? L); continue; }
+      if (x.k === 'if') { for (const b of x.branches) { if (uses(b.cond)) no('A round that uses the whole list is not followed for a list of any length.', b.line ?? L); look(b.body); } if (x.otherwise) look(x.otherwise); continue; }
+      if (x.k === 'skip') continue;
+      no(`${x.k === 'give' || x.k === 'stop' ? 'Giving an answer or stopping' : x.k === 'leave' ? 'Leaving the loop' : WORDS[x.k] ?? `"${x.k}"`} inside a loop over a list of any length is not followed. Only Set, Increase, Decrease, If, and Skip are.`, x.line ?? L);
+    } };
+    look(s.body);
+    const changing = [...env.locals.keys()].filter((x) => sets.has(x));
+    for (const x of changing) { const w = env.locals.get(x); if (!['whole', 'yesno', 'text'].includes(w.k)) no(`"${x}" is ${KIND[w.k]} that the loop changes. For a list of any length, only whole numbers, yes or no, and text are followed.`, L); }
+    const n = ++induction.count, tag = `each${n}`;
+    const state = (at) => new Map(changing.map((x) => { const w = env.locals.get(x), id = `${tag}.${at}.${x}`; return [x, w.k === 'yesno' ? { k: 'yesno', t: variable(id, 'Bool') } : w.k === 'text' ? { k: 'text', t: variable(id, 'Int') } : { k: 'whole', t: variable(id, 'Int'), max: null }]; }));
+    const fits = (vals) => [...vals.values()].filter((w) => w.k === 'text').map((w) => le(int(0), w.t));
+    const prefix = (kt, st) => ({ ...l, count: { k: 'whole', t: kt, max: null }, sum: { k: 'whole', t: st, max: null } });
+    const localsAt = (vals, list0) => { const m = new Map(env.locals); for (const [x, w] of vals) m.set(x, w); m.set(list, list0); return m; };
+    // The ways the rest of the function goes from one loop state, as if the list ended there (taken back out of `out`).
+    const outcomesAt = (vals, list0, p) => { const mark = out.length; next({ ...env, locals: localsAt(vals, list0) }, p); return out.splice(mark); };
+    const facts = (vals, kt, st) => changing.flatMap((x) => {
+      const w = vals.get(x); if (w.k !== 'whole') return [];
+      return [
+        { key: `${x} >= 0`, text: `${x} is at least 0`, term: le(int(0), w.t) },
+        { key: `${x} <= 0`, text: `${x} is at most 0`, term: le(w.t, int(0)) },
+        { key: `${x} <= k`, text: `${x} is at most the count of items so far`, term: le(w.t, kt) },
+        ...(l.to == null ? [] : [{ key: `${x} <= to * k`, text: `${x} is at most ${l.to} * the count of items so far`, term: le(w.t, times(l.to, kt)) }]),
+        ...(l.from == null ? [] : [{ key: `${x} >= from * k`, text: `${x} is at least ${l.from} * the count of items so far`, term: le(times(l.from, kt), w.t) }]),
+        { key: `${x} <= s`, text: `${x} is at most the sum of the items so far`, term: le(w.t, st) },
+        { key: `${x} >= s`, text: `${x} is at least the sum of the items so far`, term: le(st, w.t) },
+      ];
+    });
+    const candidates = (vals, kt, st, p) => { const pre = prefix(kt, st); return [...induction.candidates({ outcomes: outcomesAt(vals, pre, p), list: l, prefix: pre }), ...facts(vals, kt, st)]; };
+    // starts
+    const start = new Map(changing.map((x) => [x, env.locals.get(x)]));
+    const init = { pc, c: candidates(start, int(0), int(0), pc) };
+    // keeps: any round
+    const now = state('now'), k = variable(`${tag}.count`, 'Int'), sm = variable(`${tag}.sum`, 'Int'), item = variable(`${tag}.item`, 'Int');
+    const head = and(pc, le(int(0), k), ...(l.from == null ? [] : [le(times(l.from, k), sm)]), ...(l.to == null ? [] : [le(sm, times(l.to, k))]), ...fits(now));
+    const itemFits = [...(l.from == null ? [] : [le(int(l.from), item)]), ...(l.to == null ? [] : [le(item, int(l.to))])];
+    const itemValue = { k: 'whole', t: item, max: l.from == null || l.to == null ? null : abs(l.from) > abs(l.to) ? abs(l.from) : abs(l.to) };
+    const afters = [], inside = { ...env, locals: new Map(localsAt(now, prefix(k, sm))).set(v.name, itemValue) };
+    inside.loop = { leave: () => no('Leaving a loop over a list of any length is not followed.', L), skip: (en, p) => { afters.push([en, p]); } };
+    steps(s.body, 0, inside, and(head, ...itemFits), () => no('Giving an answer or stopping inside a loop over a list of any length is not followed.', L), (en, p) => { afters.push([en, p]); });
+    const after = afters.map(([en, p]) => {
+      const vals = new Map(changing.map((x) => { const w = en.locals.get(x), was = now.get(x); if (w?.k !== was.k) no(`"${x}" starts this loop as ${KIND[was.k]} and is ${KIND[w?.k] ?? 'nothing'} after a round, which is not followed.`, L); return [x, w]; }));
+      return { p, c: candidates(vals, plus(k, int(1)), plus(sm, item), p) };
+    });
+    const nowC = candidates(now, k, sm, head);
+    induction.instances.push({ line: L, init, now: { head, c: nowC }, after, names: changing });
+    // ends: the rest of the function, from any values the chosen invariant allows when every item has been seen
+    const end = state('end'), chosen = induction.chosen;
+    const kept = chosen ? candidates(end, l.count.t, l.sum.t, pc).filter((c) => chosen.has(c.key)).map((c) => c.term) : [];
+    return next({ ...env, locals: localsAt(end, l) }, and(pc, ...fits(end), ...kept));
   };
   const run = (g, vals, pc, done) => {
     for (const p of g.params) if (p.rules?.length) no('An input watched by a Never rule is not modeled.', g.line);
@@ -567,5 +647,6 @@ export function pathsOf(results, f, args, { texts, decimals = true, wholeMost = 
   return out;
 }
 const WORDS = { __proto__: null, each: 'A loop over a list', say: 'Printing', today: 'Today\'s date', date: 'A date', list: 'A list', map: 'A map', httpCall: 'A call to another service', dot: 'A call to a library (say what it answers with "assumes" in the claims file)', readFile: 'Reading a file', secret: 'A secret', tryFail: '"If that fails"', fn: 'This built-in', op: 'This built-in', contains: '"contains"', callValue: 'Calling a value', do: 'A step that runs code', add: 'Changing a list', remove: 'Changing a list', sort: 'Sorting', hole: 'A hole (?)', at: 'Reading one item', comp: 'A list made from another', conv: 'Changing a value\'s kind', funcValue: 'A function used as a value', affix: '"starts with"', splitAt: 'Splitting text', joined: 'Joining text' };
+const ANY_LENGTH = 'For a list of any length, only its count, its sum, "is empty", and one For each loop over it are followed.';
 const LIST_OPS = new Set(['count', 'length', 'sum', 'min', 'max', 'first', 'last']);
 export { T as TRUE, F as FALSE };

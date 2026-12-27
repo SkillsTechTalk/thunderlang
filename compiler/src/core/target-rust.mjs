@@ -10,6 +10,7 @@
 // came from, so an error says which Thunder line failed, exactly as the other targets do. An error is a panic
 // carrying the Thunder error; each function's frame (T::call) catches it on the way out and remembers where it was.
 
+import { valueChecks } from './expect.mjs';
 import { librariesFor } from './libraries.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
@@ -44,6 +45,22 @@ export const kindFn = (py) => `kind_${py}`;
 
 const KNOWN_BOOL = new Set(['cmp', 'contains', 'between', 'adj', 'isNothing', 'not', 'bool', 'affix']);
 
+/**
+ * Speed-ups of the generated Rust. Each one keeps the meaning exactly and can be switched off, giving back the
+ * reference code it replaces: THUNDER_RUST_REFERENCE=literals (a comma list, or all) when the Rust is generated.
+ *   literals  a number, money, or text written in the program is made once per thread (a lazily made static) and
+ *             copied where it is used, instead of read from its text every time the line runs
+ *   compare   (in thunder_runtime.rs) decimals and money compared without copies or needless scaling
+ *   fields    (in thunder_runtime.rs) a record's field found by its own name first
+ * The runtime ones are switched in the runtime text the compiler writes (rustRuntime in rust-run.mjs).
+ */
+export const RUST_SPEEDUPS = Object.freeze(['literals', 'compare', 'fields']);
+/** The speed-ups that are on: every one, except those THUNDER_RUST_REFERENCE names. */
+export function rustSpeedups(env = process.env) {
+  const off = new Set(String(env.THUNDER_RUST_REFERENCE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+  return new Set(RUST_SPEEDUPS.filter((x) => !off.has(x) && !off.has('all')));
+}
+
 /** Thunder modules a program uses that only Python has (Use): compiled Rust cannot call them. */
 export function pythonOnlyUses(info) {
   return (info.modules ?? []).filter((m) => !info.imported?.has(m) && (m.ecosystem ?? 'python') === 'python').map((m) => ({ module: m.module, line: m.line }));
@@ -53,8 +70,8 @@ export function pythonOnlyUses(info) {
  * Compile one checked file. `imports`: [{ module, names }] for a test file (the project's src modules it sees).
  * Gives back the text of the module's .rs file.
  */
-export function toRust(program, info, { source = 'main.thunder', imports = [] } = {}) {
-  return new Gen(program, info, source).module(imports);
+export function toRust(program, info, { source = 'main.thunder', imports = [], speedups = rustSpeedups() } = {}) {
+  return new Gen(program, info, source, speedups).module(imports);
 }
 
 /** The names a src module gives a test module: its record kinds, functions, and kept values. */
@@ -76,8 +93,9 @@ function leaves(s, k) {
 }
 
 class Gen {
-  constructor(program, info, source) {
-    this.p = program; this.info = info; this.source = source;
+  constructor(program, info, source, speedups = new Set()) {
+    this.p = program; this.info = info; this.source = source; this.speedups = speedups;
+    this.lits = new Map(); // literal code -> the static that holds it (speed-up "literals")
     this.out = []; this.ind = 0; this.tmp = 0;
     this.consts = new Set([...info.consts, ...(info.stores ?? [])].map((k) => k.py));
     this.funcs = new Map(info.funcs.map((f) => [f.py, f]));
@@ -158,10 +176,23 @@ class Gen {
     this.ind--;
     this.emit('}');
     const rules = this.ruleFns.length ? `\n${this.ruleFns.join('\n')}\n` : '';
-    return `${head.join('\n')}\n${this.out.join('\n').replace(/\n{3,}/g, '\n\n')}\n${rules}`;
+    // The literals, each made once per thread (one block each: the macro reads its block one value at a time).
+    const lits = this.lits.size ? `\n// The values written in the program, each made once (THUNDER_RUST_REFERENCE=literals makes them on every use).\n${[...this.lits].map(([code, name]) => `thread_local! { static ${name}: Value = ${code}; }`).join('\n')}\n` : '';
+    return `${head.join('\n')}\n${this.out.join('\n').replace(/\n{3,}/g, '\n\n')}\n${rules}${lits}`;
   }
 
   slot(py) { return `KEPT_${py.toUpperCase()}`; }
+
+  /**
+   * A literal value. With the "literals" speed-up it is made once, the first time it is used on this thread, and each
+   * use is a copy of it (a number's digits, or a count for shared text): the same value, so the same meaning.
+   */
+  lit(code) {
+    if (!this.speedups.has('literals')) return code;
+    let name = this.lits.get(code);
+    if (!name) this.lits.set(code, (name = `LIT__${this.lits.size}`)); // two underscores: no Thunder name has them
+    return `${name}.with(Value::clone)`;
+  }
 
   record(r) {
     const fields = r.fields.map((f) => `(${rs(f.py)}, ${rs(r.alts && f.py === 'which' ? 'alternative' : f.type?.k ?? 'any')})`).join(', ');
@@ -481,18 +512,13 @@ class Gen {
       this.line(L, `{ let ${m} = ${s.msg ? this.x(s.msg) : 'T::NOTHING'}; T::expect_failure(|| { ${this.x(s.e)}; }, ${text}, ${m}); }`);
       return;
     }
-    if (s.mode === 'cmp') { this.line(L, `T::expect_value(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text});`); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'T::NOTHING';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `T::list(vec![${this.x(c.lo)}, ${this.x(c.hi)}])`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l); }
-    else op = 'is';
-    this.line(L, `T::expect_value(${this.x(s.e)}, ${rs(negate ? `not ${op}` : op)}, ${rs(op)}, ${want}, ${text});`);
+    const checks = valueChecks(s);
+    const saved = checks.length > 1 ? this.fresh('actual') : null;
+    if (saved) this.line(L, `let ${saved} = ${this.x(s.e)};`);
+    for (const check of checks) {
+      const want = check.lo ? `T::list(vec![${this.x(check.lo)}, ${this.x(check.hi)}])` : check.want ? this.x(check.want) : 'T::NOTHING';
+      this.line(L, `T::expect_value(${saved ? `${saved}.clone()` : this.x(s.e)}, ${rs(check.full)}, ${rs(check.op)}, ${want}, ${rs(check.text)});`);
+    }
   }
 
   fieldGet(v, field) { return field.dynamic ? `T::get_field(${v}, ${rs(field.key)})` : `T::get_attr(${v}, ${rs(field.py)})`; }
@@ -526,9 +552,9 @@ class Gen {
   x(e, ctx = {}) {
     const sub = (k) => this.x(k, ctx);
     switch (e.k) {
-      case 'num': return e.whole ? `T::int(${rs(String(BigInt(e.text.replace(/_/g, ''))))})` : `T::dec(${rs(e.text)})`;
-      case 'money': return `T::money(${rs(e.text)})`;
-      case 'percent': return `T::dec(${rs(percentDecimal(e.text))})`;
+      case 'num': return this.lit(e.whole ? `T::int(${rs(String(BigInt(e.text.replace(/_/g, ''))))})` : `T::dec(${rs(e.text)})`);
+      case 'money': return this.lit(`T::money(${rs(e.text)})`);
+      case 'percent': return this.lit(`T::dec(${rs(percentDecimal(e.text))})`);
       case 'bool': return `T::yes(${e.v ? 'true' : 'false'})`;
       case 'nothing': case 'hole': return 'T::NOTHING';
       case 'paren': return sub(e.e);
@@ -622,10 +648,10 @@ class Gen {
   /** Text with {holes}: each value shown the Thunder way. */
   str(e, ctx) {
     const parts = e.parts.filter((p) => p !== '').map((p) => {
-      if (typeof p === 'string') return `T::text(${rs(p)})`;
+      if (typeof p === 'string') return { text: `T::text(${rs(p)})` };
       return this.said(p.e, this.x(p.e, ctx));
     });
-    if (!parts.length) return 'T::text("")';
-    return parts.length === 1 && parts[0].startsWith('T::text(') ? parts[0] : `T::cat(vec![${parts.join(', ')}])`;
+    if (!parts.length) return this.lit('T::text("")');
+    return parts.length === 1 && parts[0].text ? this.lit(parts[0].text) : `T::cat(vec![${parts.map((x) => (x.text ? this.lit(x.text) : x)).join(', ')}])`;
   }
 }

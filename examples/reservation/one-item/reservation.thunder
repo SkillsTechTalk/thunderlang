@@ -1,0 +1,112 @@
+# Inventory reservation, one item: holds kept in data/*.json between runs.
+#
+# Each request carries a key the caller chose. The first request with a key decides its reply, and every later
+# request with that key gets the same reply: a retry after a lost answer or a restart never takes stock twice.
+# The same key with another quantity is a conflict.
+
+An Item has:
+  Opening is whole number
+  Left is whole number
+  Never allow a negative left
+
+# What the first request with a key asked for and what it was told.
+A Hold has:
+  Key is text
+  Quantity is whole number
+  Reply is text
+
+# Requests waiting for an answer. A run answers each one that has no reply yet, in order.
+A Request has:
+  Key is text
+  Quantity is whole number
+  Reply is optional text
+
+Store stock as a list of Item
+Store holds as a list of Hold
+Store requests as a list of Request
+
+# The rule.
+To can reserve with requested as whole number and available as whole number:
+  Promise "never more than is left": when the answer is true, requested is at most available
+  Promise "never zero or less": when the answer is true, requested is more than 0
+  Promise "a request that fits is allowed":
+    when requested is more than 0 and requested is at most available, the answer is true
+  Give requested is more than 0 and requested is at most available
+
+To decide with requested as whole number and available as whole number:
+  Promise "accepted only when it fits": when the answer is "accepted", requested is at most available
+  Promise "zero or less is invalid": when requested is at most 0, the answer is "invalid"
+  Promise "a valid request that fits is accepted":
+    when requested is more than 0 and requested is at most available, the answer is "accepted"
+  Promise "a valid request that does not fit is declined":
+    when requested is more than 0 and requested is more than available, the answer is "declined"
+  Give "invalid" when requested is at most 0
+  Give "accepted" when can reserve with requested and available
+  Give "declined"
+
+To open stock with opening as whole number:
+  Add an Item with opening opening and left opening to stock
+
+# Stock never goes below 0 (the Never rule on Item), and what is left plus every accepted hold is the opening.
+To check stock:
+  Set item to stock at 1
+  When the sum of (quantity from (holds where reply is "accepted")) + item's left is not item's opening:
+    Stop with "The stock and the holds do not add up to the opening."
+
+To reserve with wanted as text and quantity as whole number:
+  Set earlier to holds where key is wanted
+  When earlier is not empty:
+    When (earlier at 1)'s quantity is quantity:
+      Give (earlier at 1)'s reply
+    Give "conflict"
+  Set item to stock at 1
+  Set reply to decide with quantity and item's left
+  When reply is "accepted":
+    Decrease item's left by quantity
+  Add a Hold with key wanted and quantity quantity and reply reply to holds
+  Check stock
+  Give reply
+
+# A reply with what it left behind: "accepted; left 6".
+To try reserve with wanted as text and quantity as whole number:
+  Set reply to reserve with wanted and quantity
+  Give "{reply}; left {(stock at 1)'s left}"
+
+When the count of stock is 0:
+  Open stock with 10
+For each request in requests:
+  When request's reply is nothing:
+    Set request's reply to reserve with request's key and request's quantity
+    say "{request's key} asks for {request's quantity}: {request's reply}; left {(stock at 1)'s left}"
+
+# From 10 units. C and D ask for 4 each at about the same time, when 6 are left: the store takes one request at a
+# time, so one comes first and wins, and the other is declined. Both orders are tested.
+Test "C comes before D":
+  Open stock with 10
+  Expect try reserve with "A" and 4 to be "accepted; left 6"
+  Expect try reserve with "A" and 4 to be "accepted; left 6"
+  Expect try reserve with "A" and 3 to be "conflict; left 6"
+  Expect try reserve with "B" and 7 to be "declined; left 6"
+  Expect try reserve with "C" and 4 to be "accepted; left 2"
+  Expect try reserve with "D" and 4 to be "declined; left 2"
+  Expect try reserve with "E" and 2 to be "accepted; left 0"
+  Expect try reserve with "F" and 0 to be "invalid; left 0"
+  Expect try reserve with "G" and -1 to be "invalid; left 0"
+
+Test "D comes before C":
+  Open stock with 10
+  Expect try reserve with "A" and 4 to be "accepted; left 6"
+  Expect try reserve with "A" and 4 to be "accepted; left 6"
+  Expect try reserve with "A" and 3 to be "conflict; left 6"
+  Expect try reserve with "B" and 7 to be "declined; left 6"
+  Expect try reserve with "D" and 4 to be "accepted; left 2"
+  Expect try reserve with "C" and 4 to be "declined; left 2"
+  Expect try reserve with "E" and 2 to be "accepted; left 0"
+  Expect try reserve with "F" and 0 to be "invalid; left 0"
+  Expect try reserve with "G" and -1 to be "invalid; left 0"
+
+Test "the rule":
+  Expect can reserve with 2 and 2 to be true
+  Expect can reserve with 3 and 2 to be false
+  Expect can reserve with 0 and 2 to be false
+  Expect can reserve with -1 and 2 to be false

@@ -439,12 +439,16 @@ To bonus points with scores as list of whole number:
 ```
   For these inputs:
     scores: a list of up to 4 whole numbers, each from -2 to 2
-  Only for lists of up to 4 items (scores). A longer list is not covered.
+  Only for lists of up to 4 items (scores), as the Needs say. A promise also proven for lists of any length says so below.
   ...
   ✔ Proven      BONUS-POINTS-1  never negative  (BonusPoints.thunder:4)
       always, the answer is at least 0
       Proven for lists of up to 4 items (scores).
+      Also proven for lists of any length (scores), by a loop invariant Z3 checked, below.
 ```
+
+(The last line is from [Lists of any length](#lists-of-any-length): this rule's loop is one Thunder can also prove for
+every length.)
 
 ```
    scores, up to 4 items  ──▶  a count c from 0 to 4, and one whole number for each place: x1 x2 x3 x4
@@ -457,8 +461,8 @@ checked when the program runs, so a test that calls with 5 items breaks the firs
 by one; with few enough values (here 781 lists) that is every one of them.
 
 - **The most count** is a Needs line that must be true on its own (not one side of an "or"): `the count of scores is at
-  most 4`, `is below 5`, `is 4`, or `is between 0 and 4`. It is a written number, from 0 to 10. A list without one is
-  refused, with the reason.
+  most 4`, `is below 5`, `is 4`, or `is between 0 and 4`. It is a written number, from 0 to 10. Without one, only a loop
+  invariant can prove a promise (next section); `thunder prove` without Z3 refuses the list, with the reason.
 - **Each item's limits** come from a Needs line that says which items are not allowed: `scores where it is not between -2
   and 2 is empty`, or `scores where it is below -2 or it is above 2 is empty`.
 - **What is covered**, for a list of whole numbers the rule only reads: `the count of`, `the length of`, `the sum of`,
@@ -476,6 +480,73 @@ without a list is checked exactly as before, with `thunder-encoding-2`. With `--
 (`"for lists of up to 4 items (scores)"`). In a claims file, write the same lines under `"given"`; for code in another
 language, also say the kind: `"inputs": { "scores": "list of whole number" }`. `--replay` hands the example list to your
 Python, TypeScript, or JavaScript function as it is.
+
+### Lists of any length
+
+A rule that goes through its list with `For each` can be proved for lists of **any** length, with no most count at all.
+Thunder does not unroll the loop. It looks for a *loop invariant*: something true after any number of items.
+
+```
+  Set total to 0                         after 0 items     total is 0           true before the first item  (starts)
+  For each score in scores:              after k items     total is at least 0  one more item keeps it      (keeps)
+    If score is above 0:                 after the last    the answer is total, so "never negative" holds   (ends)
+      Increase total by score
+  Give total
+```
+
+Picture a ladder: if you can stand on the first rung, and every rung lets you reach the next one, you can reach any rung.
+The invariant is what is true on every rung.
+
+- **Where the invariant comes from.** Thunder writes candidates itself: each promise, as it would be if the list ended
+  where the loop is now (`"never negative" holds for the items so far`), and a few plain facts about each value the loop
+  changes (`total is at least 0`, `total is at most 2 * the count of items so far`, `total is at least the sum of the items
+  so far`). You write none of them.
+- **Nothing is assumed.** Z3 checks that each candidate is true before the first item, and that one more item, any item the
+  Needs allow, keeps it true when the other candidates are true too. A candidate that fails is dropped, and the rest are
+  checked again, until none fails. Only then is each promise checked at the end of the loop, from what was kept. A
+  candidate Z3 does not settle in time is dropped, never kept.
+- **What it says.** A promise proven this way says `Proven for lists of any length (scores)`, then lists what stays true.
+  When the Needs also give a most count, the result for that count is as before, and the line under it says the promise is
+  *also* proven for lists of any length.
+- **When it is not proved this way**, you get the result for lists up to the most count, exactly as before. With no most
+  count, Thunder still looks for an example in lists of up to 4 items, then in longer ones (as long as every way through
+  the loop can be followed, up to 10 items). An example is always a real list the Needs allow, run again in Thunder. A
+  promise that held for every list it tried, but that no invariant proves, is **Unverified**: `Proven for lists of up to 4
+  items, and not settled for longer ones`, with the reason. It is never called Proven.
+- **What a loop over a list of any length can do**: `Set`, `Increase`, `Decrease`, `If`, and `Skip to the next one`, on
+  whole numbers, yes or no, and text. The promises and the steps after the loop can use `the count of scores`, `the sum of
+  scores`, and `scores is empty`. Refused, with the line, and then proved for lists up to the most count only: `Give` or
+  `Stop` inside the loop, `Leave the loop`, a second loop over the list, using the whole list inside the loop, money the
+  loop adds up (an unlimited list could need more than the 28 digits Thunder keeps), and `scores where …`, the smallest,
+  the largest, or one item of a list of any length.
+- **Without Z3** nothing about a list of any length is proved, and the result says why.
+
+With `--json`, each claim about a list has `method`: `"bounded"` (every list up to the most count) or `"invariant"` (every
+length, by the loop invariant), and an invariant result also has `proof`: `{ "method": "invariant", "scope": "for lists of
+any length (scores)", "line": 8, "invariant": […], "checked": ["starts", "keeps", "ends"] }`. The record has `anyLength`:
+the loop's line, what was `kept`, what was `dropped` and why, and which claims it `proven`. A list with no most count has
+`"most": null` in `lists`. Nothing else changes, and a rule without a list has none of these fields.
+
+## Promises that check nothing
+
+A promise is only worth something if it could have been broken. Thunder says so, and does not call it Proven, when:
+
+- **No input meets the Needs lines together** (`Needs x is above 5` and `Needs x is below 3`): every promise is Unverified,
+  and the record has `"contract": { "needs": "impossible", … }`.
+- **The promises contradict each other**: no answer keeps all of them, for any input the Needs allow. A rule could then
+  keep them only by never answering (by stopping), so none of them counts as Proven, even when the rule stops for every
+  input. The report names the smallest set of promises that cannot hold together:
+
+  ```
+    ! No answer keeps "never yes" and "never no" together, for any input the Needs allow: these promises contradict each other.
+  ```
+
+  The record has `"contract": { "promises": "contradictory", "claims": ["R1", "R2"], "says": "…" }`. A promise that
+  contradicts itself is named the same way. A promise the rule breaks stays Violated, with its example.
+- The rule never gets to the `when`, or the promise would be true whatever the rule gave (each said under that promise).
+
+Whether some *one* input has no allowed answer, or more than one, is what [`--complete`](#what-the-promises-leave-open)
+checks.
 
 ## In a review
 
@@ -524,11 +595,13 @@ network, or how the code is called.
   decimals are refused there, because those languages round them.
 - **Loops** are covered when you say what they keep (see [Claims about a loop](#claims-about-a-loop)).
 - **Lists** are covered up to the most count a Needs line says, and every result says so (see
-  [Claims about a list](#claims-about-a-list)).
-- **Not covered, and refused with the line**: a list with no most count, changing a list, dates, saved data, calls to other
+  [Claims about a list](#claims-about-a-list)). A rule that goes through its list with `For each` can also be proven for
+  lists of any length, by a loop invariant Z3 checks, and that result says so (see [Lists of any length](#lists-of-any-length)).
+- **Not covered, and refused with the line**: changing a list, dates, saved data, calls to other
   services, multiplying two inputs, dividing by an input.
-- **Claims that check nothing are not Proven.** Thunder says so when no input fits what is given, when the rule never gets
-  to the `when`, or when the claim would be true whatever the rule gave.
+- **Claims that check nothing are not Proven.** Thunder says so when no input fits what is given, when the promises
+  contradict each other, when the rule never gets to the `when`, or when the claim would be true whatever the rule gave
+  (see [Promises that check nothing](#promises-that-check-nothing)).
 - **What you rely on**: for the rule, Thunder's reader, its model of a rule, and Z3. For the code, also its small runtime and the language.
   Every example from Z3 is run again in Thunder's own
   engine. If the two do not agree, the result is Unverified, and it is a mistake in Thunder for us to fix. The model is

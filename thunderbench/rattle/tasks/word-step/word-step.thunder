@@ -1,0 +1,17 @@
+To apply with op as text and x as whole number and y as whole number:
+  Needs op is in ["add", "sub", "mul"]
+  Needs x is between 0 and 18446744073709551615
+  Needs y is between 0 and 18446744073709551615
+  Promise "a 64-bit word": the answer is between 0 and 18446744073709551615
+  Promise "add wraps": when op is "add", the answer is (x + y) mod 18446744073709551616
+  Promise "sub wraps": when op is "sub", the answer is (x - y) mod 18446744073709551616
+  Promise "mul wraps": when op is "mul", the answer is (x * y) mod 18446744073709551616
+  Give (x + y) mod 18446744073709551616 when op is "add"
+  Give (x - y) mod 18446744073709551616 when op is "sub"
+  Give (x * y) mod 18446744073709551616
+
+Test "add wraps at 2 to the 64":
+  Expect apply with "add" and 18446744073709551615 and 2 to be 1
+
+Test "sub wraps below 0":
+  Expect apply with "sub" and 1 and 2 to be 18446744073709551615

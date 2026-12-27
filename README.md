@@ -89,7 +89,11 @@ libraries, exported Go functions and Rust crate functions. Each call uses the li
 target stops and tells you which target to choose. [Try the examples and check the limits](./docs/core.md#libraries).
 For everything else, read and change your existing code in Thunder.
 
-**New in 2.9.0** ([everything that changed](./compiler/CHANGELOG.md)):
+**New in 2.10.0** — Check both limits at once with `0 < requested <= available`. A failed test can show you
+which comparison failed at a boundary. This release also improves Python translation, adds optimized Rust builds,
+and can prove some loop rules for lists of any length. See the [release notes](./compiler/CHANGELOG.md).
+
+**In 2.9.0** ([everything that changed](./compiler/CHANGELOG.md)):
 
 - **What your promises leave open.** `thunder prove refund.thunder --complete` finds an input where your promises allow
   two answers, or none, and says what the rule actually gives there, with a test to keep it. A refund rule changed from

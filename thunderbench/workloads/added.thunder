@@ -1,0 +1,105 @@
+# ThunderBench workloads, added for the fair comparison: progressive fees, grouped totals, and a sort and search.
+# The inputs are made from a seed, the same way in every language.
+
+A Sale has:
+  Category is text
+  Amount is money
+  Quantity is whole number
+
+A Search has:
+  Values is list of whole number
+  Lows is list of whole number
+
+# The next number after a seed (a fixed formula, so every language makes the same inputs).
+To next number:
+  Receive seed
+  Give (seed * 1103515245 + 12345) mod 2147483648
+
+# ── Fees: a payment fee that is a smaller share of each larger part of the amount ──────────────────────────────
+
+To make payments:
+  Receive seed and size
+  Set payments to an empty list
+  Set x to seed
+  Repeat size times:
+    x becomes next number(x)
+    Add $0.01 * (x mod 500000 + 1) to payments
+  Give payments
+
+# 30 cents, plus 2.9% of the first $100, 2% of the part up to $1,000, and 1% of the rest; rounded to the cent.
+To fee for:
+  Receive amount
+  Set fee to $0.30 + 2.9% of (the smallest of [amount, $100])
+  When amount is above $100:
+    Increase fee by 2% of ((the smallest of [amount, $1000]) - $100)
+  When amount is above $1000:
+    Increase fee by 1% of (amount - $1000)
+  Give round fee to 2 places
+
+To total fees:
+  Receive payments
+  Set total to $0
+  Set large to 0
+  For each amount in payments:
+    Set fee to fee for(amount)
+    Increase total by fee
+    When fee is above $20:
+      Increase large by 1
+  Give "{large} above $20, {total} in fees"
+
+# ── Groups: sales added up by category ────────────────────────────────────────────────────────────────────────
+
+To make sales:
+  Receive seed and size
+  Set categories to ["toys", "books", "garden", "music", "office", "games", "sports", "grocery"]
+  Set sales to an empty list
+  Set x to seed
+  Repeat size times:
+    x becomes next number(x)
+    Set category to categories at (x mod 8 + 1)
+    x becomes next number(x)
+    Set amount to $0.01 * (x mod 30000 + 1)
+    x becomes next number(x)
+    Add a Sale with category category and amount amount and quantity x mod 4 + 1 to sales
+  Give sales
+
+To category totals:
+  Receive sales
+  Set totals to an empty map
+  For each sale in sales:
+    Set worth to sale's amount * sale's quantity
+    When sale's category is in totals:
+      totals at sale's category becomes totals at sale's category + worth
+    Otherwise:
+      Set totals at sale's category to worth
+  Set lines to an empty list
+  For each category and total in totals sorted by key:
+    Add "{category} {total}" to lines
+  Give lines joined with ", "
+
+# ── Search: sort the values, then count the values in each range by halving ────────────────────────────────────
+
+To make search:
+  Receive seed and size
+  Set values to an empty list
+  Set lows to an empty list
+  Set x to seed
+  Repeat size times:
+    x becomes next number(x)
+    Add x mod 1000000 to values
+    x becomes next number(x)
+    Add x mod 1000000 to lows
+  Give a Search with values values and lows lows
+
+# How many values are in each range from low to low + 999, added up over every range.
+To range counts:
+  Receive search
+  Set ordered to search's values sorted
+  Set found to 0
+  For each low in search's lows:
+    Increase found by (count at most low + 999 in sorted ordered) - (count below low in sorted ordered)
+  Give "{found} found in {the count of search's lows} ranges"
+
+say total fees(make payments(7, 1000))
+say category totals(make sales(7, 1000))
+say range counts(make search(7, 1000))

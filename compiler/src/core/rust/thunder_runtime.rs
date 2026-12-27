@@ -20,6 +20,14 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::rc::Rc;
 
+// Speed-ups. Each keeps the meaning exactly; the compiler writes `false` for one that THUNDER_RUST_REFERENCE names when
+// it writes this file, and the reference code beside it runs instead.
+//   compare  decimals and money are compared without copying them, and without scaling either one when their sizes
+//            already decide the order
+//   fields   a record's field, asked for by its own name, is found before the other spellings of the name are made
+const SPEEDUP_COMPARE: bool = true;
+const SPEEDUP_FIELDS: bool = true;
+
 // ── Whole numbers of any size ───────────────────────────────────────────────────────────────────────────────────
 
 const BASE: u64 = 1_000_000_000;
@@ -35,6 +43,11 @@ fn mag_cmp(a: &[u32], b: &[u32]) -> Ordering {
     for i in (0..a.len()).rev() { if a[i] != b[i] { return a[i].cmp(&b[i]); } }
     Ordering::Equal
 }
+/// The limbs without zero limbs on top (at least one).
+fn mag_len(m: &[u32]) -> &[u32] { let mut n = m.len(); while n > 1 && m[n - 1] == 0 { n -= 1; } &m[..n.max(1).min(m.len())] }
+fn mag_is_zero_loose(m: &[u32]) -> bool { m.iter().all(|&l| l == 0) }
+/// How many decimal digits a trimmed magnitude has (1 for zero).
+fn mag_ndigits(m: &[u32]) -> i64 { let (mut top, mut n) = (*m.last().unwrap_or(&0), 1); while top >= 10 { top /= 10; n += 1; } (m.len() as i64 - 1) * 9 + n }
 fn mag_add(a: &[u32], b: &[u32]) -> Vec<u32> {
     let mut out = Vec::with_capacity(a.len().max(b.len()) + 1);
     let mut carry = 0u64;
@@ -384,11 +397,29 @@ impl Dec {
     pub fn abs(&self) -> Dec { Dec { s: false, c: self.c.clone(), e: self.e }.fix() }
     pub fn cmp(a: &Dec, b: &Dec) -> Ordering {
         if a.inf() || b.inf() { let of = |x: &Dec| if !x.inf() { 0 } else if x.s { -1 } else { 1 }; return of(a).cmp(&of(b)); }
+        if SPEEDUP_COMPARE { return Dec::cmp_finite(a, b); }
         if a.e == b.e { return if a.s == b.s && !a.s { a.c.cmp(&b.c) } else { a.signed().cmp(&b.signed()) }; }
         let e = a.e.min(b.e);
         let x = a.signed().mul(&p10(a.e - e));
         let y = b.signed().mul(&p10(b.e - e));
         x.cmp(&y)
+    }
+    /// The order of two finite decimals, as cmp's reference code gives it (the signed coefficients lined up at the
+    /// smaller exponent), without copying either: the signs decide first (zero has none, so -0 is 0); then, for the
+    /// same sign, the magnitudes, by where their first digit is when that differs, else with one side scaled.
+    fn cmp_finite(a: &Dec, b: &Dec) -> Ordering {
+        let (am, bm) = (mag_len(&a.c.mag), mag_len(&b.c.mag));
+        let sign = |x: &Dec, m: &[u32]| if mag_is_zero_loose(m) { 0 } else if x.s { -1 } else { 1 };
+        let (sa, sb) = (sign(a, am), sign(b, bm));
+        if sa != sb || sa == 0 { return sa.cmp(&sb); }
+        let by_mag = if a.e == b.e { mag_cmp(am, bm) } else {
+            // The place of the first digit (digits + exponent): a larger one is a larger magnitude.
+            let (pa, pb) = (mag_ndigits(am) + a.e, mag_ndigits(bm) + b.e);
+            if pa != pb { pa.cmp(&pb) }
+            else if a.e > b.e { let x = mag_mul(am, &p10(a.e - b.e).mag); mag_cmp(mag_len(&x), bm) }
+            else { let y = mag_mul(bm, &p10(b.e - a.e).mag); mag_cmp(am, mag_len(&y)) }
+        };
+        if sa < 0 { by_mag.reverse() } else { by_mag }
     }
     /// quantize to exponent `e`, rounding half away from zero.
     pub fn quantize_half_up(&self, e: i64) -> Dec {
@@ -1172,6 +1203,7 @@ fn same(a: &Value, b: &Value) -> bool {
 /// Python ==.
 pub fn eq_v(a: &Value, b: &Value) -> bool {
     if same(a, b) { return true; }
+    if SPEEDUP_COMPARE { if let (Money(x), Money(y)) = (a, b) { return Dec::cmp(x, y) == Ordering::Equal; } }
     if matches!(a, Money(_)) || matches!(b, Money(_)) {
         let (m, o) = if let Money(m) = a { (m, b) } else if let Money(m) = b { (m, a) } else { unreachable!() };
         if matches!(o, Nothing | Text(_) | Bool(_)) { return false; }
@@ -1202,6 +1234,7 @@ fn holds(op: &str, c: Ordering) -> bool { match op { "<" => c == Ordering::Less,
 pub fn compare_v(op: &str, a: &Value, b: &Value) -> bool {
     if op == "==" { return eq_v(a, b); }
     if op == "!=" { return !eq_v(a, b); }
+    if SPEEDUP_COMPARE { if let (Money(x), Money(y)) = (a, b) { return holds(op, Dec::cmp(x, y)); } }
     if matches!(a, Money(_)) || matches!(b, Money(_)) {
         let (m, o, o2) = if let Money(m) = a { (m, b, op) } else if let Money(m) = b { (m, a, flip(op)) } else { unreachable!() };
         if matches!(o, Nothing) { type_err(format!("'{}' not supported between instances of 'decimal.Decimal' and 'NoneType'", o2)) }
@@ -1664,6 +1697,8 @@ pub fn get_field(obj: Value, key: &str) -> Value {
         }
     }
     if matches!(obj, Nothing) { missing_value(format!("This value is nothing, so it has no {}.", key)) }
+    // The first name tried below is the key itself, and a record answers it before anything else is tried.
+    if SPEEDUP_FIELDS { if let Record(r) = &obj { if let Some(v) = r.borrow().get(key) { return v; } } }
     let names = field_names(key);
     if let Map(m) = &obj {
         let m = m.borrow();

@@ -44,7 +44,7 @@ export function same(a, b) {
   if (a.k === 'nothing' || b.k === 'nothing') { const [n, o] = a.k === 'nothing' ? [a, b] : [b, a]; n.to = o; o.opt = true; if (n.obj) o.obj = true; return; }
   a.to = b;
   // (queue: made by deque(), so quick at both ends. plain: written as a list. Both: a list in one place, a deque in another.)
-  for (const f of ['opt', 'heap', 'queue', 'plain', 'dec', 'guessed', 'zero', 'obj']) if (a[f]) b[f] = a[f];
+  for (const f of ['opt', 'heap', 'queue', 'plain', 'ordered', 'dec', 'guessed', 'zero', 'obj']) if (a[f]) b[f] = a[f];
   if (b.taken && !a.taken) b.taken = false;
   if (a.k === b.k) {
     if (a.k === 'tuple') {
@@ -323,7 +323,10 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
     later.push({ run: () => {
       const a = o.at; if (a.k === 'nothing') return false; if (!a.k) { if (k.at.k === 'text' || k.at.k === 'tuple') same(o, map()); else return false; }
       const b = o.at;
-      if (b.k === 'list') { same(b.of, out); if (!k.at.k) same(k, num()); } else if (b.k === 'map') { same(b.key, k); same(b.of, out); } else if (b.k === 'text') { same(out, K('text')); if (!k.at.k) same(k, num()); }
+      if (b.k === 'list') { same(b.of, out); if (!k.at.k) same(k, num()); } else if (b.k === 'map') { same(b.key, k);
+        // Walking down a tree (cursor = cursor[key]) joins two maps, not
+        // every value in the map. A sibling entry may hold a number or flag.
+        if (out.at !== b) same(b.of, out); } else if (b.k === 'text') { same(out, K('text')); if (!k.at.k) same(k, num()); }
       else if (b.k === 'tuple') { const n = key.kind === 'literal' ? Number(key.value) : null; const i = n !== null ? (n < 0 ? b.items.length + n : n) : null; if (i !== null && b.items[i]) same(b.items[i], out); else b.items.forEach((y) => same(y, out)); }
       return true;
     }, guess: () => { if (!o.at.k) same(o, Object.assign(list(), { guessed: true })); } });
@@ -354,7 +357,17 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         case '__quot__': case '__rem__': ks.forEach((k) => { if (!k.at.k) same(k, num()); }); return num();
         case 'range': ks.forEach((k) => { if (!k.at.k) same(k, num()); }); return list(num());
         case 'abs': return num(a?.at.dec);
-        case 'int': case 'ord': case 'hash': return num();
+        case 'int': {
+          // A slice parsed as an integer is a stretch of digits. Prefer
+          // this evidence to the later guess that any subscript is a list.
+          const part = pos[0];
+          if (part?.kind === 'index' && part.index?.kind === 'slice') {
+            const source = x(part.object, sc);
+            if (!source.at.k) same(source, K('text', { guessed: true }));
+          }
+          return num();
+        }
+        case 'ord': case 'hash': return num();
         case 'math.floor': case 'math.ceil': case 'math.trunc': case 'math.gcd': return num();
         case 'math.exp': return num(true);
         case 'float': return num(true);
@@ -368,6 +381,7 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         case 'deque': case 'collections.deque': return a ? queue(eachOf(a)) : queue();
         case 'sorted': case 'reversed': case 'list': case 'tuple': return plain(a ? list(eachOf(a)) : list());
         case 'set': case 'frozenset': return a ? set(eachOf(a)) : set();
+        case 'OrderedDict': return Object.assign(map(), { ordered: true });
         case 'dict': { const m = map(); if (a) later.push({ run: () => { if (!a.at.k) return false; if (a.at.k === 'map') same(a, m); return true; } }); return m; }
         case 'Counter': { const c0 = map(a ? eachOf(a) : K(), num()); c0.zero = 'num'; return c0; }
         case 'defaultdict': { const n0 = args[0]?.kind === 'name' ? args[0].name : ''; const d0 = map(K(), n0 === 'int' ? num() : n0 === 'list' ? list() : n0 === 'set' ? set() : K()); d0.zero = { int: 'num', list: 'list', set: 'set' }[n0] ?? 'other'; return d0; }
@@ -418,7 +432,13 @@ export function inferKinds(fns, { src, classes = new Map(), moduleValues = new M
         if (m === 'pop') same(out, a.of);
         if (['union', 'intersection', 'difference', 'copy'].includes(m)) same(out, set(a.of));
       } else if (a.k === 'map') {
-        if (['get', 'pop', 'setdefault'].includes(m) && ks[0]) { same(ks[0], a.key); if (ks[1]) { if (ks[1].at.k !== 'nothing') same(ks[1], a.of); } if (m === 'get' && (!ks[1] || ks[1].at.k === 'nothing')) { const v = shape(a.of); same(out, v === a.of ? a.of : v); out.at.opt = true; } else same(out, a.of); }
+        if (['get', 'pop', 'setdefault'].includes(m) && ks[0]) { same(ks[0], a.key);
+          if (out.at === a && (m === 'get' || m === 'setdefault')) {
+            if (ks[1] && ks[1].at.k !== 'nothing') same(ks[1], o);
+            if (m === 'get' && !ks[1]) a.opt = true;
+            return true;
+          }
+          if (ks[1]) { if (ks[1].at.k !== 'nothing') same(ks[1], a.of); } if (m === 'get' && (!ks[1] || ks[1].at.k === 'nothing')) { const v = shape(a.of); same(out, v === a.of ? a.of : v); out.at.opt = true; } else same(out, a.of); }
         if (m === 'keys') same(out, list(a.key));
         if (m === 'values') same(out, list(a.of));
         if (m === 'items' || m === 'most_common') same(out, list(K('tuple', { items: [a.key, a.of] })));

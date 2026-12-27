@@ -1,0 +1,9 @@
+To approve with amount as whole number and limit as whole number:
+  Needs amount is at least 0
+  Needs limit is at least 0
+  Promise "only at or under the limit": when the answer is true, amount is at most limit
+  Promise "everything at or under the limit": when amount is at most limit, the answer is true
+  Give amount is at most limit
+
+Test "the limit itself is approved":
+  Expect approve with 50 and 50 to be true

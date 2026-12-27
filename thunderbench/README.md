@@ -90,6 +90,82 @@ A version that cannot run here (no Python, no Rust) is listed as not run, with t
 as in `run.mjs --strict`: it is never a pass. `--program <file>` runs a different Thunder program against the same
 expected answers, and `--compiler <cli.mjs>` builds with a different compiler, for comparing two compilers on one machine.
 
+## The fair comparison: frozen rules, paired times, no false wins
+
+[workloads/fair.mjs](workloads/fair.mjs) compares the same versions under rules written down before anything is
+timed, in [workloads/manifest.json](workloads/manifest.json). One command runs it all:
+
+```sh
+node thunderbench/workloads/fair.mjs --out-dir /tmp/fair      # build, check every answer, time, report
+node thunderbench/workloads/fair.mjs --check                  # correctness only, nothing timed (cheap)
+node thunderbench/workloads/fair.mjs report /tmp/fair/raw.json # the report again from saved results
+```
+
+The full run checks the manifest, builds every version, checks every answer, then times 3 sessions of 10 paired
+rounds at the small and realistic sizes. It writes `raw.json` (every time and answer), `report.json`, and
+`report.txt` to `--out-dir`. Options: `--sizes small,realistic,large`, `--sessions 3 --pairs 10`,
+`--only engine,rust-hand`, `--workloads fees,groups`, `--split tuning|holdout`, `--label "<what the numbers are>"`,
+`--strict`, `--json`.
+
+**The manifest** (schema `thunderbench-fair-manifest`, version 1) holds:
+
+- the programs, the input formula and seed, and the input ranges;
+- the expected answers, worked out without Thunder by [reference.mjs](workloads/reference.mjs),
+  [reference-added.mjs](workloads/reference-added.mjs), and [reference-holdout.mjs](workloads/reference-holdout.mjs);
+- the size classes (small 100, realistic 10,000, large 100,000 items);
+- the time budgets, what happens on each kind of failure, and the tools recorded with every run;
+- the decision rule.
+
+Every report shows the manifest's sha256. If anything in the file changes, the hash no longer matches and `fair.mjs`
+refuses to run (exit 2) until the file has a new version and is frozen again with `fair.mjs --freeze`. Results from
+two manifests are never merged or compared.
+
+| Workload | Part | What one batch does |
+| --- | --- | --- |
+| refunds, invoices, orders | tuning | as above |
+| fees | tuning | a progressive fee for each payment: 30 cents, 2.9% of the first $100, 2% of the part up to $1,000, 1% of the rest, rounded to the cent; add the fees up |
+| groups | tuning | add up amount times quantity by category, and list each category's total in alphabetical order |
+| search | tuning | sort the values, then count the values in each of as many ranges by two searches by halving |
+| reservations | holdout | reserve stock for each request when there is enough, put returns back; count reserved, refused, units out, stock left |
+| limits | holdout | count the positions worth more than 25% of their portfolio |
+
+The **holdout** workloads live in their own files ([holdout.thunder](workloads/holdout.thunder),
+[hand/holdout.py](workloads/hand/holdout.py), [hand/rust-holdout](workloads/hand/rust-holdout/)) and are never used
+to tune the compiler or the benchmark. The manifest records the date each was first looked at. If a holdout ever
+informs a fix, it moves to tuning in a new manifest version and a fresh holdout takes its place.
+
+**Entries.** The Thunder engine, Python and Rust from Thunder, handwritten Python, and handwritten release Rust are
+measured. Rattle (proof-enabled) and a Thunder native path are listed with status `not run`: neither is available
+here, and nothing is claimed about them.
+
+**How it is timed.** Each version runs in its own process. The process makes the inputs, runs 5 warm-up batches, then
+runs one batch each time it is asked. A *round* runs one batch in every version, in a new random (seeded) order. Two
+versions' batches in the same round are a *pair*. A *session* starts every process again. The ratio is total subject
+time divided by total baseline time over the pairs. Its 95% interval comes from a bootstrap that keeps each pair
+together and resamples within each session. Peak memory is each process's largest resident size, from `/usr/bin/time`.
+
+**The rule** (frozen in the manifest, from the 2.x goals): a row is **met** only when it has at least 30 pairs over
+at least 3 sessions, the upper end of the 95% interval of Thunder time / baseline time is at most 1.00, and Thunder's
+peak memory is at most 1.10 times the baseline's. Every other row has a different status:
+
+| Status | When |
+| --- | --- |
+| missed | enough data, but the interval's upper end is above 1.00 or memory is above 1.10x (a slower Thunder) |
+| inconclusive | fewer pairs or sessions than the rule needs, or memory not measured |
+| invalid | a version gave a wrong answer anywhere in that workload (correctness run or any timed batch): its times are not used |
+| unsupported | the target refused the program; the refusal is shown |
+| unavailable | a tool is missing (no Python, no Rust), or the version was not measured |
+| failed, timeout | a build or a process failed, or ran past its budget |
+| not run | the manifest lists the entry as not run (Rattle, native), or nothing was timed (`--check`) |
+
+The report checks every answer itself, against the manifest, not against what the raw file says. Only **met** counts
+in Thunder's favor; a missing competitor can never produce a win. These rules are tested in
+`compiler/test/thunderbench-fair.test.mjs`, on made-up results with a wrong answer, a missing baseline, a refused
+build, too few pairs, and a slower Thunder.
+
+Not measured by the fair comparison yet: cold start and build time (`run.mjs` has both), edit-to-run and
+edit-to-verified time, latency under many requests, allocations, and binary size.
+
 ## What `--strict` needs
 
 [required.json](required.json) lists the tracks, the languages, and the goals. The verdict is worked out once, before

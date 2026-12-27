@@ -1,0 +1,10 @@
+// Handwritten for ThunderBench (P16). DRAFT: never checked by Rattle on this machine (Rattle needs x86-64 Linux).
+// Until `node thunderbench/rattle/run.mjs` reports it "proved" with the pinned Rattle, nothing here is proved.
+#![total]
+
+pub fn approve(amount: u64, limit: u64) -> bool
+    ensures { result ≡ true → amount ≤ limit }
+    ensures { amount ≤ limit → result ≡ true }
+{
+    amount <= limit
+}

@@ -99,7 +99,7 @@ function rustExpr(e, cx, level = 0) {
     case 'neg': if (!cx.signed) no('a number below 0', line); return wrap(`-${rustExpr(e.e, cx, 6)}`, 6);
     case 'not': return wrap(`!${rustExpr(e.e, cx, 6)}`, 6);
     case 'adj': if (e.adj !== 'empty' || e.e.type?.k !== 'list') no(`"is ${e.adj}" is not written as Rattle yet`, line); return `${rustExpr(e.e, cx, 7)}.is_empty()`;
-    case 'op': return `${rustExpr(e.arg, cx, 7)}.len()`;
+    case 'op': if (e.op !== 'count') no(`"${e.word ?? e.op}" is not written as Rattle yet`, line); return `${rustExpr(e.arg, cx, 7)}.len()`;
     case 'at': {
       if (e.obj.type?.k !== 'list' || !(numeric(e.obj.type.of) || e.obj.type.of?.k === 'bool')) no('only a list of whole numbers, money, or yes/no is read by position', line);
       // Thunder counts from 1 and Rust from 0: `items at (i + 1)` is `items[i]`.
@@ -179,7 +179,7 @@ function clauseOf(e, cx) {
       case 'money': return z ? wrap(`pos ${cents(x.text, line)}`, 8) : cents(x.text, line);
       case 'name': if (x.name === 'answer' && cx.names.answer) return 'result'; return x.type?.k === 'list' ? `${name(x.name, line)}.now` : name(x.name, line);
       case 'neg': if (!z) no('a number below 0', line); return wrap(`pos 0 -ℤ ${val(x.e, z, 7)}`, 6);
-      case 'op': if (x.arg.k !== 'name') no('only the count of a list that was given', line); return wrap(`length ${name(x.arg.name, line)}.now`, 8);
+      case 'op': if (x.op !== 'count') no(`"${x.word ?? x.op}" is not written in a clause yet`, line); if (x.arg.k !== 'name') no('only the count of a list that was given', line); return wrap(`length ${name(x.arg.name, line)}.now`, 8);
       case 'bin': {
         if (!numeric(x.l.type) || !numeric(x.r.type)) no('only whole numbers and money are calculated with', line);
         if (x.op === '+') return wrap(`${val(x.l, z, 6)} ${z ? '+ℤ' : '+'} ${val(x.r, z, 7)}`, 6);

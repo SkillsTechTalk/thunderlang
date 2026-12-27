@@ -34,6 +34,14 @@ export const LIST_ACTIONS = ['sort', 'reverse', 'add', 'remove'];
 const keyOf = (words) => words.map((w) => w.lower).join(' ');
 const isWord = (t, w) => t && t.t === 'word' && (w === undefined || t.lower === w);
 const isSym = (t, s) => t && t.t === 'sym' && t.text === s;
+const ordered = t => t?.t === 'sym' && ['<', '<=', '>', '>='].includes(t.text);
+// Read the longer forms first. The "or" here belongs to the comparison.
+const RELATIONS = [
+  [['less', 'than', 'or', 'equal', 'to'], '<='], [['greater', 'than', 'or', 'equal', 'to'], '>='],
+  [['more', 'than', 'or', 'equal', 'to'], '>='],
+  [['at', 'least'], '>='], [['at', 'most'], '<='], [['more', 'than'], '>'], [['greater', 'than'], '>'],
+  [['less', 'than'], '<'], [['fewer', 'than'], '<'], [['above'], '>'], [['below'], '<'], [['equal', 'to'], '=='],
+];
 const OPENS = (t) => t.t === 'sym' && (t.text === '(' || t.text === '[' || t.text === '{');
 const CLOSES = (t) => t.t === 'sym' && (t.text === ')' || t.text === ']' || t.text === '}');
 // `x * 2 for each x in xs`, `x > 3 for any x in xs`, `x > 3 for every x in xs`: where the part after the value starts.
@@ -437,7 +445,17 @@ export class ExprParser {
     if (t?.t === 'sym' && ['=', '==', '!=', '<', '<=', '>', '>='].includes(t.text)) {
       s.next();
       const op = { __proto__: null, '=': '==', '==': '==' }[t.text] ?? t.text;
-      return { k: 'cmp', op, l, r: this.add(s, o), line };
+      let middle = this.add(s, o);
+      let e = { k: 'cmp', op, l, r: middle, line };
+      // 0 < requested <= available. Only repeat a plain value, never a call or a read.
+      while (ordered(t) && ordered(s.peek())) {
+        if (!['name', 'num', 'money', 'percent'].includes(middle.k) || this.asks(middle))
+          s.fail('The middle of a comparison needs a name or a number.', 'Set the value once, then test it. For example, Set n to the count of items, then ask 0 < n <= 5.', 'TC108');
+        const next = s.next().text, left = { ...middle };
+        middle = this.add(s, o);
+        e = { k: 'bin', op: 'and', l: e, r: { k: 'cmp', op: next, l: left, r: middle, line }, line };
+      }
+      return e;
     }
     // node exists: the same as node is not nothing (a name of yours that is "exists" stays a name: it is read before this).
     if (isWord(t, 'exists') && !this.names.known.has('exists')) { s.next(); return { k: 'isNothing', e: l, neg: true, line }; }
@@ -451,18 +469,21 @@ export class ExprParser {
       s.next();
       const neg = s.word('not');
       const wrap = (e) => (neg ? { k: 'not', e, line } : e);
-      const rel = [[['at', 'least'], '>='], [['at', 'most'], '<='], [['more', 'than'], '>'], [['greater', 'than'], '>'], [['less', 'than'], '<'],
-        [['fewer', 'than'], '<'], [['above'], '>'], [['below'], '<'], [['equal', 'to'], '==']];
-      for (const [ws, op] of rel) if (s.words(...ws)) {
+      for (const [ws, op] of RELATIONS) if (s.words(...ws)) {
         let e = { k: 'cmp', op, l, r: this.add(s, o), line };
         // age is at least 18 and less than 65: the same value, asked about again.
-        for (let more = !neg; more;) {
-          more = false;
-          const two = isWord(s.peek(), 'and') ? rel.find(([w]) => w.length === 2 && w[0] !== 'equal' && w.every((x, i) => isWord(s.peek(i + 1), x))) : null;
-          if (!two) break;
+        while (!neg && isWord(s.peek(), 'and')) {
+          const next = RELATIONS.find(([w, op]) => op !== '==' && w.every((x, i) => isWord(s.peek(i + 1), x)));
+          if (!next) break;
+          // A second condition such as "and below target is yes" can start with a name.
+          if (next[0].length === 1 && l.k !== 'hole') {
+            const run = [];
+            for (let i = 1; isWord(s.peek(i)) && !RESERVED.has(s.peek(i).lower); i++) run.push(s.peek(i));
+            if (this.longest(run, (key) => this.names.known.has(key))) break;
+          }
           if (this.asks(l)) s.fail('A value that a function works out can be asked about once here: the function would run twice.', 'Set a name to it first, then ask about the name.', 'TC108');
-          s.i += 3; more = true;
-          e = { k: 'bin', op: 'and', l: e, r: { k: 'cmp', op: two[1], l: JSON.parse(JSON.stringify(l)), r: this.add(s, o), line }, line };
+          s.i += 1 + next[0].length;
+          e = { k: 'bin', op: 'and', l: e, r: { k: 'cmp', op: next[1], l: JSON.parse(JSON.stringify(l)), r: this.add(s, o), line }, line };
         }
         return wrap(e);
       }

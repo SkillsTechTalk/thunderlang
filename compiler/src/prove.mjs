@@ -12,7 +12,8 @@
 import { sha256, COMPILER_VERSION } from './emit.mjs';
 import { evidenceWord } from './evidence-words.mjs';
 import { loopCases, callersOf, brokenCall, claimModel, claimRunner, claimIdentity, claimHash, claimText, differenceModel, valuesText, encodingOf, listScope } from './claims.mjs';
-import { ENCODING_VERSION, FALSE, decimalText, valueOf } from './verify-model.mjs';
+import { ENCODING_VERSION, MOST_ITEMS, FALSE, decimalText, valueOf, not } from './verify-model.mjs';
+import { proveAnyLength, coversAnyLength, exampleSet, modelForExamples, ANY_SCOPE, EXAMPLE_MOST } from './list-induction.mjs';
 import { askZ3 } from './solver-z3.mjs';
 import { example, solver } from './ask-solver.mjs';
 
@@ -54,8 +55,72 @@ const replayed = (r) => ({ values: r.values, answer: r.answer, ...(r.moves ? { m
 /**
  * Prove a claims file's claims. files: [{ path, source }], set: readClaims(…).claims.
  * opts: { z3: full path, seconds (per question), signal, project }. Never throws for a problem in the rule or the solver.
+ *
+ * A rule with a list is first proved for lists up to a most count, as before ("method": "bounded"). When it loops over the
+ * list with For each, each promise is then tried for lists of any length, by a loop invariant Z3 checks (list-induction.mjs):
+ * one proved that way says "method": "invariant", and what was kept. A list with no most count is proved only that way;
+ * its examples come from lists of up to 4 items, which the Needs allow too, so they are real and run again in Thunder.
  */
-export async function proveClaims(files, set, { z3 = null, seconds = 10, signal = null, project = null, env, keep = null, model: made = null } = {}) {
+export async function proveClaims(files, set, opts = {}) {
+  if (opts.model) return proveBounded(files, set, opts);
+  const model = claimModel(files, set);
+  if (model.ok && !model.lists?.length) return proveBounded(files, set, { ...opts, model });
+  if (model.ok) {
+    const r = await proveBounded(files, set, { ...opts, model });
+    for (const c of r.claims) if (c.scope && !c.caller) c.method = 'bounded';
+    if (!r.solver || !r.claims.some((c) => c.method && c.evidenceLevel === 'proven') || !coversAnyLength(files, set)) return r;
+    const z = await solver({ path: opts.z3 ?? null, project: opts.project ?? null, signal: opts.signal ?? null, ...(opts.env ? { env: opts.env } : {}) });
+    if (z.reason) return r;
+    const any = await proveAnyLength(files, set, z, opts);
+    r.anyLength = anyLengthRecord(any, model);
+    if (!any.ok) return r;
+    for (const c of r.claims) if (c.method && c.evidenceLevel === 'proven' && any.claims.get(c.id)?.proven) Object.assign(c, { method: 'invariant', proof: proofOf(any, model) });
+    return r;
+  }
+  // (A rule a loop invariant does not cover at all is refused as before: nothing about a list with no most count is said.)
+  if (!model.listBound || !coversAnyLength(files, set)) return proveBounded(files, set, { ...opts, model });
+  // A list with no most count (or more than a proof can unroll): only a loop invariant can prove a promise about it.
+  const ex = claimModel(files, exampleSet(set, model.listBound));
+  if (!ex.ok) return proveBounded(files, set, { ...opts, model });
+  const z = await solver({ path: opts.z3 ?? null, project: opts.project ?? null, signal: opts.signal ?? null, ...(opts.env ? { env: opts.env } : {}) });
+  if (z.reason) { const r = await proveBounded(files, set, { ...opts, model }); for (const c of r.claims) c.reason = `${z.reason} A list with no most count is proved only by Z3, with a loop invariant. Without Z3, say a most count to test it: Needs the count of ${model.listBound} is at most ${EXAMPLE_MOST}.`; if (r.problem) r.problem.reason = r.claims[0]?.reason ?? r.problem.reason; return r; }
+  const any = await proveAnyLength(files, set, z, opts);
+  const r = await proveBounded(files, exampleSet(set, model.listBound), { ...opts, model: ex }), wide = ANY_SCOPE(model.listBound), narrow = r.claims.find((c) => c.scope)?.scope ?? null;
+  const own = new Map(set.claims.map((c) => [c.id, c]));
+  r.claims = r.claims.map((c) => {
+    if (c.caller) return { ...c, evidenceLevel: 'unverified', evidenceWord: evidenceWord('unverified'), reason: `Whether callers keep the Needs is not checked for a list with no most count. ${model.reason}`, example: null, why: 'any-length' };
+    const mine = { ...c, hash: claimHash(set, own.get(c.id) ?? c), scope: wide, method: 'bounded' };
+    if (c.evidenceLevel === 'violated') return mine; // (an example with at most 4 items is one the Needs allow too)
+    if (c.evidenceLevel !== 'proven') return { ...mine, scope: narrow };
+    if (any.ok && any.claims.get(c.id)?.proven) return { ...mine, method: 'invariant', proof: proofOf(any, model) };
+    const why = (any.ok ? any.claims.get(c.id)?.reason ?? 'not checked' : any.reason).replace(/\.$/, '');
+    return { ...mine, evidenceLevel: 'unverified', evidenceWord: evidenceWord('unverified'), why: 'longer-lists', provenUpTo: EXAMPLE_MOST,
+      reason: `Proven for lists of up to ${EXAMPLE_MOST} items, and not settled for longer ones: ${why}.${any.ok && any.invariant.length ? ` The loop invariant Z3 checked keeps only: ${any.invariant.join('; ')}.` : ''} To prove it for lists up to a most count, say one: Needs the count of ${model.listBound} is at most ${EXAMPLE_MOST}.` };
+  });
+  // Not settled for longer lists: look for a real example in longer lists, up to the most a proof can unroll.
+  const open = r.claims.filter((c) => c.why === 'longer-lists');
+  if (open.length) {
+    // (The longest list whose ways through the loop can all be followed: each If in the loop doubles them.)
+    let deeper = null, dm = null, most = MOST_ITEMS;
+    for (; most > EXAMPLE_MOST; most--) { deeper = { ...set, given: [...set.given, `the count of ${model.listBound} is at most ${most}`], claims: set.claims.filter((c) => open.some((o) => o.id === c.id)) }; dm = claimModel(files, deeper); if (dm.ok) break; }
+    const d = dm?.ok ? await proveBounded(files, deeper, { ...opts, model: dm }) : null;
+    r.claims = r.claims.map((c) => {
+      const hit = d?.claims.find((x) => x.id === c.id && !x.caller && x.evidenceLevel === 'violated');
+      if (hit) { const { why, provenUpTo, ...rest } = c; return { ...rest, evidenceLevel: 'violated', evidenceWord: evidenceWord('violated'), reason: null, example: hit.example, query: hit.query }; }
+      return c.why === 'longer-lists' ? { ...c, reason: c.reason.replace(' To prove it', (d ? ` No example was found in lists of up to ${most} items.` : '') + ' To prove it') } : c;
+    });
+  }
+  const count = (l) => r.claims.filter((c) => c.evidenceLevel === l).length;
+  if (any.inputs) r.inputs = any.inputs;
+  Object.assign(r, { status: count('violated') ? 'violated' : count('proven') === r.claims.length ? 'proven' : 'incomplete', given: set.given, lists: ex.lists.map((l) => ({ ...l, most: null })), identity: claimIdentity(files, set, ex), summary: { proven: count('proven'), violated: count('violated'), unverified: count('unverified') }, anyLength: anyLengthRecord(any, model) });
+  r.notes = [...r.notes, `${model.listBound} can have any count of items. A promise is proven for every length only by a loop invariant Z3 checked; examples are looked for in lists of up to ${EXAMPLE_MOST} items.`];
+  return r;
+}
+/** What the loop invariant proof did, for the record: the line of the loop, what was kept, and what was dropped and why. */
+const anyLengthRecord = (any, model) => (any.ok ? { method: 'invariant', line: any.line, kept: any.invariant, dropped: any.dropped, questions: any.questions, proven: [...any.claims].filter(([, v]) => v.proven).map(([k]) => k) } : { method: 'invariant', line: any.line ?? null, reason: any.reason, proven: [] });
+const proofOf = (any, model) => ({ method: 'invariant', scope: (model.lists ?? []).map((l) => ANY_SCOPE(l.input)).join(', ') || ANY_SCOPE(model.listBound), line: any.line, invariant: any.invariant, checked: ['starts', 'keeps', 'ends'] });
+
+async function proveBounded(files, set, { z3 = null, seconds = 10, signal = null, project = null, env, keep = null, model: made = null } = {}) {
   // (`model`: one made by claimModel already, for a test that changes it to see a disagreement caught.)
   const model = made ?? claimModel(files, set), opts = { seconds, signal, keep }; let loops = [];
   const scope = model.ok ? listScope(model) : null;
@@ -110,6 +175,21 @@ export async function proveClaims(files, set, { z3 = null, seconds = 10, signal 
     if (loose.answer !== 'yes') { out.push(verdict(c, 'unverified', loose.reason, query)); continue; }
     out.push(verdict(c, 'proven', null, query));
   }
+  // Promises that contradict each other: no answer keeps all of them, for any input the Needs allow. A rule can then keep
+  // them only by never answering, so none of them counts as proven, and the report says which ones they are.
+  let contract = any.answer === 'no' && model.claims.length ? { needs: 'impossible', says: 'No input meets every Needs line together, so every promise is about nothing. Look at the Needs lines.' } : null;
+  const usable = any.answer === 'yes' && model.answerLimits ? model.claims.filter((c) => !c.problem && c.free) : [];
+  if (usable.length) {
+    const together = (cs) => askZ3(z.path, [...can, ...model.answerLimits, ...cs.map((c) => not(c.free))], opts);
+    if ((await together(usable)).answer === 'no') {
+      let core = [...usable];
+      for (const c of usable) { const less = core.filter((x) => x !== c); if (less.length && (await together(less)).answer === 'no') core = less; }
+      const ids = new Set(core.map((c) => c.id)), names = core.map((c) => `"${c.says}"`), list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+      const says = core.length > 1 ? `No answer keeps ${list} together, for any input the Needs allow: these promises contradict each other.` : `No answer keeps ${list}, for any input the Needs allow: the promise contradicts itself.`;
+      contract = { promises: 'contradictory', claims: [...ids], says };
+      for (const [i, v] of out.entries()) if (ids.has(v.id) && v.evidenceLevel === 'proven') out[i] = { ...v, evidenceLevel: 'unverified', evidenceWord: evidenceWord('unverified'), reason: `${says} Fix the promises first.`, why: 'contradictory' };
+    }
+  }
   for (const c of callersOf(files, set, model)) {
     const b = { id: c.id, says: c.says, words: c.words, hash: c.hash, enforce: c.enforce, caller: c.caller, line: c.line }, say = (level, reason, more = {}) => out.push({ ...b, evidenceLevel: level, evidenceWord: evidenceWord(level), reason, example: null, ...more });
     if (c.problem) { say('unverified', c.problem); continue; }
@@ -119,7 +199,7 @@ export async function proveClaims(files, set, { z3 = null, seconds = 10, signal 
     const there = await askZ3(z.path, [...c.model.domain, c.reached], opts);
     if (there.answer === 'yes') say('proven', null, query); else say('unverified', there.answer === 'no' ? `No input gets as far as the call on line ${c.line}, so nothing was checked.` : there.reason, query);
   }
-  return record(out, z);
+  return { ...record(out, z), ...(contract ? { contract } : {}) };
 }
 
 /**
@@ -152,7 +232,7 @@ export async function proveSame(oldFiles, newFiles, oldSet, newSet = oldSet, { z
 
 /** Does a saved record still describe these files? Gives the reasons it does not (an empty list when it does). */
 export function staleReasons(saved, files, set) {
-  const out = [], model = claimModel(files, set);
+  const out = [], model = modelForExamples(files, set);
   if (saved?.schema !== CLAIMS_PROOF_SCHEMA) return ['It is not a record of proved claims.'];
   if (!model.ok) return [model.reason];
   const now = claimIdentity(files, set, model), was = saved.identity ?? {};

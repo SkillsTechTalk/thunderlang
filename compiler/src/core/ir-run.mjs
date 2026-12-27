@@ -92,7 +92,7 @@ export function say(v) {
   if (v instanceof Cash) { const [a, b, neg] = fixed(v.v, 2); return `${neg}$${a.replace(/\B(?=(\d{3})+$)/g, ',')}.${b}`; }
   if (v instanceof List) return `[${v.items.map(say).join(', ')}]`;
   if (v instanceof Table) return `{${v.all().map(([k, x]) => `${say(k)}: ${say(x)}`).join(', ')}}`;
-  return `${v.kind.name}(${v.kind.fields.map((f) => `${f.name.replace(/_/g, ' ')}: ${say(v.f.get(f.name))}`).join(', ')})`;
+  return `${v.kind.name}(${v.kind.fields.map((f) => `${f.name.replace(/_$/, '').replace(/_/g, ' ')}: ${say(v.f.get(f.name))}`).join(', ')})`;
 }
 const told = (v) => (v === null ? 'nothing' : typeof v === 'boolean' ? 'a yes/no value' : typeof v === 'string' ? `the text "${v}"` : isNum(v) ? `the number ${say(v)}` : v instanceof Cash ? say(v) : `a value (${v instanceof List ? 'list' : v instanceof Table ? 'dict' : v.kind.name})`);
 const isNum = (v) => typeof v === 'bigint' || v instanceof Num;

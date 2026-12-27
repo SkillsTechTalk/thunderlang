@@ -8,7 +8,11 @@ result, so intent can be diffed, merged, tested, and trusted.
 
 Part of [ThunderLang](https://thunderlang.dev), the intent language for AI-era software.
 
-**New in 2.9.0: what your promises leave open.** `thunder prove <file> --complete` finds an input where a rule's
+**New in 2.10.0** — Write `0 < requested <= available` to check both limits at once. This release also improves
+Python translation, adds optimized Rust builds and can prove some loop rules for lists of any length.
+See the [release notes](https://github.com/SkillsTechTalk/thunderlang/blob/main/compiler/CHANGELOG.md).
+
+**In 2.9.0 you could also check what your promises leave open.** `thunder prove <file> --complete` finds an input where a rule's
 promises allow two answers, or none. Proofs can cover a list up to a most count a `Needs` line states. Compiled Rust
 saves stored lists, lock files are kept safe when damaged, and `thunder test --all-targets --jobs` checks the six
 languages at once.

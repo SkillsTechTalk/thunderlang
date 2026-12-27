@@ -1181,12 +1181,18 @@ class Checker {
     if (hasSecret(ta)) { this.err('TC307', line, 'A test can\'t expect a secret to be a value: a failing test shows both sides.', 'Expect key is "…" checks it without showing it.'); return; }
     if (s.mode === 'cmp') { this.ex(s.want, sc); return; }
     const c = s.check;
-    const hole = (e) => { if (e && e.k === 'hole') e.type = ta; };
-    hole(c.l); hole(c.e);
-    const inner = c.k === 'not' ? c.e : c;
-    hole(inner.l); hole(inner.e);
-    walkExpr(c, (e) => { if (e.k === 'hole') e.type = ta; });
+    // The hole stands for the already checked subject. A predicate (identity, a digit,
+    // a letter, or a data alternative's tag) must test that subject in its usual place.
+    const holes = [];
+    walkExpr(c, (e) => { if (e.k === 'hole') { e.type = ta; holes.push(e); } });
     this.ex(c, sc);
+    const inner = c.k === 'not' ? c.e : c;
+    if (inner.k === 'fn' || (inner.k === 'cmp' && inner.l.k === 'field')) {
+      Object.assign(holes[0], s.e);
+      s.e = c;
+      s.mode = 'true';
+      delete s.check;
+    }
   }
 
   unknownVerb(s, sc) {

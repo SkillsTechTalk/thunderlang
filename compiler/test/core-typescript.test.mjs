@@ -96,6 +96,28 @@ test('tsc --strict accepts the generated TypeScript (examples and a project with
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+test('empty rows kept in temporaries pass strict checking and stay independent', { skip: skipRun }, (t) => {
+  const r = compileCore(`Set groups to []
+Add [] to groups
+Add [] to groups
+Set groups at 2 to []
+Set lookup to an empty map
+Set lookup at "left" to []
+Set row to groups at 1
+Add 7 to row
+Say groups
+Say lookup at "left"`, { file: 'main.thunder' });
+  assert.deepEqual(r.diagnostics, []);
+  const dir = tmp();
+  try {
+    const out = runCompiledTypeScript([r], { dir });
+    assert.deepEqual(out, { out: '[[7], []]\n[]', err: '', status: 0 });
+    const tc = typecheckTypeScript(join(dir, 'ts'), { searchFrom: [HERE] });
+    if (tc.skipped) { t.skip(tc.skipped); return; }
+    assert.ok(tc.ok, tc.output);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test('an error names the Thunder line, and the lines it was reached from, as Python and the engine do', { skip: skipRun }, () => {
   const r = compileCore('To share:\n  Receive total and people\n  Give total / people\n\nsay share with 10 and 2\nsay share with 10 and 0\n');
   const out = runCompiledTypeScript([{ ...r, module: 'main' }]);

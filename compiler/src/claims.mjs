@@ -210,7 +210,7 @@ const OWN_NAMES = new Set(['param', 'subject', 'elem', 'var']);
  *   scores where it is not between -2 and 2 is empty   (or "where it is below -2 or it is above 2")  -> each from -2 to 2
  * Gives Map(input name -> { most, from, to }), with a BigInt or null in each.
  */
-export function listBounds(conditions) {
+export function listBounds(conditions, { items = false } = {}) {
   const out = new Map(), at = (name) => out.get(name) ?? out.set(name, { most: null, from: null, to: null }).get(name);
   const bare = (x) => (x?.k === 'paren' ? bare(x.e) : x);
   const parts = (x) => { const y = bare(x); return y?.k === 'bin' && y.op === 'and' ? [...parts(y.l), ...parts(y.r)] : [y]; };
@@ -233,7 +233,8 @@ export function listBounds(conditions) {
     if (c?.k === 'between' && countOf(c.e)) most(countOf(c.e), num(c.hi));
     if (c?.k === 'adj' && c.adj === 'empty' && bare(c.e)?.k === 'where' && input(bare(c.e).list)) leftOut(input(bare(c.e).list), bare(c.e).cond);
   }
-  for (const [name, b] of out) if (b.most == null) out.delete(name);
+  // (`items`: the limits of each item are wanted even with no most count, for a list of any length.)
+  if (!items) for (const [name, b] of out) if (b.most == null) out.delete(name);
   return out;
 }
 
@@ -242,7 +243,7 @@ export function listBounds(conditions) {
  *   { ok: true, inputs, domain: [term], given, paths, claims: [{ …claim, hash, holds, breaks, reached, problem }], texts, … }
  * or { ok: false, reason, line }. `breaks` is true exactly for the inputs that break the claim.
  */
-export function claimModel(files, set, { texts = new Texts(), ids = null, compile } = {}) {
+export function claimModel(files, set, { texts = new Texts(), ids = null, compile, induction = null } = {}) {
   const at = ruleFor(files, set.rule, compile);
   if (!at.ok) return at;
   const { func: f, result } = at;
@@ -285,17 +286,18 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
     // A list is modeled only up to the most count a Needs line (a "given") says, and within the limits it says each item has.
     const bounds = kinds.some((k) => k.k === 'list') ? listBounds(set.given.map((text) => read(text, false).func.body[0].e)) : new Map();
     for (const [i, p] of f.params.entries()) {
-      const kind = kinds[i], b = kind.k === 'list' ? bounds.get(p.name) : null;
-      if (kind.k === 'list' && b?.most > BigInt(MOST_ITEMS)) return fail(`A proof covers lists of at most ${MOST_ITEMS} items, and the Needs lines let "${p.text}" have ${b.most}. Say a smaller most count.`, at.line);
-      const spec = b ? { ...specs[i], most: b.most, from: b.from, to: b.to } : specs[i];
+      const kind = kinds[i], b = kind.k === 'list' ? bounds.get(p.name) ?? (induction ? listBounds(set.given.map((text) => read(text, false).func.body[0].e), { items: true }).get(p.name) : null) : null;
+      // (`listBound`: a list a proof could still cover for any length, by a loop invariant: list-induction.mjs.)
+      if (!induction && kind.k === 'list' && b?.most > BigInt(MOST_ITEMS)) return { ...fail(`A proof covers lists of at most ${MOST_ITEMS} items, and the Needs lines let "${p.text}" have ${b.most}. Say a smaller most count.`, at.line), ...(kind.of?.k === 'whole' ? { listBound: p.text } : {}) };
+      const spec = induction && kind.k === 'list' ? { ...specs[i], anyLength: true, from: b?.from ?? null, to: b?.to ?? null } : b ? { ...specs[i], most: b.most, from: b.from, to: b.to } : specs[i];
       let one = null;
       // (A list that is refused is refused at the function's own line.)
-      if (!(kind.k === 'list' && !b && kind.of?.k === 'whole')) try { one = inputOf(p.text, ids?.get(key(p.name)) ?? `i${i}`, kind, spec, { texts, records, wholeMost: at.limits.whole ?? null }); } catch (e) { if (e instanceof NotModeled && kind.k === 'list' && e.line == null) e.line = at.line; throw e; }
-      if (!one) return fail(`A list with no most count is not modeled. Say how many items "${p.text}" can have, ${set.inline ? 'with a Needs line' : 'in "given"'}: ${set.inline ? 'Needs ' : ''}the count of ${p.text} is at most 4. A proof then covers lists up to that count, and never longer ones.`, at.line);
+      if (induction || !(kind.k === 'list' && !b && kind.of?.k === 'whole')) try { one = inputOf(p.text, ids?.get(key(p.name)) ?? `i${i}`, kind, spec, { texts, records, wholeMost: at.limits.whole ?? null }); } catch (e) { if (e instanceof NotModeled && kind.k === 'list' && e.line == null) e.line = at.line; throw e; }
+      if (!one) return { ...fail(`A list with no most count is not modeled. Say how many items "${p.text}" can have, ${set.inline ? 'with a Needs line' : 'in "given"'}: ${set.inline ? 'Needs ' : ''}the count of ${p.text} is at most 4. A proof then covers lists up to that count, and never longer ones.`, at.line), listBound: p.text };
       if (one.record?.rules?.length) notes.push(`Every ${one.record.text} given keeps its own Never rules.`);
       inputs.push({ id: ids?.get(key(p.name)) ?? `i${i}`, key: key(p.name), name: p.text, py: p.py, kind, ...(p.outside ? { outside: true } : {}), ...one });
     }
-    const lists = inputs.filter((x) => x.kind.k === 'list').map((x) => ({ input: x.name, most: Number(x.most), from: x.leaves[1]?.lo == null ? null : String(x.leaves[1].lo), to: x.leaves[1]?.hi == null ? null : String(x.leaves[1].hi) }));
+    const lists = inputs.filter((x) => x.kind.k === 'list').map((x) => ({ input: x.name, most: x.most == null ? null : Number(x.most), ...(x.value.abstract ? { from: x.value.from == null ? null : String(x.value.from), to: x.value.to == null ? null : String(x.value.to) } : { from: x.leaves[1]?.lo == null ? null : String(x.leaves[1].lo), to: x.leaves[1]?.hi == null ? null : String(x.leaves[1].hi) }) }));
     if (at.language !== 'thunder' && inputs.some((x) => x.leaves.some((l) => !['yesno', 'text'].includes(l.k)))) notes.push(NOTE[at.language] ?? 'Whole numbers are within 2,147,483,647 either way.');
     const domain = inputs.flatMap((x) => x.limits), own = inputs.filter((x) => !x.outside);
     for (const o of outside) notes.push(`Assumed, not checked: ${inputs.find((x) => x.py === f.params.find((p) => p.name === o.name).py).says.replace(/^what (\S+) answers( \(call \d+\))?: /, '$1$2 always answers ')}. Says who: ${o.says.source}.`);
@@ -325,8 +327,24 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
         shrinks: l.shrinks == null ? null : (() => { const c = read(l.shrinks, false, more); return { text: l.shrinks, value: (vals, when) => { const w = pathsOf([c.result], c.func, args(c.func, vals), { ...opts, start: when, onPaper: true, decimals: true }); if (w.length !== 1 || !['whole', 'number', 'money'].includes(w[0].gives?.k)) throw new NotModeled(`"shrinks" is a number that gets smaller every round, and "${l.shrinks}" is not one.`); return w[0].gives; } }; })(),
       });
     }
-    const paths = pathsOf([result], f, inputs.map((x) => x.value), { ...opts, ...(loops.length ? { loops: { of: (s) => loops[every.indexOf(s)] ?? null, next: () => ++ways, ask: (a) => asks.push(a) } } : {}) });
-    const given = set.given.map((text) => { const c = read(text, false); return { text, term: truth(c, { when: TRUE, stops: null }), check: c }; });
+    // A list of any length (list-induction.mjs): what the promises would say if the list ended where a loop is now. Each
+    // is only a candidate for what stays true in every round; Z3 checks it before it is used.
+    const hook = induction ? { chosen: induction.chosen ?? null, instances: [], count: 0, loop: null, candidates: null } : null;
+    if (hook) {
+      const pre = set.claims.flatMap((c, i) => { try { return [{ i, c, when: c.when ? read(c.when, true) : null, want: read(c.then ?? c.never, true) }]; } catch (e) { if (e instanceof NotModeled) return []; throw e; } });
+      hook.candidates = ({ outcomes, list, prefix }) => pre.flatMap(({ i, c, when, want }) => {
+        try {
+          const vals = own.map((x) => (x.value === list ? prefix : x.value));
+          const breaks = outcomes.map((o) => { const p = { ...o, inputs: vals }, w = when ? truth(when, p) : p.when; if (w.op === 'bool' && !w.v) return FALSE; const t = truth(want, { ...p, when: w }); return c.then != null ? and(w, not(t)) : t; });
+          return [{ key: `promise ${i + 1}`, text: `"${c.says}" holds for the items so far`, term: not(or(...breaks)), claim: c.id }];
+        } catch (e) { if (e instanceof NotModeled) return []; throw e; }
+      });
+    }
+    const paths = pathsOf([result], f, inputs.map((x) => x.value), { ...opts, ...(hook ? { induction: hook } : {}), ...(loops.length ? { loops: { of: (s) => loops[every.indexOf(s)] ?? null, next: () => ++ways, ask: (a) => asks.push(a) } } : {}) });
+    // (For a list of any length, a Needs line about the list is left out, except the limits of each item: a proof that
+    // does not lean on it holds for every list, so it holds for the lists the Needs allow too.)
+    const aboutList = (c) => { const names = new Set(inputs.filter((x) => x.value?.abstract).map((x) => x.key)); let hit = false; const go = (y) => { if (hit || !y || typeof y !== 'object') return; if (Array.isArray(y)) { y.forEach(go); return; } if (y.k === 'name' && y.ref?.kind === 'param' && names.has(key(y.name))) { hit = true; return; } for (const [kk, vv] of Object.entries(y)) if (!['type', 'ref', 'record'].includes(kk)) go(vv); }; go(c.func.body[0].e); return hit; };
+    const given = set.given.flatMap((text) => { const c = read(text, false); if (hook && aboutList(c)) return []; return [{ text, term: truth(c, { when: TRUE, stops: null }), check: c }]; });
     // What callers promise: what is given, and the limits the claims file puts on an input. (Read only when asked for.)
     const promised = () => [...given, ...inputs.filter((x) => !x.outside).flatMap((x) => {
       const spec = lowered.get(x.key), lit = (v) => (x.kind.k === 'money' ? `${String(v).startsWith('-') ? '-' : ''}$${String(v).replace('-', '')}` : String(v));
@@ -353,7 +371,8 @@ export function claimModel(files, set, { texts = new Texts(), ids = null, compil
       const w = when ? truth(when, p) : p.when, t = truth(want, { ...p, when: w });
       return c.then != null ? and(w, not(t)) : t;
     }
-    return { ok: true, ...(lists.length ? { lists } : {}), loops: asks, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
+    const answerLimits = (() => { try { return inputOf('answer', 'any', f.ret, null, { texts, records, wholeMost: null }, 0).limits; } catch (e) { if (e instanceof NotModeled) return null; throw e; } })();
+    return { ok: true, ...(lists.length ? { lists } : {}), ...(hook ? { induction: hook } : {}), answerLimits, loops: asks, promised, truth, opts, own, records, file: at.file, language: at.language, line: at.line, source: at.source, func: f, result, inputs, domain, given, paths, claims, texts, notes, limits: at.limits, calledAs: at.calledAs };
   } catch (e) {
     if (e instanceof NotModeled) return fail(e.message, at.language === 'thunder' ? e.line : at.line);
     throw e;
@@ -446,6 +465,26 @@ export function claimIdentity(files, set, model) {
 }
 /** Which model a result rests on: a rule with a list in it is thunder-encoding-3; every other rule is as before. */
 export const encodingOf = (model) => (model?.lists?.length ? LIST_ENCODING_VERSION : ENCODING_VERSION);
+/** The most count used to look for an example when the Needs give a list none. */
+export const EXAMPLE_MOST = 4;
+export const ANY_SCOPE = (input) => `for lists of any length (${input})`;
+
+/** The claims set with one more Needs line: at most EXAMPLE_MOST items in `input`. For examples, never for a proof of any length. */
+export const exampleSet = (set, input) => ({ ...set, given: [...set.given, `the count of ${input} is at most ${EXAMPLE_MOST}`] });
+
+/**
+ * A model to run examples and write tests with: the rule's own, or (for a list with no most count) the one with at most
+ * EXAMPLE_MOST items. Gives claimModel's result.
+ */
+export function modelForExamples(files, set) {
+  const m = claimModel(files, set);
+  if (m.ok || !m.listBound) return m;
+  const e = claimModel(files, exampleSet(set, m.listBound));
+  return e.ok ? e : m;
+}
+
+/** Each list's scope in words: "for lists of up to 4 items (scores)", or "for lists of any length (scores)". null without a list. */
+export const listsWords = (lists) => (lists?.length ? lists.map((l) => (l.most == null ? `for lists of any length (${l.input})` : `for lists of up to ${l.most} item${l.most === 1 ? '' : 's'} (${l.input})`)).join(', ') : null);
 /** The most count of each list, the way every result says it: "for lists of up to 4 items (scores)". null without a list. */
 export function listScope(model) {
   if (!model?.lists?.length) return null;
@@ -766,14 +805,19 @@ export function renderClaims(r, set, words, { tests = {} } = {}) {
   const inline = set.inline, at = (line) => (inline && line ? `  (${set.rule.file}:${line})` : '');
   const out = [inline ? `Needs and promises of ${set.rule.name}, written in ${set.rule.file} (line ${inline.line})` : `Claims about ${set.rule.name} in ${set.rule.file}${set.rule.version ? ` (version ${set.rule.version})` : ''}`];
   if (r.inputs?.length) out.push('', '  For these inputs:', ...r.inputs.map((x) => `    ${x}`));
-  // A list is checked only up to its most count: every result says so, and a longer list is not covered.
-  const scope = r.lists?.length ? r.lists.map((l) => `for lists of up to ${l.most} item${l.most === 1 ? '' : 's'} (${l.input})`).join(', ') : null;
-  if (scope) out.push(`  Only ${scope}. A longer list is not covered.`);
+  // A list is checked only up to its most count: every result says so, and a longer list is not covered, unless a loop
+  // invariant Z3 checked proves a promise for lists of any length, and then that result says so.
+  const scope = listsWords(r.lists), anyLength = r.lists?.some((l) => l.most == null), byInvariant = r.claims.some((c) => c.proof);
+  if (scope && anyLength) out.push(`  ${scope[0].toUpperCase()}${scope.slice(1)}: a promise is proven only by a loop invariant Z3 checked. Examples are looked for in lists of up to 4 items.`);
+  else if (scope && byInvariant) out.push(`  Only ${scope}, as the Needs say. A promise also proven for lists of any length says so below.`);
+  else if (scope) out.push(`  Only ${scope}. A longer list is not covered.`);
+  if (r.contract) out.push(`  ! ${r.contract.says}`);
   if (set.given.length) out.push(inline ? '  Needs (what callers make true):' : '  Given:', ...set.given.map((x, i) => `    ${x}${at(inline?.given?.[i])}`));
   out.push('');
   const mark = { proven: '✔', tested: '✔', violated: '✘' };
   for (const c of r.claims) {
-    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}${at(set.claims.find((x) => x.id === c.id)?.line)}`, `      ${c.words}`, ...(scope && c.evidenceLevel !== 'violated' ? [`      ${words(c.evidenceLevel)} ${scope}.`] : []));
+    out.push(`  ${mark[c.evidenceLevel] ?? '?'} ${words(c.evidenceLevel).padEnd(10)}  ${c.id}  ${c.says}${at(set.claims.find((x) => x.id === c.id)?.line)}`, `      ${c.words}`, ...(scope && c.evidenceLevel !== 'violated' ? [`      ${words(c.evidenceLevel)} ${c.scope ?? scope}.`] : []));
+    if (c.proof) out.push(`      ${c.proof.scope === c.scope ? 'By' : `Also proven ${c.proof.scope}, by`} a loop invariant Z3 checked, below.`);
     const ex = c.example ? [c.example] : c.examples ?? [];
     for (const e of ex) out.push(e.gave ? `      Broken when ${e.says}: line ${e.line} gives it ${e.gave}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}` : `      Broken when ${e.says}: it ${e.stops != null ? `stops (${e.stops.split('\n')[0]})` : e.moves ?? `gives ${e.answer}`}.${e.replayed === 'thunder' ? ' Run again in Thunder: the same.' : ''}`, ...(e.source ? [`      ${sourceWords(e.source, set.rule)}`] : []));
     if (c.evidenceLevel === 'tested') out.push(`      ${r.all ? `Every possible input was tried: ${r.checked}.` : `Held for ${c.tried} edge cases. Other inputs were not tried.`}`);
@@ -781,6 +825,9 @@ export function renderClaims(r, set, words, { tests = {} } = {}) {
     if (c.fix && c.evidenceLevel === 'violated') out.push(`      What to do: ${c.fix}`);
     if (tests[c.id]) out.push('      Keep it as a test:', ...tests[c.id].text.trimEnd().split('\n').map((l) => `        ${l}`));
   }
+  // The loop invariant, once: what stays true after any number of items, each part checked by Z3.
+  const proof = r.claims.find((c) => c.proof)?.proof;
+  if (proof) out.push('', `  The loop on line ${proof.line}, for lists of any length. Z3 checked that each of these is true before the first item and`, '  stays true after every item; at the end of the list, the promises above follow from them:', ...proof.invariant.map((t) => `    ${t}`));
   out.push('');
   return out.join('\n');
 }

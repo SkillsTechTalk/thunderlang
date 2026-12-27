@@ -1,0 +1,85 @@
+# ThunderBench holdout workloads: kept apart from the others and never used to tune the compiler or the benchmark.
+# Inventory reservations and portfolio limits. The inputs are made from a seed, the same way in every language.
+
+A Request has:
+  Product is whole number
+  Quantity is whole number
+  Returned is yes/no
+
+A Stockroom has:
+  Stock is list of whole number
+  Requests is list of Request
+
+# The next number after a seed (a fixed formula, so every language makes the same inputs).
+To next number:
+  Receive seed
+  Give (seed * 1103515245 + 12345) mod 2147483648
+
+# ── Reservations: reserve stock when there is enough of it; a returned item goes back on the shelf ─────────────
+
+To make stockroom:
+  Receive seed and size
+  Set stock to an empty list
+  Set x to seed
+  Repeat 50 times:
+    x becomes next number(x)
+    Add x mod 20 + 1 to stock
+  Set requests to an empty list
+  Repeat size times:
+    x becomes next number(x)
+    Set product to x mod 50 + 1
+    x becomes next number(x)
+    Set quantity to x mod 5 + 1
+    x becomes next number(x)
+    Add a Request with product product and quantity quantity and returned (x mod 4 is 0) to requests
+  Give a Stockroom with stock stock and requests requests
+
+To reserve stock:
+  Receive room
+  Set stock to a copy of room's stock
+  Set reserved to 0
+  Set refused to 0
+  Set units to 0
+  For each request in room's requests:
+    Set product to request's product
+    When request's returned is true:
+      stock at product becomes stock at product + request's quantity
+    Otherwise when stock at product is at least request's quantity:
+      stock at product becomes stock at product - request's quantity
+      Increase reserved by 1
+      Increase units by request's quantity
+    Otherwise:
+      Increase refused by 1
+  Give "{reserved} reserved, {refused} refused, {units} units out, {the sum of stock} left"
+
+# ── Limits: flag each position worth more than a quarter of its portfolio ─────────────────────────────────────
+
+To make portfolios:
+  Receive seed and size
+  Set portfolios to an empty list
+  Set x to seed
+  Repeat size times:
+    Set positions to an empty list
+    x becomes next number(x)
+    Repeat x mod 9 + 2 times:
+      x becomes next number(x)
+      Add $0.01 * (x mod 1000000 + 1) to positions
+    Add positions to portfolios
+  Give portfolios
+
+To check limits:
+  Receive portfolios
+  Set flagged to 0
+  Set flagged portfolios to 0
+  Set grand total to $0
+  For each positions in portfolios:
+    Set total to the sum of positions
+    Increase grand total by total
+    Set over to the count of (value for each value in positions where value is above 25% of total)
+    Increase flagged by over
+    When over is above 0:
+      Increase flagged portfolios by 1
+  Give "{flagged} positions above 25% in {flagged portfolios} portfolios, {grand total} held"
+
+say reserve stock(make stockroom(7, 1000))
+say check limits(make portfolios(7, 1000))

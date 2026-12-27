@@ -1,0 +1,13 @@
+To add up with prices as list of whole number:
+  Needs the count of prices is at most 8
+  Needs prices where it is not between 0 and 100 is empty
+  Promise "never negative": the answer is at least 0
+  Promise "at most 100 for each price": the answer is at most 100 * the count of prices
+  Promise "the sum of the prices": the answer is the sum of prices
+  Set total to 0
+  For each price in prices:
+    Increase total by price + 1
+  Give total
+
+Test "three prices":
+  Expect add up with [10, 0, 100] to be 110

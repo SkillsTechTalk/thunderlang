@@ -1,0 +1,14 @@
+# Inventory reservation, two items: holds kept in data/*.json between runs.
+#   thunder run examples/reservation/two-items                      (Python, the default)
+#   thunder run examples/reservation/two-items --target rust        (or --target go, --target typescript, --engine thunder)
+#   thunder test examples/reservation/two-items
+#   thunder prove examples/reservation/two-items/reservation.thunder --solver z3
+[project]
+name = "reservation"
+version = "1.0.0"
+
+[build]
+target = "python"
+source = "."
+output = "generated/python"
+entry = "reservation.thunder"

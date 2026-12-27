@@ -1,0 +1,14 @@
+# Inventory reservation, one item: holds kept in data/*.json between runs.
+#   thunder run examples/reservation/one-item                      (Python, the default)
+#   thunder run examples/reservation/one-item --target rust        (or --target go, --target typescript, --engine thunder)
+#   thunder test examples/reservation/one-item
+#   thunder prove examples/reservation/one-item/reservation.thunder --solver z3
+[project]
+name = "reservation-one-item"
+version = "1.0.0"
+
+[build]
+target = "python"
+source = "."
+output = "generated/python"
+entry = "reservation.thunder"

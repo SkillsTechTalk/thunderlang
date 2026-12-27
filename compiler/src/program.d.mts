@@ -27,7 +27,11 @@ export interface ThunderStop {
 /** stop: there only when the run did not finish. handled: the stops an "If this fails:" took over, in order. */
 export interface RunOutput { status: number; stdout: string; stderr: string; stop?: ThunderStop; handled?: ThunderStop[]; tests?: TestOutcome[]; [k: string]: unknown }
 /** One test of a testInProcess run. */
-export interface TestOutcome { title: string; file: string; line: number; passed: boolean; stop: ThunderStop | null }
+export interface TestOutcome {
+  title: string; file: string; line: number; passed: boolean; stop: ThunderStop | null;
+  /** An observed numeric tie on a failed yes/no check. The alternative is a suggestion, never applied. */
+  boundary?: { file: string; line: number; rule: string; operator: '<' | '>' | '<=' | '>='; value: string; change: string; message: string };
+}
 /** One statement of a recorded run: the values it changed, what it printed, and where a choice or a loop went. */
 export interface RecordedStep {
   n: number; file: string; line: number; depth: number; fn: string | null; kind: string;
@@ -44,8 +48,14 @@ export function parseCore(source: string, ...rest: unknown[]): unknown;
 export function checkCore(...args: unknown[]): unknown;
 export function formatCore(source: string, options?: { width?: number }): string;
 export function formatDiagnostic(...args: unknown[]): string;
+/**
+ * The steps budget counts engine dispatches. One compiled numeric loop
+ * dispatch covers up to 16 iterations across nested loops. A recorded run
+ * always reports individual source statements. Counts can change by release.
+ */
 export function runInProcess(options: { entry: CoreResult; cwd: string; deeper?: boolean; readText?: ReadText; steps?: number | null }): RunOutput;
 export function recordedRun(options: { entry: CoreResult; cwd: string; readText?: ReadText }): Recording;
+/** All tests in a run share the same steps budget as runInProcess. */
 export function testInProcess(options: { results: CoreResult[]; cwd: string; deeper?: boolean; readText?: ReadText; steps?: number | null }): RunOutput;
 export const STOP_SCHEMA: 'thunder-stop-v1';
 export const STOP_CATEGORIES: ReadonlyArray<ThunderStop['category']>;
@@ -58,6 +68,7 @@ export function runnerStop(error: unknown): ThunderStop;
 export function isOwnStop(stop: ThunderStop | null | undefined): boolean;
 /** The stop an error thrown by the engine stands for. Throws what it was given when that is not the program's doing. */
 export function stopOf(error: unknown): ThunderStop;
+/** Each call starts with a fresh engine dispatch budget. */
 export function engineForCalls(options: { results: CoreResult[]; steps?: number }): { failed: string } | {
   mods: Array<{ globals: Map<string, unknown>; [k: string]: unknown }>;
   call(mod: unknown, f: { py: string }, args: unknown[]): unknown;

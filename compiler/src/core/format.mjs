@@ -181,6 +181,7 @@ function wrapCondition(code, indent, ts, comment, width) {
   const splits = [];
   topLevel(ts, (t, j) => {
     if (isWord(t, 'between')) owed++;
+    else if (isWord(t, 'or') && isWord(ts[j - 1], 'than') && isWord(ts[j + 1], 'equal') && isWord(ts[j + 2], 'to')) return false;
     else if (isWord(t, 'with')) inWith = true;
     else if (isWord(t, 'is') || isWord(t, 'are') || ['<', '>', '<=', '>=', '=', '==', '!='].some((s) => isSym(t, s))) inWith = false;
     else if (isWord(t, 'and') && owed) owed--;

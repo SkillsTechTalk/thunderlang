@@ -1,0 +1,11 @@
+-- Handwritten for ThunderBench (P16). DRAFT: never checked by Rattle on this machine.
+-- One step of a 64-bit expression evaluator, as in Rattle's examples/exprc: arithmetic wraps at 2^64.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+
+abbrev pub word : ℕ
+word = 18446744073709551616
+
+abbrev pub apply : Rattle.word_step.types.Op → ℕ → ℕ → ℕ
+apply Add x y = (x + y) % word
+apply Sub x y = (x + (word - y)) % word
+apply Mul x y = (x * y) % word

@@ -292,7 +292,14 @@ function pythonSteps(rows, names, records) {
  * the others can still be used. `around` is every line outside the functions: what was not read. `func` is a tree pathsOf understands.
  */
 export function readGenerated(source, language, records = []) {
-  const rows = source.replaceAll('\r\n', '\n').split('\n'), around = [...rows], functions = new Map(), known = new Map(records.map((r) => [r.py ?? r.name, r]));
+  source = source.replaceAll('\r\n', '\n');
+  // Rust with the "literals" speed-up writes each value once, at the end (`thread_local! { static LIT__0: Value = …; }`),
+  // and each use as `LIT__0.with(Value::clone)`: read each use as the value it copies, as if written in place.
+  if (language === 'rust') {
+    const lits = new Map([...source.matchAll(/^thread_local! \{ static (LIT__\d+): Value = (.*); \}$/gm)].map((m) => [m[1], m[2]]));
+    if (lits.size) source = source.replace(/\b(LIT__\d+)\.with\(Value::clone\)/g, (all, n) => (lits.has(n) ? `(${lits.get(n)})` : all));
+  }
+  const rows = source.split('\n'), around = [...rows], functions = new Map(), known = new Map(records.map((r) => [r.py ?? r.name, r]));
   if (language !== 'python' && !HEAD[language]) no(`Thunder does not read ${language} back.`);
   const add = (name, read) => {
     if (functions.has(name)) { functions.set(name, { problem: `${name} is in the file twice.`, line: null }); return; }

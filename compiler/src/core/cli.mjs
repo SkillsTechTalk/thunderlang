@@ -20,7 +20,7 @@ import { findProjectRoot, buildProject, findPython, runPython, missingPythonModu
 import { leftOver } from './stale-files.mjs';
 import { runTypeScript, missingPackages } from './typescript-run.mjs';
 import { runCSharp, csharpFile } from './csharp-run.mjs';
-import { runRust, rustModule } from './rust-run.mjs';
+import { runRust, releaseRust, rustModule } from './rust-run.mjs';
 import { runGo, goFile } from './go-run.mjs';
 import { runJava } from './java-run.mjs';
 import { javaClassName } from './target-java.mjs';
@@ -70,6 +70,9 @@ function parse(argv) {
     else if (x === '--force') a.force = true;
     else if (x === '--mission') a.mission = true;
     else if (x === '--run') a.run = true;
+    else if (x === '--release') a.release = true;
+    else if (x === '--out') a.out = argv[++i] ?? '';
+    else if (x.startsWith('--out=')) a.out = x.slice('--out='.length);
     else if (x.startsWith('--')) { a.other = true; a.unknown ??= x; }
     else a._.push(x);
   }
@@ -204,7 +207,7 @@ function coreCommand(cmd, argv, cwd) {
   // An option Thunder doesn't know is refused, never ignored: "--core --target go" written as one word would otherwise
   // run the default target and look like it worked.
   if (a.unknown && cmd !== 'new') {
-    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force', '--strict', '--all-targets', '--jobs', '--simplify', '--sharing'];
+    const known = ['--core', '--engine', '--target', '--port', '--record', '--json', '--write', '--check', '--force', '--strict', '--all-targets', '--jobs', '--simplify', '--sharing', '--release', '--out'];
     const said = a.unknown.split(/\s+/)[0].split('=')[0];
     const near = known.find((k) => k === said) ? null : closestOption(said, known);
     warn(`thunder ${cmd}: I don't know the option "${a.unknown}".${a.unknown.includes(' ') ? ' Options are separate words: --core --target go.' : near ? ` Did you mean ${near}?` : ''} Options for Thunder programs: ${known.join(', ')}.`);
@@ -259,6 +262,11 @@ function coreCommand(cmd, argv, cwd) {
     if (a.target === 'react' && cmd === 'test') { warn('thunder test: tests run on Python (the default) or on the Thunder engine (--engine thunder). --target react builds the app: thunder build --target react.'); return 2; }
     if (a.sharing && cmd !== 'check') { warn(`thunder ${cmd}: --sharing is for thunder check.`); return 2; }
     if (a.simplify && cmd !== 'build') { warn(`thunder ${cmd}: --simplify is for thunder build.`); return 2; }
+    // --release: one optimized program file that runs on its own (Rust only, for now). --out: where that file goes.
+    if (a.release && (cmd !== 'build' || a.target !== 'rust')) { warn(`thunder ${cmd}: --release makes one program file that runs on its own, from the Rust target: thunder build --target rust --release${cmd === 'build' && a.target && a.target !== 'rust' ? ` (not yet for --target ${a.target})` : ''}.`); return 2; }
+    // Up to 2.9.0 --out was unknown here, and it still is everywhere but the Rust release build.
+    if (a.out != null && !a.release) { warn(a.target === 'rust' && cmd === 'build' ? `thunder ${cmd}: --out says where thunder build --target rust --release puts the program file.` : `thunder ${cmd}: I don't know the option "--out" here: it is for thunder build --target rust --release.`); return 2; }
+    if (a.out === '') { warn('thunder build: --out needs the path for the program file, like --out dist/hello'); return 2; }
     const simpler = a.simplify ? provedSimpler(t) : null;
     const build = buildProject({ ...(simpler ? { simplify: simpler.accepted } : {}), root: t.root, single: t.file, includeTests: cmd === 'test' || cmd === 'check', write: cmd !== 'check' && !(cmd === 'run' && a.target === 'react'), target: a.target, engine: a.engine, refuseScreens: cmd === 'build', strict: cmd === 'check' && !!a.strict });
     if (cmd === 'check') {
@@ -305,6 +313,7 @@ function coreCommand(cmd, argv, cwd) {
       say(`thunder build: ${build.results.length} file${build.results.length === 1 ? '' : 's'} -> ${out}/ (Rust)`);
       for (const r of build.results) say(`  ${relative(cwd, r.path)}  ->  ${out}/${rustModule(r.module)}.rs`);
       say(`  ${out}/thunder_runtime.rs (the small runtime the generated code uses, standard library only), main.rs, and Cargo.toml`);
+      if (a.release) return releaseProgram(build, a.out, cwd, warn, say);
       say(`  run it without Thunder: cd ${build.base === cwd ? '.' : relative(cwd, build.base)} && cargo run${fetches(['cargo']) ? '' : ' --offline'} --manifest-path ${relative(build.base, build.outDir) || '.'}/Cargo.toml   (add -- --tests for the tests)`);
       return 0;
     }
@@ -446,6 +455,22 @@ function runCompiledRust(cmd, build, warn, say) {
   return r.status ?? 1;
 }
 
+/**
+ * thunder build --target rust --release: the Cargo project built with its release profile, and the program copied to
+ * one file (the entry's name in the project folder, or --out). That file needs nothing else to run.
+ */
+function releaseProgram(build, out, cwd, warn, say) {
+  if (!build.entryModule) { warn('thunder build: there is no program to build (no .thunder files in src/).'); return 1; }
+  const file = resolve(cwd, out ?? join(build.base, `${build.entryModule}${process.platform === 'win32' ? '.exe' : ''}`));
+  if (existsSync(file) && statSync(file).isDirectory()) { warn(`thunder build: ${relative(cwd, file) || '.'} is a folder; --out needs a path for the program file, like --out ${join(relative(cwd, file) || '.', build.entryModule)}`); return 2; }
+  const r = releaseRust(build.outDir, file, { cwd: build.base });
+  if (!r.ok) { warn(`thunder build: ${r.stderr.trimEnd()}`); return 2; }
+  const shown = relative(cwd, file);
+  say(`  release program: ${shown.startsWith('..') || !shown ? file : shown} (optimized; runs on its own, with no Thunder, Node, Python, or Rust where it runs)`);
+  say(`  run it: ${shown.startsWith('..') || !shown ? file : shown.includes('/') || shown.includes('\\') ? shown : `./${shown}`}`);
+  return 0;
+}
+
 /** thunder run / test with the Go target: the compiled Go is built and run with the go toolchain. */
 function runCompiledGo(cmd, build, warn, say) {
   if (cmd === 'run' && !build.entryModule) { warn('thunder run: there is no program to run (no .thunder files in src/).'); return 1; }
@@ -488,6 +513,7 @@ function runOnEngine(cmd, build, warn, say) {
   if (!tests) { say('thunder test: no Test blocks found. Write one: Test "what it checks": then Expect … lines.'); return 0; }
   const r = testWithEngine({ results: build.results, cwd: build.base });
   if (r.stdout) process.stdout.write(r.stdout);
+  for (const t of r.tests ?? []) if (t.boundary) say(`  Test “${t.title}” — ${t.boundary.message}`);
   if (r.stderr) process.stderr.write(`thunder test: ${r.stderr}`);
   return r.status;
 }

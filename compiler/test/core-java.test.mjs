@@ -35,6 +35,15 @@ test('the Java reads like the program: one class, static methods, records, and l
   assert.equal(javaClassName('T'), 'TModule');
 });
 
+test('a single nothing is an element, even in a Java varargs call', () => {
+  const r = compileCore('Say [nothing]\nSay []\nSay [nothing, nothing]\n');
+  assert.deepEqual(r.diagnostics, []);
+  const code = toJava(r.program, r.info, { module: 'rows' });
+  assert.match(code, /T\.list\(\(Object\) null\)/);
+  assert.match(code, /T\.list\(\)/);
+  assert.match(code, /T\.list\(null, null\)/);
+});
+
 test('the runtime is written next to the Java: the JDK only, the engine\'s rules and messages', () => {
   const rt = JAVA_RUNTIME['thunder/ThunderRuntime.java'];
   assert.match(rt, /^\/\/ ThunderRuntime\.java: written by the Thunder compiler next to compiled Java\. Standard library only/);

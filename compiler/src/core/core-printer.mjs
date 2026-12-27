@@ -579,7 +579,12 @@ export class FunctionPrinter {
     for (const p of e.parts || []) {
       if (typeof p === 'string') out += this.textOf(p).slice(1, -1);
       else {
-        if (p.format || p.spec || p.conversion) nt('a format specification inside an f-string has no Core form yet');
+        if (p.format || p.spec || p.conversion) {
+          const formatted = this.formatted?.(p, item);
+          if (!formatted) nt('a format specification inside an f-string has no Core form yet');
+          out += `{${formatted}}`;
+          continue;
+        }
         out += `{${this.value(p.expr ?? p, item)}}`;
       }
     }

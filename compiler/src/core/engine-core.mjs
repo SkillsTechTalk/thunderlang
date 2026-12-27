@@ -10,6 +10,8 @@
 //
 // A program that uses a Python module ("Use csv as csv") is not run here: Thunder never imitates a library.
 
+import { numericPlan } from './numeric-loops.mjs';
+import { valueChecks } from './expect.mjs';
 import { HOMES } from './libraries.mjs';
 import {
   Dec, Money, PyDate, PyDict, RecordVal, Tuple, NOT_GIVEN, ThunderErr, PyErr, TypeErr,
@@ -34,6 +36,28 @@ const LEAVE = new LoopSignal(true), SKIP = new LoopSignal(false);
 const signal = (e) => e instanceof Return || e instanceof LoopSignal;
 
 class Return { constructor(v) { this.v = v; } }
+
+// Only the last comparison in a straight chain can be flipped on its own
+// without asking a question the original call skipped. The engine fills in
+// its operands *if it ran*. No evaluation or replay for a diagnostic.
+function lastComparison(e) {
+  while (e.k === 'paren' || (e.k === 'bin' && (e.op === 'and' || e.op === 'or')))
+    e = e.k === 'paren' ? e.e : e.r;
+  return e.k === 'cmp' ? e : null;
+}
+
+const OTHER_BOUND = { '<': 'at most', '>': 'at least', '<=': 'below', '>=': 'above' };
+function boundaryOf(probe) {
+  if (!probe?.observed) return null;
+  const { comparison: c, observed: [left, right], file, line, rule } = probe;
+  if (!OTHER_BOUND[c.op] || c.l.k !== 'name' || !['name', 'num', 'money'].includes(c.r.k)) return null;
+  if (!(isNumber(left) && isNumber(right) || left instanceof Money && right instanceof Money) || !eq(left, right)) return null;
+  const value = show(left), inclusive = c.op.endsWith('=');
+  const other = c.r.k === 'name' ? c.r.text : (c.r.k === 'money' ? '$' : '') + c.r.text;
+  const change = `${c.l.text} is ${OTHER_BOUND[c.op]} ${other}`;
+  const message = `${rule} (${file}, line ${line}) compared ${c.l.text} and ${other}. Both were ${value}. This check ${inclusive ? 'includes' : 'excludes'} equality. To ${inclusive ? 'exclude' : 'include'} it, try “${change}”.`;
+  return { file, line, rule, value, operator: c.op, change, message };
+}
 
 /** JavaScript ran out of stack before Thunder's own limit: the run is retried on a thread with a deeper stack. */
 // Kept cheap on purpose: near the limit even a regular expression can run out of stack. A false alarm only means the
@@ -155,11 +179,11 @@ class Engine {
   describeError(e) { return V.describeError(e); }
 
   // ── calls ───────────────────────────────────────────────────────────────────────────────────────────────────
-  call(fn, args) {
+  call(fn, args, probe = null) {
     if (!fn?.isFunc) throw TypeErr(`'${fn === null ? 'NoneType' : typeof fn}' object is not callable`);
     if (this.watch !== null && !this.checking) {
       if (this.passing === fn) this.passing = null;
-      else { const w = this.watch.get(fn.f); if (w) return w(fn, args); }
+      else { const w = this.watch.get(fn.f); if (w) return w(fn, args, probe); }
     }
     const { f, mod } = fn;
     const frame = { file: mod.file, line: f.line, fn: f.name ?? f.py };
@@ -174,6 +198,7 @@ class Engine {
     return this.withFrame(frame, () => {
       const locals = new Map();
       const env = { mod, locals, frame };
+      if (probe) env.probe = probe;
       f.params.forEach((p, i) => {
         let v = i < args.length && args[i] !== NOT_GIVEN ? args[i] : (p.dflt ? (p.dflt.k === 'name' ? NOT_GIVEN : this.x(p.dflt, env)) : undefined);
         if (v === undefined) throw TypeErr(`${f.py}() missing 1 required positional argument: '${p.py}'`);
@@ -181,7 +206,13 @@ class Engine {
       });
       for (const p of f.params) if (p.dflt?.k === 'name' && locals.get(p.py) === NOT_GIVEN) { frame.line = p.line; locals.set(p.py, this.x(p.dflt, env)); }
       for (const p of f.params) for (const rule of p.rules ?? []) { frame.line = p.line; this.never(rule, locals.get(p.py), env); }
-      try { this.block(f.body, env); }
+      try {
+        if (!this.rec && !this.watch) {
+          const plan = numericPlan(f);
+          if (plan) return plan(this, env);
+        }
+        this.block(f.body, env);
+      }
       catch (e) { if (e instanceof Return) return e.v; throw e; }
       return null;
     });
@@ -272,8 +303,10 @@ class Engine {
     }
   }
 
+  charge() { if (this.budget !== null && --this.budget < 0) throw new OutOfSteps(); }
+
   stmt(s, env) {
-    if (this.budget !== null && --this.budget < 0) throw new OutOfSteps();
+    this.charge();
     if (this.rec && s.k !== 'tryFail') return this.recordStep(s, env); // "If this fails" is a step only when something did
     return this.runStmt(s, env);
   }
@@ -343,7 +376,13 @@ class Engine {
         this.storeAt(t, v, env);
         return;
       }
-      case 'give': { const v = s.e.k === 'nothing' ? null : this.x(s.e, env); if (s.status != null) this.answeredStatus = s.status; throw new Return(v); }
+      case 'give': {
+        const probe = env.probe;
+        if (probe) Object.assign(probe, { comparison: lastComparison(s.e), observed: null, rule: fr.fn, file: fr.file, line: L });
+        const v = s.e.k === 'nothing' ? null : this.x(s.e, env, probe);
+        if (s.status != null) this.answeredStatus = s.status;
+        throw new Return(v);
+      }
       case 'cookie': this.answeredCookies.push([s.name, s.e ? pyStr(this.x(s.e, env)) : null]); return;
       case 'stop': { const v = this.x(s.e, env); const err = Stop(show(v)); if (s.status != null) err.status = s.status; throw err; }
       case 'if':
@@ -482,7 +521,6 @@ class Engine {
 
   expect(s, env) {
     const text = (s.raw ?? 'Expect').trim();
-    if (s.mode === 'true') { V.expectTrue(this.x(s.e, env), text); return; }
     if (s.mode === 'fail') {
       const msg = s.msg ? this.x(s.msg, env) : null;
       // A JavaScript stack overflow is not the program failing: let it reach the deeper-stack retry.
@@ -500,19 +538,20 @@ class Engine {
       } finally { if (through) throw through; }
       return;
     }
-    const actual = this.x(s.e, env);
-    if (s.mode === 'cmp') { V.expectValue(actual, 'contains', 'contains', this.x(s.want, env), text); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    let op, want = null;
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r, env); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = [this.x(c.lo, env), this.x(c.hi, env)]; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l, env); }
-    else op = 'is';
-    V.expectValue(actual, negate ? `not ${op}` : op, op, want, text);
+    const booleanTest = s.mode === 'true' || (s.check?.op === '==' && s.check.r.k === 'bool');
+    const probe = booleanTest && s.e.k === 'call' ? { call: s.e } : undefined;
+    const actual = this.x(s.e, env, probe);
+    try {
+      if (s.mode === 'true') { V.expectTrue(actual, text); return; }
+      for (const check of valueChecks(s)) {
+        const want = check.lo ? [this.x(check.lo, env), this.x(check.hi, env)] : check.want ? this.x(check.want, env) : null;
+        V.expectValue(actual, check.full, check.op, want, check.text);
+      }
+    } catch (err) {
+      const boundary = boundaryOf(probe);
+      if (boundary) err.boundary = boundary;
+      throw err;
+    }
   }
 
   // ── runtime helpers (shared with compiled TypeScript: engine-values.mjs) ────────────────────────────────────
@@ -574,7 +613,7 @@ class Engine {
       case 'when': return this.yn(e.cond, env, ctx) ? sub2(e.a) : sub2(e.b);
       case 'call': {
         const fn = this.lookup(env, e.py), args = e.args.map(sub2);
-        if (!e.method) return this.call(fn, args);
+        if (!e.method) return this.call(fn, args, ctx.call === e ? ctx : null);
         // calling POST /habits: a request that does not finish well puts stored lists back, as the server does.
         const back = storesNow((env.mod.stores ?? []).map((st) => st.list));
         try { return this.call(fn, args); } catch (err) { back(); throw err; }
@@ -647,7 +686,9 @@ class Engine {
       }
       case 'cmp': {
         if (e.r.k === 'bool' && (e.op === '==' || e.op === '!=')) { const a = this.yn(e.l, env, ctx); const b = sub2(e.r); return e.op === '==' ? a === b : a !== b; }
-        return compare(e.op, sub2(e.l), sub2(e.r));
+        const l = sub2(e.l), r = sub2(e.r);
+        if (ctx.comparison === e) ctx.observed = [l, r];
+        return compare(e.op, l, r);
       }
       case 'between': { const lo = sub2(e.lo), v = sub2(e.e); if (!compare('<=', lo, v)) return false; return compare('<=', v, sub2(e.hi)); }
       case 'contains': { const item = sub2(e.r); return contains(sub2(e.l), item); }
@@ -896,7 +937,7 @@ export function testInProcess({ results, cwd, deeper = false, readText = null, h
         if (e instanceof NeedsDeeperStack || (deeper && nativeOverflow(e))) return { needsDeeperStack: true, stop: stackLimitStop() };
         failed++;
         const err = asPyErr(e);
-        tests.push({ ...one, passed: false, stop: stopOf(err) });
+        tests.push({ ...one, passed: false, stop: stopOf(err), ...(err.boundary ? { boundary: err.boundary } : {}) });
         eng.out.push(`FAIL  ${t.title} (${mod.file}, line ${t.line})\n`, `      ${eng.describeError(err)}\n`);
       }
     }

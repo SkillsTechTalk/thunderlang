@@ -103,7 +103,8 @@ use          = "Use" module-name [ "as" name ]
 keep         = "Keep" name "at" expr
 store        = "Store" name "as a list of" name
 test         = "Test" text ":" INDENT { expect | statement } DEDENT
-expect       = "Expect" expr "to be" [ comparison-words ] expr
+expect       = "Expect" expr "to be" bound sum { "and" bound sum }
+             | "Expect" expr "to be" [ comparison-words ] expr
              | "Expect" expr "to fail" [ "with" expr ]
              | "Expect" condition
 ```
@@ -198,11 +199,14 @@ not-expr     = [ "not" ] compare
 compare      = sum [ comparison ]
 comparison   = "is" [ "not" ] sum | "is at least" sum | "is at most" sum | "is more than" sum | "is less than" sum
              | "is" [ "not" ] ( "before" | "after" ) sum
-             | "is" bound sum "and" bound sum { "and" bound sum }    (bound: "at least", "at most", "more than", "less than")
+             | "is" bound sum { "and" bound sum }
              | "is between" sum "and" sum | "is in" sum | "contains" sum | "does not contain" sum
              | "is" ( "empty" | "positive" | "negative" | "zero" | "nothing" ) | "is" [ "not" ] alternative-name
              | "exists"                               (the same as "is not nothing")
-             | ( "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" ) sum
+             | ( "==" | "!=" | "<>" | "≠" ) sum | order { (name | numeric-literal) order } sum
+order        = "<" | "<=" | "≤" | ">" | ">=" | "≥"
+bound        = "at least" | "at most" | "above" | "below" | "fewer than"
+             | ( "less than" | "more than" | "greater than" ) [ "or equal to" ]
 sum          = product { ( "+" | "-" | "plus" | "minus" ) product }
 product      = unary { ( "*" | "times" | "mod" ) unary | ( "/" | "divided by" ) unary [ "without the remainder" | "rounded down" | "rounded up" ]
              | "rounded" ( "down" | "up" )                 (the whole number below or above what is before it)

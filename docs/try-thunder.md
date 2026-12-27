@@ -18,6 +18,9 @@ node examples/demos/journal-workload.mjs    # 10,000 entries, 100 runs, then a c
 
 Add `--quick` to the first two to run them with nothing but Node.
 
+One more: `node examples/demos/reservation.mjs` runs [a reservation service](../examples/reservation/README.md) one request
+per run, with the languages taking turns, so every retry is a retry after a restart (`--quick` works there too).
+
 ## What is still limited
 
 **Running programs**

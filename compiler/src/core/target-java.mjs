@@ -15,6 +15,7 @@
 //   - a statement after a return or a throw is an error, so such a step is wrapped in `if (true) { … }`;
 //   - there are no default inputs, so a function with defaults gets one short overload per number of inputs.
 
+import { valueChecks } from './expect.mjs';
 import { HOMES } from './libraries.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
@@ -567,18 +568,13 @@ class Gen {
       this.line(L, `{ Object ${m} = ${s.msg ? this.x(s.msg) : 'null'}; T.expectFailure(() -> T.discard(${this.x(s.e)}), ${text}, ${m}); }`);
       return;
     }
-    if (s.mode === 'cmp') { this.line(L, `T.expectValue(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text});`); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'null';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `T.list(${this.x(c.lo)}, ${this.x(c.hi)})`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l); }
-    else op = 'is';
-    this.line(L, `T.expectValue(${this.x(s.e)}, ${javaString(negate ? `not ${op}` : op)}, ${javaString(op)}, ${want}, ${text});`);
+    const checks = valueChecks(s);
+    const saved = checks.length > 1 ? this.fresh('actual') : null;
+    if (saved) this.line(L, `Object ${saved} = ${this.x(s.e)};`);
+    for (const check of checks) {
+      const want = check.lo ? `T.list(${this.x(check.lo)}, ${this.x(check.hi)})` : check.want ? this.x(check.want) : 'null';
+      this.line(L, `T.expectValue(${saved ?? this.x(s.e)}, ${javaString(check.full)}, ${javaString(check.op)}, ${want}, ${javaString(check.text)});`);
+    }
   }
 
   fieldGet(v, field) { return field.dynamic ? `T.getField(${v}, ${javaString(field.key)})` : `T.getAttr(${v}, ${javaString(field.py)})`; }
@@ -601,7 +597,13 @@ class Gen {
       case 'today': return 'T.today()';
       case 'date': return `T.date(${javaString(e.text)})`;
       case 'str': return this.str(e, ctx);
-      case 'list': return e.items ? `T.list(${e.items.map(sub).join(', ')})` : 'T.newMap()';
+      case 'list': {
+        if (!e.items) return 'T.newMap()';
+        const args = e.items.map(sub);
+        // A single null is one item. Without the cast javac passes a null varargs array.
+        if (args.length === 1 && args[0] === 'null') return 'T.list((Object) null)';
+        return `T.list(${args.join(', ')})`;
+      }
       case 'map': return 'T.newMap()';
       case 'name': {
         const r = e.ref ?? {};

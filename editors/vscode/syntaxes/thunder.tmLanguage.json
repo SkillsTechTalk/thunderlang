@@ -109,7 +109,7 @@
     },
     "operator": {
       "comment": "Expression operators used in decision conditions (when ...).",
-      "match": "(>=|<=|==|!=|>|<|=|\\+|\\-|\\*|/|%)|\\b(and|or|not|in)\\b",
+      "match": "(>=|<=|==|!=|≤|≥|≠|>|<|=|\\+|\\-|\\*|/|%)|\\b(and|or|not|in|(?:less|greater|more) than or equal to)\\b",
       "name": "keyword.operator.thunder"
     },
     "number": {

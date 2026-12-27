@@ -1,12 +1,13 @@
-# Two demos you can run on your own computer
+# Three demos you can run on your own computer
 
-Two short, offline demos of what Thunder™ checks, each a single script. Each works in a temporary folder, checks its own
+Three short, offline demos of what Thunder™ checks, each a single script. Each works in a temporary folder, checks its own
 results, and exits with 0 when every step gave the result shown below, or 1 with the step that did not.
 
 | Demo | It shows | Needs |
 |---|---|---|
 | [A refund rule with one comparison changed](#1-a-refund-rule-with-one-comparison-changed) | a bug that passes every test and every proof, the open answer that let it through, and the promise that catches it | Node 18+; Z3 for proofs of every input; the other languages are optional |
 | [An expense journal that moves between languages](#2-an-expense-journal-that-moves-between-languages) | one saved file written by one language, then read, filtered, totaled, and added to by another after a restart | Node 18+; Python 3.10+, Go, and Rust are optional |
+| [A reservation service, one request per run](#3-a-reservation-service-one-request-per-run) | retries after a restart, in another language, that get the same answer and never take stock twice; a stopped run that saves nothing; a changed rule caught by its tests | Node 18+; Z3 to show the proof; Python 3.10+, Go, and Rust are optional |
 
 ## Setup
 
@@ -182,6 +183,26 @@ The same with 100,000 entries and 25 runs (35 runs, 0 failed, 47.7 seconds; 14.6
 (Python) to 529 MB (Thunder engine). Each time includes starting `thunder` itself. These are a record of one run on a
 computer doing other work, not a benchmark; your numbers will differ. For measured, repeatable timings of programs,
 see [`thunderbench/workloads`](../../thunderbench/workloads).
+
+## 3. A reservation service, one request per run
+
+```sh
+node examples/demos/reservation.mjs            # Python, Rust, Go, TypeScript, and the Thunder engine take turns
+node examples/demos/reservation.mjs --quick    # the Thunder engine and TypeScript only (a few seconds)
+```
+
+The service is [`examples/reservation`](../reservation): one item of 10 units (the phase-21 sequence: A reserves 4 and
+asks again, changes to 3, B asks for too much, C and D ask for the last 4 "at the same time", E takes the rest, F and G
+ask for 0 and -1), and two items of 10 and 6 units with reserve and cancel (two histories of 15 requests). The demo writes
+each request into `data/requests.json` in a temporary copy and runs the program once for it, in the next language. After
+each run it checks the reply it printed, the reply it saved, the stock, the holds, and that stock plus holds is still
+what each item opened with, against [`reservation-model.mjs`](./reservation-model.mjs), worked out without the compiler.
+
+Then it queues a request that is not reserve or cancel behind a good one, and checks that the run stops and leaves every
+saved file byte for byte as it was. Last, it changes `is at most available` to `is less than available` in a copy of the
+rule and shows what `thunder test` (and, with Z3, `thunder prove`) say about it. See
+[the example's README](../reservation/README.md) for the output and for what the demo does not show: two runs at the same
+time on the same files are not tried.
 
 ## With a packed compiler
 

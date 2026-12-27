@@ -1,3 +1,66 @@
+# 2.10.0 (2026-12-27)
+
+**Translate and run more Python programs on all six targets.**
+
+- Python translations preserve more details of list and dictionary operations, numeric loops, text slices and yes/no flags.
+- Empty lists now compile in strict TypeScript in more contexts. Java keeps a list inside another list when it is the only item.
+
+**Check a limit in one line.**
+
+- Write `0 < requested <= available` or `requested is above 0 and at most available`. The symbols `≤`, `≥`, and `≠`
+  and the words `less than or equal to` and `greater than or equal to` work too.
+- Fixed incorrect passes and failures in `Expect … to be` for multiple limits, identity, digits, letters, and
+  data alternatives. The engine and all six compiler targets check each limit in order on one value.
+- When a yes/no test fails at a numeric tie, the playground and `thunder test --engine thunder` can show the
+  comparison that ran and suggest a change. The test still fails until you make and verify the correction.
+
+**Proofs about a list of any length, and promises that check nothing.**
+
+- `thunder prove --solver z3` can prove a promise about a list for every length, for a `For each` loop that updates
+  whole numbers, yes/no, or text with Set, Increase, Decrease, If and Skip. It looks for what the loop keeps (each
+  promise for the items so far, and simple bounds), has Z3 check that each one starts true and that one more item keeps
+  it true, and uses only those that pass. A success says "Proven for lists of any length"; a promise it cannot settle
+  this way keeps the result for lists up to the most count, or is Unverified for longer lists, and is never Proven.
+  The JSON adds `method` (`bounded` or `invariant`) and `proof`; nothing is removed.
+- Needs that no input meets together, and promises that no answer keeps together, are now reported, and a promise in
+  such a set is no longer called Proven (2.9.0 called two promises that contradict each other both Proven).
+
+**A Rust program that runs on its own, and faster compiled Rust.**
+
+- `thunder build <file> --target rust --release [--out path]` builds one executable that runs without Node, Python, or
+  the compiler. Without `--release`, `thunder build` does what it did.
+- Compiled Rust builds number and money literals once, compares decimals without building new ones, and reads record
+  fields faster. On our three workloads, all three together took 0.18 to 0.64 of the time they took before (one shared
+  laptop); generated Rust is still about 47 to 154 times slower than Rust written by hand. `THUNDER_RUST_REFERENCE=all`
+  (or `literals`, `compare`, `fields`) switches them off; results are the same either way.
+
+**Examples checked against answers worked out separately.**
+
+- `examples/reservation/`: holding stock for one item and for two, with idempotent retries, conflicts, cancels, and a
+  check after every change that nothing is lost. The two-item version replays two permitted orders of the same
+  requests row for row. `examples/demos/reservation.mjs` runs one request per process, taking turns across Python,
+  Rust, Go, TypeScript, and the engine. Two requests at the same time are tested as both orders, not as real
+  concurrent writers.
+- `examples/receipts/`: 8-byte scanner receipts (written as 8 whole numbers or 16 hex digits: Thunder has no bytes
+  kind), merged so a repeated receipt counts once and two different receipts with one id are disputed. Every delivery
+  order gives the same totals; `first-wins.thunder` shows a merge that does not (product 7 is 9 or 14).
+- `docs/coverage-matrix.md`: what runs, what is checked, and what is proved, for 16 language features on the engine and
+  six languages, generated from the compiler (`compiler/scripts/coverage-matrix.mjs`).
+
+**A fair comparison that cannot report a false win.**
+
+- `thunderbench/workloads/fair.mjs`: a frozen manifest (hashed; a change is detected), three more workloads, two held
+  back for checking, paired runs over several sessions, and confidence intervals. A wrong answer voids that row's
+  timing, and a missing competitor is "unavailable", never a win. One run on a shared laptop met the speed rule on no
+  row. `thunderbench/rattle/` holds three tasks matched with Rattle; Rattle needs x86-64 Linux, so those rows are
+  incomplete here.
+
+**Fixes.**
+
+- `thunder write --to rattle` wrote "the sum of prices" in a promise as the list's length; every list operation but
+  the count is now refused, with the reason.
+- The reference evaluator showed a record field named `Id` as `id :`.
+
 # 2.9.0 (2026-12-25)
 
 **Two demos to run before you adopt Thunder, and how to report a bug.**

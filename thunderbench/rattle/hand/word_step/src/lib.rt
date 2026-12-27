@@ -1,0 +1,20 @@
+// Handwritten for ThunderBench (P16). DRAFT: never checked by Rattle on this machine (Rattle needs x86-64 Linux).
+// Until `node thunderbench/rattle/run.mjs` reports it "proved" with the pinned Rattle, nothing here is proved.
+#![total]
+
+#[derive(Clone, Copy)]
+pub enum Op {
+    Add,
+    Sub,
+    Mul,
+}
+
+pub fn apply(op: Op, x: u64, y: u64) -> u64
+    ensures { result ≡ specs.apply op x y }
+{
+    match op {
+        Op::Add => x.wrapping_add(y),
+        Op::Sub => x.wrapping_sub(y),
+        Op::Mul => x.wrapping_mul(y),
+    }
+}

@@ -1,0 +1,12 @@
+# The handwritten Rust version of the added workloads. Standard library only; built with cargo build --release,
+# the same release settings as the Rust Thunder generates (Cargo's defaults: no [profile.release] in either).
+[package]
+name = "workloads_added_hand"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "program"
+path = "main.rs"
+
+[workspace]

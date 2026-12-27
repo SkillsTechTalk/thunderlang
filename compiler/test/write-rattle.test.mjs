@@ -226,3 +226,25 @@ test('a need read from Rattle can be checked when the program runs, the same in 
     assert.equal(all.agree, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a list step other than the count is refused, never written as the length', () => {
+  // Up to 2.9.0, "the sum of prices" in a promise was written as `length prices.now`, and in a step as `prices.len()`.
+  const rule = `To add up with prices as list of whole number:
+  Needs the count of prices is at most 8
+  Promise "the sum of the prices": the answer is the sum of prices
+  Promise "at most 100 for each price": the answer is at most 100 * the count of prices
+  Set total to 0
+  For each price in prices:
+    Increase total by price
+  Give total
+`;
+  const r = coreToRattle(rule, { file: 'sum.thunder' });
+  const f = r.functions[0];
+  assert.equal(f.written, true); assert.equal(r.ok, false);
+  assert.doesNotMatch(r.rattle, /result ≡ length/);
+  assert.match(r.rattle, /ensures add_up_2 \{ result ≤ 100 \* length prices\.now \}/);
+  assert.deepEqual(f.left.map((l) => [l.from, l.why]), [['claim ADD-UP-1', '"sum" is not written in a clause yet']]);
+  const step = coreToRattle('To add up with prices as list of whole number:\n  Give the sum of prices\n', { file: 'sum.thunder' });
+  assert.equal(step.functions[0].written, false); assert.doesNotMatch(step.rattle ?? '', /\.len\(\)/);
+  assert.match(step.functions[0].why, /sum/);
+});

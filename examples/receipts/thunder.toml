@@ -1,0 +1,15 @@
+# Scanner receipts from two offline devices, merged by a service so that the totals do not depend on the order the
+# receipts arrive in. Each .thunder file here is its own program:
+#   thunder run examples/receipts/receipts.thunder      the correct merge, every delivery order
+#   thunder run examples/receipts/first-wins.thunder    the broken merge, for comparison
+#   thunder test examples/receipts                      every Test block
+#   thunder prove examples/receipts/receipts.thunder --solver z3
+[project]
+name = "receipts"
+version = "1.0.0"
+
+[build]
+target = "python"
+source = "."
+output = "generated/python"
+entry = "receipts.thunder"

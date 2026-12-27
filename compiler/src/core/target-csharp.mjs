@@ -8,6 +8,7 @@
 // Every generated statement sets the frame's line (F.line = N) and ends with `// thunder:N`, the Thunder line it came
 // from, so an error says which Thunder line failed, exactly as the other targets do.
 
+import { valueChecks } from './expect.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
 import { firstLine } from './target-typescript.mjs';
@@ -404,18 +405,13 @@ class Gen {
       this.line(L, `{ object ${m} = ${s.msg ? this.x(s.msg) : 'null'}; T.expectFailure(() => { T.discard(${this.x(s.e)}); }, ${text}, ${m}); }`);
       return;
     }
-    if (s.mode === 'cmp') { this.line(L, `T.expectValue(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text});`); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'null';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `T.list(${this.x(c.lo)}, ${this.x(c.hi)})`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l); }
-    else op = 'is';
-    this.line(L, `T.expectValue(${this.x(s.e)}, ${cs(negate ? `not ${op}` : op)}, ${cs(op)}, ${want}, ${text});`);
+    const checks = valueChecks(s);
+    const saved = checks.length > 1 ? this.fresh('actual') : null;
+    if (saved) this.line(L, `object ${saved} = ${this.x(s.e)};`);
+    for (const check of checks) {
+      const want = check.lo ? `T.list(${this.x(check.lo)}, ${this.x(check.hi)})` : check.want ? this.x(check.want) : 'null';
+      this.line(L, `T.expectValue(${saved ?? this.x(s.e)}, ${cs(check.full)}, ${cs(check.op)}, ${want}, ${cs(check.text)});`);
+    }
   }
 
   fieldGet(v, field) { return field.dynamic ? `T.getField(${v}, ${cs(field.key)})` : `T.getAttr(${v}, ${cs(field.py)})`; }

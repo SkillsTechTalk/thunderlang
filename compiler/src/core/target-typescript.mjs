@@ -8,6 +8,7 @@
 // Every generated statement sets the frame's line (F.line = N) and ends with `// thunder:N`, the Thunder line it came
 // from, so an error says which Thunder line failed, exactly as the other two do.
 
+import { valueChecks } from './expect.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
 import { neededFields } from './store-format.mjs';
@@ -467,18 +468,13 @@ export class Gen {
       this.line(L, `{ const ${m} = ${s.msg ? this.x(s.msg) : 'null'}; T.expectFailure(() => { ${this.x(s.e)}; }, ${text}, ${m}); }`);
       return;
     }
-    if (s.mode === 'cmp') { this.line(L, `T.expectValue(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text});`); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'null';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `[${this.x(c.lo)}, ${this.x(c.hi)}]`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l); }
-    else op = 'is';
-    this.line(L, `T.expectValue(${this.x(s.e)}, ${js(negate ? `not ${op}` : op)}, ${js(op)}, ${want}, ${text});`);
+    const checks = valueChecks(s);
+    const saved = checks.length > 1 ? this.fresh('actual') : null;
+    if (saved) this.line(L, `const ${saved} = ${this.x(s.e)};`);
+    for (const check of checks) {
+      const want = check.lo ? `[${this.x(check.lo)}, ${this.x(check.hi)}]` : check.want ? this.x(check.want) : 'null';
+      this.line(L, `T.expectValue(${saved ?? this.x(s.e)}, ${js(check.full)}, ${js(check.op)}, ${want}, ${js(check.text)});`);
+    }
   }
 
   fieldGet(v, field) { return field.dynamic ? `T.getField(${v}, ${js(field.key)})` : `T.getAttr(${v}, ${js(field.py)})`; }
@@ -511,7 +507,11 @@ export class Gen {
       case 'today': return 'T.today()';
       case 'date': return `T.date(${js(e.text)})`;
       case 'str': return this.str(e, ctx);
-      case 'list': return e.items ? `[${e.items.map(sub).join(', ')}]` : 'T.newMap()';
+      case 'list':
+        if (!e.items) return 'T.newMap()';
+        // A bare [] in a temporary (e.g. Add [] to rows) has no contextual
+        // element type. Give strict TypeScript a type even before the first write.
+        return e.items.length ? `[${e.items.map(sub).join(', ')}]` : '([] as unknown[])';
       case 'map': return 'T.newMap()';
       case 'name': {
         const r = e.ref ?? {};

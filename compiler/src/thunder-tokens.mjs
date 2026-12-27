@@ -25,14 +25,14 @@ const LEAD_WORDS = new Set(["mission", "contract", "decision", "goal", "guarante
 const CORE_LEAD = new Set(["Set", "While", "Depending", "say", "Say", "print", "Keep", "Increase", "Decrease", "Add", "Remove", "Sort", "Reverse", "Swap", "Insert", "Open", "Write", "Close", "Leave", "Skip", "When", "If", "Otherwise", "For", "Repeat", "Stop", "Give", "Receive", "To", "Test", "Expect", "Use", "Never", "A", "An", "Screen", "Show", "Remember", "Mission", "Goal", "Why", "Needs", "Promise", "Guarantee", "Checked", "Title", "Note", "Service", "Event", "API", "Owns", "Consumes", "Publishes", "Published", "Consumed", "Payload", "Database", "Owner", "Errors", "Experience", "Pattern", "Actor", "Journey", "State", "Responsive", "Accessible", "Follows", "Enter", "Start", "Explain", "Offer", "Preserve", "Support"]);
 const CORE_SOFT = new Set(["any", "every", "same", "copy", "full", "down", "up", "taken", "rounded", "remainder", "reversed", "numbered", "separate", "after", "before", "paired", "shifted", "bits", "set", "to", "with", "by", "from", "in", "as", "at", "each", "while", "until", "times", "back", "has", "allow", "this", "fails", "otherwise", "where", "sorted", "descending", "joined", "split", "replacing", "starts", "ends", "contains", "given", "of", "the", "count", "sum", "average", "largest", "smallest", "empty", "list", "map", "be", "fail", "fails", "if", "not", "given"]);
 // Comparison words read like < and >: they are part of a decision, so they share its color.
-const CORE_COMPARE = new Set(["less", "more", "than", "least", "most", "below", "above", "exists"]);
+const CORE_COMPARE = new Set(["less", "more", "greater", "fewer", "equal", "than", "least", "most", "below", "above", "exists"]);
 const CORE_KINDS = new Set(["text", "money", "number", "whole", "date", "optional", "list", "map"]);
 // yes and no are both values (as in "Set done to no"), so they share a color.
 const CORE_VALUES = new Set(["yes", "no", "nothing", "true", "false"]);
 // Logic words that change meaning: worth a second glance.
 export const THUNDER_LOGIC = ["not", "and", "or", "is", "no"];
 const LOGIC = new Set(THUNDER_LOGIC);
-const TOKEN = /("(?:[^"\\]|\\.)*"?)|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)|(->|=>|>=|<=|==|!=|[<>=])|(-?\$?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+(?![A-Za-z_]))?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
+const TOKEN = /("(?:[^"\\]|\\.)*"?)|([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)|(->|=>|>=|<=|==|!=|[<>=≤≥≠])|(-?\$?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+(?![A-Za-z_]))?%?)|([A-Za-z_][A-Za-z0-9_]*)|(\s+)|(.)/g;
 /** A text value with its {holes} apart, so a value written into text stands out from the words around it. */
 const textParts = (text) => text.split(/(\{[^{}"]+\})/).filter(Boolean).map((t) => ({ text: t, cls: /^\{[^{}"]+\}$/.test(t) ? "tok-interp" : "tok-str" }));
 /** Split one line of ThunderLang into classed tokens. Pure: shared by React views and Markdown docs. */

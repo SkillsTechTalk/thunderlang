@@ -17,6 +17,7 @@ import { diag, CoreError } from './diagnostics.mjs';
 const SYMS = ['**', '==', '!=', '<>', '<=', '>=', '+', '-', '*', '/', '(', ')', '[', ']', '{', '}', ',', ':', '.', '=', '<', '>', '?'];
 const WORD_START = /[\p{L}_]/u;
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const PRINTED = { __proto__: null, '×': '*', '÷': '/', '≤': '<=', '≥': '>=', '≠': '!=' };
 
 /** Tokenize one line's text (no newline). Throws CoreError with a TC1xx diagnostic. */
 export function tokenizeLine(text, line, colOffset = 0) {
@@ -68,8 +69,8 @@ export function tokenizeLine(text, line, colOffset = 0) {
     }
     // (update at 1)'s next: a field of a value in parentheses.
     if ((c === "'" || c === '’') && toks.length && toks.at(-1).t === 'sym' && [')', ']'].includes(toks.at(-1).text) && /^s(?![\w])/i.test(text.slice(i + 1))) { toks.push({ t: 'poss', col, line }); i += 2; continue; }
-    // (× and ÷, as a person writes them, are * and /.)
-    if (c === '×' || c === '÷') { toks.push({ t: 'sym', text: c === '×' ? '*' : '/', col, line }); i++; continue; }
+    // A single printed symbol has the same meaning as its keyboard spelling.
+    if (PRINTED[c]) { toks.push({ t: 'sym', text: PRINTED[c], col, line }); i++; continue; }
     const sym = SYMS.find((s) => text.startsWith(s, i));
     if (sym) { toks.push({ t: 'sym', text: sym === '<>' ? '!=' : sym, col, line }); i += sym.length; continue; }
     throw new CoreError(diag('TC105', line, `I can't read the character "${c}" (column ${col}).`, 'Text goes inside double quotes: "like this".'));

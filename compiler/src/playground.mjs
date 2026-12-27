@@ -68,14 +68,14 @@ export function testProgram(source) {
   if (r.ok && !r.info.tests.length) return { none: true };
   const out = testInProcess({ results: [{ ...r, file: FILE, module: "main", kind: "src" }], cwd: "." });
   if (out.notCompiled) return { notCompiled: true, stderr: out.stderr };
-  const tests = [];
-  const lines = out.stdout.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^(PASS|FAIL) {2}(.+) \(main\.thunder, line (\d+)\)$/.exec(lines[i]);
-    if (!m) continue;
-    const why = m[1] === "FAIL" ? (lines[i + 1] ?? "").trim().replace(/^main\.thunder, /, "") : null;
-    tests.push({ title: m[2], line: Number(m[3]), ok: m[1] === "PASS", why });
-  }
+  // A program can print a line that looks exactly like a PASS or FAIL.
+  // Keep each actual test's reason and its observed comparison together.
+  if (!out.tests) return { crashed: out.stderr || "The tests could not run here." };
+  const tests = out.tests.map(({ title, line, passed, stop, boundary }) => {
+    const where = stop?.line ? `line ${stop.line}${stop.reachedFrom.length ? ` (reached from ${stop.reachedFrom.join(", ")})` : ""}: ` : "";
+    const why = passed ? null : `${where}${stop?.message ?? "The test stopped."}${stop?.code ? `  [${stop.code}]` : ""}${boundary ? " " + boundary.message : ""}`;
+    return { title, line, ok: passed, why };
+  });
   return { passed: tests.filter((t) => t.ok).length, failed: tests.filter((t) => !t.ok).length, tests };
 }
 

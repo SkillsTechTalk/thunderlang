@@ -1,0 +1,13 @@
+-- Handwritten for ThunderBench (P16). DRAFT: never checked by Rattle on this machine.
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use Bool, true, ◌&&◌
+from native.Nat use ◌≤ᵇ◌
+
+abbrev pub sum : List ℕ → ℕ
+sum [] = 0
+sum (x ∷ rest) = x + sum rest
+
+-- Each item is at most cap.
+abbrev pub capped : ℕ → List ℕ → Bool
+capped _ [] = true
+capped cap (x ∷ rest) = (x ≤ᵇ cap) && capped cap rest

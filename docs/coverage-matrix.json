@@ -1,0 +1,2337 @@
+{
+  "schema": "thunder-coverage-matrix-v1",
+  "compiler": "2.9.0",
+  "generated": "2026-12-26",
+  "mode": {
+    "run": true,
+    "prove": true
+  },
+  "backends": [
+    {
+      "key": "engine",
+      "name": "Thunder engine"
+    },
+    {
+      "key": "python",
+      "name": "Python"
+    },
+    {
+      "key": "typescript",
+      "name": "TypeScript"
+    },
+    {
+      "key": "csharp",
+      "name": "C#"
+    },
+    {
+      "key": "java",
+      "name": "Java"
+    },
+    {
+      "key": "go",
+      "name": "Go"
+    },
+    {
+      "key": "rust",
+      "name": "Rust"
+    }
+  ],
+  "dimensions": [
+    "execution",
+    "checks",
+    "proof"
+  ],
+  "rows": [
+    {
+      "construct": "whole-numbers",
+      "name": "Whole numbers and arithmetic",
+      "tests": {
+        "count": 31,
+        "files": [
+          "core-brackets.test.mjs",
+          "core-engine.test.mjs",
+          "core-from-code.test.mjs",
+          "core-go.test.mjs",
+          "core-libraries.test.mjs",
+          "core-meaning.test.mjs",
+          "core-more.test.mjs",
+          "core-native-libraries.test.mjs",
+          "core-python.test.mjs",
+          "core-react.test.mjs",
+          "core-run.test.mjs",
+          "core-values.test.mjs",
+          "experiments.test.mjs",
+          "fewer-brackets.test.mjs",
+          "findings-c-core.test.mjs",
+          "heap-search-count.test.mjs",
+          "language-versions-readers.test.mjs",
+          "language-versions.test.mjs",
+          "library-lock.test.mjs",
+          "names-beside-records.test.mjs",
+          "prove-built.test.mjs",
+          "python-coverage.test.mjs",
+          "queue.test.mjs",
+          "read-exports.test.mjs",
+          "review-core2.test.mjs",
+          "review-surface2.test.mjs",
+          "stops.test.mjs",
+          "system.test.mjs",
+          "trace-data.test.mjs",
+          "where.test.mjs",
+          "write-rattle.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "money",
+      "name": "Exact money",
+      "tests": {
+        "count": 84,
+        "files": [
+          "claim-gaps.test.mjs",
+          "claims-agent.test.mjs",
+          "claims-everywhere.test.mjs",
+          "claims-lists.test.mjs",
+          "claims-loops.test.mjs",
+          "claims-transfer.test.mjs",
+          "claims.test.mjs",
+          "core-alternatives.test.mjs",
+          "core-break.test.mjs",
+          "core-changes.test.mjs",
+          "core-check.test.mjs",
+          "core-decisions.test.mjs",
+          "core-engine.test.mjs",
+          "core-everywhere.test.mjs",
+          "core-files.test.mjs",
+          "core-format.test.mjs",
+          "core-holes.test.mjs",
+          "core-http.test.mjs",
+          "core-java.test.mjs",
+          "core-libraries.test.mjs",
+          "core-meaning.test.mjs",
+          "core-nothing-targets.test.mjs",
+          "core-nothing.test.mjs",
+          "core-open-library.test.mjs",
+          "core-parser.test.mjs",
+          "core-python.test.mjs",
+          "core-run.test.mjs",
+          "core-rust-decimal-sums.test.mjs",
+          "core-services.test.mjs",
+          "core-stdlib.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-store.test.mjs",
+          "core-values.test.mjs",
+          "debugger.test.mjs",
+          "demos.test.mjs",
+          "experiments.test.mjs",
+          "faithfulness-fresh-scripts.test.mjs",
+          "faithfulness-shell.test.mjs",
+          "faithfulness-swift.test.mjs",
+          "findings-d-proof-write.test.mjs",
+          "findings-e-formats.test.mjs",
+          "findings-f-evidence-site.test.mjs",
+          "follow-defect.test.mjs",
+          "generators.test.mjs",
+          "inline-claims.test.mjs",
+          "ir.test.mjs",
+          "learn-lessons.test.mjs",
+          "learn-thunder.test.mjs",
+          "learn-write.test.mjs",
+          "move-a-rule.test.mjs",
+          "no-silent-false.test.mjs",
+          "ot-asks.test.mjs",
+          "outcome.test.mjs",
+          "pilot.test.mjs",
+          "plain-contract.test.mjs",
+          "playground.test.mjs",
+          "promise-gaps.test.mjs",
+          "prove-built.test.mjs",
+          "python-coverage.test.mjs",
+          "reference-app.test.mjs",
+          "release-matrix.test.mjs",
+          "replay.test.mjs",
+          "review-changes2.test.mjs",
+          "review-core2.test.mjs",
+          "review-surface2.test.mjs",
+          "shell-effects.test.mjs",
+          "shorter-loops.test.mjs",
+          "shorter-spellings.test.mjs",
+          "simplify.test.mjs",
+          "snippet.test.mjs",
+          "sweep-all-languages.test.mjs",
+          "symbols.test.mjs",
+          "targets-at-once.test.mjs",
+          "term.test.mjs",
+          "thunderbench-boundary.test.mjs",
+          "thunderbench-workloads.test.mjs",
+          "thunderize-same.test.mjs",
+          "time-machine.test.mjs",
+          "trace-data.test.mjs",
+          "try.test.mjs",
+          "where.test.mjs",
+          "why.test.mjs",
+          "write-across.test.mjs",
+          "write-rattle.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC301",
+            "note": "I can't add money and a plain number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "text",
+      "name": "Text",
+      "tests": {
+        "count": 23,
+        "files": [
+          "core-dates.test.mjs",
+          "core-engine.test.mjs",
+          "core-from-code.test.mjs",
+          "core-method-habits.test.mjs",
+          "core-stdlib.test.mjs",
+          "core-store.test.mjs",
+          "executed.test.mjs",
+          "faithfulness-c.test.mjs",
+          "faithfulness-r.test.mjs",
+          "findings-b-read-model.test.mjs",
+          "findings-d-proof-write.test.mjs",
+          "infra-compose.test.mjs",
+          "infra-gha.test.mjs",
+          "learn-tutorial.test.mjs",
+          "model.test.mjs",
+          "python-coverage.test.mjs",
+          "queue.test.mjs",
+          "raw-code-share.test.mjs",
+          "read-file-view.test.mjs",
+          "review-changes2.test.mjs",
+          "sql.test.mjs",
+          "why.test.mjs",
+          "write-words.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to subtract."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "choices",
+      "name": "Yes/no and choices (When, Otherwise)",
+      "tests": {
+        "count": 6,
+        "files": [
+          "core-from-code.test.mjs",
+          "core-from-python.test.mjs",
+          "core-one-line.test.mjs",
+          "core-parser.test.mjs",
+          "fewer-brackets.test.mjs",
+          "findings-c-core.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "records",
+      "name": "Records",
+      "tests": {
+        "count": 6,
+        "files": [
+          "core-decisions.test.mjs",
+          "core-http.test.mjs",
+          "core-more.test.mjs",
+          "core-values.test.mjs",
+          "queue.test.mjs",
+          "workers.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC206",
+            "note": "A Line has no field \"weight\"."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "one-of",
+      "name": "Either/or data (one of)",
+      "tests": {
+        "count": 13,
+        "files": [
+          "claims.test.mjs",
+          "core-alternatives.test.mjs",
+          "core-dates.test.mjs",
+          "core-decisions.test.mjs",
+          "core-format.test.mjs",
+          "core-nothing-targets.test.mjs",
+          "language-versions.test.mjs",
+          "lsp.test.mjs",
+          "review-changes2.test.mjs",
+          "review-core2.test.mjs",
+          "review-surface2.test.mjs",
+          "symbols.test.mjs",
+          "template.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC215",
+            "note": "\"Depending on reply\" doesn't say what to do when it is declined."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        }
+      }
+    },
+    {
+      "construct": "lists",
+      "name": "Lists (where, sorted, sum)",
+      "tests": {
+        "count": 119,
+        "files": [
+          "beginner.test.mjs",
+          "claims-lists.test.mjs",
+          "claims-transfer.test.mjs",
+          "claims.test.mjs",
+          "cli-property.test.mjs",
+          "cli-review.test.mjs",
+          "compiler.test.mjs",
+          "copies.test.mjs",
+          "core-alternatives.test.mjs",
+          "core-changes.test.mjs",
+          "core-decisions.test.mjs",
+          "core-earlier.test.mjs",
+          "core-engine.test.mjs",
+          "core-format.test.mjs",
+          "core-from-code.test.mjs",
+          "core-from-python-count-index.test.mjs",
+          "core-from-python.test.mjs",
+          "core-holes.test.mjs",
+          "core-http.test.mjs",
+          "core-java.test.mjs",
+          "core-libraries.test.mjs",
+          "core-meaning.test.mjs",
+          "core-method-habits.test.mjs",
+          "core-more.test.mjs",
+          "core-nothing.test.mjs",
+          "core-npm.test.mjs",
+          "core-parser.test.mjs",
+          "core-python.test.mjs",
+          "core-react.test.mjs",
+          "core-run.test.mjs",
+          "core-sharing.test.mjs",
+          "core-stdlib.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-store.test.mjs",
+          "core-translate.test.mjs",
+          "core-values.test.mjs",
+          "debugger.test.mjs",
+          "dsa-gaps.test.mjs",
+          "executed.test.mjs",
+          "experiments.test.mjs",
+          "faithfulness-c.test.mjs",
+          "faithfulness-conditions.test.mjs",
+          "faithfulness-cpp.test.mjs",
+          "faithfulness-fresh-c-cpp.test.mjs",
+          "faithfulness-fresh-swift.test.mjs",
+          "faithfulness-powershell.test.mjs",
+          "faithfulness-r.test.mjs",
+          "faithfulness-sql.test.mjs",
+          "fewer-brackets.test.mjs",
+          "findings-a-steps.test.mjs",
+          "findings-c-core.test.mjs",
+          "findings-d-proof-write.test.mjs",
+          "findings-e-formats.test.mjs",
+          "findings-f-evidence-site.test.mjs",
+          "flow-cases-nested.test.mjs",
+          "follow-defect.test.mjs",
+          "generators.test.mjs",
+          "handler-accuracy.test.mjs",
+          "heap-search-count.test.mjs",
+          "infra-gha.test.mjs",
+          "inline-claims.test.mjs",
+          "ir.test.mjs",
+          "java-bit-count.test.mjs",
+          "libraries.test.mjs",
+          "library-lock.test.mjs",
+          "made-names.test.mjs",
+          "method-names.test.mjs",
+          "migrate.test.mjs",
+          "mission-sentences.test.mjs",
+          "names-beside-records.test.mjs",
+          "print-as-python.test.mjs",
+          "print-nothing.test.mjs",
+          "privacy.test.mjs",
+          "promise-gaps.test.mjs",
+          "property-sampling.test.mjs",
+          "prove-built.test.mjs",
+          "python-coverage.test.mjs",
+          "queue.test.mjs",
+          "r-shell-powershell.test.mjs",
+          "raw-code-share.test.mjs",
+          "read-c-cpp-swift.test.mjs",
+          "read-file-view.test.mjs",
+          "read-level.test.mjs",
+          "read-rattle.test.mjs",
+          "read-redirects.test.mjs",
+          "reader-honesty.test.mjs",
+          "reading-gaps.test.mjs",
+          "reading-levels.test.mjs",
+          "reference-app.test.mjs",
+          "report.test.mjs",
+          "review-changes2.test.mjs",
+          "review-claims-worse.test.mjs",
+          "review-comment.test.mjs",
+          "review-core2.test.mjs",
+          "review-js-numbers.test.mjs",
+          "review-names.test.mjs",
+          "review-surface2.test.mjs",
+          "review.test.mjs",
+          "running.test.mjs",
+          "rust-target-dir.test.mjs",
+          "same-answer.test.mjs",
+          "security-crypto.test.mjs",
+          "shell-effects.test.mjs",
+          "shorter-loops.test.mjs",
+          "shorter-spellings.test.mjs",
+          "simplify.test.mjs",
+          "snippet.test.mjs",
+          "speed-guards.test.mjs",
+          "sql.test.mjs",
+          "syntax-sheet.test.mjs",
+          "translated-comments.test.mjs",
+          "translation-arguments.test.mjs",
+          "translation-check.test.mjs",
+          "translation-corpus.test.mjs",
+          "translation-numbers.test.mjs",
+          "try.test.mjs",
+          "where.test.mjs",
+          "workshop-field.test.mjs",
+          "write-steps.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input, for lists of up to 3 items (xs)"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a list of whole number and a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "The rule takes or gives something that can't be written in a test line yet."
+          }
+        }
+      }
+    },
+    {
+      "construct": "maps",
+      "name": "Maps",
+      "tests": {
+        "count": 2,
+        "files": [
+          "heap-search-count.test.mjs",
+          "syntax-sheet.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "Text can't be used to add with other kinds of values."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"words\" is a list of text. Only a list of whole numbers is modeled."
+          }
+        }
+      }
+    },
+    {
+      "construct": "optional",
+      "name": "Values that may be nothing (optional)",
+      "tests": {
+        "count": 19,
+        "files": [
+          "adds-names-what.test.mjs",
+          "beginner.test.mjs",
+          "copies.test.mjs",
+          "core-decisions.test.mjs",
+          "core-engine.test.mjs",
+          "core-http.test.mjs",
+          "core-more.test.mjs",
+          "core-nothing-targets.test.mjs",
+          "core-nothing.test.mjs",
+          "core-parser.test.mjs",
+          "core-python.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-store.test.mjs",
+          "findings-d-proof-write.test.mjs",
+          "language-versions.test.mjs",
+          "prove-built.test.mjs",
+          "review-core2.test.mjs",
+          "review-surface2.test.mjs",
+          "truthiness.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't subtract money and money or nothing."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "loops",
+      "name": "Loops (For each, While)",
+      "tests": {
+        "count": 13,
+        "files": [
+          "core-alternatives.test.mjs",
+          "core-decisions.test.mjs",
+          "core-files.test.mjs",
+          "core-meaning.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-values.test.mjs",
+          "debugger.test.mjs",
+          "experiments.test.mjs",
+          "fewer-brackets.test.mjs",
+          "names-beside-records.test.mjs",
+          "queue.test.mjs",
+          "shorter-loops.test.mjs",
+          "stops.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "A loop is not modeled. Say what stays true in every round, with \"loops\" in the claims file."
+          }
+        }
+      }
+    },
+    {
+      "construct": "never-rules",
+      "name": "Never rules on a record",
+      "tests": {
+        "count": 17,
+        "files": [
+          "claims.test.mjs",
+          "core-changes.test.mjs",
+          "core-check.test.mjs",
+          "core-decisions.test.mjs",
+          "core-engine.test.mjs",
+          "core-format.test.mjs",
+          "core-http.test.mjs",
+          "core-meaning.test.mjs",
+          "core-parser.test.mjs",
+          "core-python.test.mjs",
+          "core-run.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-use-file.test.mjs",
+          "findings-c-core.test.mjs",
+          "review-core2.test.mjs",
+          "stops.test.mjs",
+          "where.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC201",
+            "note": "\"Never allow a negative stock\" watches \"stock\", but nothing in this program is called that."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        }
+      }
+    },
+    {
+      "construct": "stops",
+      "name": "Stopping with a message",
+      "tests": {
+        "count": 25,
+        "files": [
+          "claims.test.mjs",
+          "core-decisions.test.mjs",
+          "core-engine.test.mjs",
+          "core-files.test.mjs",
+          "core-from-code.test.mjs",
+          "core-from-python-count-index.test.mjs",
+          "core-from-python.test.mjs",
+          "core-http.test.mjs",
+          "core-nothing.test.mjs",
+          "core-one-line.test.mjs",
+          "core-parser.test.mjs",
+          "core-react.test.mjs",
+          "core-run.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-store.test.mjs",
+          "core-translate.test.mjs",
+          "experiments.test.mjs",
+          "findings-c-core.test.mjs",
+          "python-coverage.test.mjs",
+          "reference-app.test.mjs",
+          "stops.test.mjs",
+          "tokens-swap-skip.test.mjs",
+          "where.test.mjs",
+          "write-rattle.test.mjs",
+          "write-words.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "the rule, for every input"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.py answers as the rule does, for every input"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.ts answers as the rule does, for every input"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.cs answers as the rule does, for every input"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "app/Probe.java answers as the rule does, for every input"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "probe.go answers as the rule does, for every input"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC304",
+            "note": "A condition must be yes or no, but this is a whole number."
+          },
+          "proof": {
+            "status": "proved",
+            "note": "m_probe.rs answers as the rule does, for every input"
+          }
+        }
+      }
+    },
+    {
+      "construct": "dates",
+      "name": "Dates",
+      "tests": {
+        "count": 8,
+        "files": [
+          "core-dates.test.mjs",
+          "core-decisions.test.mjs",
+          "core-engine.test.mjs",
+          "core-more.test.mjs",
+          "core-nothing-targets.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "core-store.test.mjs",
+          "review-core2.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC305",
+            "note": "I can't add a date and money."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "\"due\" is a date, which is not modeled."
+          }
+        }
+      }
+    },
+    {
+      "construct": "stored-lists",
+      "name": "Saved data (stored lists)",
+      "tests": {
+        "count": 5,
+        "files": [
+          "core-decisions.test.mjs",
+          "core-http.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "debugger.test.mjs",
+          "review-core2.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC306",
+            "note": "\"Box\" can't be stored yet: its field \"Tags\" is not a plain value."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC306",
+            "note": "\"Box\" can't be stored yet: its field \"Tags\" is not a plain value."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC306",
+            "note": "\"Box\" can't be stored yet: its field \"Tags\" is not a plain value."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "refused",
+            "code": "TC410",
+            "note": "\"lines\" is a stored list, and saved data works only on Python, TypeScript, Go, Rust, and the Thunder engine for now, not on C#."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "refused",
+            "code": "TC410",
+            "note": "\"lines\" is a stored list, and saved data works only on Python, TypeScript, Go, Rust, and the Thunder engine for now, not on Java."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC306",
+            "note": "\"Box\" can't be stored yet: its field \"Tags\" is not a plain value."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "runs",
+            "note": "printed what the Thunder engine printed"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC306",
+            "note": "\"Box\" can't be stored yet: its field \"Tags\" is not a plain value."
+          },
+          "proof": {
+            "status": "not proved",
+            "note": "This is not modeled."
+          }
+        }
+      }
+    },
+    {
+      "construct": "http",
+      "name": "HTTP: answering requests",
+      "tests": {
+        "count": 17,
+        "files": [
+          "core-changes.test.mjs",
+          "core-decisions.test.mjs",
+          "core-http.test.mjs",
+          "core-react.test.mjs",
+          "core-secrets.test.mjs",
+          "core-services.test.mjs",
+          "core-store-everywhere.test.mjs",
+          "ot-asks.test.mjs",
+          "r-shell-powershell.test.mjs",
+          "reference-app.test.mjs",
+          "review-changes2.test.mjs",
+          "review-core2.test.mjs",
+          "symbols.test.mjs",
+          "targets-at-once.test.mjs",
+          "thunderize-same.test.mjs",
+          "ts-routes.test.mjs",
+          "visual.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "builds",
+            "note": "answers requests until stopped: not run here"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC108",
+            "note": "\"FETCH\" isn't an HTTP method Thunder answers."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "builds",
+            "note": "answers requests until stopped: not run here"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC108",
+            "note": "\"FETCH\" isn't an HTTP method Thunder answers."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "builds",
+            "note": "answers requests until stopped: not run here"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC108",
+            "note": "\"FETCH\" isn't an HTTP method Thunder answers."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "refused",
+            "code": "TC411",
+            "note": "\"GET /hello\" is an endpoint, and HTTP works only on Python, TypeScript, and the Thunder engine for now, not on C#."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "refused",
+            "code": "TC411",
+            "note": "\"GET /hello\" is an endpoint, and HTTP works only on Python, TypeScript, and the Thunder engine for now, not on Java."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "refused",
+            "code": "TC411",
+            "note": "\"GET /hello\" is an endpoint, and HTTP works only on Python, TypeScript, and the Thunder engine for now, not on Go."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "refused",
+            "code": "TC411",
+            "note": "\"GET /hello\" is an endpoint, and HTTP works only on Python, TypeScript, and the Thunder engine for now, not on Rust."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        }
+      }
+    },
+    {
+      "construct": "python-modules",
+      "name": "Python modules (Use … as …)",
+      "tests": {
+        "count": 16,
+        "files": [
+          "beginner.test.mjs",
+          "core-csharp.test.mjs",
+          "core-engine.test.mjs",
+          "core-everywhere.test.mjs",
+          "core-go.test.mjs",
+          "core-java.test.mjs",
+          "core-kind.test.mjs",
+          "core-method-habits.test.mjs",
+          "core-open-library.test.mjs",
+          "core-python.test.mjs",
+          "core-run-one.test.mjs",
+          "core-run.test.mjs",
+          "core-rust.test.mjs",
+          "core-typescript.test.mjs",
+          "security-policy.test.mjs",
+          "targets-at-once.test.mjs"
+        ]
+      },
+      "cells": {
+        "engine": {
+          "execution": {
+            "status": "refused",
+            "code": "engine",
+            "note": "The Thunder engine refuses a program that uses a Python module when it runs."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "python": {
+          "execution": {
+            "status": "runs",
+            "note": "ran; the Thunder engine does not run it, so nothing to compare with"
+          },
+          "checks": {
+            "status": "checked",
+            "code": "TC108",
+            "note": "\"Use\" is missing a name."
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "typescript": {
+          "execution": {
+            "status": "refused",
+            "code": "TC405",
+            "note": "\"math\" is a Python module, and this program is compiled to TypeScript, which cannot use it."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "csharp": {
+          "execution": {
+            "status": "refused",
+            "code": "TC405",
+            "note": "\"math\" is a Python module, and this program is compiled to C#, which cannot use it."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "java": {
+          "execution": {
+            "status": "refused",
+            "code": "TC405",
+            "note": "\"math\" is a Python module, and this program is compiled to Java, which cannot use it."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "go": {
+          "execution": {
+            "status": "refused",
+            "code": "TC405",
+            "note": "\"math\" is a Python module, and this program is compiled to Go, which cannot use it."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        },
+        "rust": {
+          "execution": {
+            "status": "refused",
+            "code": "TC405",
+            "note": "\"math\" is a Python module, and this program is compiled to Rust, which cannot use it."
+          },
+          "checks": {
+            "status": "unsupported",
+            "note": "the backend does not take the construct"
+          },
+          "proof": {
+            "status": "no promise",
+            "note": "no Promise about this construct can be written for thunder prove"
+          }
+        }
+      }
+    }
+  ],
+  "summary": {
+    "execution": {
+      "supported": 97,
+      "cells": 112,
+      "percent": 86.6,
+      "by": {
+        "runs": 97,
+        "refused": 12,
+        "builds": 3
+      }
+    },
+    "checks": {
+      "supported": 100,
+      "cells": 112,
+      "percent": 89.3,
+      "by": {
+        "checked": 100,
+        "unsupported": 12
+      }
+    },
+    "proof": {
+      "supported": 51,
+      "cells": 112,
+      "percent": 45.5,
+      "by": {
+        "proved": 51,
+        "not proved": 40,
+        "no promise": 21
+      }
+    }
+  }
+}

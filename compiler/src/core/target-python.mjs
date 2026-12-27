@@ -5,6 +5,7 @@
 // `# thunder:N`, the line of the .thunder file it came from; the runtime uses those comments to report errors
 // against Thunder lines.
 
+import { valueChecks } from './expect.mjs';
 import { pyName } from './check.mjs';
 import { neededFields } from './store-format.mjs';
 import { PyDate } from './engine-values.mjs';
@@ -389,19 +390,17 @@ class Gen {
       this.ind++; this.emit(this.x(s.e).c, L); this.ind--;
       return;
     }
-    const actual = this.x(s.e).c;
-    if (s.mode === 'cmp') { this.emit(`${this.R('expect_value')}(${actual}, "contains", ${this.x(s.want).c}, ${text})`, L); return; }
-    let c = s.check, neg = '';
-    if (c.k === 'not') { neg = 'not '; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'None';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r).c; }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `(${this.x(c.lo).c}, ${this.x(c.hi).c})`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l).c; }
-    else op = 'is';
-    this.emit(`${this.R('expect_value')}(${actual}, ${py(neg + op)}, ${want}, ${text})`, L);
+    const checks = valueChecks(s);
+    let actual = this.x(s.e).c;
+    if (checks.length > 1) {
+      const saved = this.newName('actual');
+      this.emit(`${saved} = ${actual}`, L);
+      actual = saved;
+    }
+    for (const check of checks) {
+      const want = check.lo ? `(${this.x(check.lo).c}, ${this.x(check.hi).c})` : check.want ? this.x(check.want).c : 'None';
+      this.emit(`${this.R('expect_value')}(${actual}, ${py(check.full)}, ${want}, ${py(check.text)})`, L);
+    }
   }
 
   // A name for the item in a list comprehension: the singular of the list's name when it is free, else "item".

@@ -10,6 +10,7 @@
 // from, so an error says which Thunder line failed, exactly as the other targets do. A Thunder error is a Go panic
 // with a *T.Err; each frame records where it happened on the way out (defer T.Exit(recover())).
 
+import { valueChecks } from './expect.mjs';
 import { librariesFor } from './libraries.mjs';
 import { percentDecimal } from './target-python.mjs';
 import { markUnset } from './unset.mjs';
@@ -491,18 +492,13 @@ class Gen {
       this.line(L, `{ var ${m} T.V = ${s.msg ? this.x(s.msg) : 'nil'}; T.ExpectFailure(func() { _ = ${this.x(s.e)} }, ${text}, ${m}) }`);
       return;
     }
-    if (s.mode === 'cmp') { this.line(L, `T.ExpectValue(${this.x(s.e)}, "contains", "contains", ${this.x(s.want)}, ${text})`); return; }
-    let c = s.check, negate = false;
-    if (c.k === 'not') { negate = true; c = c.e; }
-    const OPS = { __proto__: null, '==': 'is', '!=': 'is not', '>=': 'at least', '<=': 'at most', '>': 'more than', '<': 'less than' };
-    let op, want = 'nil';
-    if (c.k === 'cmp') { op = OPS[c.op]; want = this.x(c.r); }
-    else if (c.k === 'adj') op = c.adj;
-    else if (c.k === 'isNothing') op = c.neg ? 'not nothing' : 'nothing';
-    else if (c.k === 'between') { op = 'between'; want = `T.NewList(${this.x(c.lo)}, ${this.x(c.hi)})`; }
-    else if (c.k === 'contains') { op = 'in'; want = this.x(c.l); }
-    else op = 'is';
-    this.line(L, `T.ExpectValue(${this.x(s.e)}, ${goStr(negate ? `not ${op}` : op)}, ${goStr(op)}, ${want}, ${text})`);
+    const checks = valueChecks(s);
+    const saved = checks.length > 1 ? this.fresh('actual') : null;
+    if (saved) this.line(L, `var ${saved} T.V = ${this.x(s.e)}`);
+    for (const check of checks) {
+      const want = check.lo ? `T.NewList(${this.x(check.lo)}, ${this.x(check.hi)})` : check.want ? this.x(check.want) : 'nil';
+      this.line(L, `T.ExpectValue(${saved ?? this.x(s.e)}, ${goStr(check.full)}, ${goStr(check.op)}, ${want}, ${goStr(check.text)})`);
+    }
   }
 
   fieldGet(v, field) { return field.dynamic ? `T.GetField(${v}, ${goStr(field.key)})` : `T.GetAttr(${v}, ${goStr(field.py)})`; }

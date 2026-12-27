@@ -1,0 +1,35 @@
+# The broken merge, kept to show why receipts.thunder merges the way it does.
+#
+# "The first receipt seen for an id wins": a later receipt with the same id is dropped, whatever it says. It looks
+# harmless, and it counts a duplicate once. But when two receipts with one id disagree, which one counts depends on
+# which arrived first, so the totals depend on the delivery order.
+
+To batch with letter:
+  Give [(101, 7, 5), (102, 7, 3), (103, 9, 4), (102, 7, 3)] when letter is "A"
+  Give [(101, 7, 5), (102, 7, 8), (104, 9, 2)] when letter is "B"
+  Give [(104, 9, 2), (103, 9, 4), (105, 7, 1)] when letter is "C"
+  Stop with "There is no batch {letter}."
+
+# The units of each product, keeping only the first receipt seen for each id.
+To first wins totals with letters:
+  Set kept to an empty map
+  For each letter in letters:
+    For each id, product, quantity in batch with letter:
+      Skip to the next one when id is in kept
+      Set kept at id to (product, quantity)
+  Set totals to an empty map
+  For each id in the keys of kept sorted by key:
+    Set product, quantity to kept at id
+    Set totals at product to (totals at product otherwise 0) + quantity
+  Give totals
+
+Set order one to first wins totals with "ABC"
+Set order two to first wins totals with "BAC"
+say "First receipt wins, A then B then C: product 7 = {order one at 7}"
+say "First receipt wins, B then A then C: product 7 = {order two at 7}"
+say "The same receipts, a different order, a different total. receipts.thunder gives 6 for both."
+
+Test "with the first receipt winning, the total depends on the delivery order":
+  Expect (first wins totals with "ABC") at 7 to be 9
+  Expect (first wins totals with "BAC") at 7 to be 14
+  Expect (first wins totals with "ABC") at 9 to be 6

@@ -135,7 +135,7 @@ function prepare(id) {
   if (id === 'rust-hand') {
     const dir = join(BUILD, id);
     mkdirSync(dir, { recursive: true });
-    for (const f of ['Cargo.toml', 'main.rs']) copyFileSync(join(HERE, 'hand', 'rust', f), join(dir, f));
+    for (const f of ['Cargo.toml', 'main.rs', 'serve.rs']) copyFileSync(join(HERE, 'hand', 'rust', f), join(dir, f));
     const [r, ms] = timed(() => cargoBuild(join(dir, 'Cargo.toml'), join(dir, 'target')));
     if (r.status !== 0) { v.reason = `cargo build failed: ${r.stderr.trim().split('\n').slice(0, 5).join(' ')}`; v.failed = true; return null; }
     v.build = { compileMs: ms, note: 'cargo build --release from a clean target folder' };

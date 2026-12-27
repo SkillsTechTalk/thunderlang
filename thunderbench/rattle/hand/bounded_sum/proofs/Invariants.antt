@@ -1,0 +1,16 @@
+-- Handwritten for ThunderBench (P16). DRAFT: never checked by Rattle on this machine.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.bounded_sum.crate.given use add_up-given
+from Rattle.bounded_sum.specs use sum, capped
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub add_up {𝓁} : add_up-given {𝓁, _}
+add_up = record {
+  loop-price = λ now. (now.total + sum now.price-iterator ≡ sum now.prices.now)
+    × (now.total ≤ 100 * (length now.prices.now - length now.price-iterator))
+    × (capped 100 now.price-iterator ≡ true);
+}
