@@ -47,20 +47,21 @@ export function claimsWatch(results) {
         const note = (claim, reason) => { const k = `${claim.line}|${reason}`; if (seen.has(k)) return; seen.add(k); unchecked.push({ ...where, line: claim.line, says: claim.says ?? claim.text, reason, test: eng.currentTest }); };
         const givenText = (args) => f.params.map((p, i) => `${p.text} is ${said(args[i])}`).join(' and ');
         eng.watch ??= new Map();
-        eng.watch.set(f, (called, args, probe) => {
+        eng.watch.set(f, (args) => {
           calls++;
           const caller = eng.frames[eng.frames.length - 1] ?? null, test = eng.currentTest;
           const full = args.length === f.params.length && !args.includes(NOT_GIVEN);
           if (full) for (const n of needs) if (holds(n.check, args, n) === false) broken.push({ kind: 'needs', ...where, line: n.line, says: n.text, words: n.text, test, call: caller ? { file: caller.file, line: caller.line } : null, given: givenText(args) });
-          eng.passing = called;
-          let value;
-          try { value = eng.call(called, args, probe); } finally { eng.passing = null; }
-          if (full) for (const p of promises) {
-            const inCase = p.when_ ? holds(p.when_, [...args, value], p) : true;
-            if (inCase !== true) continue;
-            if (holds(p.then_, [...args, value], p) === false) broken.push({ kind: 'promise', ...where, line: p.line, says: p.says, words: `${p.when ? `when ${p.when}, ` : ''}${p.then}`, test, call: caller ? { file: caller.file, line: caller.line } : null, given: givenText(args), answer: said(value) });
-          }
-          return value;
+          // Wrap only the observations around the call. The engine owns the
+          // suspended caller, so checking a claim does not add native stack depth.
+          if (!full || !promises.length) return;
+          return (value) => {
+            for (const p of promises) {
+              const inCase = p.when_ ? holds(p.when_, [...args, value], p) : true;
+              if (inCase !== true) continue;
+              if (holds(p.then_, [...args, value], p) === false) broken.push({ kind: 'promise', ...where, line: p.line, says: p.says, words: `${p.when ? `when ${p.when}, ` : ''}${p.then}`, test, call: caller ? { file: caller.file, line: caller.line } : null, given: givenText(args), answer: said(value) });
+            }
+          };
         });
       }
     }

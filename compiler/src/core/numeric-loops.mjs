@@ -4,7 +4,8 @@
 // Unsupported functions stay wholly on the interpreter, before any work runs.
 import * as V from './engine-values.mjs';
 
-const SKIP = Symbol('skip'), LEAVE = Symbol('leave'), unsupported = Symbol('unsupported');
+export const SKIP = Symbol('skip'), LEAVE = Symbol('leave');
+const unsupported = Symbol('unsupported');
 const reject = () => { throw unsupported; };
 const ops = new Map([['+', V.add], ['-', V.sub], ['*', V.mul], ['mod', V.modulo]]);
 const helpers = new Set(['indexIn', 'bitAnd', 'bitOr', 'bitXor', 'shiftLeft', 'shiftRight', 'counted', 'countIn', 'takeLast']);
@@ -14,6 +15,10 @@ const plans = new WeakMap();
 // across all nested loops. Each further batch and non-inlined call costs a new
 // step. Bound the plan itself as well, even for straight-line input.
 const BATCH = 16;
+
+export function chargeIteration(env) {
+  if (env.remaining-- === 0) { env.engine.charge(); env.remaining = BATCH - 1; }
+}
 export function numericPlan(f) {
   if (!plans.has(f)) {
     try { plans.set(f, prepare(f)); }
@@ -24,6 +29,10 @@ export function numericPlan(f) {
 
 function prepare(f) {
   let loop = false, numeric = false, size = 0;
+  // Mark the statements that can call back into Thunder, including their
+  // enclosing branches and loops. The rest are safe to run synchronously.
+  let calls = 0;
+  const blocks = new Map();
   const limit = () => { if (++size > 256) reject(); };
   const read = (py) => (env) => env.locals.has(py) ? env.locals.get(py) : env.engine.lookup(env, py);
   const expr = (e) => {
@@ -74,6 +83,7 @@ function prepare(f) {
         return (env) => fn(...args.map((get) => get(env)));
       }
       case 'call': {
+        calls++;
         if (e.method) reject();
         const fn = read(e.py), args = e.args.map(expr);
         if (args.length !== 1) return (env) => env.engine.call(fn(env), args.map((get) => get(env)));
@@ -89,7 +99,7 @@ function prepare(f) {
         const obj = expr(e.obj);
         return (env) => e.static ? env.engine.getAttr(obj(env), e.py) : env.engine.getField(obj(env), e.text);
       }
-      case 'new': case 'when': case 'contains': return (env) => env.engine.x(e, env);
+      case 'new': case 'when': case 'contains': calls++; return (env) => env.engine.x(e, env);
       case 'neg': case 'not': case 'isNothing': case 'op': case 'adj': {
         const get = expr(e.k === 'op' ? e.arg : e.e);
         if (e.k === 'neg') return (env) => V.neg(get(env));
@@ -104,14 +114,21 @@ function prepare(f) {
   };
   const store = (t) => {
     if (t.k === 'name') return (env, value) => { env.locals.set(t.ref.py, value); };
-    if (t.k === 'field') return (env, value) => { env.engine.store(t, value, env); };
+    if (t.k === 'field') { calls++; return (env, value) => { env.engine.store(t, value, env); }; }
     if (t.k !== 'at') reject();
     const obj = expr(t.obj), key = expr(t.key);
     const put = t.objKind === 'list' ? V.setItem : t.objKind === 'map' ? V.mapSet : V.setEntry;
     return (env, value) => { put(obj(env), key(env), value); };
   };
   const block = (ss) => {
-    const actions = ss.map(statement);
+    const resumable = [];
+    const actions = ss.map(s => {
+      const before = calls;
+      const action = statement(s);
+      resumable.push(before === calls ? action : null);
+      return action;
+    });
+    blocks.set(ss, resumable);
     return (env) => {
       for (let i = 0; i < actions.length; i++) {
         env.frame.line = ss[i].line;
@@ -130,7 +147,7 @@ function prepare(f) {
         const current = expr(s.target), op = s.k === 'increase' ? V.add : V.sub;
         return (env) => put(env, op(current(env), get(env)));
       }
-      case 'add': return (env) => { env.engine.addRemove(s, env); };
+      case 'add': calls++; return (env) => { env.engine.addRemove(s, env); };
       case 'do': { const run = expr(s.e); return (env) => { run(env); }; }
       case 'give': {
         const get = expr(s.e);
@@ -168,7 +185,7 @@ function prepare(f) {
           for (;;) {
             env.frame.line = s.line;
             if (cond ? V.yesNo(cond(env)) === !!s.until : i >= end) return;
-            if (env.remaining-- === 0) { env.engine.charge(); env.remaining = BATCH - 1; }
+            chargeIteration(env);
             if (v) env.locals.set(v.py, seq ? seq[Number(i)] : i);
             const signal = run(env);
             if (signal === LEAVE) return;
@@ -182,12 +199,7 @@ function prepare(f) {
   }
   const run = block(f.body);
   if (!loop || !numeric) return null;
-  return (engine, env) => {
-    engine.charge();
-    env.engine = engine;
-    env.remaining = BATCH;
-    return run(env)?.value ?? null;
-  };
+  return { run, blocks, canCall: calls > 0, batch: BATCH };
 }
 
 

@@ -10,7 +10,7 @@
 //
 // A program that uses a Python module ("Use csv as csv") is not run here: Thunder never imitates a library.
 
-import { numericPlan } from './numeric-loops.mjs';
+import { numericPlan, chargeIteration, SKIP, LEAVE } from './numeric-loops.mjs';
 import { valueChecks } from './expect.mjs';
 import { HOMES } from './libraries.mjs';
 import {
@@ -30,11 +30,6 @@ import { stopOfError, stepLimitStop, stackLimitStop, compileStop, refusedStop, r
 export const ENGINES = ['python', 'thunder'];
 
 /** Thrown by Give: carries the value back to the call. */
-/** Leave the loop, and Skip to the next one: they end the steps of the loop they are in. */
-class LoopSignal { constructor(leave) { this.leave = leave; } }
-const LEAVE = new LoopSignal(true), SKIP = new LoopSignal(false);
-const signal = (e) => e instanceof Return || e instanceof LoopSignal;
-
 class Return { constructor(v) { this.v = v; } }
 
 // Only the last comparison in a straight chain can be flipped on its own
@@ -70,6 +65,36 @@ class NeedsDeeperStack extends Error {}
 export class OutOfSteps extends Error {}
 
 const MAX_FRAMES = V.MAX_FRAMES;
+
+// Each generator evaluates one Thunder call. Within a call, yield* delegates to
+// the interpreter for a statement or expression. A plain yield suspends the
+// caller here, so even mutual recursion never nests JavaScript call stacks.
+// Send failures back through the suspended site just as a synchronous throw:
+// handlers, file cleanup, step recording and endpoint rollback run in order.
+function drive(first) {
+  const stack = [first];
+  let result, failed = false;
+  while (stack.length) {
+    const top = stack[stack.length - 1];
+    try {
+      const step = failed ? top.throw(result) : top.next(result);
+      failed = false;
+      if (!step.done) {
+        stack.push(step.value);
+        result = undefined;
+        continue;
+      }
+      result = step.value;
+    } catch (error) {
+      failed = true;
+      result = error;
+    }
+    stack.pop();
+  }
+  if (failed) throw result;
+  return result;
+}
+
 const CONTAINER_KINDS = new Set(['if', 'each', 'range', 'times', 'while', 'scoped']); // statements with steps inside
 const MAX_HANDLED = 10000; // the stops a run's "If this fails:" took over are listed up to here
 const MAX_RECORDED = 20000; // a recording stops growing here (and says so); the program still runs to the end
@@ -121,10 +146,11 @@ class Engine {
     this.handled = []; // each stop an "If this fails:" took over, in order (stops.mjs)
     this.out = [];
     this.budget = null; // steps left before a call is stopped (engineForCalls); null: no limit
-    // Needs and Promises checked on each call (thunder test, claims-watch.mjs): Map(function -> (fn, args) => value).
+    // Needs and Promises checked on each call (thunder test, claims-watch.mjs): Map(function -> call observer).
     // A check, never a change: the call itself runs as it always does. null: nothing is watched.
     this.watch = null;
-    this.passing = null; // the call a watcher is letting through (it is run as usual)
+    this.inNumericPlan = false;
+    this.functionTargets = new WeakMap();
     this.checking = false; // a watcher is reading a condition: calls made then are not watched
     this.currentTest = null; // the Test block running now (testInProcess), for what a watcher reports
   }
@@ -167,24 +193,39 @@ class Engine {
     if (this.frames.length >= MAX_FRAMES) throw new PyErr('RecursionError', 'maximum recursion depth exceeded');
     this.frames.push(frame);
     try { return fn(); }
-    catch (e) {
-      if (e instanceof Return || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
-      if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
-      const err = asPyErr(e);
-      if (!err.where) err.where = this.frames.map((f) => ({ file: f.file, line: f.line }));
-      throw err;
-    } finally { this.frames.pop(); }
+    catch (e) { throw this.frameError(e); }
+    finally { this.frames.pop(); }
+  }
+
+  frameError(e) {
+    if (e instanceof Return || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) return e;
+    if (this.deeper && nativeOverflow(e)) return new NeedsDeeperStack();
+    const err = asPyErr(e);
+    if (!err.where) err.where = this.frames.map((f) => ({ file: f.file, line: f.line }));
+    return err;
   }
 
   describeError(e) { return V.describeError(e); }
 
   // ── calls ───────────────────────────────────────────────────────────────────────────────────────────────────
-  call(fn, args, probe = null) {
+  // Synchronous boundaries used by tools, screens and the numeric loop evaluator.
+  call(fn, args, probe) { return drive(this.invoke(fn, args, probe)); }
+  block(body, env) { return drive(this.statements(body, env)); }
+  x(e, env, ctx) { return drive(this.evaluate(e, env, ctx)); }
+  yn(e, env, ctx) { return drive(this.condition(e, env, ctx)); }
+  store(t, value, env) { return drive(this.write(t, value, env)); }
+  addRemove(s, env) { return drive(this.change(s, env)); }
+  runStmt(s, env) { return drive(this.execute(s, env)); }
+
+  *invoke(fn, args, probe = null) {
     if (!fn?.isFunc) throw TypeErr(`'${fn === null ? 'NoneType' : typeof fn}' object is not callable`);
-    if (this.watch !== null && !this.checking) {
-      if (this.passing === fn) this.passing = null;
-      else { const w = this.watch.get(fn.f); if (w) return w(fn, args, probe); }
-    }
+    const after = !this.checking && this.watch?.get(fn.f)?.(args);
+    const value = yield* this.callBody(fn, args, probe);
+    if (after) after(value);
+    return value;
+  }
+
+  *callBody(fn, args, probe) {
     const { f, mod } = fn;
     const frame = { file: mod.file, line: f.line, fn: f.name ?? f.py };
     if (this.frames.length >= MAX_FRAMES) {
@@ -195,38 +236,53 @@ class Engine {
       if (first != null) err.where = [...this.frames.map((x) => ({ file: x.file, line: x.line })), { file: mod.file, line: first }];
       throw err;
     }
-    return this.withFrame(frame, () => {
+    this.frames.push(frame);
+    try {
       const locals = new Map();
       const env = { mod, locals, frame };
       if (probe) env.probe = probe;
-      f.params.forEach((p, i) => {
-        let v = i < args.length && args[i] !== NOT_GIVEN ? args[i] : (p.dflt ? (p.dflt.k === 'name' ? NOT_GIVEN : this.x(p.dflt, env)) : undefined);
+      for (const [i, p] of f.params.entries()) {
+        let v = i < args.length && args[i] !== NOT_GIVEN ? args[i] : (p.dflt ? (p.dflt.k === 'name' ? NOT_GIVEN : yield* this.evaluate(p.dflt, env)) : undefined);
         if (v === undefined) throw TypeErr(`${f.py}() missing 1 required positional argument: '${p.py}'`);
         locals.set(p.py, v);
-      });
-      for (const p of f.params) if (p.dflt?.k === 'name' && locals.get(p.py) === NOT_GIVEN) { frame.line = p.line; locals.set(p.py, this.x(p.dflt, env)); }
-      for (const p of f.params) for (const rule of p.rules ?? []) { frame.line = p.line; this.never(rule, locals.get(p.py), env); }
+      }
+      for (const p of f.params) if (p.dflt?.k === 'name' && locals.get(p.py) === NOT_GIVEN) { frame.line = p.line; locals.set(p.py, yield* this.evaluate(p.dflt, env)); }
+      for (const p of f.params) for (const rule of p.rules ?? []) { frame.line = p.line; yield* this.never(rule, locals.get(p.py), env); }
       try {
+        // Only the outer plan may call back into the driver synchronously.
+        // Nested loops with calls resume here. Pure helpers stay optimized.
         if (!this.rec && !this.watch) {
           const plan = numericPlan(f);
-          if (plan) return plan(this, env);
+          if (plan) {
+            this.charge();
+            env.engine = this;
+            env.remaining = plan.batch;
+            if (!plan.canCall) return plan.run(env)?.value ?? null;
+            if (!this.inNumericPlan) {
+              this.inNumericPlan = true;
+              try { return plan.run(env)?.value ?? null; }
+              finally { this.inNumericPlan = false; }
+            }
+            env.plan = plan;
+          }
         }
-        this.block(f.body, env);
+        yield* this.statements(f.body, env);
       }
       catch (e) { if (e instanceof Return) return e.v; throw e; }
       return null;
-    });
+    } catch (e) { throw this.frameError(e); }
+    finally { this.frames.pop(); }
   }
 
   /** the answer from GET "…" [with …] [as Rate]: the answer's text, or records read from it. */
-  httpCall(e, env) {
-    const url = this.x(e.url, env);
-    const given = e.body ? this.x(e.body, env) : null;
+  *httpCall(e, env) {
+    const url = yield* this.evaluate(e.url, env);
+    const given = e.body ? yield* this.evaluate(e.body, env) : null;
     const body = given === null ? null : dataJson(given); // nothing to send: no body
     if (!this.http) throw V.CallFailed(`${e.method} ${pyStr(url)} can't be called here: calls to other services run with the thunder command, not in the browser.`);
     const wrong = addressProblem(url);
     if (wrong) throw V.CallFailed(`${e.method} ${pyStr(url)} could not be reached (${wrong}).`);
-    const secret = e.using ? this.x(e.using.value, env) : null;
+    const secret = e.using ? yield* this.evaluate(e.using.value, env) : null;
     const out = this.http(e.method, url, body, secret ? V.secretHeader(secret, e.using.header, e.method, url) : null);
     if (out.error) throw V.CallFailed(`${e.method} ${url} could not be reached (${unreachableReason(out)}).`);
     if (secret && out.status >= 300 && out.status <= 399) throw V.secretRedirected(e.method, url, out.status);
@@ -256,22 +312,57 @@ class Engine {
     return { value, status: this.answeredStatus ?? 200, cookies: this.answeredCookies };
   }
 
-  never(rule, value, env) { V.never(this.x(rule.rule.cond, env, { subject: value }), rule.text, rule.line, value); }
+  *never(rule, value, env) { V.never(yield* this.evaluate(rule.rule.cond, env, { subject: value }), rule.text, rule.line, value); }
 
-  newRecord(cls, given) { return V.newRecordWith((o, k, v) => this.setAttr(o, k, v), cls, given); }
+  newRecord(cls, given) { return drive(this.construct(cls, given)); }
 
-  /** obj.name = value (a record checks its Never rules first, as its __setattr__ does). */
-  setAttr(obj, name, value) {
-    V.setAttrWith((rec) => {
-      const env = { mod: rec.cls.mod, locals: new Map(), frame: this.frames[this.frames.length - 1] };
-      for (const rule of rec.cls.rules.get(name) ?? []) this.never(rule, value, env);
-    }, obj, name, value);
+  *construct(cls, given) {
+    const obj = new RecordVal(cls);
+    for (const [key, value] of V.recordFields(cls, given)) yield* this.writeAttribute(obj, key, value);
+    return obj;
+  }
+
+  // A Never condition may call another Thunder function. Finish checking it
+  // before making the change, even when the caller is itself a field rule.
+  *writeAttribute(obj, name, value) {
+    V.requireRecord(obj, name);
+    const rules = obj.cls.rules.get(name);
+    if (rules) {
+      const env = { mod: obj.cls.mod, locals: new Map(), frame: this.frames.at(-1) };
+      for (const rule of rules) yield* this.never(rule, value, env);
+    }
+    obj.f.set(name, value);
   }
 
   getAttr(obj, name) { return V.getAttr(obj, name); }
 
   // ── statements ──────────────────────────────────────────────────────────────────────────────────────────────
-  block(body, env) { for (const s of body) this.stmt(s, env); }
+  // Pass Skip and Leave back to the nearest loop as values. Throwing
+  // through suspended generators for every skipped item can dominate a run.
+  *statements(body, env) {
+    if (!env.plan) {
+      for (const s of body) {
+        const signal = yield* this.stmt(s, env);
+        if (signal === SKIP || signal === LEAVE) return signal;
+      }
+      return;
+    }
+    // A recursive numeric plan pays the same step budget, including its
+    // nested loops. Only statements with possible calls need to suspend.
+    const actions = env.plan.blocks.get(body);
+    for (let i = 0; i < body.length; i++) {
+      const s = body[i];
+      if (!actions[i] || (env.probe && s.k === 'give')) {
+        const signal = yield* this.execute(s, env);
+        if (signal === SKIP || signal === LEAVE) return signal;
+        continue;
+      }
+      env.frame.line = s.line;
+      const signal = actions[i](env);
+      if (signal === SKIP || signal === LEAVE) return signal;
+      if (signal !== undefined) throw new Return(signal.value);
+    }
+  }
 
   lookup(env, py) {
     if (env.locals.has(py)) return env.locals.get(py);
@@ -280,23 +371,24 @@ class Engine {
   }
 
   /** A name watched by a Never rule: the new value is checked before it is stored. */
-  assign(s, py, v, env) {
-    for (const rule of s.rules ?? []) this.never(rule, v, env);
+  *assign(s, py, v, env) {
+    for (const rule of s.rules ?? []) yield* this.never(rule, v, env);
     env.locals.set(py, v);
   }
 
-  rulesAfter(s, v, env) { for (const rule of s.rules ?? []) this.never(rule, v, env); }
+  *rulesAfter(s, v, env) { for (const rule of s.rules ?? []) yield* this.never(rule, v, env); }
 
   /** Store into a name, a field, or an entry (a list position from 1, or a map key). */
-  store(t, v, env) {
+  *write(t, v, env) {
     if (t.k === 'name') { env.locals.set(t.ref?.py ?? 'unknown', v); return; }
     if (t.k === 'field') {
-      const obj = this.x(t.obj, env);
-      if (t.static) this.setAttr(obj, t.py, v); else this.setField(obj, t.text, v);
+      const obj = yield* this.evaluate(t.obj, env);
+      if (!t.static && obj instanceof PyDict) { obj.set(t.text, v); return; }
+      yield* this.writeAttribute(obj, t.static ? t.py : V.fieldForWrite(obj, t.text), v);
       return;
     }
     if (t.k === 'at') {
-      const obj = this.x(t.obj, env), key = this.x(t.key, env);
+      const obj = yield* this.evaluate(t.obj, env), key = yield* this.evaluate(t.key, env);
       if (t.objKind === 'list') this.setItem(obj, key, v);
       else if (t.objKind === 'map') this.mapSet(obj, key, v);
       else this.setEntry(obj, key, v);
@@ -305,10 +397,10 @@ class Engine {
 
   charge() { if (this.budget !== null && --this.budget < 0) throw new OutOfSteps(); }
 
-  stmt(s, env) {
+  *stmt(s, env) {
     this.charge();
-    if (this.rec && s.k !== 'tryFail') return this.recordStep(s, env); // "If this fails" is a step only when something did
-    return this.runStmt(s, env);
+    if (this.rec && s.k !== 'tryFail') return yield* this.recordStep(s, env); // "If this fails" is a step only when something did
+    return yield* this.execute(s, env);
   }
 
   /**
@@ -316,9 +408,9 @@ class Engine {
    * is, the values it changed (before -> after, as the program would show them), and what it printed. A statement
    * with steps inside (a choice, a loop) keeps only where it went next; the steps inside are recorded on their own.
    */
-  recordStep(s, env) {
+  *recordStep(s, env) {
     const rec = this.rec;
-    if (rec.steps.length >= MAX_RECORDED) { rec.truncated = true; return s.keeps ? s.keeps() : this.runStmt(s, env); }
+    if (rec.steps.length >= MAX_RECORDED) { rec.truncated = true; return s.keeps ? s.keeps() : yield* this.execute(s, env); }
     const names = () => { const m = new Map(); for (const [k, v] of env.locals) if (!v?.isFunc) m.set(k, v); return m; };
     const view = (v) => { try { return typeof v === 'string' ? pyStr(v) : show(v); } catch { return '…'; } };
     const before = new Map([...names()].map(([k, v]) => [k, view(v)]));
@@ -350,50 +442,45 @@ class Engine {
       if (said) step.said = said;
       if (failed) step.failed = true;
     };
-    try { const r = s.keeps ? s.keeps() : this.runStmt(s, env); finish(false); return r; }
-    catch (e) { if (e instanceof Return) finish(false, e.v); else finish(!(e instanceof LoopSignal)); throw e; } // (leaving a loop is not a failure)
+    try { const r = s.keeps ? s.keeps() : yield* this.execute(s, env); finish(false); return r; }
+    catch (e) { if (e instanceof Return) finish(false, e.v); else finish(true); throw e; }
   }
 
-  runStmt(s, env) {
+  *execute(s, env) {
     const L = s.line;
     const fr = env.frame;
     fr.line = L;
     switch (s.k) {
       case 'say': {
-        const v = this.x(s.e, env);
+        const v = yield* this.evaluate(s.e, env);
         this.out.push(`${show(v)}\n`);
         return;
       }
       case 'set': {
         const t = s.target;
-        const v = this.x(s.e, env);
-        if (t.k === 'name') { this.assign(s, t.ref.py, v, env); return; }
-        if (t.k === 'field') {
-          const obj = this.x(t.obj, env);
-          if (t.static) this.setAttr(obj, t.py, v); else this.setField(obj, t.text, v);
-          return;
-        }
-        this.storeAt(t, v, env);
+        const v = yield* this.evaluate(s.e, env);
+        if (t.k === 'name') { yield* this.assign(s, t.ref.py, v, env); return; }
+        yield* this.write(t, v, env);
         return;
       }
       case 'give': {
         const probe = env.probe;
         if (probe) Object.assign(probe, { comparison: lastComparison(s.e), observed: null, rule: fr.fn, file: fr.file, line: L });
-        const v = s.e.k === 'nothing' ? null : this.x(s.e, env, probe);
+        const v = s.e.k === 'nothing' ? null : yield* this.evaluate(s.e, env, probe);
         if (s.status != null) this.answeredStatus = s.status;
         throw new Return(v);
       }
-      case 'cookie': this.answeredCookies.push([s.name, s.e ? pyStr(this.x(s.e, env)) : null]); return;
-      case 'stop': { const v = this.x(s.e, env); const err = Stop(show(v)); if (s.status != null) err.status = s.status; throw err; }
+      case 'cookie': this.answeredCookies.push([s.name, s.e ? pyStr(yield* this.evaluate(s.e, env)) : null]); return;
+      case 'stop': { const v = yield* this.evaluate(s.e, env); const err = Stop(show(v)); if (s.status != null) err.status = s.status; throw err; }
       case 'if':
         for (const b of s.branches) {
           fr.line = b.line;
-          if (this.yn(b.cond, env)) { this.block(b.body, env); return; }
+          if (yield* this.condition(b.cond, env)) return yield* this.statements(b.body, env);
         }
-        if (s.otherwise) this.block(s.otherwise, env);
+        if (s.otherwise) return yield* this.statements(s.otherwise, env);
         return;
       case 'each': {
-        const it = this.x(s.iter, env);
+        const it = yield* this.evaluate(s.iter, env);
         const [a, b] = s.vars;
         let seq;
         if (b) seq = s.iterKind === 'map' ? this.mapItems(it) : s.iterKind === 'pairs' ? pyIter(it) : this.pairsOf(it);
@@ -402,49 +489,49 @@ class Engine {
         for (let i = 0; i < seq.length; i++) {
           fr.line = L;
           const el = seq[i];
-          if (b) { const [x, y] = this.unpack2(el); this.assign(a, a.py, x, env); this.assign(b, b.py, y, env); }
-          else this.assign(a, a.py, el, env);
-          if (this.round(s.body, env)) return;
+          if (b) { const [x, y] = this.unpack2(el); yield* this.assign(a, a.py, x, env); yield* this.assign(b, b.py, y, env); }
+          else yield* this.assign(a, a.py, el, env);
+          if (yield* this.round(s.body, env)) return;
         }
         return;
       }
       case 'range': {
-        const from = this.x(s.from, env);
-        const to = s.to.k === 'num' && s.to.whole ? BigInt(s.to.text.replace(/_/g, '')) + 1n : add(this.x(s.to, env), 1n);
+        const from = yield* this.evaluate(s.from, env);
+        const to = s.to.k === 'num' && s.to.whole ? BigInt(s.to.text.replace(/_/g, '')) + 1n : add(yield* this.evaluate(s.to, env), 1n);
         const lo = this.rangeInt(from), hi = this.rangeInt(to);
-        for (let i = lo; i < hi; i++) { fr.line = L; this.assign(s.v, s.v.py, i, env); if (this.round(s.body, env)) return; }
+        for (let i = lo; i < hi; i++) { fr.line = L; yield* this.assign(s.v, s.v.py, i, env); if (yield* this.round(s.body, env)) return; }
         return;
       }
       case 'while':
         for (;;) {
           fr.line = L;
-          const c = this.yn(s.cond, env);
+          const c = yield* this.condition(s.cond, env);
           if (s.until ? c : !c) return;
-          if (this.round(s.body, env)) return;
+          if (yield* this.round(s.body, env)) return;
         }
       case 'times': {
-        const n = this.rangeInt(this.x(s.count, env));
-        for (let i = 0n; i < n; i++) { fr.line = L; if (this.round(s.body, env)) return; }
+        const n = this.rangeInt(yield* this.evaluate(s.count, env));
+        for (let i = 0n; i < n; i++) { fr.line = L; if (yield* this.round(s.body, env)) return; }
         return;
       }
-      case 'expect': return this.expect(s, env);
-      case 'add': case 'remove': return this.addRemove(s, env);
+      case 'expect': return yield* this.expect(s, env);
+      case 'add': case 'remove': return yield* this.change(s, env);
       case 'increase': case 'decrease': {
         const op = s.k === 'increase' ? add : sub;
         if (s.target.k === 'name') {
           const py = s.target.ref?.py ?? 'unknown';
           const cur = this.lookup(env, py);
-          const v = op(cur, this.x(s.e, env));
-          if (s.rules?.length) { this.assign(s, py, v, env); return; }
+          const v = op(cur, yield* this.evaluate(s.e, env));
+          if (s.rules?.length) { yield* this.assign(s, py, v, env); return; }
           env.locals.set(py, v);
           return;
         }
-        const cur = this.x(s.target, env);
-        this.store(s.target, op(cur, this.x(s.e, env)), env);
+        const cur = yield* this.evaluate(s.target, env);
+        yield* this.write(s.target, op(cur, yield* this.evaluate(s.e, env)), env);
         return;
       }
       case 'sort': {
-        const target = this.x(s.target, env);
+        const target = yield* this.evaluate(s.target, env);
         if (!Array.isArray(target)) throw attrErr(target, 'sort');
         const key = s.field ? this.keyFn(s.field, env) : null;
         const sorted = pySort(target, key, !!s.desc);
@@ -452,99 +539,93 @@ class Engine {
         return;
       }
       case 'reverse': {
-        const target = this.x(s.target, env);
+        const target = yield* this.evaluate(s.target, env);
         if (!Array.isArray(target)) throw attrErr(target, 'reverse');
         target.reverse();
         return;
       }
-      case 'do': this.x(s.e, env); return;
-      case 'leave': throw LEAVE;
-      case 'skip': throw SKIP;
+      case 'do': yield* this.evaluate(s.e, env); return;
+      case 'leave': return LEAVE;
+      case 'skip': return SKIP;
       case 'open': env.opens = s.name; return;
       case 'scoped': {
         // An open file: closed once, however the block ends. A problem inside is the one told, also when closing has one too.
-        const file = this.x(s.e, env);
-        try { this.block(s.body, env); } catch (e) { V.closeAfter(file, !signal(e)); throw e; }
-        fr.line = L;
+        const file = yield* this.evaluate(s.e, env);
+        let signal;
+        try { signal = yield* this.statements(s.body, env); } catch (e) { V.closeAfter(file, !(e instanceof Return)); throw e; }
+        if (!signal) fr.line = L;
         V.closeAfter(file, false);
-        return;
+        return signal;
       }
       case 'tryFail':
-        try { this.stmt(s.stmt, env); }
+        try { return yield* this.stmt(s.stmt, env); }
         catch (e) {
-          if (signal(e) || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
+          if (e instanceof Return || e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
           if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
           const err = asPyErr(e);
           if (!err.where) err.where = this.frames.map((f) => ({ file: f.file, line: f.line }));
           if (this.handled.length < MAX_HANDLED) this.handled.push(stopOf(err));
           fr.line = L;
           const keeps = () => { env.locals.set(s.errPy, explain(err)); };
-          if (this.rec) this.recordStep({ k: 'tryFail', line: L, keeps }, env); else keeps();
-          this.block(s.handler, env);
+          if (this.rec) yield* this.recordStep({ k: 'tryFail', line: L, keeps }, env); else keeps();
+          return yield* this.statements(s.handler, env);
         }
-        return;
       default: return;
     }
   }
 
   /** One time round a loop. True when it says to leave the loop. */
-  round(body, env) {
-    try { this.block(body, env); return false; } catch (e) { if (e instanceof LoopSignal) return e.leave; throw e; }
+  *round(body, env) {
+    if (env.plan) chargeIteration(env);
+    return (yield* this.statements(body, env)) === LEAVE;
   }
 
-  storeAt(t, v, env) { this.store(t, v, env); }
-
-  addRemove(s, env) {
-    const v = this.x(s.e, env);
+  *change(s, env) {
+    const v = yield* this.evaluate(s.e, env);
     const isName = s.target.k === 'name';
-    const target = this.x(s.target, env);
+    const target = yield* this.evaluate(s.target, env);
     const py = isName ? s.target.ref?.py ?? 'unknown' : null;
     if (s.guard) {
       // A watched list: change a copy, then keep it through the checked assignment (the old list stays if refused).
       const copy = V.copyList(target);
       if (s.k === 'add') V.appendTo(copy, v); else this.removeFrom(copy, v);
-      if (isName) this.assign(s, py, copy, env); else this.store(s.target, copy, env);
+      if (isName) yield* this.assign(s, py, copy, env); else yield* this.write(s.target, copy, env);
       return;
     }
     if (s.targetKind === 'list') { if (s.k === 'add') { if (!Array.isArray(target)) throw attrErr(target, 'append'); target.push(v); } else this.removeFrom(target, v); }
     else if (s.targetKind === 'map') this.removeFrom(target, v);
     else if (s.targetKind === 'number') {
       const nv = (s.k === 'add' ? add : sub)(target, v);
-      if (isName && s.rules?.length) { this.assign(s, py, nv, env); return; }
-      if (isName) env.locals.set(py, nv); else this.store(s.target, nv, env);
+      if (isName && s.rules?.length) { yield* this.assign(s, py, nv, env); return; }
+      if (isName) env.locals.set(py, nv); else yield* this.write(s.target, nv, env);
     } else if (s.k === 'add') {
       const nv = this.addTo(target, v);
-      if (isName) env.locals.set(py, nv); else this.store(s.target, nv, env);
+      if (isName) env.locals.set(py, nv); else yield* this.write(s.target, nv, env);
     } else this.removeFrom(target, v);
-    if (isName) this.rulesAfter(s, this.lookup(env, py), env);
+    if (isName) yield* this.rulesAfter(s, this.lookup(env, py), env);
   }
 
-  expect(s, env) {
+  *expect(s, env) {
     const text = (s.raw ?? 'Expect').trim();
     if (s.mode === 'fail') {
-      const msg = s.msg ? this.x(s.msg, env) : null;
-      // A JavaScript stack overflow is not the program failing: let it reach the deeper-stack retry.
-      let through = null; // running out of steps, or of stack, is not the failure the example expects
-      try {
-        V.expectFailure(() => {
-          try { this.x(s.e, env); }
-          catch (e) {
-            if (e instanceof Return) return;
-            if (e instanceof NeedsDeeperStack || e instanceof OutOfSteps) through = e;
-            else if (this.deeper && nativeOverflow(e)) through = new NeedsDeeperStack();
-            throw e;
-          }
-        }, text, msg);
-      } finally { if (through) throw through; }
+      const msg = s.msg ? yield* this.evaluate(s.msg, env) : null;
+      let failure;
+      try { yield* this.evaluate(s.e, env); }
+      catch (e) {
+        if (e instanceof NeedsDeeperStack || e instanceof OutOfSteps) throw e;
+        if (this.deeper && nativeOverflow(e)) throw new NeedsDeeperStack();
+        if (!(e instanceof Return)) failure = e;
+      }
+      V.expectFailure(() => { if (failure) throw failure; }, text, msg);
       return;
     }
     const booleanTest = s.mode === 'true' || (s.check?.op === '==' && s.check.r.k === 'bool');
     const probe = booleanTest && s.e.k === 'call' ? { call: s.e } : undefined;
-    const actual = this.x(s.e, env, probe);
+    const actual = yield* this.evaluate(s.e, env, probe);
     try {
       if (s.mode === 'true') { V.expectTrue(actual, text); return; }
       for (const check of valueChecks(s)) {
-        const want = check.lo ? [this.x(check.lo, env), this.x(check.hi, env)] : check.want ? this.x(check.want, env) : null;
+        const want = check.lo ? [yield* this.evaluate(check.lo, env), yield* this.evaluate(check.hi, env)] : check.want ? yield* this.evaluate(check.want, env) : null;
         V.expectValue(actual, check.full, check.op, want, check.text);
       }
     } catch (err) {
@@ -555,8 +636,8 @@ class Engine {
   }
 
   // ── runtime helpers (shared with compiled TypeScript: engine-values.mjs) ────────────────────────────────────
-  yn(e, env, ctx) {
-    const v = this.x(e, env, ctx);
+  *condition(e, env, ctx) {
+    const v = yield* this.evaluate(e, env, ctx);
     const known = e.type?.k === 'bool' || ['cmp', 'contains', 'between', 'adj', 'isNothing', 'not', 'bool'].includes(e.k) || (e.k === 'bin' && (e.op === 'and' || e.op === 'or'));
     return known ? v : yesNo(v);
   }
@@ -578,28 +659,28 @@ class Engine {
   entry(c, k, dflt) { return V.entry(c, k, dflt); }
   mapGet(m, k, dflt) { return V.mapGet(m, k, dflt); }
   getField(obj, key) { return V.getField(obj, key); }
-  setField(obj, key, value) { V.setFieldWith((o, k, v) => this.setAttr(o, k, v), obj, key, value); }
+  setField(obj, key, value) { V.setFieldWith((o, k, v) => drive(this.writeAttribute(o, k, v)), obj, key, value); }
   addTo(target, value) { return V.addTo(target, value); }
   removeFrom(target, value) { V.removeFrom(target, value); }
 
   // ── expressions ─────────────────────────────────────────────────────────────────────────────────────────────
-  x(e, env, ctx = {}) {
-    const sub2 = (k) => this.x(k, env, ctx);
+  *evaluate(e, env, ctx = {}) {
+    const part = (k) => this.evaluate(k, env, ctx);
     switch (e.k) {
       case 'num': return e.whole ? BigInt(e.text.replace(/_/g, '')) : Dec.parse(e.text);
       case 'money': return Money.of(e.text);
       case 'percent': return Dec.parse(percentDecimal(e.text));
       case 'bool': return !!e.v;
       case 'nothing': case 'hole': return null;
-      case 'paren': return sub2(e.e);
-      case 'httpCall': return this.httpCall(e, env);
+      case 'paren': return yield* part(e.e);
+      case 'httpCall': return yield* this.httpCall(e, env);
       case 'secret':
         if (!this.env) throw V.SecretMissing(`The secret "${e.name}" can't be read here: secrets are read with the thunder command, from the environment, not in the browser.`);
         return V.secretFrom(e.name, this.env);
       case 'today': return PyDate.today();
       case 'date': return V.date(e.text);
-      case 'str': return this.str(e, env, ctx);
-      case 'list': return e.items ? e.items.map(sub2) : new PyDict();
+      case 'str': return yield* this.str(e, env, ctx);
+      case 'list': return e.items ? yield* this.values(e.items, env, ctx) : new PyDict();
       case 'map': return new PyDict();
       case 'name': {
         const r = e.ref ?? {};
@@ -609,32 +690,46 @@ class Engine {
         if (r.kind === 'elem') return ctx.item;
         return this.lookup(env, r.py ?? e.name.replace(/ /g, '_'));
       }
-      case 'fn': if (e.fn === 'openFile') return V.openFileVia(this.files, this.cwd, ...e.args.map(sub2)); return V[e.fn](...e.args.map(sub2));
-      case 'when': return this.yn(e.cond, env, ctx) ? sub2(e.a) : sub2(e.b);
+      case 'fn': {
+        const args = yield* this.values(e.args, env, ctx);
+        if (e.fn === 'openFile') return V.openFileVia(this.files, this.cwd, ...args);
+        if (e.fn === 'callFunction') {
+          const [fn, inputs] = args, target = this.functionTargets.get(fn);
+          if (target) return yield this.invoke(target, V.functionArgs(fn, inputs));
+        }
+        return V[e.fn](...args);
+      }
+      case 'when': return yield* part((yield* this.condition(e.cond, env, ctx)) ? e.a : e.b);
       case 'call': {
-        const fn = this.lookup(env, e.py), args = e.args.map(sub2);
-        if (!e.method) return this.call(fn, args, ctx.call === e ? ctx : null);
+        const fn = this.lookup(env, e.py), args = yield* this.values(e.args, env, ctx);
+        if (!e.method) return yield this.invoke(fn, args, ctx.call === e ? ctx : null);
         // calling POST /habits: a request that does not finish well puts stored lists back, as the server does.
         const back = storesNow((env.mod.stores ?? []).map((st) => st.list));
-        try { return this.call(fn, args); } catch (err) { back(); throw err; }
+        try { return yield this.invoke(fn, args); } catch (err) { back(); throw err; }
       }
-      case 'funcValue': { const fn = this.lookup(env, e.py); return new V.FuncVal(e.id, e.text, e.n, (e.caps ?? []).map(sub2), (all) => this.call(fn, all)); }
+      case 'funcValue': {
+        const fn = this.lookup(env, e.py);
+        const caps = yield* this.values(e.caps ?? [], env, ctx);
+        const value = new V.FuncVal(e.id, e.text, e.n, caps, (all) => this.call(fn, all));
+        this.functionTargets.set(value, fn);
+        return value;
+      }
       case 'new': {
         const cls = this.lookup(env, e.py);
         const given = new Map();
-        for (const f of e.fields) given.set(f.py, sub2(f.e));
-        return this.newRecord(cls, given);
+        for (const f of e.fields) given.set(f.py, yield* part(f.e));
+        return yield* this.construct(cls, given);
       }
-      case 'field': { const obj = sub2(e.obj); return e.static ? this.getAttr(obj, e.py) : this.getField(obj, e.text); }
+      case 'field': { const obj = yield* part(e.obj); return e.static ? this.getAttr(obj, e.py) : this.getField(obj, e.text); }
       case 'at': {
-        const o = sub2(e.obj), k = sub2(e.key);
-        const d = e.dflt ? sub2(e.dflt) : undefined;
+        const o = yield* part(e.obj), k = yield* part(e.key);
+        const d = e.dflt ? yield* part(e.dflt) : undefined;
         if (e.objKind === 'map') return this.mapGet(o, k, d);
         if (e.objKind === 'list') return this.itemAt(o, k, d);
         return this.entry(o, k, d);
       }
       case 'conv': {
-        const v = sub2(e.e);
+        const v = yield* part(e.e);
         switch (e.to) {
           case 'list': return pyList(v);
           case 'number': return V.toNumber(v);
@@ -647,17 +742,17 @@ class Engine {
         }
       }
       case 'where': {
-        const list = sub2(e.list);
-        return pyIter(list).filter((item) => truthy(this.x(e.cond, env, { ...ctx, item })));
+        const list = yield* part(e.list);
+        return yield* this.filtered(list, e.cond, env, ctx);
       }
       case 'from': {
         const inner = e.list.k === 'where' ? e.list : null;
-        const list = sub2(inner ? inner.list : e.list);
-        const pick = (item) => (e.field.dynamic ? this.getField(item, e.field.key) : this.getAttr(item, e.field.py));
-        return pyIter(list).filter((item) => !inner || truthy(this.x(inner.cond, env, { ...ctx, item }))).map(pick);
+        const list = yield* part(inner ? inner.list : e.list);
+        const items = inner ? yield* this.filtered(list, inner.cond, env, ctx) : pyIter(list);
+        return items.map(item => e.field.dynamic ? this.getField(item, e.field.key) : this.getAttr(item, e.field.py));
       }
       case 'sorted': {
-        const list = sub2(e.list);
+        const list = yield* part(e.list);
         if (e.mapSort) {
           if (!(list instanceof PyDict)) throw attrErr(list, 'items');
           const frame = { file: env.frame.file, line: env.frame.line };
@@ -665,15 +760,15 @@ class Engine {
         }
         return pySort(pyList(list), this.keyFn(e.field, env), !!e.desc);
       }
-      case 'op': return this.op(e.op, sub2(e.arg));
-      case 'round': { const v = sub2(e.e); if (e.mode) return e.mode === 'down' ? roundDown(v) : roundUp(v); return e.places ? roundTo(v, sub2(e.places)) : roundTo(v); }
-      case 'readFile': return this.readFile(sub2(e.path));
-      case 'neg': return neg(sub2(e.e));
-      case 'not': return !this.yn(e.e, env, ctx);
+      case 'op': return this.op(e.op, yield* part(e.arg));
+      case 'round': { const v = yield* part(e.e); if (e.mode) return e.mode === 'down' ? roundDown(v) : roundUp(v); return e.places ? roundTo(v, yield* part(e.places)) : roundTo(v); }
+      case 'readFile': return this.readFile(yield* part(e.path));
+      case 'neg': return neg(yield* part(e.e));
+      case 'not': return !(yield* this.condition(e.e, env, ctx));
       case 'bin': {
-        if (e.op === 'and') return this.yn(e.l, env, ctx) && this.yn(e.r, env, ctx);
-        if (e.op === 'or') return this.yn(e.l, env, ctx) || this.yn(e.r, env, ctx);
-        const l = sub2(e.l), r = sub2(e.r);
+        if (e.op === 'and') return (yield* this.condition(e.l, env, ctx)) && (yield* this.condition(e.r, env, ctx));
+        if (e.op === 'or') return (yield* this.condition(e.l, env, ctx)) || (yield* this.condition(e.r, env, ctx));
+        const l = yield* part(e.l), r = yield* part(e.r);
         if (e.op === '+') return add(l, r);
         if (e.op === '-') return sub(l, r);
         if (e.op === '*') return mul(l, r);
@@ -685,24 +780,24 @@ class Engine {
         throw new PyErr('NameError', `name '${e.op}' is not defined`);
       }
       case 'cmp': {
-        if (e.r.k === 'bool' && (e.op === '==' || e.op === '!=')) { const a = this.yn(e.l, env, ctx); const b = sub2(e.r); return e.op === '==' ? a === b : a !== b; }
-        const l = sub2(e.l), r = sub2(e.r);
+        if (e.r.k === 'bool' && (e.op === '==' || e.op === '!=')) { const a = yield* this.condition(e.l, env, ctx); const b = yield* part(e.r); return e.op === '==' ? a === b : a !== b; }
+        const l = yield* part(e.l), r = yield* part(e.r);
         if (ctx.comparison === e) ctx.observed = [l, r];
         return compare(e.op, l, r);
       }
-      case 'between': { const lo = sub2(e.lo), v = sub2(e.e); if (!compare('<=', lo, v)) return false; return compare('<=', v, sub2(e.hi)); }
-      case 'contains': { const item = sub2(e.r); return contains(sub2(e.l), item); }
-      case 'affix': return V.affix(sub2(e.l), sub2(e.r), e.end);
-      case 'sortedValues': return pySort(pyList(sub2(e.list)), null, !!e.desc);
-      case 'joined': return V.joined(sub2(e.list), sub2(e.sep));
-      case 'splitAt': return V.splitAt(sub2(e.text), sub2(e.sep));
-      case 'replacing': return V.replacing(sub2(e.text), sub2(e.from), sub2(e.to));
+      case 'between': { const lo = yield* part(e.lo), v = yield* part(e.e); if (!compare('<=', lo, v)) return false; return compare('<=', v, yield* part(e.hi)); }
+      case 'contains': { const item = yield* part(e.r); return contains(yield* part(e.l), item); }
+      case 'affix': return V.affix(yield* part(e.l), yield* part(e.r), e.end);
+      case 'sortedValues': return pySort(pyList(yield* part(e.list)), null, !!e.desc);
+      case 'joined': return V.joined(yield* part(e.list), yield* part(e.sep));
+      case 'splitAt': return V.splitAt(yield* part(e.text), yield* part(e.sep));
+      case 'replacing': return V.replacing(yield* part(e.text), yield* part(e.from), yield* part(e.to));
       case 'adj': {
-        const v = sub2(e.e);
+        const v = yield* part(e.e);
         if (e.adj === 'empty') return eq(pyLen(v), 0n);
         return compare({ __proto__: null, positive: '>', negative: '<', zero: '==' }[e.adj], v, 0n);
       }
-      case 'isNothing': { const v = sub2(e.e); return e.neg ? v !== null : v === null; }
+      case 'isNothing': { const v = yield* part(e.e); return e.neg ? v !== null : v === null; }
       default: return null;
     }
   }
@@ -712,11 +807,27 @@ class Engine {
   readFile(path) { return V.readTextVia(this.readText, this.cwd, path); }
 
   /** Text with {holes}: each value shown the Thunder way (text as it is; nothing as "nothing", also where the kind said text). */
-  str(e, env, ctx) {
-    return e.parts.map((p) => {
-      if (typeof p === 'string') return p;
-      return show(this.x(p.e, env, ctx));
-    }).join('');
+  *str(e, env, ctx) {
+    let text = '';
+    for (const part of e.parts) text += typeof part === 'string' ? part : show(yield* this.evaluate(part.e, env, ctx));
+    return text;
+  }
+
+  *values(items, env, ctx) {
+    const values = [];
+    for (const item of items) values.push(yield* this.evaluate(item, env, ctx));
+    return values;
+  }
+
+  *filtered(list, cond, env, ctx) {
+    const items = pyIter(list), kept = [];
+    // Match Array.filter: fix the initial length, but read each element in turn.
+    for (let i = 0, n = items.length; i < n; i++) {
+      if (!(i in items)) continue;
+      const item = items[i];
+      if (truthy(yield* this.evaluate(cond, env, { ...ctx, item }))) kept.push(item);
+    }
+    return kept;
   }
 
   // ── running a program or its tests ──────────────────────────────────────────────────────────────────────────

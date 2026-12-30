@@ -393,11 +393,15 @@ export class FuncVal {
 }
 export const makeFunction = (id, text, n, caps, run) => new FuncVal(id, text, n, caps, run);
 const sameFunc = (a, b) => a.id === b.id && a.caps.every((x, i) => sameOne(x, b.caps[i]));
-/** check with x: calls the function a name holds. */
-export function callFunction(f, xs) {
+/** Validate a function value and supply its captured arguments before dispatch. */
+export function functionArgs(f, xs) {
   if (!(f instanceof FuncVal)) throw KindMismatch(`This needs a function to call, but it is ${describe(f)}.`);
   if (xs.length !== f.n) throw KindMismatch(`"${f.text}" receives ${f.n} value${f.n === 1 ? '' : 's'}, but ${xs.length} ${xs.length === 1 ? 'was' : 'were'} given.`);
-  return f.run([...f.caps, ...xs]) ?? null;
+  return [...f.caps, ...xs];
+}
+export function callFunction(f, xs) {
+  const args = functionArgs(f, xs);
+  return f.run(args) ?? null;
 }
 
 // ── Kinds ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1043,7 +1047,13 @@ export function getAttr(obj, name) {
 
 /** obj.name = value. `checkRules(obj, name, value)` runs the record's Never rules first, as its __setattr__ does. */
 export function setAttrWith(checkRules, obj, name, value) {
-  if (obj instanceof RecordVal) { checkRules(obj, name, value); obj.f.set(name, value); return; }
+  requireRecord(obj, name);
+  checkRules(obj, name, value);
+  obj.f.set(name, value);
+}
+
+export function requireRecord(obj, name) {
+  if (obj instanceof RecordVal) return;
   if (obj instanceof Money) throw new PyErr('AttributeError', 'Money cannot be changed; make new money instead.');
   throw attrErr(obj, name);
 }
@@ -1086,11 +1096,14 @@ export function getField(obj, key) {
 }
 export function setFieldWith(setAttr, obj, key, value) {
   if (obj instanceof PyDict) { obj.set(key, value); return; }
+  setAttr(obj, fieldForWrite(obj, key), value);
+}
+
+export function fieldForWrite(obj, key) {
   const names = [key, key.replace(/ /g, '_'), key.toLowerCase(), key.toLowerCase().replace(/ /g, '_'), `${key.toLowerCase().replace(/ /g, '_')}_`];
   for (const k of names) if (obj instanceof RecordVal && obj.f.has(k)) {
     if (k === 'which' && obj.cls.alts) throw KindMismatch(`Which alternative a ${obj.cls.py} is can't be changed.`);
-    setAttr(obj, k, value);
-    return;
+    return k;
   }
   throw MissingValue(`${describe(obj)} has no field "${key}".`);
 }
@@ -1115,13 +1128,17 @@ export function reverseInPlace(target) { if (!Array.isArray(target)) throw attrE
 /** A record: the fields it is given (a Map), the others defaulted; each set through `setAttr` (its Never rules). */
 export function newRecordWith(setAttr, cls, given) {
   const rec = new RecordVal(cls);
+  for (const [key, value] of recordFields(cls, given)) setAttr(rec, key, value);
+  return rec;
+}
+
+export function* recordFields(cls, given) {
   const missing = cls.fields.filter((f) => !given.has(f.py) && !['optional', 'list', 'map'].includes(f.type?.k));
   if (missing.length) throw TypeErr(`${cls.py}.__init__() missing ${missing.length} required keyword-only argument${missing.length === 1 ? '' : 's'}: ${missing.map((f) => `'${f.py}'`).join(missing.length === 2 ? ' and ' : ', ')}`);
   for (const f of cls.fields) {
     const v = given.has(f.py) ? given.get(f.py) : f.type.k === 'optional' ? null : f.type.k === 'list' ? [] : new PyDict();
-    setAttr(rec, f.py, v);
+    yield [f.py, v];
   }
-  return rec;
 }
 
 /** never(cond, text, rule, value): a broken Never rule stops the program. */

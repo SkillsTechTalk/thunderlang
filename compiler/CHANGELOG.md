@@ -1,3 +1,13 @@
+# 2.10.1 (2026-12-30)
+
+**Run deeper recursive calls in the Thunder engine.**
+
+- A function can call itself through a loop, a condition, another function or an expression without using
+  another browser stack frame for each call. For example, a recursive search can now finish scanning 500 items.
+- The debugger keeps each call's variables and return value. Errors still point to the original line.
+- Skipping an item or leaving a loop takes less work in deeply nested calls.
+- The engine still limits execution to 997 active frames, including the program frame. Step limits still apply.
+
 # 2.10.0 (2026-12-27)
 
 **Translate and run more Python programs on all six targets.**
